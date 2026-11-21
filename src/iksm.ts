@@ -8,6 +8,7 @@ import {
 } from "./constant.ts";
 import { APIError } from "./APIError.ts";
 import { Env, Fetcher } from "./env.ts";
+import { fetchNsoAppVersion } from "./nsoAppVersion.ts";
 import type { Profile } from "./state.ts";
 
 export const EXTERNAL_TOKEN_HELP =
@@ -54,6 +55,75 @@ async function authJSON(response: Response, stage: string) {
   } catch {
     throw new Error(`${stage} returned invalid JSON.`);
   }
+}
+
+const MAX_DETAIL_LENGTH = 200;
+
+function truncate(value: string): string {
+  return value.length > MAX_DETAIL_LENGTH
+    ? `${value.slice(0, MAX_DETAIL_LENGTH)}…`
+    : value;
+}
+
+/**
+ * Only the documented nxapi error fields are included: response bodies can
+ * contain data we would rather not echo back (and error bodies should not be
+ * assumed to be free of account data).
+ */
+function nxapiErrorField(error: unknown, field: string): string | undefined {
+  if (!error || typeof error !== "object") return undefined;
+  const value = (error as Record<string, unknown>)[field];
+  return typeof value === "string" && value.trim()
+    ? truncate(value.trim())
+    : undefined;
+}
+
+function nxapiErrorDetail(error: unknown): string {
+  const code = nxapiErrorField(error, "error");
+  const description = nxapiErrorField(error, "error_description");
+  const debugId = nxapiErrorField(error, "debug_id");
+
+  const detail = [code, description].filter(Boolean).join(": ");
+  return detail || debugId
+    ? `: ${detail}${
+      debugId ? `${detail ? " " : ""}(debug_id: ${debugId})` : ""
+    }`
+    : "";
+}
+
+function nxapiAdvice(
+  status: number,
+  error: unknown,
+  nsoAppVersion: string,
+): string {
+  const code = nxapiErrorField(error, "error");
+
+  if (code === "incompatible_client") {
+    return " This s3si.ts build is not compatible with the Nintendo Switch " +
+      "app version nxapi supports; update s3si.ts.";
+  }
+  if (code === "insufficient_scope") {
+    return " The nxapi Client ID is missing the ca:gf, ca:er or ca:dr scope; " +
+      "check its registration at https://nxapi-auth.fancy.org.uk/oauth/clients.";
+  }
+  if (status === 400) {
+    return " Check the nxapi Client ID registration and the Nintendo Switch app version.";
+  }
+  if (status === 403) {
+    return " The nxapi Client ID is missing the ca:gf, ca:er or ca:dr scope; " +
+      "check its registration at https://nxapi-auth.fancy.org.uk/oauth/clients.";
+  }
+  if (status === 406) {
+    return ` nxapi does not accept Nintendo Switch app ${nsoAppVersion}; ` +
+      "update s3si.ts once nxapi supports a different app version.";
+  }
+  if (status === 429) {
+    return " Rate limited by nxapi; wait before retrying.";
+  }
+  if (status >= 500) {
+    return " Check https://nxapi-status.fancy.org.uk/ and retry later.";
+  }
+  return "";
 }
 
 function tokenString(value: unknown, name: string): string {
@@ -218,6 +288,9 @@ export async function getGToken(
 ) {
   const clientId = requireNxapiClient(nxapiClientId);
   const fetch = env.newFetcher();
+  // Nintendo updates the app regularly and nxapi only signs requests for the
+  // versions it supports, so ask the service instead of pinning a version here.
+  const nsoAppVersion = await fetchNsoAppVersion(fetch, env.logger);
   const idResp = await fetch.post(
     {
       signal: AbortSignal.timeout(30_000),
@@ -299,7 +372,7 @@ export async function getGToken(
           : "application/json",
         "User-Agent": USERAGENT,
         "X-znca-Platform": "Android",
-        "X-znca-Version": NSOAPP_VERSION,
+        "X-znca-Version": nsoAppVersion,
         // Must change with protocol support, never copy a remote config value blindly.
         "X-znca-Client-Version": "d8fAZDPzwimzQ7c6",
       },
@@ -311,14 +384,11 @@ export async function getGToken(
       serviceToken = undefined;
       return nxapiRequest(path, body, false);
     }
-    const advice = response.status === 429
-      ? " Rate limited; wait before retrying."
-      : response.status >= 500
-      ? " Check https://nxapi-status.fancy.org.uk/ and retry later."
-      : [400, 406].includes(response.status)
-      ? " Check client registration and supported app version."
-      : "";
-    throw new Error(`nxapi ${path} failed (HTTP ${response.status}).${advice}`);
+    const advice = nxapiAdvice(response.status, error, nsoAppVersion);
+    throw new Error(
+      `nxapi ${path} failed (HTTP ${response.status})` +
+        `${nxapiErrorDetail(error)}.${advice}`,
+    );
   }
 
   async function coralRequest(
@@ -354,10 +424,10 @@ export async function getGToken(
     }
     const headers: Record<string, string> = {
       "X-Platform": "Android",
-      "X-ProductVersion": NSOAPP_VERSION,
+      "X-ProductVersion": nsoAppVersion,
       "Content-Type": "application/octet-stream",
       "Accept": "application/octet-stream,application/json",
-      "User-Agent": `com.nintendo.znca/${NSOAPP_VERSION}(Android/12)`,
+      "User-Agent": `com.nintendo.znca/${nsoAppVersion}(Android/12)`,
     };
     if (hashMethod === "2") headers.Authorization = `Bearer ${token}`;
     const response = await fetch.post({

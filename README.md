@@ -42,7 +42,7 @@ Options:
 
 ### Authentication
 
-s3si.ts now uses the Nintendo Switch app 3.5.0 encrypted login protocol through
+s3si.ts uses the Nintendo Switch app encrypted login protocol through
 [nxapi](https://github.com/samuelthomas2774/nxapi). It runs directly in Deno;
 Node.js, the nxapi CLI, Python and an emulator are not required for this flow.
 The obsolete `fGen` setting is ignored, including existing imink configurations.
@@ -86,11 +86,14 @@ your profile private because it stores Nintendo login credentials.
 
 This flow depends on the public service's supported app version and available
 workers. Check [service status](https://nxapi-status.fancy.org.uk/) during
-outages. The supported app version and encryption compatibility identifier must
-be updated together; changing an `f` URL or version number alone is
-insufficient. Failed refreshes do not replace the saved game/bullet token pair.
-A rejected nxapi service token is renewed once; rate limits and service outages
-are reported without repeated login attempts.
+outages. Nintendo updates the app regularly, so s3si.ts reads the version nxapi
+supports from its `/api/znca/config` endpoint at login time instead of pinning a
+version; `NSOAPP_VERSION` in `src/constant.ts` is only the fallback used when
+that endpoint cannot be reached or lists nothing newer. nxapi rejects other
+versions with HTTP 406, so if a login fails that way, update s3si.ts. Failed
+refreshes do not replace the saved game/bullet token pair. A rejected nxapi
+service token is renewed once; rate limits and service outages are reported with
+the service's error code and debug ID, without repeated login attempts.
 
 **Optional external tokens:** a current compatible
 [nxapi build](https://github.com/samuelthomas2774/nxapi) can write an s3si.ts

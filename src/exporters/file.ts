@@ -8,7 +8,8 @@ import {
   VsInfo,
 } from "../types.ts";
 import { path } from "../../deps.ts";
-import { NSOAPP_VERSION, S3SI_VERSION } from "../constant.ts";
+import { S3SI_VERSION } from "../constant.ts";
+import { lastNsoAppVersion } from "../nsoAppVersion.ts";
 import { parseHistoryDetailId, urlSimplify } from "../utils.ts";
 
 type FileExporterTypeSpecific = {
@@ -136,7 +137,7 @@ export class FileExporter implements GameExporter {
 
     const body: FileExporterType = {
       type: "SUMMARY",
-      nsoVersion: NSOAPP_VERSION,
+      nsoVersion: lastNsoAppVersion(),
       s3siVersion: S3SI_VERSION,
       exportTime: new Date().toISOString(),
       data: summary,
@@ -181,7 +182,7 @@ export class FileExporter implements GameExporter {
     const filepath = path.join(this.exportPath, filename);
 
     const common: FileExporterTypeCommon = {
-      nsoVersion: NSOAPP_VERSION,
+      nsoVersion: lastNsoAppVersion(),
       s3siVersion: S3SI_VERSION,
       exportTime: new Date().toISOString(),
     };

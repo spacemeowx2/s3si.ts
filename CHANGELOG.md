@@ -1,3 +1,14 @@
+## 0.6.1
+
+fix: ask the nxapi service which Nintendo Switch app version it supports
+(`/api/znca/config`) instead of pinning one in code, so logins keep working
+after an app update instead of failing with HTTP 406 (`unsupported_version`).
+`NSOAPP_VERSION` is only a fallback for when the endpoint cannot be read.
+
+fix: nxapi request failures now report the service's error code, description and
+debug ID, with status-specific advice. Export files record the app version that
+was actually used.
+
 ## 0.6.0
 
 BREAKING: replace `getGToken`'s `fApi` argument with `nxapiClientId`; remove

@@ -133,8 +133,9 @@ const oldValues = {
 const newValues: Record<string, string | undefined> = {};
 
 newValues.WEB_VIEW_VERSION = await printError(getWebViewVer(mainJSBody));
-// NSOAPP_VERSION is pinned with the encryption protocol in iksm.ts.
-// Do not update it from the App Store independently.
+// NSOAPP_VERSION is only a fallback: the app version is read from the nxapi
+// service at login time (see src/nsoAppVersion.ts). Do not update it from the
+// App Store independently.
 
 for (const [key, value] of Object.entries(newValues)) {
   if (value) {

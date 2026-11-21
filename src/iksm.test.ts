@@ -13,6 +13,8 @@ Deno.test("native nxapi login: encrypted v4 flow, bounded retry, failures and no
       "expired-twice",
       "unavailable",
       "limited",
+      "unsupported",
+      "incompatible",
       "bad-encryption",
       "bad-decryption",
       "coral-error",
@@ -37,6 +39,20 @@ Deno.test("native nxapi login: encrypted v4 flow, bounded retry, failures and no
       },
       newFetcher: (options) => ({
         get: ({ url }) => {
+          if (url === "https://nxapi-znca-api.fancy.org.uk/api/znca/config") {
+            return Promise.resolve(
+              Response.json({
+                versions: [{
+                  platform: "Android",
+                  name: "com.nintendo.znca",
+                  version: "3.6.0",
+                  build: 14330,
+                  worker_count: 3,
+                }],
+                nso_version: "3.6.0",
+              }),
+            );
+          }
           assertEquals(url, "https://api.accounts.nintendo.com/2.0.0/users/me");
           return Promise.resolve(
             Response.json({
@@ -71,7 +87,7 @@ Deno.test("native nxapi login: encrypted v4 flow, bounded retry, failures and no
           }
           if (host === "nxapi-znca-api.fancy.org.uk") {
             assertEquals(h.get("Authorization"), `Bearer service-${oauth}`);
-            assertEquals(h.get("X-znca-Version"), "3.5.0");
+            assertEquals(h.get("X-znca-Version"), "3.6.0");
             assertEquals(h.get("X-znca-Client-Version"), "d8fAZDPzwimzQ7c6");
             const data = JSON.parse(String(body));
             if (path.endsWith("/f")) {
@@ -83,9 +99,35 @@ Deno.test("native nxapi login: encrypted v4 flow, bounded retry, failures and no
               }
               if (mode === "limited" || mode === "unavailable") {
                 return Promise.resolve(
-                  Response.json({ error: "secret-must-not-appear" }, {
+                  Response.json({
+                    error: mode === "limited"
+                      ? "rate_limit"
+                      : "service_unavailable",
+                    error_description: "Rejected by nxapi",
+                    debug_id: "debug-123",
+                    // Not a documented error field: must never be echoed back.
+                    details: "secret-must-not-appear",
+                  }, {
                     status: mode === "limited" ? 429 : 503,
                   }),
+                );
+              }
+              if (mode === "unsupported") {
+                return Promise.resolve(
+                  Response.json({
+                    error: "unsupported_version",
+                    error_description: "Unsupported X-znca-Version",
+                    debug_id: "debug-406",
+                  }, { status: 406 }),
+                );
+              }
+              if (mode === "incompatible") {
+                return Promise.resolve(
+                  Response.json({
+                    error: "incompatible_client",
+                    error_description: "Client version is too old",
+                    debug_id: "debug-400",
+                  }, { status: 400 }),
                 );
               }
               const step = Number(data.hash_method);
@@ -150,7 +192,7 @@ Deno.test("native nxapi login: encrypted v4 flow, bounded retry, failures and no
             );
             assertEquals(body, new Uint8Array([42, step]));
             assertEquals(h.get("Content-Type"), "application/octet-stream");
-            assertEquals(h.get("X-ProductVersion"), "3.5.0");
+            assertEquals(h.get("X-ProductVersion"), "3.6.0");
             assertEquals(
               h.get("Authorization"),
               step === 1 ? null : "Bearer coral-access",
@@ -238,12 +280,35 @@ Deno.test("native nxapi login: encrypted v4 flow, bounded retry, failures and no
           "expired-twice": "HTTP 401",
           unavailable: "HTTP 503",
           limited: "HTTP 429",
+          unsupported: "unsupported_version",
+          incompatible: "incompatible_client",
           "bad-encryption": "invalid encrypted",
           "bad-decryption": "invalid JSON",
           "coral-error": "HTTP 403",
           "bullet-error": "Unauthorized",
         }[mode];
         assertEquals(String(error).includes(expected!), true);
+
+        const message = String(error);
+        if (mode === "limited" || mode === "unavailable") {
+          // Documented nxapi fields are reported, arbitrary ones are not.
+          assertEquals(
+            message.includes(
+              mode === "limited" ? "rate_limit" : "service_unavailable",
+            ),
+            true,
+          );
+          assertEquals(message.includes("Rejected by nxapi"), true);
+          assertEquals(message.includes("debug_id: debug-123"), true);
+        }
+        if (mode === "unsupported") {
+          assertEquals(message.includes("debug_id: debug-406"), true);
+          assertEquals(message.includes("3.6.0"), true);
+        }
+        if (mode === "incompatible") {
+          assertEquals(message.includes("Client version is too old"), true);
+          assertEquals(message.includes("update s3si.ts"), true);
+        }
       }
       assertEquals(backend.state, state); // Partial refresh must never overwrite credentials.
       assertEquals(graphs, 0);
