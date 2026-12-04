@@ -132,7 +132,9 @@ func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 						sum += n
 					}
 					if sum > 0 {
-						uploaded = sum
+						// s3si.ts prints one summary per phase (VS, coop,
+						// Side Order); add them up for the run total.
+						uploaded += sum
 					}
 				}
 			}
@@ -177,15 +179,20 @@ func (r *Runner) finish(p *Profile, loginOnly bool, uploaded, exitCode int, line
 	meta := p.snapshotMeta()
 	next := addMinutes(now, meta.IntervalMinutes)
 	if loginOnly {
-		next = now.Add(30 * time.Second)
+		// Logging in only refreshes tokens. Upload right away rather than
+		// making the user wait a whole interval, as long as the profile has an
+		// export target configured.
+		next = now
 	}
 	p.updateMeta(func(m *ProfileMeta) {
 		m.LastRunAt = &now
 		if runErr == nil {
-			m.LastSuccessAt = &now
-			m.LastError = ""
-			if uploaded > 0 {
-				m.LastUploaded = uploaded
+			if !loginOnly {
+				m.LastSuccessAt = &now
+				m.LastError = ""
+				if uploaded > 0 {
+					m.LastUploaded = uploaded
+				}
 			}
 		} else {
 			m.LastError = errorSummary(runErr, lines)
@@ -195,7 +202,11 @@ func (r *Runner) finish(p *Profile, loginOnly bool, uploaded, exitCode int, line
 		}
 	})
 	if runErr == nil {
-		r.core.logs.Append(p.ID, p.logPath(), "run", fmt.Sprintf("✔ 完成，上传 %d 条，下次 %s", uploaded, next.Format("15:04")))
+		if loginOnly {
+			r.core.logs.Append(p.ID, p.logPath(), "run", "✔ 登录完成，SplatNet 令牌已更新")
+		} else {
+			r.core.logs.Append(p.ID, p.logPath(), "run", fmt.Sprintf("✔ 完成，上传 %d 条，下次 %s", uploaded, next.Format("15:04")))
+		}
 	} else {
 		r.core.logs.Append(p.ID, p.logPath(), "run", "✖ "+runErr.Error())
 	}
@@ -222,6 +233,19 @@ func errorSummary(err error, lines []string) string {
 			s = strings.TrimPrefix(s, prefix)
 		}
 		return trim(s)
+	}
+
+	// A missing exporter key is the real problem; "Error: EOF" from the
+	// prompt that follows is not.
+	for i := len(lines) - 1; i >= 0; i-- {
+		l := strings.TrimSpace(lines[i])
+		if l == "" || isStack(l) {
+			continue
+		}
+		low := strings.ToLower(l)
+		if strings.Contains(low, "api key is not set") || strings.Contains(low, "api key is required") {
+			return clean(l)
+		}
 	}
 
 	// The message s3si.ts prints comes before its stack frames.

@@ -340,6 +340,9 @@ func (c *Core) RunNow(id string) error {
 	if p.running.Load() {
 		return errors.New("这个 profile 正在上传")
 	}
+	if reason := p.setupError(); reason != "" {
+		return errors.New(reason)
+	}
 	go func() {
 		if err := c.runner.Run(id, "manual", false); err != nil && !errors.Is(err, errBusy) {
 			c.notify("error", err.Error())
@@ -350,7 +353,7 @@ func (c *Core) RunNow(id string) error {
 
 func (c *Core) RunAll() {
 	for _, p := range c.profileList() {
-		if !p.snapshotMeta().Enabled || p.running.Load() {
+		if !p.snapshotMeta().Enabled || p.running.Load() || p.setupError() != "" {
 			continue
 		}
 		id := p.ID
@@ -493,6 +496,14 @@ func (c *Core) schedule(now time.Time) {
 	for _, p := range c.profileList() {
 		m := p.snapshotMeta()
 		if !m.Enabled || p.running.Load() {
+			continue
+		}
+		if p.setupError() != "" {
+			// Don't launch s3si.ts without an exporter key: it would prompt on
+			// stdin. Clear the countdown so the UI shows that setup is needed.
+			if m.NextRunAt != nil {
+				p.updateMeta(func(mm *ProfileMeta) { mm.NextRunAt = nil })
+			}
 			continue
 		}
 		if m.NextRunAt == nil {

@@ -147,6 +147,9 @@ function profileStatus(p: ProfileView): Status {
   if (!p.hasGToken) {
     return { tone: "warn", label: "等待令牌", detail: "已保存 Session Token，请完成一次登录以取得 SplatNet 令牌。" };
   }
+  if (p.setupError) {
+    return { tone: "warn", label: "等待配置", detail: p.setupError };
+  }
   if (p.lastError) {
     return { tone: "error", label: "上次上传失败", detail: p.lastError };
   }
@@ -948,7 +951,7 @@ export default function App() {
                       <StatusDot tone={status.tone} />
                     </span>
                     <span className="profile-item-sub">
-                      {status.tone === "run" ? "正在上传…" : p.lastSuccessAt ? `${fmtRelative(p.lastSuccessAt, now)}上传` : status.label}
+                      {status.tone === "run" ? "正在上传…" : p.setupError ? "等待配置" : p.lastSuccessAt ? `${fmtRelative(p.lastSuccessAt, now)}上传` : status.label}
                     </span>
                   </span>
                   {p.running ? <Spinner size={14} /> : null}
@@ -1420,9 +1423,11 @@ function Overview({
   const next = parseTime(profile.nextRunAt);
   const nextText = !profile.enabled
     ? "已暂停"
-    : next === null
-      ? "等待安排"
-      : fmtDuration((next - now) / 1000);
+    : profile.setupError
+      ? "等待配置"
+      : next === null
+        ? "等待安排"
+        : fmtDuration((next - now) / 1000);
 
   const recent = logs.slice(-7);
 
@@ -1436,7 +1441,13 @@ function Overview({
           </span>
           <h3>{status.detail}</h3>
           <div className="hero-actions">
-            <button type="button" className="btn small primary" onClick={onRun} disabled={profile.running}>
+            <button
+              type="button"
+              className="btn small primary"
+              onClick={onRun}
+              disabled={profile.running || !!profile.setupError}
+              title={profile.setupError || undefined}
+            >
               {profile.running ? <Spinner size={14} /> : <Icon name="upload" size={15} />}
               立即上传
             </button>
@@ -1469,13 +1480,15 @@ function Overview({
           label="下次自动上传"
           value={nextText}
           hint={
-            profile.enabled && next !== null
-              ? fmtDateTime(profile.nextRunAt)
-              : profile.enabled
-                ? "调度器准备中"
-                : "恢复后重新计时"
+            profile.setupError
+              ? profile.setupError
+              : profile.enabled && next !== null
+                ? fmtDateTime(profile.nextRunAt)
+                : profile.enabled
+                  ? "调度器准备中"
+                  : "恢复后重新计时"
           }
-          tone={profile.enabled ? "info" : "idle"}
+          tone={profile.setupError ? "idle" : profile.enabled ? "info" : "idle"}
         />
         <StatCard
           label="上次上传条数"

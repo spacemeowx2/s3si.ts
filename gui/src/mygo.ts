@@ -72,6 +72,7 @@ export interface ProfileView {
   lastSuccessAt: string;
   nextRunAt: string;
   lastError: string;
+  setupError: string;
   lastUploaded: number;
   running: boolean;
   logPath: string;

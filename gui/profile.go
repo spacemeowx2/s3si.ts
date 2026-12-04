@@ -147,6 +147,45 @@ func loginStateMap(state map[string]any) map[string]any {
 	return map[string]any{}
 }
 
+// setupError explains why an upload would fail before it starts. A profile
+// that still lacks an exporter's key must not launch s3si.ts, or s3si.ts
+// prompts on stdin and exits with an unhelpful "EOF".
+func setupError(state map[string]any, m ProfileMeta) string {
+	if len(m.Exporters) == 0 {
+		return "请选择一个导出目标"
+	}
+	for _, e := range m.Exporters {
+		switch e {
+		case "stat.ink":
+			if jsonString(state, "statInkApiKey") == "" {
+				return "请先在设置中填写 stat.ink API key"
+			}
+		case "splashcat":
+			if jsonString(state, "splashcatApiKey") == "" {
+				return "请先在设置中填写 Splashcat API key"
+			}
+		}
+	}
+	return ""
+}
+
+func (p *Profile) setupError() string {
+	state, err := p.readState()
+	if err != nil {
+		return ""
+	}
+	return setupError(state, p.snapshotMeta())
+}
+
+// staleSetupError reports whether an old error came from an exporter prompt
+// that exited on EOF (a missing API key) and is no longer relevant after the
+// settings were fixed.
+func staleSetupError(msg string) bool {
+	low := strings.ToLower(msg)
+	return strings.Contains(low, "api key") ||
+		strings.Contains(low, "eof")
+}
+
 func (p *Profile) view() ProfileView {
 	m := p.snapshotMeta()
 	state, err := p.readState()
@@ -184,6 +223,7 @@ func (p *Profile) view() ProfileView {
 		LastSuccessAt:    timeString(m.LastSuccessAt),
 		NextRunAt:        timeString(m.NextRunAt),
 		LastError:        m.LastError,
+		SetupError:       setupError(state, m),
 		LastUploaded:     m.LastUploaded,
 		Running:          p.running.Load(),
 		LogPath:          p.logPath(),
@@ -208,6 +248,8 @@ func (p *Profile) apply(in ProfileInput) error {
 	if err != nil {
 		return err
 	}
+	oldMeta := p.snapshotMeta()
+	wasBlocked := setupError(state, oldMeta) != ""
 	setJSONString(state, "userLang", in.UserLang)
 	setJSONString(state, "nxapiClientId", strings.TrimSpace(in.NxapiClientId))
 	setJSONString(state, "statInkApiKey", strings.TrimSpace(in.StatInkApiKey))
@@ -215,10 +257,7 @@ func (p *Profile) apply(in ProfileInput) error {
 	setJSONString(state, "tokenFile", strings.TrimSpace(in.TokenFile))
 	setJSONString(state, "fileExportPath", strings.TrimSpace(in.FileExportPath))
 	setJSONString(state, "cacheDir", strings.TrimSpace(in.CacheDir))
-	if slices.Contains(exporters, "stat.ink") && jsonString(state, "statInkApiKey") == "" && jsonString(state, "tokenFile") == "" {
-		// Keep it saveable: the user may still be setting it up. s3si.ts
-		// reports the missing key when the first upload runs.
-	}
+	nowBlocked := setupError(state, ProfileMeta{Exporters: exporters}) != ""
 	if err := p.writeState(state); err != nil {
 		return err
 	}
@@ -231,12 +270,19 @@ func (p *Profile) apply(in ProfileInput) error {
 	p.meta.Enabled = in.Enabled
 	p.meta.IntervalMinutes = in.IntervalMinutes
 	p.meta.Exporters = exporters
+	if wasBlocked && !nowBlocked {
+		// The previous "API key missing" failure is no longer relevant.
+		p.meta.LastError = ""
+	} else if !nowBlocked && staleSetupError(p.meta.LastError) {
+		p.meta.LastError = ""
+	}
 	if !in.Enabled {
 		p.meta.NextRunAt = nil
-	} else if !wasEnabled {
+	} else if !wasEnabled || p.meta.NextRunAt == nil {
+		// A newly enabled or newly unblocked profile uploads soon.
 		n := now.Add(15 * time.Second)
 		p.meta.NextRunAt = &n
-	} else if p.meta.NextRunAt == nil || oldInterval != in.IntervalMinutes {
+	} else if oldInterval != in.IntervalMinutes {
 		n := now.Add(time.Duration(in.IntervalMinutes) * time.Minute)
 		p.meta.NextRunAt = &n
 	}

@@ -41,6 +41,7 @@ type ProfileView struct {
 	LastSuccessAt    string   `json:"lastSuccessAt"`
 	NextRunAt        string   `json:"nextRunAt"`
 	LastError        string   `json:"lastError"`
+	SetupError       string   `json:"setupError"`
 	LastUploaded     int      `json:"lastUploaded"`
 	Running          bool     `json:"running"`
 	LogPath          string   `json:"logPath"`
