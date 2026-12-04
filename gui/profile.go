@@ -14,6 +14,10 @@ import (
 	"time"
 )
 
+// splashcatLang is the only SplatNet language Splashcat can parse: it looks
+// gear and ability names up in its en-US localization table.
+const splashcatLang = "en-US"
+
 // Profile is one s3si profile: the credentials in profile.json, plus the
 // GUI's own metadata in gui.json.
 type Profile struct {
@@ -114,15 +118,26 @@ func (p *Profile) updateMeta(fn func(*ProfileMeta)) {
 // readState reads profile.json, preserving every field s3si.ts owns.
 func (p *Profile) readState() (map[string]any, error) {
 	m, err := readJSONMap(p.profilePath())
+	created := false
 	if errors.Is(err, os.ErrNotExist) {
 		m = defaultStateMap()
+		created = true
+	} else if err != nil {
+		return nil, fmt.Errorf("读取 profile.json 失败: %w", err)
+	}
+	// Splashcat matches gear and ability names against its en-US data. A
+	// localized profile makes its parser raise DoesNotExist, which Splashcat
+	// returns as an opaque HTTP 500, so repair old profiles on every read.
+	changed := false
+	if slices.Contains(p.snapshotMeta().Exporters, "splashcat") &&
+		jsonString(m, "userLang") != splashcatLang {
+		setJSONString(m, "userLang", splashcatLang)
+		changed = true
+	}
+	if created || changed {
 		if err := p.writeState(m); err != nil {
 			return nil, err
 		}
-		return m, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("读取 profile.json 失败: %w", err)
 	}
 	return m, nil
 }
@@ -250,7 +265,11 @@ func (p *Profile) apply(in ProfileInput) error {
 	}
 	oldMeta := p.snapshotMeta()
 	wasBlocked := setupError(state, oldMeta) != ""
-	setJSONString(state, "userLang", in.UserLang)
+	lang := strings.TrimSpace(in.UserLang)
+	if slices.Contains(exporters, "splashcat") {
+		lang = splashcatLang
+	}
+	setJSONString(state, "userLang", lang)
 	setJSONString(state, "nxapiClientId", strings.TrimSpace(in.NxapiClientId))
 	setJSONString(state, "statInkApiKey", strings.TrimSpace(in.StatInkApiKey))
 	setJSONString(state, "splashcatApiKey", strings.TrimSpace(in.SplashcatApiKey))

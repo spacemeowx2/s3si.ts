@@ -419,8 +419,11 @@ function ProfileSettings({
   const toggleExporter = (name: string) => {
     setForm((f) => {
       const has = f.exporters.includes(name);
+      // Splashcat only accepts en-US gear and ability names.
+      const userLang = name === "splashcat" && !has ? "en-US" : f.userLang;
       return {
         ...f,
+        userLang,
         exporters: has ? f.exporters.filter((e) => e !== name) : [...f.exporters, name],
       };
     });
@@ -494,13 +497,20 @@ function ProfileSettings({
           </div>
           <label className="field">
             <span>SplatNet 语言</span>
-            <select value={form.userLang} onChange={(e) => set("userLang", e.target.value)}>
+            <select
+              value={form.userLang}
+              onChange={(e) => set("userLang", e.target.value)}
+              disabled={form.exporters.includes("splashcat")}
+            >
               {LANGS.map(([value, label]) => (
                 <option key={value} value={value}>
                   {label}
                 </option>
               ))}
             </select>
+            {form.exporters.includes("splashcat") ? (
+              <small>Splashcat 需要英文名称数据，使用 Splashcat 时会自动设为 English (US)。</small>
+            ) : null}
           </label>
         </div>
       </section>
