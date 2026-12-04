@@ -426,6 +426,10 @@ function ProfileSettings({
     });
   };
 
+  const openKeyPage = (url: string, host: string) => {
+    void S3SI.openURL(url).catch((err) => notify("error", `无法打开 ${host}：${errText(err)}`));
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
@@ -528,26 +532,50 @@ function ProfileSettings({
         </div>
 
         <div className="form-grid">
-          <label className="field">
-            <span>stat.ink API Key</span>
+          <div className="field">
+            <div className="field-label">
+              <label htmlFor="statInkApiKey">stat.ink API Key</label>
+              <button
+                type="button"
+                className="field-link"
+                onClick={() => openKeyPage("https://stat.ink/profile", "stat.ink")}
+                title="在浏览器中打开 stat.ink 个人设置"
+              >
+                获取
+                <Icon name="external" size={12} />
+              </button>
+            </div>
             <input
+              id="statInkApiKey"
               type={showKeys ? "text" : "password"}
               value={form.statInkApiKey}
               onChange={(e) => set("statInkApiKey", e.target.value)}
               placeholder="从 stat.ink 个人设置中获取"
               autoComplete="off"
             />
-          </label>
-          <label className="field">
-            <span>Splashcat API Key</span>
+          </div>
+          <div className="field">
+            <div className="field-label">
+              <label htmlFor="splashcatApiKey">Splashcat API Key</label>
+              <button
+                type="button"
+                className="field-link"
+                onClick={() => openKeyPage("https://splashcat.ink/users/settings/", "Splashcat")}
+                title="在浏览器中打开 Splashcat 设置页"
+              >
+                获取
+                <Icon name="external" size={12} />
+              </button>
+            </div>
             <input
+              id="splashcatApiKey"
               type={showKeys ? "text" : "password"}
               value={form.splashcatApiKey}
               onChange={(e) => set("splashcatApiKey", e.target.value)}
               placeholder="可选"
               autoComplete="off"
             />
-          </label>
+          </div>
         </div>
         <label className="inline-check">
           <input type="checkbox" checked={showKeys} onChange={(e) => setShowKeys(e.target.checked)} />
