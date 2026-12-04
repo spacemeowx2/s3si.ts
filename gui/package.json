@@ -1,0 +1,29 @@
+{
+  "name": "s3si-gui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "mygo dev",
+    "build": "mygo build",
+    "generate": "mygo generate",
+    "dev:web": "vite",
+    "build:web": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "prepare:runtime": "deno run -A ./scripts/fetch-deno.ts && deno run -A ./scripts/build-s3si.ts",
+    "fetch:deno": "deno run -A ./scripts/fetch-deno.ts",
+    "bundle:s3si": "deno run -A ./scripts/build-s3si.ts"
+  },
+  "dependencies": {
+    "mygo-runtime": "0.11.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "mygo-cli": "0.11.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1"
+  }
+}

@@ -1,0 +1,299 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// Profile is one s3si profile: the credentials in profile.json, plus the
+// GUI's own metadata in gui.json.
+type Profile struct {
+	ID  string
+	Dir string
+
+	metaMu sync.RWMutex
+	meta   ProfileMeta
+
+	runMu   sync.Mutex
+	running atomic.Bool
+
+	cancelMu sync.Mutex
+	cancel   context.CancelFunc
+}
+
+func newProfile(id, dir, name string) *Profile {
+	now := time.Now()
+	next := now.Add(2 * time.Minute)
+	p := &Profile{
+		ID:  id,
+		Dir: dir,
+		meta: ProfileMeta{
+			ID:              id,
+			Name:            name,
+			Enabled:         true,
+			IntervalMinutes: 30,
+			Exporters:       []string{"stat.ink"},
+			CreatedAt:       now,
+			NextRunAt:       &next,
+		},
+	}
+	return p
+}
+
+func (p *Profile) profilePath() string { return filepath.Join(p.Dir, "profile.json") }
+func (p *Profile) metaPath() string    { return filepath.Join(p.Dir, "gui.json") }
+func (p *Profile) logPath() string     { return filepath.Join(p.Dir, "logs", "run.log") }
+
+func (p *Profile) load() error {
+	if err := os.MkdirAll(p.Dir, 0o700); err != nil {
+		return err
+	}
+	data, err := os.ReadFile(p.metaPath())
+	if err == nil {
+		var m ProfileMeta
+		if err := json.Unmarshal(data, &m); err != nil {
+			return fmt.Errorf("读取 %s 失败: %w", p.metaPath(), err)
+		}
+		p.meta = m
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if p.meta.ID == "" {
+		p.meta.ID = p.ID
+	}
+	if p.meta.Name == "" {
+		p.meta.Name = filepath.Base(p.Dir)
+	}
+	if p.meta.IntervalMinutes < 1 {
+		p.meta.IntervalMinutes = 30
+	}
+	if len(p.meta.Exporters) == 0 {
+		p.meta.Exporters = []string{"stat.ink"}
+	}
+	if p.meta.CreatedAt.IsZero() {
+		p.meta.CreatedAt = time.Now()
+	}
+	if p.meta.NextRunAt == nil && p.meta.Enabled {
+		n := time.Now().Add(30 * time.Second)
+		p.meta.NextRunAt = &n
+	}
+	return p.saveMeta()
+}
+
+func (p *Profile) saveMeta() error {
+	p.metaMu.RLock()
+	m := p.meta
+	p.metaMu.RUnlock()
+	return writeJSONAtomic(p.metaPath(), m, 0o600)
+}
+
+func (p *Profile) snapshotMeta() ProfileMeta {
+	p.metaMu.RLock()
+	defer p.metaMu.RUnlock()
+	m := p.meta
+	m.Exporters = slices.Clone(p.meta.Exporters)
+	return m
+}
+
+func (p *Profile) updateMeta(fn func(*ProfileMeta)) {
+	p.metaMu.Lock()
+	fn(&p.meta)
+	p.metaMu.Unlock()
+	_ = p.saveMeta()
+}
+
+// readState reads profile.json, preserving every field s3si.ts owns.
+func (p *Profile) readState() (map[string]any, error) {
+	m, err := readJSONMap(p.profilePath())
+	if errors.Is(err, os.ErrNotExist) {
+		m = defaultStateMap()
+		if err := p.writeState(m); err != nil {
+			return nil, err
+		}
+		return m, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("读取 profile.json 失败: %w", err)
+	}
+	return m, nil
+}
+
+func (p *Profile) writeState(m map[string]any) error {
+	return writeJSONAtomic(p.profilePath(), m, 0o600)
+}
+
+func defaultStateMap() map[string]any {
+	return map[string]any{
+		"cacheDir":        "./cache",
+		"fileExportPath":  "./export",
+		"monitorInterval": 500,
+		"userLang":        "zh-CN",
+	}
+}
+
+func loginStateMap(state map[string]any) map[string]any {
+	if m, ok := state["loginState"].(map[string]any); ok {
+		return m
+	}
+	return map[string]any{}
+}
+
+func (p *Profile) view() ProfileView {
+	m := p.snapshotMeta()
+	state, err := p.readState()
+	if err != nil {
+		state = map[string]any{}
+	}
+	login := loginStateMap(state)
+	exporters := m.Exporters
+	if len(exporters) == 0 {
+		exporters = []string{"stat.ink"}
+	}
+	var size int64
+	if fi, err := os.Stat(p.profilePath()); err == nil {
+		size = fi.Size()
+	}
+	return ProfileView{
+		ID:               p.ID,
+		Name:             m.Name,
+		Dir:              p.Dir,
+		ProfilePath:      p.profilePath(),
+		Enabled:          m.Enabled,
+		IntervalMinutes:  m.IntervalMinutes,
+		Exporters:        slices.Clone(exporters),
+		UserLang:         jsonString(state, "userLang"),
+		NxapiClientId:    jsonString(state, "nxapiClientId"),
+		StatInkApiKey:    jsonString(state, "statInkApiKey"),
+		SplashcatApiKey:  jsonString(state, "splashcatApiKey"),
+		TokenFile:        jsonString(state, "tokenFile"),
+		FileExportPath:   jsonString(state, "fileExportPath"),
+		CacheDir:         jsonString(state, "cacheDir"),
+		HasSessionToken:  jsonString(login, "sessionToken") != "",
+		HasGToken:        jsonString(login, "gToken") != "",
+		NxapiConsent:     jsonBool(state, "nxapiConsent"),
+		LastRunAt:        timeString(m.LastRunAt),
+		LastSuccessAt:    timeString(m.LastSuccessAt),
+		NextRunAt:        timeString(m.NextRunAt),
+		LastError:        m.LastError,
+		LastUploaded:     m.LastUploaded,
+		Running:          p.running.Load(),
+		LogPath:          p.logPath(),
+		ProfileSizeLabel: humanBytes(size),
+	}
+}
+
+func (p *Profile) apply(in ProfileInput) error {
+	name := strings.TrimSpace(in.Name)
+	if name == "" {
+		return errors.New("名称不能为空")
+	}
+	if in.IntervalMinutes < 1 || in.IntervalMinutes > 24*60 {
+		return errors.New("间隔需要在 1 分钟到 24 小时之间")
+	}
+	exporters := sanitizeExporters(in.Exporters)
+	if len(exporters) == 0 {
+		return errors.New("至少选择一个导出目标")
+	}
+
+	state, err := p.readState()
+	if err != nil {
+		return err
+	}
+	setJSONString(state, "userLang", in.UserLang)
+	setJSONString(state, "nxapiClientId", strings.TrimSpace(in.NxapiClientId))
+	setJSONString(state, "statInkApiKey", strings.TrimSpace(in.StatInkApiKey))
+	setJSONString(state, "splashcatApiKey", strings.TrimSpace(in.SplashcatApiKey))
+	setJSONString(state, "tokenFile", strings.TrimSpace(in.TokenFile))
+	setJSONString(state, "fileExportPath", strings.TrimSpace(in.FileExportPath))
+	setJSONString(state, "cacheDir", strings.TrimSpace(in.CacheDir))
+	if slices.Contains(exporters, "stat.ink") && jsonString(state, "statInkApiKey") == "" && jsonString(state, "tokenFile") == "" {
+		// Keep it saveable: the user may still be setting it up. s3si.ts
+		// reports the missing key when the first upload runs.
+	}
+	if err := p.writeState(state); err != nil {
+		return err
+	}
+
+	now := time.Now()
+	p.metaMu.Lock()
+	p.meta.Name = name
+	wasEnabled := p.meta.Enabled
+	oldInterval := p.meta.IntervalMinutes
+	p.meta.Enabled = in.Enabled
+	p.meta.IntervalMinutes = in.IntervalMinutes
+	p.meta.Exporters = exporters
+	if !in.Enabled {
+		p.meta.NextRunAt = nil
+	} else if !wasEnabled {
+		n := now.Add(15 * time.Second)
+		p.meta.NextRunAt = &n
+	} else if p.meta.NextRunAt == nil || oldInterval != in.IntervalMinutes {
+		n := now.Add(time.Duration(in.IntervalMinutes) * time.Minute)
+		p.meta.NextRunAt = &n
+	}
+	p.metaMu.Unlock()
+	return p.saveMeta()
+}
+
+func sanitizeExporters(in []string) []string {
+	allowed := map[string]bool{"stat.ink": true, "splashcat": true, "file": true}
+	var out []string
+	for _, e := range in {
+		e = strings.TrimSpace(e)
+		if allowed[e] && !slices.Contains(out, e) {
+			out = append(out, e)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+func (p *Profile) beginRun() (func(), bool) {
+	if !p.runMu.TryLock() {
+		return nil, false
+	}
+	p.running.Store(true)
+	return func() {
+		p.running.Store(false)
+		p.runMu.Unlock()
+	}, true
+}
+
+func (p *Profile) setCancel(cancel context.CancelFunc) {
+	p.cancelMu.Lock()
+	p.cancel = cancel
+	p.cancelMu.Unlock()
+}
+
+func (p *Profile) cancelRun() {
+	p.cancelMu.Lock()
+	cancel := p.cancel
+	p.cancelMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// hasCredentials reports whether a run could authenticate: a session token,
+// SplatNet tokens, or an external token file.
+func (p *Profile) hasCredentials() bool {
+	state, err := p.readState()
+	if err != nil {
+		return true // let the run report the read error
+	}
+	if jsonString(state, "tokenFile") != "" {
+		return true
+	}
+	login := loginStateMap(state)
+	return jsonString(login, "sessionToken") != "" ||
+		jsonString(login, "gToken") != ""
+}

@@ -1,0 +1,45 @@
+package main
+
+import (
+	_ "embed"
+	"log"
+	"sync/atomic"
+
+	"github.com/egoist/mygo"
+)
+
+var quitting atomic.Bool
+
+//go:embed resources/tray.png
+var trayIcon []byte
+
+func main() {
+	mygo.App.SetName("s3si")
+	if !mygo.App.RequestSingleInstanceLock() {
+		return
+	}
+
+	core := NewCore()
+	mygo.BindAs("S3SI", &Service{core: core})
+
+	mygo.App.OnSecondInstance(func(args []string, workingDir string) {
+		core.ShowMain()
+	})
+	mygo.App.OnActivate(func(hasVisibleWindows bool) {
+		if !hasVisibleWindows {
+			core.ShowMain()
+		}
+	})
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) {
+		quitting.Store(true)
+		core.Stop()
+	})
+	mygo.App.OnWindowAllClosed(func() {
+		// Keep running in the tray.
+	})
+	mygo.App.WhenReady(core.Start)
+
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}

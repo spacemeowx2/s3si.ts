@@ -14,6 +14,7 @@
       "cache/",
       ".vscode/",
       ".github/",
+      "gui/",
       "profile.json"
     ]
   },
@@ -23,6 +24,7 @@
       "cache/",
       ".vscode/",
       ".github/",
+      "gui/",
       "profile.json"
     ]
   }

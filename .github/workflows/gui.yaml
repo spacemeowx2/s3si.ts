@@ -1,0 +1,151 @@
+name: GUI
+
+on:
+  push:
+    tags:
+      - "shell-v*"
+      - "s3si-bundle-*"
+  pull_request:
+    paths:
+      - "gui/**"
+      - "s3si.ts"
+      - "src/**"
+      - ".github/workflows/gui.yaml"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "shell version (only for manual builds)"
+        required: false
+        default: "0.0.0-dev"
+
+permissions:
+  contents: write
+
+env:
+  DENO_VERSION: "2.9.8"
+
+jobs:
+  check:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+      - name: Install frontend dependencies
+        working-directory: gui
+        run: npm ci
+      - name: Bundle s3si
+        working-directory: gui
+        run: npm run bundle:s3si
+      - name: Type-check frontend
+        working-directory: gui
+        run: npm run typecheck
+      - name: Compile Go
+        working-directory: gui
+        run: go build ./...
+
+  bundle:
+    if: startsWith(github.ref, 'refs/tags/s3si-bundle-')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+      - name: Build the uploader bundle
+        working-directory: gui
+        env:
+          S3SI_VERSION: ${{ github.ref_name }}
+        run: deno run -A ./scripts/build-s3si.ts
+      - name: Publish the bundle release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: s3si bundle ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            gui/resources/s3si/s3si.js
+            gui/resources/s3si/login-daemon.js
+            gui/resources/s3si/manifest.json
+
+  build:
+    if: startsWith(github.ref, 'refs/tags/shell-v') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-amd64
+          - os: macos-15
+            target: darwin-arm64
+          - os: macos-15-intel
+            target: darwin-amd64
+          - os: ubuntu-22.04
+            target: linux-amd64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+      - name: Install Linux packaging tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - name: Install frontend dependencies
+        working-directory: gui
+        run: npm ci
+      - name: Fetch Deno for this target
+        working-directory: gui
+        run: npm run fetch:deno -- --target ${{ matrix.target }}
+      - name: Bundle s3si
+        working-directory: gui
+        env:
+          S3SI_VERSION: ${{ inputs.version || github.ref_name }}
+        run: npm run bundle:s3si
+      - name: Build the app
+        working-directory: gui
+        env:
+          S3SI_SHELL_VERSION: ${{ startsWith(github.ref, 'refs/tags/shell-v') && github.ref_name || inputs.version }}
+        run: npm run build
+      - name: Upload the packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: gui-${{ matrix.target }}
+          path: gui/build/${{ matrix.target }}/
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/shell-v')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+          merge-multiple: true
+      - name: Publish the shell release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          name: s3si GUI ${{ github.ref_name }}
+          generate_release_notes: false
+          files: |
+            release/*

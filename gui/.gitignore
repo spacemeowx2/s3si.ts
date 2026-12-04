@@ -1,0 +1,12 @@
+node_modules/
+/dist/
+/build/
+/.mygo/
+/deno.lock
+/s3si.exe
+mygo_windows_*.syso
+
+# Fetched by scripts/fetch-deno.ts and scripts/build-s3si.ts.
+/resources/*/bin/deno
+/resources/*/bin/deno.exe
+/resources/s3si/

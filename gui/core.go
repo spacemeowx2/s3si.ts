@@ -1,0 +1,554 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+)
+
+var (
+	ProfilesChanged = mygo.NewEvent[[]ProfileView]("profiles:changed")
+	LogAppended     = mygo.NewEvent[LogEntry]("log:appended")
+	LoginStateEvent = mygo.NewEvent[LoginUpdate]("login:state")
+	NoticeEvent     = mygo.NewEvent[Notice]("notice")
+	RuntimeChanged  = mygo.NewEvent[RuntimeView]("runtime:changed")
+	UpdateEvent     = mygo.NewEvent[UpdateInfo]("update:state")
+)
+
+// Core owns the profiles, the scheduler and the runtime.
+type Core struct {
+	mu       sync.RWMutex
+	dataDir  string
+	profiles map[string]*Profile
+	order    []string
+
+	settingsMu sync.RWMutex
+	settings   Settings
+
+	win  *mygo.Window
+	tray *mygo.Tray
+
+	runtime *RuntimeManager
+	runner  *Runner
+	logs    *LogStore
+	login   *LoginFlow
+
+	stopCh   chan struct{}
+	stopOnce sync.Once
+	wg       sync.WaitGroup
+
+	splatMu  sync.Mutex
+	splatWin map[string]*mygo.Window
+}
+
+func NewCore() *Core {
+	dataDir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		log.Fatalf("无法获取用户数据目录: %v", err)
+	}
+	c := &Core{
+		dataDir:  dataDir,
+		profiles: map[string]*Profile{},
+		settings: Settings{
+			S3siRepo:        "spacemeowx2/s3si.ts",
+			AutoCheckUpdate: true,
+		},
+		stopCh:   make(chan struct{}),
+		splatWin: map[string]*mygo.Window{},
+	}
+	c.logs = NewLogStore()
+	c.runtime = NewRuntimeManager(c)
+	c.runner = NewRunner(c)
+	c.login = NewLoginFlow(c)
+	return c
+}
+
+func (c *Core) DataDir() string { return c.dataDir }
+
+func (c *Core) ProfilesDir() string { return filepath.Join(c.dataDir, "profiles") }
+
+func (c *Core) settingsPath() string { return filepath.Join(c.dataDir, "settings.json") }
+
+func (c *Core) loadSettings() {
+	data, err := os.ReadFile(c.settingsPath())
+	if err != nil {
+		return
+	}
+	var s Settings
+	if err := json.Unmarshal(data, &s); err != nil {
+		log.Printf("读取设置失败: %v", err)
+		return
+	}
+	c.settingsMu.Lock()
+	if s.S3siRepo == "" {
+		s.S3siRepo = c.settings.S3siRepo
+	}
+	if s.S3siRepo == "" {
+		s.S3siRepo = "spacemeowx2/s3si.ts"
+	}
+	c.settings = s
+	c.settingsMu.Unlock()
+}
+
+func (c *Core) saveSettings() {
+	c.settingsMu.RLock()
+	s := c.settings
+	c.settingsMu.RUnlock()
+	_ = writeJSONAtomic(c.settingsPath(), s, 0o600)
+}
+
+func (c *Core) Settings() Settings {
+	c.settingsMu.RLock()
+	defer c.settingsMu.RUnlock()
+	return c.settings
+}
+
+func (c *Core) loadProfiles() {
+	dir := c.ProfilesDir()
+	_ = os.MkdirAll(dir, 0o700)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		log.Printf("读取 profiles 失败: %v", err)
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		pdir := filepath.Join(dir, e.Name())
+		if _, err := os.Stat(filepath.Join(pdir, "profile.json")); err != nil {
+			continue
+		}
+		p := newProfile(e.Name(), pdir, e.Name())
+		if err := p.load(); err != nil {
+			log.Printf("加载 profile %s 失败: %v", e.Name(), err)
+			continue
+		}
+		c.profiles[p.ID] = p
+		c.order = append(c.order, p.ID)
+	}
+	slices.SortFunc(c.order, func(a, b string) int {
+		pa, pb := c.profiles[a], c.profiles[b]
+		return pa.snapshotMeta().CreatedAt.Compare(pb.snapshotMeta().CreatedAt)
+	})
+}
+
+func (c *Core) profile(id string) (*Profile, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	p, ok := c.profiles[id]
+	return p, ok
+}
+
+func (c *Core) profileList() []*Profile {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	out := make([]*Profile, 0, len(c.order))
+	for _, id := range c.order {
+		if p, ok := c.profiles[id]; ok {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (c *Core) Views() []ProfileView {
+	ps := c.profileList()
+	out := make([]ProfileView, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, p.view())
+	}
+	return out
+}
+
+func (c *Core) broadcastProfiles() {
+	ProfilesChanged.Broadcast(c.Views())
+}
+
+func (c *Core) notify(kind, msg string) {
+	NoticeEvent.Broadcast(Notice{Kind: kind, Message: msg})
+}
+
+func (c *Core) CreateProfile(name string) (ProfileView, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		name = "新 Profile"
+	}
+	id := randomID(6)
+	dir := filepath.Join(c.ProfilesDir(), id)
+	p := newProfile(id, dir, name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ProfileView{}, err
+	}
+	if err := p.writeState(defaultStateMap()); err != nil {
+		return ProfileView{}, err
+	}
+	// Give the user time to log in before the first automatic upload.
+	next := time.Now().Add(10 * time.Minute)
+	p.meta.NextRunAt = &next
+	if err := p.saveMeta(); err != nil {
+		return ProfileView{}, err
+	}
+	c.mu.Lock()
+	c.profiles[id] = p
+	c.order = append(c.order, id)
+	c.mu.Unlock()
+	c.broadcastProfiles()
+	return p.view(), nil
+}
+
+func (c *Core) ImportProfile() (ProfileView, error) {
+	parent := c.win
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:  parent,
+		Title:   "选择 profile.json",
+		Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
+	})
+	if err != nil {
+		return ProfileView{}, err
+	}
+	if len(paths) == 0 {
+		return ProfileView{}, errors.New("已取消")
+	}
+	src := paths[0]
+	state, err := readJSONMap(src)
+	if err != nil {
+		return ProfileView{}, fmt.Errorf("不是有效的 profile.json: %w", err)
+	}
+	id := randomID(6)
+	dir := filepath.Join(c.ProfilesDir(), id)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return ProfileView{}, err
+	}
+	name := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
+	if name == "" || name == "profile" {
+		name = "导入的 Profile"
+	}
+	p := newProfile(id, dir, name)
+	if jsonString(state, "cacheDir") == "" {
+		state["cacheDir"] = "./cache"
+	}
+	if jsonString(state, "fileExportPath") == "" {
+		state["fileExportPath"] = "./export"
+	}
+	if err := p.writeState(state); err != nil {
+		return ProfileView{}, err
+	}
+	next := time.Now().Add(2 * time.Minute)
+	p.meta.Exporters = []string{"stat.ink"}
+	if jsonString(state, "splashcatApiKey") != "" {
+		p.meta.Exporters = append(p.meta.Exporters, "splashcat")
+	}
+	p.meta.NextRunAt = &next
+	if err := p.saveMeta(); err != nil {
+		return ProfileView{}, err
+	}
+	c.mu.Lock()
+	c.profiles[id] = p
+	c.order = append(c.order, id)
+	c.mu.Unlock()
+	c.broadcastProfiles()
+	c.notify("success", "已导入 "+name)
+	return p.view(), nil
+}
+
+func (c *Core) SaveProfile(in ProfileInput) (ProfileView, error) {
+	p, ok := c.profile(in.ID)
+	if !ok {
+		return ProfileView{}, errors.New("profile 不存在")
+	}
+	if p.running.Load() {
+		return ProfileView{}, errBusy
+	}
+	if !p.runMu.TryLock() {
+		return ProfileView{}, errBusy
+	}
+	defer p.runMu.Unlock()
+	if err := p.apply(in); err != nil {
+		return ProfileView{}, err
+	}
+	c.broadcastProfiles()
+	return p.view(), nil
+}
+
+func (c *Core) DeleteProfile(id string) error {
+	c.mu.Lock()
+	p, ok := c.profiles[id]
+	if !ok {
+		c.mu.Unlock()
+		return errors.New("profile 不存在")
+	}
+	delete(c.profiles, id)
+	c.order = slices.DeleteFunc(c.order, func(s string) bool { return s == id })
+	c.mu.Unlock()
+
+	p.cancelRun()
+	c.login.Cancel(id)
+	if err := mygo.Shell.TrashItem(p.Dir); err != nil {
+		if err := os.RemoveAll(p.Dir); err != nil {
+			c.mu.Lock()
+			c.profiles[id] = p
+			c.order = append(c.order, id)
+			c.mu.Unlock()
+			return fmt.Errorf("删除失败: %w", err)
+		}
+	}
+	c.broadcastProfiles()
+	return nil
+}
+
+func (c *Core) SetEnabled(id string, enabled bool) error {
+	p, ok := c.profile(id)
+	if !ok {
+		return errors.New("profile 不存在")
+	}
+	now := time.Now()
+	p.updateMeta(func(m *ProfileMeta) {
+		m.Enabled = enabled
+		if enabled {
+			n := addMinutes(now, 1)
+			m.NextRunAt = &n
+		} else {
+			m.NextRunAt = nil
+		}
+	})
+	c.broadcastProfiles()
+	return nil
+}
+
+func (c *Core) RunNow(id string) error {
+	p, ok := c.profile(id)
+	if !ok {
+		return errors.New("profile 不存在")
+	}
+	if p.running.Load() {
+		return errors.New("这个 profile 正在上传")
+	}
+	go func() {
+		if err := c.runner.Run(id, "manual", false); err != nil && !errors.Is(err, errBusy) {
+			c.notify("error", err.Error())
+		}
+	}()
+	return nil
+}
+
+func (c *Core) RunAll() {
+	for _, p := range c.profileList() {
+		if !p.snapshotMeta().Enabled || p.running.Load() {
+			continue
+		}
+		id := p.ID
+		go func() {
+			_ = c.runner.Run(id, "manual", false)
+		}()
+	}
+}
+
+func (c *Core) SetAllEnabled(enabled bool) {
+	now := time.Now()
+	for _, p := range c.profileList() {
+		p.updateMeta(func(m *ProfileMeta) {
+			m.Enabled = enabled
+			if enabled {
+				n := addMinutes(now, 1)
+				m.NextRunAt = &n
+			} else {
+				m.NextRunAt = nil
+			}
+		})
+	}
+	c.broadcastProfiles()
+	c.notify("info", map[bool]string{true: "已恢复全部 profile", false: "已暂停全部 profile"}[enabled])
+}
+
+func (c *Core) SetNxapiConsent(id string) error {
+	p, ok := c.profile(id)
+	if !ok {
+		return errors.New("profile 不存在")
+	}
+	state, err := p.readState()
+	if err != nil {
+		return err
+	}
+	state["nxapiConsent"] = true
+	if err := p.writeState(state); err != nil {
+		return err
+	}
+	c.broadcastProfiles()
+	return nil
+}
+
+func (c *Core) Start() {
+	c.loadSettings()
+	c.loadProfiles()
+
+	if runtime.GOOS == "darwin" {
+		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
+			{Role: mygo.RoleAppMenu},
+			{Role: mygo.RoleEditMenu},
+			{Role: mygo.RoleWindowMenu},
+		}))
+	}
+
+	if err := c.runtime.Ensure(); err != nil {
+		log.Printf("运行时初始化失败: %v", err)
+	}
+
+	c.createWindow()
+	c.createTray()
+	c.startScheduler()
+	c.startUpdateLoop()
+	c.broadcastProfiles()
+	c.broadcastRuntime()
+}
+
+func (c *Core) createWindow() {
+	win := mygo.NewWindow(mygo.WindowOptions{
+		Title:           "s3si",
+		Width:           1120,
+		Height:          760,
+		MinWidth:        880,
+		MinHeight:       600,
+		StateKey:        "main",
+		URL:             "/",
+		TitleBarStyle:   mygo.TitleBarHidden,
+		TitleBarHeight:  44,
+		BackgroundColor: "light-dark(#f4f5f8, #101216)",
+	})
+	win.OnClose(func(e *mygo.CloseEvent) {
+		if !quitting.Load() {
+			e.PreventDefault()
+			win.Hide()
+		}
+	})
+	c.win = win
+}
+
+func (c *Core) createTray() {
+	tray, err := mygo.NewTray(mygo.TrayOptions{
+		Icon:           trayIcon,
+		IconIsTemplate: false,
+		ToolTip:        "s3si",
+		Menu: mygo.NewMenu([]*mygo.MenuItem{
+			{Label: "显示 s3si", Click: func(*mygo.MenuItem, *mygo.Window) { c.ShowMain() }},
+			{Label: "立即上传全部", Click: func(*mygo.MenuItem, *mygo.Window) { go c.RunAll() }},
+			mygo.Separator(),
+			{Label: "暂停全部", Click: func(*mygo.MenuItem, *mygo.Window) { go c.SetAllEnabled(false) }},
+			{Label: "恢复全部", Click: func(*mygo.MenuItem, *mygo.Window) { go c.SetAllEnabled(true) }},
+			mygo.Separator(),
+			{Label: "检查 s3si 更新", Click: func(*mygo.MenuItem, *mygo.Window) { go c.CheckS3siUpdate(); c.ShowMain() }},
+			{Role: mygo.RoleQuit},
+		}),
+	})
+	if err != nil {
+		log.Printf("托盘图标创建失败: %v", err)
+		return
+	}
+	tray.OnClick(c.ShowMain)
+	c.tray = tray
+}
+
+func (c *Core) ShowMain() {
+	if c.win == nil {
+		return
+	}
+	c.win.Show()
+	c.win.Focus()
+}
+
+func (c *Core) startScheduler() {
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		t := time.NewTicker(time.Second)
+		defer t.Stop()
+		for {
+			select {
+			case <-c.stopCh:
+				return
+			case now := <-t.C:
+				c.schedule(now)
+			}
+		}
+	}()
+}
+
+func (c *Core) schedule(now time.Time) {
+	for _, p := range c.profileList() {
+		m := p.snapshotMeta()
+		if !m.Enabled || p.running.Load() {
+			continue
+		}
+		if m.NextRunAt == nil {
+			n := now.Add(30 * time.Second)
+			p.updateMeta(func(mm *ProfileMeta) { mm.NextRunAt = &n })
+			continue
+		}
+		if now.Before(*m.NextRunAt) {
+			continue
+		}
+		if !p.hasCredentials() {
+			n := now.Add(time.Minute)
+			p.updateMeta(func(mm *ProfileMeta) { mm.NextRunAt = &n })
+			continue
+		}
+		id := p.ID
+		go func() {
+			if err := c.runner.Run(id, "schedule", false); err != nil && !errors.Is(err, errBusy) {
+				log.Printf("定时上传 %s 失败: %v", id, err)
+			}
+		}()
+	}
+}
+
+func (c *Core) startUpdateLoop() {
+	c.wg.Add(1)
+	go func() {
+		defer c.wg.Done()
+		timer := time.NewTimer(15 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case <-c.stopCh:
+				return
+			case <-timer.C:
+				s := c.Settings()
+				if s.AutoCheckUpdate {
+					_, _ = c.CheckS3siUpdate()
+				}
+				timer.Reset(6 * time.Hour)
+			}
+		}
+	}()
+}
+
+func (c *Core) broadcastRuntime() {
+	RuntimeChanged.Broadcast(c.runtime.Info())
+}
+
+func (c *Core) Stop() {
+	c.stopOnce.Do(func() {
+		close(c.stopCh)
+		for _, p := range c.profileList() {
+			p.cancelRun()
+		}
+		c.login.CancelAll()
+		c.runner.StopAll()
+		if c.tray != nil {
+			c.tray.Destroy()
+		}
+	})
+	c.wg.Wait()
+}
