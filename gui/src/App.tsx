@@ -775,7 +775,9 @@ export default function App() {
     setCreateBusy(true);
     try {
       const p = await S3SI.createProfile(newName.trim() || "新 Profile");
-      setProfiles((list) => [...list, p]);
+      // The backend also broadcasts the new list through profilesChanged;
+      // don't append optimistically or the profile can appear twice.
+      await refreshProfiles();
       setSelectedId(p.id);
       setCreating(false);
       setNewName("");

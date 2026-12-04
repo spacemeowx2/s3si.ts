@@ -128,7 +128,11 @@ func (c *Core) loadProfiles() {
 			continue
 		}
 		pdir := filepath.Join(dir, e.Name())
-		if _, err := os.Stat(filepath.Join(pdir, "profile.json")); err != nil {
+		// A profile that was created but not configured yet has only gui.json;
+		// keep showing it after a restart instead of hiding it until login.
+		_, guiErr := os.Stat(filepath.Join(pdir, "gui.json"))
+		_, profileErr := os.Stat(filepath.Join(pdir, "profile.json"))
+		if guiErr != nil && profileErr != nil {
 			continue
 		}
 		p := newProfile(e.Name(), pdir, e.Name())
