@@ -4,12 +4,7 @@ import ja from "./ja.json";
 import zhCN from "./zh-CN.json";
 
 export type Language = "zh-CN" | "ja" | "en";
-
-export const LANGUAGES: Array<{ value: Language; label: string }> = [
-  { value: "zh-CN", label: "简体中文" },
-  { value: "ja", label: "日本語" },
-  { value: "en", label: "English" },
-];
+export type LanguagePreference = Language | "system";
 
 const dictionaries: Record<Language, Record<string, string>> = {
   "zh-CN": zhCN,
@@ -18,6 +13,17 @@ const dictionaries: Record<Language, Record<string, string>> = {
 };
 
 export type TKey = keyof typeof zhCN;
+
+export const LANGUAGES: Array<{
+  value: LanguagePreference;
+  label?: string;
+  labelKey?: TKey;
+}> = [
+  { value: "system", labelKey: "update.languageSystem" },
+  { value: "zh-CN", label: "简体中文" },
+  { value: "ja", label: "日本語" },
+  { value: "en", label: "English" },
+];
 export type TVars = Record<string, string | number>;
 export type TFunction = (key: TKey, vars?: TVars) => string;
 
@@ -31,6 +37,10 @@ export function isLanguage(value: unknown): value is Language {
   return value === "zh-CN" || value === "ja" || value === "en";
 }
 
+export function isLanguagePreference(value: unknown): value is LanguagePreference {
+  return value === "system" || isLanguage(value);
+}
+
 export function uiLocale(language: Language): string {
   return localeByLanguage[language];
 }
@@ -41,7 +51,7 @@ function detectLanguage(): Language {
   if (lower.startsWith("zh")) return "zh-CN";
   if (lower.startsWith("ja")) return "ja";
   if (lower.startsWith("en")) return "en";
-  return "zh-CN";
+  return "en";
 }
 
 let currentLanguage: Language = detectLanguage();
@@ -70,7 +80,8 @@ function interpolate(text: string, vars?: TVars): string {
 }
 
 export function translate(language: Language, key: TKey, vars?: TVars): string {
-  const text = dictionaries[language]?.[key] ?? dictionaries["zh-CN"][key] ?? key;
+  const text =
+    dictionaries[language]?.[key] ?? dictionaries.en[key] ?? dictionaries["zh-CN"][key] ?? key;
   return interpolate(text, vars);
 }
 

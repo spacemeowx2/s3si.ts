@@ -10,9 +10,10 @@ import (
 // The GUI's interface languages. The per-profile SplatNet data language
 // (userLang) is a different setting and keeps its own value.
 const (
-	LanguageZhCN = "zh-CN"
-	LanguageJa   = "ja"
-	LanguageEn   = "en"
+	LanguageZhCN   = "zh-CN"
+	LanguageJa     = "ja"
+	LanguageEn     = "en"
+	LanguageSystem = "system"
 )
 
 // matchUILanguage maps a BCP 47 tag to one of the three supported languages.
@@ -30,24 +31,36 @@ func matchUILanguage(tag string) string {
 }
 
 // defaultUILanguage follows the system locale when it is one of the three
-// languages, and falls back to Simplified Chinese otherwise.
+// languages, and falls back to English otherwise.
 func defaultUILanguage() string {
 	for _, tag := range mygo.App.PreferredLanguages() {
 		if lang := matchUILanguage(tag); lang != "" {
 			return lang
 		}
 	}
-	return LanguageZhCN
+	return LanguageEn
 }
 
-func normalizeUILanguage(value string) (string, error) {
-	if strings.TrimSpace(value) == "" {
-		return defaultUILanguage(), nil
+// normalizeLanguagePreference keeps "system" as an explicit preference, so
+// the setting can follow the OS again after a language was chosen manually.
+func normalizeLanguagePreference(value string) (string, error) {
+	value = strings.TrimSpace(strings.ToLower(value))
+	if value == "" || value == LanguageSystem {
+		return LanguageSystem, nil
 	}
 	if lang := matchUILanguage(value); lang != "" {
 		return lang, nil
 	}
 	return "", errors.New("unsupported interface language")
+}
+
+// resolveUILanguage maps a preference to a concrete dictionary. "system"
+// follows the preferred-language order and falls back to English.
+func resolveUILanguage(preference string) string {
+	if lang := matchUILanguage(preference); lang != "" {
+		return lang
+	}
+	return defaultUILanguage()
 }
 
 // uiTexts holds only the strings the native shell draws itself: the tray
@@ -94,6 +107,9 @@ func uiText(lang, key string) string {
 		if s, ok := m[key]; ok {
 			return s
 		}
+	}
+	if s, ok := uiTexts[LanguageEn][key]; ok {
+		return s
 	}
 	if s, ok := uiTexts[LanguageZhCN][key]; ok {
 		return s

@@ -22,7 +22,9 @@ import {
 import {
   getLanguage,
   isLanguage,
+  isLanguagePreference,
   LANGUAGES,
+  type LanguagePreference,
   setLanguage,
   t,
   tb,
@@ -1781,8 +1783,10 @@ function UpdateDialog({
     runtime?.loginMode ?? (appInfo?.platform === "darwin" ? "external" : "embedded"),
   );
   const [loginModeBusy, setLoginModeBusy] = useState(false);
-  const [language, setLanguageState] = useState(
-    runtime?.language && isLanguage(runtime.language) ? runtime.language : getLanguage(),
+  const [language, setLanguageState] = useState<LanguagePreference>(
+    runtime?.languagePreference && isLanguagePreference(runtime.languagePreference)
+      ? runtime.languagePreference
+      : "system",
   );
   const [languageBusy, setLanguageBusy] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -1791,16 +1795,22 @@ function UpdateDialog({
     setRepo(runtime?.repo ?? "");
     setAuto(runtime?.autoCheckUpdate ?? true);
     setLoginMode(runtime?.loginMode ?? (appInfo?.platform === "darwin" ? "external" : "embedded"));
-    if (runtime?.language && isLanguage(runtime.language)) {
-      setLanguageState(runtime.language);
+    if (runtime?.languagePreference && isLanguagePreference(runtime.languagePreference)) {
+      setLanguageState(runtime.languagePreference);
     }
-  }, [runtime?.repo, runtime?.autoCheckUpdate, runtime?.loginMode, runtime?.language]);
+  }, [
+    runtime?.repo,
+    runtime?.autoCheckUpdate,
+    runtime?.loginMode,
+    runtime?.languagePreference,
+  ]);
 
   const changeLanguage = async (value: string) => {
-    if (!isLanguage(value)) return;
+    if (!isLanguagePreference(value)) return;
     const previous = language;
+    const previousResolved = getLanguage();
     setLanguageState(value);
-    setLanguage(value);
+    if (value !== "system") setLanguage(value);
     setLanguageBusy(true);
     try {
       await S3SI.setLanguage(value);
@@ -1808,7 +1818,7 @@ function UpdateDialog({
       notify("success", t("update.languageUpdated"));
     } catch (err) {
       setLanguageState(previous);
-      setLanguage(previous);
+      setLanguage(previousResolved);
       notify("error", errText(err));
     } finally {
       setLanguageBusy(false);
@@ -1965,7 +1975,7 @@ function UpdateDialog({
               >
                 {LANGUAGES.map((item) => (
                   <option key={item.value} value={item.value}>
-                    {item.label}
+                    {item.label ?? (item.labelKey ? t(item.labelKey) : item.value)}
                   </option>
                 ))}
               </select>

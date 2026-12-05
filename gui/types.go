@@ -74,20 +74,21 @@ type LogEntry struct {
 
 // RuntimeView describes the bundled Deno and s3si runtime.
 type RuntimeView struct {
-	ShellVersion    string `json:"shellVersion"`
-	DenoVersion     string `json:"denoVersion"`
-	DenoPath        string `json:"denoPath"`
-	S3siVersion     string `json:"s3siVersion"`
-	S3siPath        string `json:"s3siPath"`
-	S3siSource      string `json:"s3siSource"`
-	S3siCommit      string `json:"s3siCommit"`
-	Repo            string `json:"repo"`
-	AutoCheckUpdate bool   `json:"autoCheckUpdate"`
-	LoginMode       string `json:"loginMode"`
-	Language        string `json:"language"`
-	UpdateAvailable bool   `json:"updateAvailable"`
-	LatestVersion   string `json:"latestVersion"`
-	DataDir         string `json:"dataDir"`
+	ShellVersion       string `json:"shellVersion"`
+	DenoVersion        string `json:"denoVersion"`
+	DenoPath           string `json:"denoPath"`
+	S3siVersion        string `json:"s3siVersion"`
+	S3siPath           string `json:"s3siPath"`
+	S3siSource         string `json:"s3siSource"`
+	S3siCommit         string `json:"s3siCommit"`
+	Repo               string `json:"repo"`
+	AutoCheckUpdate    bool   `json:"autoCheckUpdate"`
+	LoginMode          string `json:"loginMode"`
+	Language           string `json:"language"`
+	LanguagePreference string `json:"languagePreference"`
+	UpdateAvailable    bool   `json:"updateAvailable"`
+	LatestVersion      string `json:"latestVersion"`
+	DataDir            string `json:"dataDir"`
 }
 
 // UpdateInfo reports an available s3si bundle.

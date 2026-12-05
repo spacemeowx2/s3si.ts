@@ -209,6 +209,7 @@
   "update.languageSection": "Interface language",
   "update.languageLabel": "Language",
   "update.languageHint": "This only changes the s3si interface. It does not change each profile's SplatNet data language.",
+  "update.languageSystem": "System",
   "update.languageUpdated": "Interface language updated",
   "update.s3siSection": "s3si.ts updates",
   "update.s3siHint": "Only replaces the upload engine; the GUI is unaffected.",

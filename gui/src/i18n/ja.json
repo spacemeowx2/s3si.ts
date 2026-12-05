@@ -209,6 +209,7 @@
   "update.languageSection": "インターフェース言語",
   "update.languageLabel": "言語",
   "update.languageHint": "s3si のインターフェースのみを変更します。各プロフィールの SplatNet データ言語は変更しません。",
+  "update.languageSystem": "システムに従う",
   "update.languageUpdated": "インターフェース言語を更新しました",
   "update.s3siSection": "s3si.ts の更新",
   "update.s3siHint": "アップロードエンジンのみを置き換え、GUI には影響しません。",

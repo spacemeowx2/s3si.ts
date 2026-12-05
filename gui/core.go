@@ -63,7 +63,7 @@ func NewCore() *Core {
 			S3siRepo:        "spacemeowx2/s3si.ts",
 			AutoCheckUpdate: true,
 			LoginMode:       defaultLoginMode(),
-			Language:        defaultUILanguage(),
+			Language:        LanguageSystem,
 		},
 		stopCh:   make(chan struct{}),
 		splatWin: map[string]*mygo.Window{},
@@ -102,7 +102,7 @@ func (c *Core) loadSettings() {
 		s.LoginMode = defaultLoginMode()
 	}
 	if s.Language == "" {
-		s.Language = defaultUILanguage()
+		s.Language = LanguageSystem
 	}
 	c.settings = s
 	c.settingsMu.Unlock()
@@ -146,20 +146,26 @@ func (c *Core) SetLoginMode(mode string) error {
 	return nil
 }
 
-// Language is the app-wide interface language. It is independent from each
-// profile's SplatNet data language (userLang).
-func (c *Core) Language() string {
+// LanguagePreference is the stored choice: "system", "zh-CN", "ja" or "en".
+func (c *Core) LanguagePreference() string {
 	c.settingsMu.RLock()
 	lang := c.settings.Language
 	c.settingsMu.RUnlock()
-	if normalized := matchUILanguage(lang); normalized != "" {
-		return normalized
+	pref, err := normalizeLanguagePreference(lang)
+	if err != nil {
+		return LanguageSystem
 	}
-	return defaultUILanguage()
+	return pref
+}
+
+// Language is the resolved interface language. It is independent from each
+// profile's SplatNet data language (userLang).
+func (c *Core) Language() string {
+	return resolveUILanguage(c.LanguagePreference())
 }
 
 func (c *Core) SetLanguage(lang string) error {
-	lang, err := normalizeUILanguage(lang)
+	lang, err := normalizeLanguagePreference(lang)
 	if err != nil {
 		return err
 	}

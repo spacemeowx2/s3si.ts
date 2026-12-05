@@ -138,14 +138,15 @@ func (r *RuntimeManager) Info() RuntimeView {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	v := RuntimeView{
-		ShellVersion:    mygo.App.Version(),
-		DenoVersion:     r.denoVersion,
-		DenoPath:        r.denoPath,
-		Repo:            r.core.Settings().S3siRepo,
-		AutoCheckUpdate: r.core.Settings().AutoCheckUpdate,
-		LoginMode:       r.core.LoginMode(),
-		Language:        r.core.Language(),
-		DataDir:         r.core.DataDir(),
+		ShellVersion:       mygo.App.Version(),
+		DenoVersion:        r.denoVersion,
+		DenoPath:           r.denoPath,
+		Repo:               r.core.Settings().S3siRepo,
+		AutoCheckUpdate:    r.core.Settings().AutoCheckUpdate,
+		LoginMode:          r.core.LoginMode(),
+		Language:           r.core.Language(),
+		LanguagePreference: r.core.LanguagePreference(),
+		DataDir:            r.core.DataDir(),
 	}
 	if r.bundle != nil {
 		v.S3siVersion = r.bundle.Version

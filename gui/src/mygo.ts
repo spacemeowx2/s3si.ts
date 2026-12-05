@@ -93,6 +93,7 @@ export interface RuntimeView {
   autoCheckUpdate: boolean;
   loginMode: string;
   language: string;
+  languagePreference: string;
   updateAvailable: boolean;
   latestVersion: string;
   dataDir: string;

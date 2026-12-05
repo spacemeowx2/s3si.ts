@@ -277,6 +277,7 @@
   "update.languageHint": "只影响 s3si 界面，不影响每个 profile 的 SplatNet 数据语言。",
   "update.languageLabel": "语言",
   "update.languageSection": "界面语言",
+  "update.languageSystem": "跟随系统",
   "update.languageUpdated": "界面语言已更新",
   "update.loginMode": "登录方式",
   "update.loginSection": "Nintendo 登录",
