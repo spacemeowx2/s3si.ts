@@ -117,8 +117,6 @@ jobs:
         run: npm run fetch:deno -- --target ${{ matrix.target }}
       - name: Bundle s3si
         working-directory: gui
-        env:
-          S3SI_VERSION: ${{ inputs.version || github.ref_name }}
         run: npm run bundle:s3si
       - name: Build the app
         working-directory: gui
@@ -129,7 +127,17 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: gui-${{ matrix.target }}
-          path: gui/build/${{ matrix.target }}/
+          # Only installers belong in the release. The build directory also
+          # contains the unpacked app, raw binaries, icons and packaging
+          # helpers; those stay out of the GitHub release.
+          path: |
+            gui/build/${{ matrix.target }}/*.dmg
+            gui/build/${{ matrix.target }}/s3si-setup-*.exe
+            gui/build/${{ matrix.target }}/*.msi
+            gui/build/${{ matrix.target }}/*.deb
+            gui/build/${{ matrix.target }}/*.rpm
+            gui/build/${{ matrix.target }}/*.AppImage
+            gui/build/${{ matrix.target }}/*.tar.gz
           if-no-files-found: error
 
   release:

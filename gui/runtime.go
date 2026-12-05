@@ -97,8 +97,13 @@ func (r *RuntimeManager) Ensure() error {
 			source = "已安装"
 		}
 		if b, err := loadBundle(cur.Dir, cur.Version, source); err == nil && bundleUsable(b) {
-			r.bundle = b
-			return nil
+			// Keep a bundle the updater installed when it is newer than the
+			// shell's copy. After installing a newer shell, refresh an older
+			// bundle (or one rebuilt at the same version) in place.
+			if !r.shouldRefreshBundled(b) {
+				r.bundle = b
+				return nil
+			}
 		}
 	}
 	b, err := r.installBundled()
@@ -207,6 +212,67 @@ func loadBundle(dir, version, source string) (*Bundle, error) {
 		return nil, errors.New("s3si bundle 不完整")
 	}
 	return b, nil
+}
+
+// shouldRefreshBundled reports whether the shell's bundled uploader should
+// replace the current one. Newer updater-installed bundles win; a shell with a
+// newer uploader, or the same version rebuilt, refreshes the copy in place.
+func (r *RuntimeManager) shouldRefreshBundled(current *Bundle) bool {
+	res, err := mygo.App.Path(mygo.PathResources)
+	if err != nil {
+		return false
+	}
+	srcDir := filepath.Join(res, "bundle")
+	manifest, err := readBundleManifest(srcDir)
+	if err != nil {
+		return false
+	}
+	switch compareBundleVersions(manifest.Version, current.Version) {
+	case 1:
+		return true
+	case 0:
+		return !bundleUpToDate(srcDir, current.Dir)
+	default:
+		return false
+	}
+}
+
+// compareBundleVersions compares the numeric dot parts of two bundle versions.
+// Prerelease/build suffixes (for example -dirty) do not matter here; the file
+// hashes decide whether a same-version bundle was rebuilt.
+func compareBundleVersions(a, b string) int {
+	parts := func(v string) []int {
+		v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+		if i := strings.IndexAny(v, "-+"); i >= 0 {
+			v = v[:i]
+		}
+		var out []int
+		for _, p := range strings.Split(v, ".") {
+			n, err := strconv.Atoi(p)
+			if err != nil {
+				break
+			}
+			out = append(out, n)
+		}
+		return out
+	}
+	pa, pb := parts(a), parts(b)
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		var na, nb int
+		if i < len(pa) {
+			na = pa[i]
+		}
+		if i < len(pb) {
+			nb = pb[i]
+		}
+		if na < nb {
+			return -1
+		}
+		if na > nb {
+			return 1
+		}
+	}
+	return 0
 }
 
 // installBundled copies the bundle shipped in resources/ into the user data
@@ -349,7 +415,9 @@ func resolveDeno() (string, string, error) {
 		if fi, err := os.Stat(c); err != nil || fi.IsDir() {
 			continue
 		}
-		out, err := exec.Command(c, "--version").Output()
+		cmd := exec.Command(c, "--version")
+		hideWindow(cmd)
+		out, err := cmd.Output()
 		if err != nil {
 			continue
 		}

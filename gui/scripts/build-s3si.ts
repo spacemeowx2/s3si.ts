@@ -41,9 +41,23 @@ async function sha256(path: string): Promise<string> {
     .join("");
 }
 
+async function sourceVersion(): Promise<string> {
+  try {
+    const text = await Deno.readTextFile(join(repoDir, "src", "constant.ts"));
+    const match = text.match(/S3SI_VERSION\s*=\s*"([^"]+)"/);
+    return match?.[1] ?? "";
+  } catch {
+    return "";
+  }
+}
+
 async function version(): Promise<string> {
   const explicit = Deno.env.get("S3SI_VERSION")?.trim();
   if (explicit) return explicit.replace(/^(s3si-bundle-|shell-v)/, "");
+  // A shell release must bundle the uploader version it actually contains,
+  // not the shell tag.
+  const source = await sourceVersion();
+  if (source) return source;
   try {
     const describe = await run("git", [
       "describe",
