@@ -141,3 +141,8 @@ func (s *Service) SetAutoCheckUpdate(enabled bool) error {
 func (s *Service) SetLoginMode(mode string) error {
 	return s.core.SetLoginMode(mode)
 }
+
+// SetLanguage stores the app-wide interface language.
+func (s *Service) SetLanguage(lang string) error {
+	return s.core.SetLanguage(lang)
+}

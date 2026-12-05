@@ -40,7 +40,7 @@ func (c *Core) OpenSplatnet(id string) error {
 		lang = "zh-CN"
 	}
 	target := "https://" + splatnetHost + "/?lang=" + url.QueryEscape(lang)
-	title := "鱿鱼圈 - " + p.snapshotMeta().Name
+	title := uiText(c.Language(), "window.splatnetTitle") + p.snapshotMeta().Name
 
 	c.splatMu.Lock()
 	if win := c.splatWin[id]; win != nil {

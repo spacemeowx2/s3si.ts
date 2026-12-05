@@ -19,6 +19,18 @@ import {
   type ShellUpdate,
   type UpdateInfo,
 } from "./mygo";
+import {
+  getLanguage,
+  isLanguage,
+  LANGUAGES,
+  setLanguage,
+  t,
+  tb,
+  tp,
+  uiLocale,
+  useI18n,
+  type TKey,
+} from "./i18n";
 
 // ---------------------------------------------------------------- utilities
 
@@ -33,35 +45,38 @@ function parseTime(iso: string): number | null {
 }
 
 function fmtRelative(iso: string, now: number): string {
-  const t = parseTime(iso);
-  if (t === null) return "—";
-  const diff = Math.round((now - t) / 1000);
-  if (diff < 15) return "刚刚";
-  if (diff < 60) return `${diff} 秒前`;
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-  if (diff < 86400 * 2) return `昨天 ${clock(t)}`;
-  if (diff < 86400 * 7) return `${Math.floor(diff / 86400)} 天前`;
-  return new Date(t).toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" });
+  const ts = parseTime(iso);
+  if (ts === null) return "—";
+  const diff = Math.round((now - ts) / 1000);
+  if (diff < 15) return t("time.justNow");
+  if (diff < 60) return t("time.secondsAgo", { count: diff });
+  if (diff < 3600) return t("time.minutesAgo", { count: Math.floor(diff / 60) });
+  if (diff < 86400) return t("time.hoursAgo", { count: Math.floor(diff / 3600) });
+  if (diff < 86400 * 2) return t("time.yesterdayAt", { time: clock(ts) });
+  if (diff < 86400 * 7) return t("time.daysAgo", { count: Math.floor(diff / 86400) });
+  return new Date(ts).toLocaleDateString(uiLocale(getLanguage()), {
+    month: "numeric",
+    day: "numeric",
+  });
 }
 
 function fmtClock(iso: string): string {
-  const t = parseTime(iso);
-  if (t === null) return "—";
-  return clock(t);
+  const ts = parseTime(iso);
+  if (ts === null) return "—";
+  return clock(ts);
 }
 
-function clock(t: number): string {
-  return new Date(t).toLocaleTimeString("zh-CN", {
+function clock(ts: number): string {
+  return new Date(ts).toLocaleTimeString(uiLocale(getLanguage()), {
     hour: "2-digit",
     minute: "2-digit",
   });
 }
 
 function fmtDateTime(iso: string): string {
-  const t = parseTime(iso);
-  if (t === null) return "—";
-  return new Date(t).toLocaleString("zh-CN", {
+  const ts = parseTime(iso);
+  if (ts === null) return "—";
+  return new Date(ts).toLocaleString(uiLocale(getLanguage()), {
     month: "numeric",
     day: "numeric",
     hour: "2-digit",
@@ -70,13 +85,13 @@ function fmtDateTime(iso: string): string {
 }
 
 function fmtDuration(seconds: number): string {
-  if (seconds <= 0) return "即将开始";
+  if (seconds <= 0) return t("time.startingSoon");
   const s = Math.floor(seconds % 60);
   const m = Math.floor((seconds / 60) % 60);
   const h = Math.floor(seconds / 3600);
-  if (h > 0) return `${h} 小时 ${m} 分后`;
-  if (m > 0) return `${m} 分 ${s} 秒后`;
-  return `${s} 秒后`;
+  if (h > 0) return t("time.hoursMinutes", { hours: h, minutes: m });
+  if (m > 0) return t("time.minutesSeconds", { minutes: m, seconds: s });
+  return t("time.seconds", { seconds: s });
 }
 
 function hashHue(id: string): number {
@@ -93,9 +108,9 @@ function avatarLabel(name: string): string {
 }
 
 function errText(err: unknown): string {
-  if (err instanceof Error) return err.message;
-  if (typeof err === "string") return err;
-  return "操作失败，请查看日志";
+  if (err instanceof Error) return tb(err.message);
+  if (typeof err === "string") return tb(err);
+  return t("errors.fallback");
 }
 
 function shortVersion(v: string): string {
@@ -104,17 +119,17 @@ function shortVersion(v: string): string {
   return match ? match[0] : v.slice(0, 14);
 }
 
-const EXPORTERS: Record<string, { label: string; hint: string }> = {
-  "stat.ink": { label: "stat.ink", hint: "上传对战记录到 stat.ink" },
-  splashcat: { label: "Splashcat", hint: "上传到 Splashcat 并生成战绩图" },
-  file: { label: "本地文件", hint: "把对战 JSON 写入 export 目录" },
+const EXPORTERS: Record<string, { labelKey: TKey; hintKey: TKey }> = {
+  "stat.ink": { labelKey: "exporter.statInk.label", hintKey: "exporter.statInk.hint" },
+  splashcat: { labelKey: "exporter.splashcat.label", hintKey: "exporter.splashcat.hint" },
+  file: { labelKey: "exporter.file.label", hintKey: "exporter.file.hint" },
 };
 
 const ALL_EXPORTERS = ["stat.ink", "splashcat", "file"];
 
-const LOGIN_MODES: Array<[string, string, string]> = [
-  ["external", "默认浏览器", "登录后把 npf71… 回调链接粘贴回 s3si"],
-  ["embedded", "内嵌窗口", "在应用内打开 Nintendo 登录页"],
+const LOGIN_MODES: Array<{ value: string; labelKey: TKey; hintKey: TKey }> = [
+  { value: "external", labelKey: "loginMode.external.label", hintKey: "loginMode.external.hint" },
+  { value: "embedded", labelKey: "loginMode.embedded.label", hintKey: "loginMode.embedded.hint" },
 ];
 
 const LANGS = [
@@ -141,27 +156,43 @@ interface Status {
 
 function profileStatus(p: ProfileView): Status {
   if (p.running) {
-    return { tone: "run", label: "正在上传", detail: "s3si.ts 正在读取并上传对战记录。" };
+    return {
+      tone: "run",
+      label: t("status.uploading.label"),
+      detail: t("status.uploading.detail"),
+    };
   }
   if (!p.enabled) {
-    return { tone: "idle", label: "已暂停", detail: "自动上传已暂停，仍可手动上传。" };
+    return {
+      tone: "idle",
+      label: t("status.paused.label"),
+      detail: t("status.paused.detail"),
+    };
   }
   if (!p.hasGToken && !p.hasSessionToken) {
-    return { tone: "warn", label: "尚未登录", detail: "登录 Nintendo 账号后才会开始自动上传。" };
+    return {
+      tone: "warn",
+      label: t("status.notLoggedIn.label"),
+      detail: t("status.notLoggedIn.detail"),
+    };
   }
   if (!p.hasGToken) {
-    return { tone: "warn", label: "等待令牌", detail: "已保存 Session Token，请完成一次登录以取得 SplatNet 令牌。" };
+    return {
+      tone: "warn",
+      label: t("status.waitingToken.label"),
+      detail: t("status.waitingToken.detail"),
+    };
   }
   if (p.setupError) {
-    return { tone: "warn", label: "等待配置", detail: p.setupError };
+    return { tone: "warn", label: t("status.waitingSetup.label"), detail: tb(p.setupError) };
   }
   if (p.lastError) {
-    return { tone: "error", label: "上次上传失败", detail: p.lastError };
+    return { tone: "error", label: t("status.lastFailed.label"), detail: tb(p.lastError) };
   }
   if (p.lastSuccessAt) {
-    return { tone: "ok", label: "运行正常", detail: "定时上传已启用，等待下一场对战数据。" };
+    return { tone: "ok", label: t("status.ok.label"), detail: t("status.ok.detail") };
   }
-  return { tone: "idle", label: "准备就绪", detail: "点“立即上传”进行第一次上传。" };
+  return { tone: "idle", label: t("status.ready.label"), detail: t("status.ready.detail") };
 }
 
 // ---------------------------------------------------------------- icons
@@ -377,7 +408,7 @@ function Modal({
             <h2>{title}</h2>
             {subtitle ? <p>{subtitle}</p> : null}
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label="关闭">
+          <button type="button" className="icon-btn" onClick={onClose} aria-label={t("common.close")}>
             <Icon name="x" />
           </button>
         </header>
@@ -435,25 +466,27 @@ function ProfileSettings({
   };
 
   const openKeyPage = (url: string, host: string) => {
-    void S3SI.openURL(url).catch((err) => notify("error", `无法打开 ${host}：${errText(err)}`));
+    void S3SI.openURL(url).catch((err) =>
+      notify("error", t("errors.openHost", { host, error: errText(err) })),
+    );
   };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (busy) return;
     if (!form.name.trim()) {
-      onError("名称不能为空");
+      onError(t("validation.nameRequired"));
       return;
     }
     if (form.exporters.length === 0) {
-      onError("至少选择一个导出目标");
+      onError(t("validation.atLeastOneExporter"));
       return;
     }
     setBusy(true);
     try {
       const saved = await S3SI.saveProfile(form);
       onSaved(saved);
-      notify("success", "设置已保存");
+      notify("success", t("settings.saved"));
     } catch (err) {
       onError(errText(err));
     } finally {
@@ -464,20 +497,20 @@ function ProfileSettings({
   return (
     <form className="settings" onSubmit={submit}>
       <section className="card form-card">
-        <h3>基本设置</h3>
+        <h3>{t("settings.basic")}</h3>
         <div className="form-grid">
           <label className="field">
-            <span>Profile 名称</span>
+            <span>{t("settings.name")}</span>
             <input
               type="text"
               value={form.name}
               onChange={(e) => set("name", e.target.value)}
-              placeholder="例如：小鱿鱼"
+              placeholder={t("settings.namePlaceholder")}
               maxLength={60}
             />
           </label>
           <label className="field">
-            <span>上传间隔</span>
+            <span>{t("settings.uploadInterval")}</span>
             <div className="input-suffix">
               <input
                 type="number"
@@ -486,22 +519,22 @@ function ProfileSettings({
                 value={form.intervalMinutes}
                 onChange={(e) => set("intervalMinutes", Number(e.target.value) || 1)}
               />
-              <em>分钟</em>
+              <em>{t("settings.minutesUnit")}</em>
             </div>
           </label>
           <div className="field">
-            <span>自动上传</span>
+            <span>{t("settings.autoUpload")}</span>
             <div className="switch-row">
               <Toggle
                 checked={form.enabled}
                 onChange={(v) => set("enabled", v)}
-                label="自动上传"
+                label={t("settings.autoUpload")}
               />
-              <small>{form.enabled ? "按间隔自动检查并上传新对战" : "只在你手动点击时上传"}</small>
+              <small>{form.enabled ? t("settings.autoUploadOn") : t("settings.autoUploadOff")}</small>
             </div>
           </div>
           <label className="field">
-            <span>SplatNet 语言</span>
+            <span>{t("settings.splatnetLanguage")}</span>
             <select
               value={form.userLang}
               onChange={(e) => set("userLang", e.target.value)}
@@ -514,15 +547,15 @@ function ProfileSettings({
               ))}
             </select>
             {form.exporters.includes("splashcat") ? (
-              <small>Splashcat 需要英文名称数据，使用 Splashcat 时会自动设为 English (US)。</small>
+              <small>{t("settings.splashcatLanguageNote")}</small>
             ) : null}
           </label>
         </div>
       </section>
 
       <section className="card form-card">
-        <h3>导出目标</h3>
-        <p className="card-hint">一次上传可以同时写入多个目标。</p>
+        <h3>{t("settings.exportTargets")}</h3>
+        <p className="card-hint">{t("settings.exportTargetsHint")}</p>
         <div className="exporter-options">
           {ALL_EXPORTERS.map((name) => {
             const meta = EXPORTERS[name];
@@ -538,8 +571,8 @@ function ProfileSettings({
                   {active ? <Icon name="check" size={14} /> : null}
                 </span>
                 <span>
-                  <strong>{meta?.label ?? name}</strong>
-                  <small>{meta?.hint}</small>
+                  <strong>{meta ? t(meta.labelKey) : name}</strong>
+                  <small>{meta ? t(meta.hintKey) : null}</small>
                 </span>
               </button>
             );
@@ -554,9 +587,9 @@ function ProfileSettings({
                 type="button"
                 className="field-link"
                 onClick={() => openKeyPage("https://stat.ink/profile", "stat.ink")}
-                title="在浏览器中打开 stat.ink 个人设置"
+                title={t("settings.statInkKeyTitle")}
               >
-                获取
+                {t("settings.getKey")}
                 <Icon name="external" size={12} />
               </button>
             </div>
@@ -565,7 +598,7 @@ function ProfileSettings({
               type={showKeys ? "text" : "password"}
               value={form.statInkApiKey}
               onChange={(e) => set("statInkApiKey", e.target.value)}
-              placeholder="从 stat.ink 个人设置中获取"
+              placeholder={t("settings.statInkKeyPlaceholder")}
               autoComplete="off"
             />
           </div>
@@ -576,9 +609,9 @@ function ProfileSettings({
                 type="button"
                 className="field-link"
                 onClick={() => openKeyPage("https://splashcat.ink/users/settings/", "Splashcat")}
-                title="在浏览器中打开 Splashcat 设置页"
+                title={t("settings.splashcatKeyTitle")}
               >
-                获取
+                {t("settings.getKey")}
                 <Icon name="external" size={12} />
               </button>
             </div>
@@ -587,35 +620,35 @@ function ProfileSettings({
               type={showKeys ? "text" : "password"}
               value={form.splashcatApiKey}
               onChange={(e) => set("splashcatApiKey", e.target.value)}
-              placeholder="可选"
+              placeholder={t("settings.splashcatKeyPlaceholder")}
               autoComplete="off"
             />
           </div>
         </div>
         <label className="inline-check">
           <input type="checkbox" checked={showKeys} onChange={(e) => setShowKeys(e.target.checked)} />
-          显示密钥
+          {t("settings.showKeys")}
         </label>
       </section>
 
       <details className="card form-card details-card">
         <summary>
-          <span>高级设置</span>
+          <span>{t("settings.advanced")}</span>
           <Icon name="chevron" size={16} />
         </summary>
         <div className="form-grid">
           <label className="field">
-            <span>外部令牌文件</span>
+            <span>{t("settings.tokenFile")}</span>
             <input
               type="text"
               value={form.tokenFile}
               onChange={(e) => set("tokenFile", e.target.value)}
-              placeholder="例如 ./tokens.json（可选）"
+              placeholder={t("settings.tokenFilePlaceholder")}
             />
-            <small>使用 nxapi / STU 生成的令牌文件时，填这里可以跳过网页登录。</small>
+            <small>{t("settings.tokenFileHint")}</small>
           </label>
           <label className="field">
-            <span>文件导出目录</span>
+            <span>{t("settings.fileExportPath")}</span>
             <input
               type="text"
               value={form.fileExportPath}
@@ -624,7 +657,7 @@ function ProfileSettings({
             />
           </label>
           <label className="field">
-            <span>缓存目录</span>
+            <span>{t("settings.cacheDir")}</span>
             <input
               type="text"
               value={form.cacheDir}
@@ -633,14 +666,14 @@ function ProfileSettings({
             />
           </label>
           <label className="field">
-            <span>nxapi Client ID</span>
+            <span>{t("settings.nxapiClientId")}</span>
             <input
               type="text"
               value={form.nxapiClientId}
               onChange={(e) => set("nxapiClientId", e.target.value)}
-              placeholder="留空使用 s3si.ts 默认值"
+              placeholder={t("settings.nxapiPlaceholder")}
             />
-            <small>只有自建 nxapi 客户端时才需要修改。</small>
+            <small>{t("settings.nxapiHint")}</small>
           </label>
         </div>
       </details>
@@ -648,7 +681,7 @@ function ProfileSettings({
       <div className="form-actions">
         <button type="submit" className="btn primary" disabled={busy}>
           {busy ? <Spinner /> : <Icon name="check" />}
-          保存设置
+          {t("settings.save")}
         </button>
       </div>
     </form>
@@ -688,6 +721,17 @@ export default function App() {
   const selectedIdRef = useRef<string | null>(null);
 
   const toastSeq = useRef(0);
+  const { language: uiLanguage } = useI18n();
+
+  useEffect(() => {
+    if (runtime?.language && isLanguage(runtime.language)) {
+      setLanguage(runtime.language);
+    }
+  }, [runtime?.language]);
+
+  useEffect(() => {
+    document.documentElement.lang = uiLocale(uiLanguage);
+  }, [uiLanguage]);
 
   const notify = useCallback((kind: Toast["kind"], message: string) => {
     const id = ++toastSeq.current;
@@ -740,15 +784,15 @@ export default function App() {
       events.runtimeChanged.on((r) => setRuntime(r)),
       events.notice.on((n) => {
         const kind = n.kind === "success" || n.kind === "error" ? n.kind : "info";
-        notify(kind, n.message);
+        notify(kind, tb(n.message));
       }),
       events.loginState.on((u) => {
         setLoginState(u);
         if (u.state === "success") {
-          notify("success", "登录成功，SplatNet 令牌已更新");
+          notify("success", t("login.successToast"));
           setManualUrl("");
         } else if (u.state === "error") {
-          notify("error", u.message);
+          notify("error", tb(u.message));
         }
       }),
       events.logAppended.on((entry) => {
@@ -808,8 +852,11 @@ export default function App() {
   useEffect(() => {
     if (!loginState) return;
     if (loginState.state === "success" || loginState.state === "canceled") {
-      const t = window.setTimeout(() => setLoginState(null), loginState.state === "success" ? 1400 : 600);
-      return () => window.clearTimeout(t);
+      const timer = window.setTimeout(
+        () => setLoginState(null),
+        loginState.state === "success" ? 1400 : 600,
+      );
+      return () => window.clearTimeout(timer);
     }
   }, [loginState]);
 
@@ -820,7 +867,7 @@ export default function App() {
     if (createBusy) return;
     setCreateBusy(true);
     try {
-      const p = await S3SI.createProfile(newName.trim() || "新 Profile");
+      const p = await S3SI.createProfile(newName.trim() || t("profile.defaultName"));
       // The backend also broadcasts the new list through profilesChanged;
       // don't append optimistically or the profile can appear twice.
       await refreshProfiles();
@@ -828,7 +875,7 @@ export default function App() {
       setCreating(false);
       setNewName("");
       setTab("settings");
-      notify("success", "已创建 profile，先填写导出设置并登录");
+      notify("success", t("nav.created"));
     } catch (err) {
       notify("error", errText(err));
     } finally {
@@ -862,7 +909,7 @@ export default function App() {
     setLoginState({
       profileId: p.id,
       state: "waiting",
-      message: "正在准备 Nintendo 登录…",
+      message: t("backend.loginPreparing"),
       url: "",
       mode: runtime?.loginMode || (appInfo?.platform === "darwin" ? "external" : "embedded"),
     });
@@ -908,7 +955,10 @@ export default function App() {
   };
 
   const toggleEnabled = (p: ProfileView) =>
-    runAction(() => S3SI.setEnabled(p.id, !p.enabled), p.enabled ? "已暂停自动上传" : "已恢复自动上传");
+    runAction(
+      () => S3SI.setEnabled(p.id, !p.enabled),
+      p.enabled ? t("nav.pausedToast") : t("nav.resumedToast"),
+    );
 
   const confirmDelete = async () => {
     if (!deleteFor || deleteBusy) return;
@@ -917,7 +967,7 @@ export default function App() {
       await S3SI.deleteProfile(deleteFor.id);
       setDeleteFor(null);
       await refreshProfiles();
-      notify("info", "已删除 profile");
+      notify("info", t("nav.deletedToast"));
     } catch (err) {
       notify("error", errText(err));
     } finally {
@@ -944,7 +994,7 @@ export default function App() {
         onClick={() => void submitManual()}
         disabled={manualBusy || !manualUrl.trim()}
       >
-        {manualBusy ? <Spinner size={14} /> : "提交"}
+        {manualBusy ? <Spinner size={14} /> : t("common.submit")}
       </button>
     </div>
   );
@@ -957,14 +1007,14 @@ export default function App() {
             <span />
           </span>
           <span className="brand-name">s3si</span>
-          <span className="brand-sub">Splatoon 3 自动上传</span>
+          <span className="brand-sub">{t("app.brandSub")}</span>
         </div>
         <div className="titlebar-actions">
           <button
             type="button"
             className="runtime-pill"
             onClick={() => setUpdateOpen(true)}
-            title="运行时与更新"
+            title={t("app.runtimeTitle")}
           >
             <span className={cls("status-dot", runtime?.updateAvailable ? "tone-warn" : "tone-ok")} />
             s3si {shortVersion(runtime?.s3siVersion ?? "")}
@@ -973,8 +1023,8 @@ export default function App() {
             type="button"
             className="icon-btn"
             onClick={() => setUpdateOpen(true)}
-            title="设置与更新"
-            aria-label="设置与更新"
+            title={t("app.settingsTitle")}
+            aria-label={t("app.settingsTitle")}
           >
             <Icon name="settings" />
           </button>
@@ -985,11 +1035,11 @@ export default function App() {
         <aside className="sidebar">
           <div className="sidebar-head">
             <div>
-              <h1>Profiles</h1>
-              <span className="sidebar-count">{profiles.length} 个账号</span>
+              <h1>{t("nav.profiles")}</h1>
+              <span className="sidebar-count">{tp("profiles.accountCount", profiles.length)}</span>
             </div>
             <div className="sidebar-head-actions">
-              <button type="button" className="icon-btn" onClick={() => void importProfile()} title="导入 profile.json">
+              <button type="button" className="icon-btn" onClick={() => void importProfile()} title={t("nav.importTitle")}>
                 <Icon name="download" />
               </button>
             </div>
@@ -1015,7 +1065,13 @@ export default function App() {
                       <StatusDot tone={status.tone} />
                     </span>
                     <span className="profile-item-sub">
-                      {status.tone === "run" ? "正在上传…" : p.setupError ? "等待配置" : p.lastSuccessAt ? `${fmtRelative(p.lastSuccessAt, now)}上传` : status.label}
+                      {status.tone === "run"
+                        ? t("nav.uploading")
+                        : p.setupError
+                          ? t("nav.waitingSetup")
+                          : p.lastSuccessAt
+                            ? t("nav.lastUploadRelative", { time: fmtRelative(p.lastSuccessAt, now) })
+                            : status.label}
                     </span>
                   </span>
                   {p.running ? <Spinner size={14} /> : null}
@@ -1025,8 +1081,8 @@ export default function App() {
 
             {profiles.length === 0 ? (
               <div className="sidebar-empty">
-                <p>还没有 profile。</p>
-                <p>创建一个来开始自动上传。</p>
+                <p>{t("nav.noProfilesTitle")}</p>
+                <p>{t("nav.noProfilesHint")}</p>
               </div>
             ) : null}
           </div>
@@ -1035,13 +1091,13 @@ export default function App() {
             <span className="new-profile-icon">
               <Icon name="plus" size={16} />
             </span>
-            新建 Profile
+            {t("nav.newProfile")}
           </button>
 
           <div className="sidebar-foot">
             <button type="button" className="foot-link" onClick={() => void runAction(() => S3SI.openDataDir())}>
               <Icon name="folder" size={14} />
-              数据目录
+              {t("nav.dataDir")}
             </button>
             <span className="foot-version">{appInfo ? `v${appInfo.version}` : ""}</span>
           </div>
@@ -1055,16 +1111,16 @@ export default function App() {
                 <span />
                 <span />
               </div>
-              <h2>开始自动上传战绩</h2>
-              <p>每个 profile 对应一个 Nintendo 账号，可以同时登录多个账号，分别设置上传间隔与导出目标。</p>
+              <h2>{t("nav.emptyTitle")}</h2>
+              <p>{t("nav.emptyHint")}</p>
               <div className="empty-actions">
                 <button type="button" className="btn primary" onClick={() => setCreating(true)}>
                   <Icon name="plus" />
-                  新建 Profile
+                  {t("nav.newProfile")}
                 </button>
                 <button type="button" className="btn ghost" onClick={() => void importProfile()}>
                   <Icon name="download" />
-                  导入配置
+                  {t("nav.importConfig")}
                 </button>
               </div>
             </div>
@@ -1082,9 +1138,9 @@ export default function App() {
                       </span>
                     </div>
                     <p className="profile-sub">
-                      每 {selected.intervalMinutes} 分钟
+                      {t("profile.everyInterval", { count: selected.intervalMinutes })}
                       <span className="dot-sep">·</span>
-                      {selected.exporters.map((e) => EXPORTERS[e]?.label ?? e).join(" / ") || "未设置导出目标"}
+                      {selected.exporters.map((e) => (EXPORTERS[e] ? t(EXPORTERS[e].labelKey) : e)).join(" / ") || t("profile.noExporters")}
                     </p>
                   </div>
                 </div>
@@ -1096,17 +1152,17 @@ export default function App() {
                     disabled={selected.running}
                   >
                     <Icon name="login" />
-                    {selected.hasGToken ? "重新登录" : "登录 Nintendo"}
+                    {selected.hasGToken ? t("profile.relogin") : t("profile.loginNintendo")}
                   </button>
                   <button
                     type="button"
                     className="btn"
                     onClick={() => void runAction(() => S3SI.openSplatnet(selected.id))}
                     disabled={!selected.hasGToken}
-                    title={selected.hasGToken ? "打开鱿鱼圈" : "登录后才能打开"}
+                    title={selected.hasGToken ? t("profile.openSplatnetTitle") : t("profile.loginFirstTitle")}
                   >
                     <Icon name="external" />
-                    鱿鱼圈
+                    {t("profile.splatnet")}
                   </button>
                   <button
                     type="button"
@@ -1115,14 +1171,14 @@ export default function App() {
                     disabled={selected.running}
                   >
                     {selected.running ? <Spinner /> : <Icon name="upload" />}
-                    {selected.running ? "上传中…" : "立即上传"}
+                    {selected.running ? t("profile.uploading") : t("profile.uploadNow")}
                   </button>
                   <button
                     type="button"
                     className="icon-btn danger-hover"
                     onClick={() => setDeleteFor(selected)}
-                    title="删除 profile"
-                    aria-label="删除 profile"
+                    title={t("profile.deleteTitle")}
+                    aria-label={t("profile.deleteAria")}
                   >
                     <Icon name="trash" />
                   </button>
@@ -1131,13 +1187,13 @@ export default function App() {
 
               <nav className="tabs">
                 <button type="button" className={cls("tab", tab === "overview" && "active")} onClick={() => setTab("overview")}>
-                  概览
+                  {t("tabs.overview")}
                 </button>
                 <button type="button" className={cls("tab", tab === "settings" && "active")} onClick={() => setTab("settings")}>
-                  设置
+                  {t("tabs.settings")}
                 </button>
                 <button type="button" className={cls("tab", tab === "logs" && "active")} onClick={() => setTab("logs")}>
-                  日志
+                  {t("tabs.logs")}
                   {logs.length > 0 ? <span className="tab-count">{logs.length}</span> : null}
                 </button>
               </nav>
@@ -1173,8 +1229,8 @@ export default function App() {
                   <section className="card logs-card">
                     <div className="logs-toolbar">
                       <div>
-                        <h3>运行日志</h3>
-                        <p className="card-hint">每次上传的输出都会保存在 profile 目录。</p>
+                        <h3>{t("logs.title")}</h3>
+                        <p className="card-hint">{t("logs.hint")}</p>
                       </div>
                       <div className="logs-actions">
                         <button
@@ -1183,7 +1239,7 @@ export default function App() {
                           onClick={() => void runAction(() => S3SI.openLogFile(selected.id))}
                         >
                           <Icon name="external" size={15} />
-                          打开日志文件
+                          {t("logs.openFile")}
                         </button>
                         <button
                           type="button"
@@ -1192,11 +1248,11 @@ export default function App() {
                             void runAction(async () => {
                               await S3SI.clearLogs(selected.id);
                               setLogs([]);
-                            }, "日志已清空")
+                            }, t("logs.cleared"))
                           }
                         >
                           <Icon name="trash" size={15} />
-                          清空
+                          {t("logs.clear")}
                         </button>
                       </div>
                     </div>
@@ -1209,12 +1265,12 @@ export default function App() {
                       }}
                     >
                       {logs.length === 0 ? (
-                        <div className="log-empty">还没有日志。上传或登录后会显示在这里。</div>
+                        <div className="log-empty">{t("logs.empty")}</div>
                       ) : (
                         logs.map((entry, i) => (
                           <div key={`${entry.at}-${i}`} className={cls("log-line", `stream-${entry.stream}`)}>
                             <span className="log-time">{fmtClock(entry.at)}</span>
-                            <span className="log-text">{entry.text}</span>
+                            <span className="log-text">{tb(entry.text)}</span>
                           </div>
                         ))
                       )}
@@ -1229,8 +1285,8 @@ export default function App() {
 
       {creating ? (
         <Modal
-          title="新建 Profile"
-          subtitle="每个 profile 对应一个 Nintendo 账号。"
+          title={t("modal.newProfileTitle")}
+          subtitle={t("modal.newProfileSubtitle")}
           onClose={() => {
             if (!createBusy) {
               setCreating(false);
@@ -1240,24 +1296,24 @@ export default function App() {
         >
           <form className="create-form" onSubmit={createProfile}>
             <label className="field">
-              <span>名称</span>
+              <span>{t("modal.name")}</span>
               <input
                 autoFocus
                 type="text"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                placeholder="例如：小鱿鱼"
+                placeholder={t("settings.namePlaceholder")}
                 maxLength={60}
               />
             </label>
-            <p className="modal-hint">创建后请先填写导出设置并登录 Nintendo 账号。</p>
+            <p className="modal-hint">{t("modal.createHint")}</p>
             <div className="modal-actions">
               <button type="button" className="btn ghost" onClick={() => setCreating(false)} disabled={createBusy}>
-                取消
+                {t("common.cancel")}
               </button>
               <button type="submit" className="btn primary" disabled={createBusy}>
                 {createBusy ? <Spinner /> : <Icon name="plus" />}
-                创建
+                {t("common.create")}
               </button>
             </div>
           </form>
@@ -1266,8 +1322,8 @@ export default function App() {
 
       {consentFor ? (
         <Modal
-          title="登录说明"
-          subtitle="登录会使用第三方 nxapi 服务。"
+          title={t("consent.title")}
+          subtitle={t("consent.subtitle")}
           onClose={() => setConsentFor(null)}
         >
           <div className="consent">
@@ -1275,7 +1331,7 @@ export default function App() {
               <Icon name="shield" size={26} />
             </div>
             <p>
-              登录过程使用第三方服务{" "}
+              {t("consent.introPrefix")}{" "}
               <a
                 href="#"
                 onClick={(e) => {
@@ -1287,26 +1343,26 @@ export default function App() {
               >
                 nxapi-znca-api
               </a>
-              ，用于为 SplatNet 3 请求签名与解密。
+              {t("consent.introSuffix")}
             </p>
             <ul>
-              <li>会发送到 nxapi：Nintendo Account ID、ID token、Coral token，以及 Coral API 请求与响应数据。</li>
-              <li>不会发送到 nxapi：你的 Nintendo 密码和 session token。</li>
+              <li>{t("consent.sent")}</li>
+              <li>{t("consent.notSent")}</li>
             </ul>
             <p className="consent-note">
-              当前登录方式：
-              {runtime?.loginMode === "embedded" ? "内嵌窗口" : "默认浏览器"}
-              ，可在「设置与更新 → Nintendo 登录」中切换。
+              {t("consent.currentMode")}
+              {runtime?.loginMode === "embedded" ? t("loginMode.embedded.label") : t("loginMode.external.label")}
+              {t("consent.switchHint")}
             </p>
-            <p className="consent-note">选择“同意并继续”后，这个 profile 会记住你的同意状态。</p>
+            <p className="consent-note">{t("consent.remember")}</p>
           </div>
           <div className="modal-actions">
             <button type="button" className="btn ghost" onClick={() => setConsentFor(null)}>
-              取消
+              {t("common.cancel")}
             </button>
             <button type="button" className="btn primary" onClick={() => void acceptConsent()}>
               <Icon name="check" />
-              同意并继续
+              {t("consent.agree")}
             </button>
           </div>
         </Modal>
@@ -1314,8 +1370,8 @@ export default function App() {
 
       {loginState ? (
         <Modal
-          title="登录 Nintendo"
-          subtitle={loginProfile ? `正在为 ${loginProfile.name} 登录` : undefined}
+          title={t("login.title")}
+          subtitle={loginProfile ? t("login.subtitle", { name: loginProfile.name }) : undefined}
           onClose={() => {
             if (loginState.state === "waiting") {
               S3SI.cancelLogin(loginState.profileId);
@@ -1330,14 +1386,14 @@ export default function App() {
               {loginState.state === "error" ? <Icon name="alert" size={22} /> : null}
               {loginState.state === "canceled" ? <Icon name="x" size={22} /> : null}
               <div>
-                <strong>{loginState.message}</strong>
+                <strong>{tb(loginState.message)}</strong>
                 <p>
                   {loginState.state === "waiting"
                     ? loginState.mode === "external"
-                      ? "已用默认浏览器打开登录页。登录后浏览器会跳到 npf71… 地址，复制整条链接粘贴到下方。"
-                      : "在弹出的 Nintendo 窗口中登录，完成后会自动返回。"
+                      ? t("login.waitingExternal")
+                      : t("login.waitingEmbedded")
                     : loginState.state === "success"
-                      ? "SplatNet 令牌已更新。"
+                      ? t("login.successDetail")
                       : ""}
                 </p>
               </div>
@@ -1352,20 +1408,17 @@ export default function App() {
                     onClick={() => void runAction(() => S3SI.openURL(loginState.url))}
                   >
                     <Icon name="external" size={15} />
-                    {loginState.mode === "external" ? "重新打开浏览器" : "重新打开登录页"}
+                    {loginState.mode === "external" ? t("login.reopenBrowser") : t("login.reopenPage")}
                   </button>
                 ) : null}
                 {loginState.mode === "external" ? (
                   <div className="manual-login">
-                    <p className="manual-hint">
-                      登录完成后，复制浏览器地址栏里 npf71b963c1b7b6d119://auth#session_token_code=…
-                      开头的整条链接：
-                    </p>
+                    <p className="manual-hint">{t("login.manualHint")}</p>
                     {manualCallbackForm}
                   </div>
                 ) : (
                   <details className="manual-login">
-                    <summary>登录窗口没有自动完成？手动粘贴回调链接</summary>
+                    <summary>{t("login.manualSummary")}</summary>
                     {manualCallbackForm}
                   </details>
                 )}
@@ -1382,17 +1435,17 @@ export default function App() {
                     setLoginState(null);
                   }}
                 >
-                  取消登录
+                  {t("login.cancel")}
                 </button>
               ) : (
                 <button type="button" className="btn" onClick={() => setLoginState(null)}>
-                  关闭
+                  {t("login.close")}
                 </button>
               )}
               {loginState.state === "error" && loginProfile ? (
                 <button type="button" className="btn primary" onClick={() => beginLogin(loginProfile)}>
                   <Icon name="refresh" />
-                  重试
+                  {t("login.retry")}
                 </button>
               ) : null}
             </div>
@@ -1402,8 +1455,8 @@ export default function App() {
 
       {deleteFor ? (
         <Modal
-          title={`删除“${deleteFor.name}”？`}
-          subtitle="profile 目录、令牌与日志都会被移到回收站。"
+          title={t("delete.title", { name: deleteFor.name })}
+          subtitle={t("delete.subtitle")}
           onClose={() => {
             if (!deleteBusy) setDeleteFor(null);
           }}
@@ -1411,17 +1464,17 @@ export default function App() {
           <div className="danger-card">
             <Icon name="alert" size={22} />
             <div>
-              <strong>这个操作无法从 s3si 里撤销。</strong>
-              <p>如果你还想保留账号数据，请先取消并备份 profile 目录。</p>
+              <strong>{t("delete.cannotUndo")}</strong>
+              <p>{t("delete.backupHint")}</p>
             </div>
           </div>
           <div className="modal-actions">
             <button type="button" className="btn ghost" onClick={() => setDeleteFor(null)} disabled={deleteBusy}>
-              取消
+              {t("common.cancel")}
             </button>
             <button type="button" className="btn danger" onClick={() => void confirmDelete()} disabled={deleteBusy}>
               {deleteBusy ? <Spinner /> : <Icon name="trash" />}
-              删除
+              {t("common.delete")}
             </button>
           </div>
         </Modal>
@@ -1439,19 +1492,19 @@ export default function App() {
       ) : null}
 
       <div className="toasts" aria-live="polite">
-        {toasts.map((t) => (
-          <div key={t.id} className={cls("toast", `toast-${t.kind}`)}>
+        {toasts.map((toast) => (
+          <div key={toast.id} className={cls("toast", `toast-${toast.kind}`)}>
             <span className="toast-icon">
-              {t.kind === "success" ? <Icon name="check" size={16} /> : null}
-              {t.kind === "error" ? <Icon name="alert" size={16} /> : null}
-              {t.kind === "info" ? <Icon name="info" size={16} /> : null}
+              {toast.kind === "success" ? <Icon name="check" size={16} /> : null}
+              {toast.kind === "error" ? <Icon name="alert" size={16} /> : null}
+              {toast.kind === "info" ? <Icon name="info" size={16} /> : null}
             </span>
-            <span>{t.message}</span>
+            <span>{toast.message}</span>
             <button
               type="button"
               className="toast-close"
-              onClick={() => setToasts((list) => list.filter((x) => x.id !== t.id))}
-              aria-label="关闭提示"
+              onClick={() => setToasts((list) => list.filter((x) => x.id !== toast.id))}
+              aria-label={t("common.dismissToast")}
             >
               <Icon name="x" size={14} />
             </button>
@@ -1488,11 +1541,11 @@ function Overview({
   const status = profileStatus(profile);
   const next = parseTime(profile.nextRunAt);
   const nextText = !profile.enabled
-    ? "已暂停"
+    ? t("overview.nextStatusPaused")
     : profile.setupError
-      ? "等待配置"
+      ? t("overview.nextStatusSetup")
       : next === null
-        ? "等待安排"
+        ? t("overview.nextStatusWait")
         : fmtDuration((next - now) / 1000);
 
   const recent = logs.slice(-7);
@@ -1512,10 +1565,10 @@ function Overview({
               className="btn small primary"
               onClick={onRun}
               disabled={profile.running || !!profile.setupError}
-              title={profile.setupError || undefined}
+              title={profile.setupError ? tb(profile.setupError) : undefined}
             >
               {profile.running ? <Spinner size={14} /> : <Icon name="upload" size={15} />}
-              立即上传
+              {t("overview.uploadNow")}
             </button>
             <button
               type="button"
@@ -1524,7 +1577,7 @@ function Overview({
               disabled={profile.running}
             >
               <Icon name={profile.enabled ? "pause" : "play"} size={15} />
-              {profile.enabled ? "暂停自动上传" : "恢复自动上传"}
+              {profile.enabled ? t("overview.pauseAuto") : t("overview.resumeAuto")}
             </button>
           </div>
         </div>
@@ -1537,35 +1590,35 @@ function Overview({
 
       <div className="stat-grid">
         <StatCard
-          label="上次成功上传"
+          label={t("overview.stat.lastSuccess")}
           value={profile.lastSuccessAt ? fmtRelative(profile.lastSuccessAt, now) : "—"}
-          hint={profile.lastSuccessAt ? fmtDateTime(profile.lastSuccessAt) : "还没有成功记录"}
+          hint={profile.lastSuccessAt ? fmtDateTime(profile.lastSuccessAt) : t("overview.stat.lastSuccessNone")}
           tone={profile.lastSuccessAt ? "ok" : "idle"}
         />
         <StatCard
-          label="下次自动上传"
+          label={t("overview.stat.nextRun")}
           value={nextText}
           hint={
             profile.setupError
-              ? profile.setupError
+              ? tb(profile.setupError)
               : profile.enabled && next !== null
                 ? fmtDateTime(profile.nextRunAt)
                 : profile.enabled
-                  ? "调度器准备中"
-                  : "恢复后重新计时"
+                  ? t("overview.stat.nextScheduler")
+                  : t("overview.stat.nextResume")
           }
           tone={profile.setupError ? "idle" : profile.enabled ? "info" : "idle"}
         />
         <StatCard
-          label="上次上传条数"
-          value={profile.lastUploaded > 0 ? `${profile.lastUploaded} 条` : "—"}
-          hint={profile.lastUploaded > 0 ? "最近一次成功运行" : "还没有上传数据"}
+          label={t("overview.stat.lastUploaded")}
+          value={profile.lastUploaded > 0 ? tp("overview.uploadedCount", profile.lastUploaded) : "—"}
+          hint={profile.lastUploaded > 0 ? t("overview.stat.lastUploadedHint") : t("overview.stat.lastUploadedNone")}
           tone="info"
         />
         <StatCard
-          label="上传间隔"
-          value={`${profile.intervalMinutes} 分钟`}
-          hint={profile.enabled ? "自动模式已启用" : "当前为手动模式"}
+          label={t("overview.stat.interval")}
+          value={`${profile.intervalMinutes} ${t("settings.minutesUnit")}`}
+          hint={profile.enabled ? t("overview.stat.intervalAuto") : t("overview.stat.intervalManual")}
           tone={profile.enabled ? "ok" : "idle"}
         />
       </div>
@@ -1574,12 +1627,12 @@ function Overview({
         <section className="card error-card">
           <div className="error-card-head">
             <Icon name="alert" size={18} />
-            <strong>上次运行出错</strong>
+            <strong>{t("overview.lastErrorTitle")}</strong>
           </div>
-          <p>{profile.lastError}</p>
+          <p>{tb(profile.lastError)}</p>
           <button type="button" className="btn small ghost" onClick={onLogs}>
             <Icon name="terminal" size={15} />
-            查看日志
+            {t("overview.viewLogs")}
           </button>
         </section>
       ) : null}
@@ -1587,34 +1640,34 @@ function Overview({
       <div className="overview-grid">
         <section className="card info-card">
           <div className="card-head">
-            <h3>账号与导出</h3>
+            <h3>{t("overview.accountExport")}</h3>
             <button type="button" className="text-btn" onClick={onLogin} disabled={profile.running}>
-              {profile.hasGToken ? "重新登录" : "去登录"}
+              {profile.hasGToken ? t("profile.relogin") : t("overview.goLogin")}
             </button>
           </div>
 
           <div className="info-row">
-            <span className="info-label">Nintendo 登录</span>
+            <span className="info-label">{t("overview.nintendoLogin")}</span>
             <span className="chip-list">
               <span className={cls("chip", profile.hasSessionToken && "chip-ok")}>
-                {profile.hasSessionToken ? "Session 已保存" : "未登录"}
+                {profile.hasSessionToken ? t("overview.sessionSaved") : t("overview.notLoggedIn")}
               </span>
               <span className={cls("chip", profile.hasGToken && "chip-ok")}>
-                {profile.hasGToken ? "SplatNet 在线" : "缺少 SplatNet 令牌"}
+                {profile.hasGToken ? t("overview.splatnetOnline") : t("overview.missingSplatnetToken")}
               </span>
-              {profile.nxapiConsent ? <span className="chip chip-muted">nxapi 已同意</span> : null}
+              {profile.nxapiConsent ? <span className="chip chip-muted">{t("overview.nxapiConsent")}</span> : null}
             </span>
           </div>
 
           <div className="info-row">
-            <span className="info-label">导出目标</span>
+            <span className="info-label">{t("overview.exportTargets")}</span>
             <span className="chip-list">
               {profile.exporters.length === 0 ? (
-                <span className="chip">未设置</span>
+                <span className="chip">{t("overview.notFilled")}</span>
               ) : (
                 profile.exporters.map((e) => (
                   <span key={e} className="chip chip-accent">
-                    {EXPORTERS[e]?.label ?? e}
+                    {EXPORTERS[e] ? t(EXPORTERS[e].labelKey) : e}
                   </span>
                 ))
               )}
@@ -1622,19 +1675,19 @@ function Overview({
           </div>
 
           <div className="info-row">
-            <span className="info-label">stat.ink Key</span>
+            <span className="info-label">{t("overview.statInkKey")}</span>
             <span className="info-value">
-              {profile.statInkApiKey ? maskKey(profile.statInkApiKey) : profile.tokenFile ? "使用外部令牌文件" : "未填写"}
+              {profile.statInkApiKey ? maskKey(profile.statInkApiKey) : profile.tokenFile ? t("overview.externalTokenFile") : t("overview.notFilled")}
             </span>
           </div>
 
           <div className="info-row">
-            <span className="info-label">数据目录</span>
+            <span className="info-label">{t("overview.dataDir")}</span>
             <span className="info-value path-value">
               {profile.profilePath}
               <button type="button" className="mini-btn" onClick={onOpenFolder}>
                 <Icon name="folder" size={13} />
-                打开
+                {t("overview.open")}
               </button>
             </span>
           </div>
@@ -1642,29 +1695,29 @@ function Overview({
           <div className="info-actions">
             <button type="button" className="btn small" onClick={onSplatnet} disabled={!profile.hasGToken}>
               <Icon name="external" size={15} />
-              打开鱿鱼圈
+              {t("overview.openSplatnet")}
             </button>
           </div>
         </section>
 
         <section className="card recent-card">
           <div className="card-head">
-            <h3>最近运行</h3>
+            <h3>{t("overview.recentRuns")}</h3>
             <button type="button" className="text-btn" onClick={onLogs}>
-              全部日志
+              {t("overview.allLogs")}
             </button>
           </div>
           {recent.length === 0 ? (
             <div className="recent-empty">
               <Icon name="terminal" size={22} />
-              <p>还没有运行记录。</p>
+              <p>{t("overview.noRuns")}</p>
             </div>
           ) : (
             <div className="mini-log">
               {recent.map((entry, i) => (
                 <div key={`${entry.at}-${i}`} className={cls("mini-log-line", `stream-${entry.stream}`)}>
                   <span>{fmtClock(entry.at)}</span>
-                  <p>{entry.text}</p>
+                  <p>{tb(entry.text)}</p>
                 </div>
               ))}
             </div>
@@ -1676,7 +1729,7 @@ function Overview({
 }
 
 function maskKey(key: string): string {
-  if (key.length <= 8) return "已填写";
+  if (key.length <= 8) return t("overview.maskFilled");
   return `${key.slice(0, 4)}…${key.slice(-4)}`;
 }
 
@@ -1728,13 +1781,39 @@ function UpdateDialog({
     runtime?.loginMode ?? (appInfo?.platform === "darwin" ? "external" : "embedded"),
   );
   const [loginModeBusy, setLoginModeBusy] = useState(false);
+  const [language, setLanguageState] = useState(
+    runtime?.language && isLanguage(runtime.language) ? runtime.language : getLanguage(),
+  );
+  const [languageBusy, setLanguageBusy] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setRepo(runtime?.repo ?? "");
     setAuto(runtime?.autoCheckUpdate ?? true);
     setLoginMode(runtime?.loginMode ?? (appInfo?.platform === "darwin" ? "external" : "embedded"));
-  }, [runtime?.repo, runtime?.autoCheckUpdate, runtime?.loginMode]);
+    if (runtime?.language && isLanguage(runtime.language)) {
+      setLanguageState(runtime.language);
+    }
+  }, [runtime?.repo, runtime?.autoCheckUpdate, runtime?.loginMode, runtime?.language]);
+
+  const changeLanguage = async (value: string) => {
+    if (!isLanguage(value)) return;
+    const previous = language;
+    setLanguageState(value);
+    setLanguage(value);
+    setLanguageBusy(true);
+    try {
+      await S3SI.setLanguage(value);
+      await refreshRuntime();
+      notify("success", t("update.languageUpdated"));
+    } catch (err) {
+      setLanguageState(previous);
+      setLanguage(previous);
+      notify("error", errText(err));
+    } finally {
+      setLanguageBusy(false);
+    }
+  };
 
   const changeLoginMode = async (mode: string) => {
     const previous = loginMode;
@@ -1743,7 +1822,7 @@ function UpdateDialog({
     try {
       await S3SI.setLoginMode(mode);
       await refreshRuntime();
-      notify("success", "登录方式已更新");
+      notify("success", t("update.settingsSaved"));
     } catch (err) {
       setLoginMode(previous);
       notify("error", errText(err));
@@ -1757,8 +1836,8 @@ function UpdateDialog({
     try {
       const r = await S3SI.checkS3siUpdate();
       setInfo(r);
-      if (r.available) notify("info", `s3si ${r.latest} 可用`);
-      else notify("success", "s3si 已是最新版本");
+      if (r.available) notify("info", t("update.s3siAvailableToast", { version: r.latest }));
+      else notify("success", t("update.s3siLatestToast"));
       await refreshRuntime();
     } catch (err) {
       notify("error", errText(err));
@@ -1772,7 +1851,7 @@ function UpdateDialog({
     try {
       const r = await S3SI.installS3siUpdate();
       setInfo(r);
-      notify("success", "s3si 已更新");
+      notify("success", t("update.s3siUpdatedToast"));
       await refreshRuntime();
     } catch (err) {
       notify("error", errText(err));
@@ -1786,7 +1865,7 @@ function UpdateDialog({
     try {
       const r = await S3SI.checkShellUpdate();
       setShell(r);
-      if (!r.available) notify("success", "GUI 已是最新版本");
+      if (!r.available) notify("success", t("update.shellLatestToast"));
     } catch (err) {
       notify("error", errText(err));
     } finally {
@@ -1800,7 +1879,7 @@ function UpdateDialog({
       await S3SI.setUpdateRepo(repo.trim());
       await S3SI.setAutoCheckUpdate(auto);
       await refreshRuntime();
-      notify("success", "设置已保存");
+      notify("success", t("update.settingsSaved"));
     } catch (err) {
       notify("error", errText(err));
     } finally {
@@ -1809,102 +1888,123 @@ function UpdateDialog({
   };
 
   return (
-    <Modal title="运行时与更新" subtitle="GUI 和 s3si.ts 分开更新，互不影响。" onClose={onClose} wide>
+    <Modal title={t("update.title")} subtitle={t("update.subtitle")} onClose={onClose} wide>
       <div className="update-dialog" ref={innerRef}>
         <section className="card runtime-card">
           <div className="runtime-head">
             <div>
-              <span className="eyebrow">当前运行时</span>
-              <h3>s3si {runtime?.s3siVersion || "未安装"}</h3>
-              <p>{runtime?.s3siSource ? `${runtime.s3siSource} bundle` : "等待初始化"}</p>
+              <span className="eyebrow">{t("update.runtimeTitle")}</span>
+              <h3>s3si {runtime?.s3siVersion || t("update.notInstalled")}</h3>
+              <p>{runtime?.s3siSource ? tb(runtime.s3siSource) : t("update.waitingInit")}</p>
             </div>
             <span className={cls("runtime-badge", runtime?.updateAvailable && "has-update")}>
-              {runtime?.updateAvailable ? "有更新" : "已就绪"}
+              {runtime?.updateAvailable ? t("update.hasUpdate") : t("update.ready")}
             </span>
           </div>
           <dl className="runtime-list">
             <div>
               <dt>Deno</dt>
-              <dd>{runtime?.denoVersion || "未找到"}</dd>
+              <dd>{runtime?.denoVersion || t("common.unknown")}</dd>
             </div>
             <div>
               <dt>GUI</dt>
               <dd>v{appInfo?.version || runtime?.shellVersion || "0.0.0"}</dd>
             </div>
             <div>
-              <dt>Deno 路径</dt>
+              <dt>{t("update.denoPath")}</dt>
               <dd className="mono">{runtime?.denoPath || "—"}</dd>
             </div>
             <div>
-              <dt>s3si 路径</dt>
+              <dt>{t("update.s3siPath")}</dt>
               <dd className="mono">{runtime?.s3siPath || "—"}</dd>
             </div>
             <div>
-              <dt>数据目录</dt>
+              <dt>{t("update.dataDir")}</dt>
               <dd className="mono">{runtime?.dataDir || "—"}</dd>
             </div>
           </dl>
           <div className="runtime-actions">
             <button type="button" className="btn small" onClick={() => void S3SI.openDataDir()}>
               <Icon name="folder" size={15} />
-              打开数据目录
+              {t("update.openDataDir")}
             </button>
           </div>
         </section>
 
         <section className="card update-section">
-          <h3>Nintendo 登录</h3>
+          <h3>{t("update.loginSection")}</h3>
           <div className="form-grid">
             <label className="field">
-              <span>登录方式</span>
+              <span>{t("update.loginMode")}</span>
               <select
                 value={loginMode}
                 onChange={(e) => void changeLoginMode(e.target.value)}
                 disabled={loginModeBusy}
               >
-                {LOGIN_MODES.map(([value, label]) => (
-                  <option key={value} value={value}>
-                    {label}
+                {LOGIN_MODES.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {t(item.labelKey)}
                   </option>
                 ))}
               </select>
-              <small>{LOGIN_MODES.find(([value]) => value === loginMode)?.[2]}</small>
+              <small>{t(LOGIN_MODES.find((item) => item.value === loginMode)?.hintKey ?? "loginMode.external.hint")}</small>
             </label>
           </div>
-          <p className="card-hint">这是整台机器的偏好，所有 profile 共用。macOS 推荐使用默认浏览器。</p>
+          <p className="card-hint">{t("update.loginSharedHint")}</p>
+        </section>
+
+        <section className="card update-section">
+          <h3>{t("update.languageSection")}</h3>
+          <div className="form-grid">
+            <label className="field">
+              <span>{t("update.languageLabel")}</span>
+              <select
+                value={language}
+                onChange={(e) => void changeLanguage(e.target.value)}
+                disabled={languageBusy}
+              >
+                {LANGUAGES.map((item) => (
+                  <option key={item.value} value={item.value}>
+                    {item.label}
+                  </option>
+                ))}
+              </select>
+              <small>{t("update.languageHint")}</small>
+            </label>
+          </div>
         </section>
 
         <section className="card update-section">
           <div className="card-head">
             <div>
-              <h3>s3si.ts 更新</h3>
-              <p className="card-hint">只替换上传引擎，不影响 GUI。</p>
+              <h3>{t("update.s3siSection")}</h3>
+              <p className="card-hint">{t("update.s3siHint")}</p>
             </div>
             <button type="button" className="btn small" onClick={() => void check()} disabled={checking || installing}>
               {checking ? <Spinner size={14} /> : <Icon name="refresh" size={15} />}
-              检查更新
+              {t("update.check")}
             </button>
           </div>
           {info ? (
             info.available ? (
               <div className="update-available">
                 <div>
-                  <strong>新版本 {info.latest}</strong>
-                  <p>当前 {info.current || runtime?.s3siVersion || "未知"}</p>
+                  <strong>{t("update.newVersion", { version: info.latest })}</strong>
+                  <p>{t("update.currentVersion", { version: info.current || runtime?.s3siVersion || t("common.unknown") })}</p>
                 </div>
                 <button type="button" className="btn small primary" onClick={() => void install()} disabled={installing}>
                   {installing ? <Spinner size={14} /> : <Icon name="download" size={15} />}
-                  {installing ? "更新中…" : "立即更新"}
+                  {installing ? t("update.updating") : t("update.updateNow")}
                 </button>
               </div>
             ) : (
               <p className="update-ok">
                 <Icon name="check" size={16} />
-                已是最新版本
+                {t("update.upToDate")}
               </p>
             )
           ) : (
-            <p className="card-hint">检查 GitHub 上最新的 s3si-bundle 发布。</p>
+            <p className="card-hint">{t("update.s3siCheckHint")}</p>
           )}
           {info?.notes ? <pre className="release-notes">{info.notes}</pre> : null}
         </section>
@@ -1912,20 +2012,20 @@ function UpdateDialog({
         <section className="card update-section">
           <div className="card-head">
             <div>
-              <h3>GUI 更新</h3>
-              <p className="card-hint">GUI 需要重新下载安装包，不会自动替换。</p>
+              <h3>{t("update.shellSection")}</h3>
+              <p className="card-hint">{t("update.shellHint")}</p>
             </div>
             <button type="button" className="btn small" onClick={() => void checkShell()} disabled={shellBusy}>
               {shellBusy ? <Spinner size={14} /> : <Icon name="refresh" size={15} />}
-              检查 GUI 更新
+              {t("update.checkShell")}
             </button>
           </div>
           {shell ? (
             shell.available ? (
               <div className="update-available">
                 <div>
-                  <strong>GUI {shell.latest} 可用</strong>
-                  <p>当前 {shell.current}</p>
+                  <strong>{t("update.shellAvailable", { version: shell.latest })}</strong>
+                  <p>{t("update.currentVersion", { version: shell.current })}</p>
                 </div>
                 <button
                   type="button"
@@ -1933,25 +2033,25 @@ function UpdateDialog({
                   onClick={() => void S3SI.openURL(shell.url)}
                 >
                   <Icon name="external" size={15} />
-                  打开发布页
+                  {t("update.openRelease")}
                 </button>
               </div>
             ) : (
               <p className="update-ok">
                 <Icon name="check" size={16} />
-                GUI 已是最新版本
+                {t("update.shellLatestToast")}
               </p>
             )
           ) : (
-            <p className="card-hint">检查 shell-v* 发布。</p>
+            <p className="card-hint">{t("update.shellCheckHint")}</p>
           )}
         </section>
 
         <section className="card update-section">
-          <h3>更新源</h3>
+          <h3>{t("update.sourceSection")}</h3>
           <div className="form-grid">
             <label className="field">
-              <span>GitHub 仓库</span>
+              <span>{t("update.githubRepo")}</span>
               <input
                 type="text"
                 value={repo}
@@ -1961,17 +2061,17 @@ function UpdateDialog({
               />
             </label>
             <div className="field">
-              <span>自动检查</span>
+              <span>{t("update.autoCheck")}</span>
               <div className="switch-row">
-                <Toggle checked={auto} onChange={setAuto} label="自动检查更新" />
-                <small>每 6 小时检查一次 s3si.ts bundle</small>
+                <Toggle checked={auto} onChange={setAuto} label={t("update.autoCheckLabel")} />
+                <small>{t("update.autoCheckHint")}</small>
               </div>
             </div>
           </div>
           <div className="form-actions">
             <button type="button" className="btn small primary" onClick={() => void saveSettings()} disabled={saving}>
               {saving ? <Spinner size={14} /> : <Icon name="check" size={15} />}
-              保存
+              {t("common.save")}
             </button>
           </div>
         </section>

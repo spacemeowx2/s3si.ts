@@ -1,0 +1,102 @@
+package main
+
+import (
+	"errors"
+	"strings"
+
+	"github.com/egoist/mygo"
+)
+
+// The GUI's interface languages. The per-profile SplatNet data language
+// (userLang) is a different setting and keeps its own value.
+const (
+	LanguageZhCN = "zh-CN"
+	LanguageJa   = "ja"
+	LanguageEn   = "en"
+)
+
+// matchUILanguage maps a BCP 47 tag to one of the three supported languages.
+func matchUILanguage(tag string) string {
+	switch {
+	case strings.HasPrefix(strings.ToLower(strings.TrimSpace(tag)), "zh"):
+		return LanguageZhCN
+	case strings.HasPrefix(strings.ToLower(strings.TrimSpace(tag)), "ja"):
+		return LanguageJa
+	case strings.HasPrefix(strings.ToLower(strings.TrimSpace(tag)), "en"):
+		return LanguageEn
+	default:
+		return ""
+	}
+}
+
+// defaultUILanguage follows the system locale when it is one of the three
+// languages, and falls back to Simplified Chinese otherwise.
+func defaultUILanguage() string {
+	for _, tag := range mygo.App.PreferredLanguages() {
+		if lang := matchUILanguage(tag); lang != "" {
+			return lang
+		}
+	}
+	return LanguageZhCN
+}
+
+func normalizeUILanguage(value string) (string, error) {
+	if strings.TrimSpace(value) == "" {
+		return defaultUILanguage(), nil
+	}
+	if lang := matchUILanguage(value); lang != "" {
+		return lang, nil
+	}
+	return "", errors.New("unsupported interface language")
+}
+
+// uiTexts holds only the strings the native shell draws itself: the tray
+// menu, window titles and the import dialog. Web UI strings live in
+// src/i18n/*.json.
+var uiTexts = map[string]map[string]string{
+	LanguageZhCN: {
+		"dialog.importProfileTitle": "选择 profile.json",
+		"dialog.defaultProfileName": "导入的 Profile",
+		"window.loginTitle":         "Nintendo 登录 - s3si",
+		"window.splatnetTitle":      "鱿鱼圈 - ",
+		"tray.show":                 "显示 s3si",
+		"tray.runAll":               "立即上传全部",
+		"tray.pauseAll":             "暂停全部",
+		"tray.resumeAll":            "恢复全部",
+		"tray.checkUpdate":          "检查 s3si 更新",
+	},
+	LanguageJa: {
+		"dialog.importProfileTitle": "profile.json を選択",
+		"dialog.defaultProfileName": "インポートしたプロファイル",
+		"window.loginTitle":         "Nintendo ログイン - s3si",
+		"window.splatnetTitle":      "イカリング3 - ",
+		"tray.show":                 "s3si を表示",
+		"tray.runAll":               "すべて今すぐアップロード",
+		"tray.pauseAll":             "すべて一時停止",
+		"tray.resumeAll":            "すべて再開",
+		"tray.checkUpdate":          "s3si の更新を確認",
+	},
+	LanguageEn: {
+		"dialog.importProfileTitle": "Choose profile.json",
+		"dialog.defaultProfileName": "Imported profile",
+		"window.loginTitle":         "Nintendo sign-in - s3si",
+		"window.splatnetTitle":      "SplatNet 3 - ",
+		"tray.show":                 "Show s3si",
+		"tray.runAll":               "Upload all now",
+		"tray.pauseAll":             "Pause all",
+		"tray.resumeAll":            "Resume all",
+		"tray.checkUpdate":          "Check s3si updates",
+	},
+}
+
+func uiText(lang, key string) string {
+	if m, ok := uiTexts[lang]; ok {
+		if s, ok := m[key]; ok {
+			return s
+		}
+	}
+	if s, ok := uiTexts[LanguageZhCN][key]; ok {
+		return s
+	}
+	return key
+}

@@ -247,7 +247,7 @@ func (f *LoginFlow) waitExternal(ctx context.Context, a *loginAttempt) (string, 
 
 func (f *LoginFlow) waitCallback(ctx context.Context, a *loginAttempt, authURL string) (string, error) {
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:     "Nintendo 登录 - s3si",
+		Title:     uiText(f.core.Language(), "window.loginTitle"),
 		URL:       authURL,
 		Width:     1000,
 		Height:    880,

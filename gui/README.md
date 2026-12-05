@@ -37,6 +37,10 @@ against the SHA-256 in `manifest.json`.
   (and by a preload script as a fallback) when the embedded window is used;
   either way the session token is written to `profile.json` before
   `--login-only` refreshes the SplatNet tokens.
+- **Interface language.** Simplified Chinese, Japanese and English live in
+  `src/i18n/{zh-CN,ja,en}.json`. The app-wide choice is under
+  **设置与更新 → 界面语言** and is separate from each profile's SplatNet
+  `userLang` data language.
 - **SplatNet.** Each profile gets a persistent cookie jar and a window
   showing `https://api.lp1.av5ja.srv.nintendo.net/?lang=…`, signed in by the
   profile's `gToken`.

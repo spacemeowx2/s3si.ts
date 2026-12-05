@@ -84,6 +84,7 @@ type RuntimeView struct {
 	Repo            string `json:"repo"`
 	AutoCheckUpdate bool   `json:"autoCheckUpdate"`
 	LoginMode       string `json:"loginMode"`
+	Language        string `json:"language"`
 	UpdateAvailable bool   `json:"updateAvailable"`
 	LatestVersion   string `json:"latestVersion"`
 	DataDir         string `json:"dataDir"`
@@ -135,6 +136,7 @@ type Settings struct {
 	S3siRepo        string     `json:"s3siRepo"`
 	AutoCheckUpdate bool       `json:"autoCheckUpdate"`
 	LoginMode       string     `json:"loginMode"`
+	Language        string     `json:"language"`
 	LastUpdateCheck *time.Time `json:"lastUpdateCheck,omitempty"`
 	S3siVersion     string     `json:"s3siVersion,omitempty"`
 }

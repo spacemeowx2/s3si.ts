@@ -144,6 +144,7 @@ func (r *RuntimeManager) Info() RuntimeView {
 		Repo:            r.core.Settings().S3siRepo,
 		AutoCheckUpdate: r.core.Settings().AutoCheckUpdate,
 		LoginMode:       r.core.LoginMode(),
+		Language:        r.core.Language(),
 		DataDir:         r.core.DataDir(),
 	}
 	if r.bundle != nil {

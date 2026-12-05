@@ -63,6 +63,7 @@ func NewCore() *Core {
 			S3siRepo:        "spacemeowx2/s3si.ts",
 			AutoCheckUpdate: true,
 			LoginMode:       defaultLoginMode(),
+			Language:        defaultUILanguage(),
 		},
 		stopCh:   make(chan struct{}),
 		splatWin: map[string]*mygo.Window{},
@@ -99,6 +100,9 @@ func (c *Core) loadSettings() {
 	}
 	if s.LoginMode == "" {
 		s.LoginMode = defaultLoginMode()
+	}
+	if s.Language == "" {
+		s.Language = defaultUILanguage()
 	}
 	c.settings = s
 	c.settingsMu.Unlock()
@@ -139,6 +143,32 @@ func (c *Core) SetLoginMode(mode string) error {
 	c.settingsMu.Unlock()
 	c.saveSettings()
 	c.broadcastRuntime()
+	return nil
+}
+
+// Language is the app-wide interface language. It is independent from each
+// profile's SplatNet data language (userLang).
+func (c *Core) Language() string {
+	c.settingsMu.RLock()
+	lang := c.settings.Language
+	c.settingsMu.RUnlock()
+	if normalized := matchUILanguage(lang); normalized != "" {
+		return normalized
+	}
+	return defaultUILanguage()
+}
+
+func (c *Core) SetLanguage(lang string) error {
+	lang, err := normalizeUILanguage(lang)
+	if err != nil {
+		return err
+	}
+	c.settingsMu.Lock()
+	c.settings.Language = lang
+	c.settingsMu.Unlock()
+	c.saveSettings()
+	c.broadcastRuntime()
+	c.rebuildTray()
 	return nil
 }
 
@@ -244,9 +274,10 @@ func (c *Core) CreateProfile(name string) (ProfileView, error) {
 
 func (c *Core) ImportProfile() (ProfileView, error) {
 	parent := c.win
+	lang := c.Language()
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent:  parent,
-		Title:   "选择 profile.json",
+		Title:   uiText(lang, "dialog.importProfileTitle"),
 		Filters: []mygo.FileFilter{{Name: "JSON", Extensions: []string{"json"}}},
 	})
 	if err != nil {
@@ -267,7 +298,7 @@ func (c *Core) ImportProfile() (ProfileView, error) {
 	}
 	name := strings.TrimSuffix(filepath.Base(src), filepath.Ext(src))
 	if name == "" || name == "profile" {
-		name = "导入的 Profile"
+		name = uiText(lang, "dialog.defaultProfileName")
 	}
 	p := newProfile(id, dir, name)
 	if jsonString(state, "cacheDir") == "" {
@@ -473,18 +504,19 @@ func (c *Core) createWindow() {
 }
 
 func (c *Core) createTray() {
+	lang := c.Language()
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		Icon:           trayIcon,
 		IconIsTemplate: false,
 		ToolTip:        "s3si",
 		Menu: mygo.NewMenu([]*mygo.MenuItem{
-			{Label: "显示 s3si", Click: func(*mygo.MenuItem, *mygo.Window) { c.ShowMain() }},
-			{Label: "立即上传全部", Click: func(*mygo.MenuItem, *mygo.Window) { go c.RunAll() }},
+			{Label: uiText(lang, "tray.show"), Click: func(*mygo.MenuItem, *mygo.Window) { c.ShowMain() }},
+			{Label: uiText(lang, "tray.runAll"), Click: func(*mygo.MenuItem, *mygo.Window) { go c.RunAll() }},
 			mygo.Separator(),
-			{Label: "暂停全部", Click: func(*mygo.MenuItem, *mygo.Window) { go c.SetAllEnabled(false) }},
-			{Label: "恢复全部", Click: func(*mygo.MenuItem, *mygo.Window) { go c.SetAllEnabled(true) }},
+			{Label: uiText(lang, "tray.pauseAll"), Click: func(*mygo.MenuItem, *mygo.Window) { go c.SetAllEnabled(false) }},
+			{Label: uiText(lang, "tray.resumeAll"), Click: func(*mygo.MenuItem, *mygo.Window) { go c.SetAllEnabled(true) }},
 			mygo.Separator(),
-			{Label: "检查 s3si 更新", Click: func(*mygo.MenuItem, *mygo.Window) { go c.CheckS3siUpdate(); c.ShowMain() }},
+			{Label: uiText(lang, "tray.checkUpdate"), Click: func(*mygo.MenuItem, *mygo.Window) { go c.CheckS3siUpdate(); c.ShowMain() }},
 			{Role: mygo.RoleQuit},
 		}),
 	})
@@ -494,6 +526,16 @@ func (c *Core) createTray() {
 	}
 	tray.OnClick(c.ShowMain)
 	c.tray = tray
+}
+
+// rebuildTray recreates the tray menu so its labels follow the interface
+// language. Existing tray items cannot be renamed in place.
+func (c *Core) rebuildTray() {
+	if c.tray != nil {
+		c.tray.Destroy()
+		c.tray = nil
+	}
+	c.createTray()
 }
 
 func (c *Core) ShowMain() {

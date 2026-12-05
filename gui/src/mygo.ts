@@ -92,6 +92,7 @@ export interface RuntimeView {
   repo: string;
   autoCheckUpdate: boolean;
   loginMode: string;
+  language: string;
   updateAvailable: boolean;
   latestVersion: string;
   dataDir: string;
@@ -146,6 +147,8 @@ export const S3SI = {
   saveProfile: bind<[ProfileInput], ProfileView>("S3SI.SaveProfile", (in_: ProfileInput) => [in_]),
   setAutoCheckUpdate: bind<[boolean], void>("S3SI.SetAutoCheckUpdate", (enabled: boolean) => [enabled]),
   setEnabled: bind<[string, boolean], void>("S3SI.SetEnabled", (id: string, enabled: boolean) => [id, enabled]),
+  /** SetLanguage stores the app-wide interface language. */
+  setLanguage: bind<[string], void>("S3SI.SetLanguage", (lang: string) => [lang]),
   /** SetLoginMode stores the app-wide browser/web-view preference. */
   setLoginMode: bind<[string], void>("S3SI.SetLoginMode", (mode: string) => [mode]),
   setUpdateRepo: bind<[string], void>("S3SI.SetUpdateRepo", (repo: string) => [repo]),
