@@ -70,6 +70,9 @@ var uiTexts = map[string]map[string]string{
 	LanguageZhCN: {
 		"dialog.importProfileTitle": "选择 profile.json",
 		"dialog.defaultProfileName": "导入的 Profile",
+		"dialog.liveFileTitle":      "选择录像文件",
+		"dialog.liveFileFilter":     "录像",
+		"dialog.liveFFmpegTitle":    "选择 ffmpeg 可执行文件",
 		"window.loginTitle":         "Nintendo 登录 - s3si",
 		"window.splatnetTitle":      "鱿鱼圈 - ",
 		"tray.show":                 "显示 s3si",
@@ -81,6 +84,9 @@ var uiTexts = map[string]map[string]string{
 	LanguageJa: {
 		"dialog.importProfileTitle": "profile.json を選択",
 		"dialog.defaultProfileName": "インポートしたプロファイル",
+		"dialog.liveFileTitle":      "録画ファイルを選択",
+		"dialog.liveFileFilter":     "録画",
+		"dialog.liveFFmpegTitle":    "ffmpeg の実行ファイルを選択",
 		"window.loginTitle":         "Nintendo ログイン - s3si",
 		"window.splatnetTitle":      "イカリング3 - ",
 		"tray.show":                 "s3si を表示",
@@ -92,6 +98,9 @@ var uiTexts = map[string]map[string]string{
 	LanguageEn: {
 		"dialog.importProfileTitle": "Choose profile.json",
 		"dialog.defaultProfileName": "Imported profile",
+		"dialog.liveFileTitle":      "Choose a recording",
+		"dialog.liveFileFilter":     "Recordings",
+		"dialog.liveFFmpegTitle":    "Choose the ffmpeg executable",
 		"window.loginTitle":         "Nintendo sign-in - s3si",
 		"window.splatnetTitle":      "SplatNet 3 - ",
 		"tray.show":                 "Show s3si",

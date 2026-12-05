@@ -24,6 +24,16 @@ against the SHA-256 in `manifest.json`.
 - **Deno is bundled.** `resources/<goos>-<goarch>/bin/deno(.exe)` is the
   runtime MyGo copies into the installed app. s3si.ts never uses Deno's
   installer, updater or the user's `PATH`.
+- **Live overlay.** The sidebar's **实时识别 / Live overlay** page runs
+  `video-analyzer/live_next/server.ts` with the bundled Deno and serves an OBS
+  browser source at `http://127.0.0.1:8765/`. The ~0.35 MB script tree ships in
+  the installer; the ~24 MB ONNX models download on first use into
+  `<user data>/runtime/live/` and are verified against the release manifest.
+  Live capture uses ffmpeg + DirectShow (Windows); other platforms can use the
+  recording replay mode. ffmpeg is not bundled: the live page can download the
+  pinned `ffmpeg-static` b6.0 GPL build into `<user data>/runtime/ffmpeg/` or
+  use an installed binary. `onnxruntime-node` is fetched into
+  `video-analyzer/node_modules` on first start.
 - **One process per profile per run.** Each upload is
   `deno run -A --cached-only s3si.js -p <profile>/profile.json -e …`.
   A profile is never uploaded by two processes at once.
@@ -57,6 +67,7 @@ Requirements: Go 1.27+, Node 20+ and Deno 2.x (only to build the bundles).
 npm install
 npm run fetch:deno     # downloads runtime for this machine into resources/
 npm run bundle:s3si    # bundles s3si.ts + src/daemon.ts into resources/bundle/
+npm run bundle:live    # copies live_next scripts into resources/live/
 npm run dev            # MyGo dev server + Vite at http://localhost:5173
 ```
 
@@ -71,6 +82,7 @@ Type-check the frontend with `npm run typecheck`. `npm run build:web` writes
 ```sh
 npm run fetch:deno -- --all   # every platform's Deno, for a matrix build
 npm run bundle:s3si
+npm run bundle:live
 npm run build                 # mygo build for the current platform
 ```
 
@@ -96,9 +108,10 @@ gui/
   login.go           Nintendo login web view + JSON-RPC client
   splatnet.go        per-profile SplatNet window and cookies
   runtime.go         bundled Deno/s3si resolution and update downloads
+  live.go            live overlay process, models, ffmpeg and health polling
   service.go         bindings exposed to the frontend as `S3SI`
   types.go           payloads shared with TypeScript
-  resources/         icon, tray icon, bundled Deno and s3si bundle
-  scripts/           fetch-deno.ts, build-s3si.ts
+  resources/         icon, tray icon, bundled Deno, s3si and live scripts
+  scripts/           fetch-deno.ts, build-s3si.ts, build-live.ts
   src/               React frontend; src/mygo.ts is generated
 ```

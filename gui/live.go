@@ -1,0 +1,1420 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/egoist/mygo"
+)
+
+var (
+	LiveChanged  = mygo.NewEvent[LiveStatus]("live:changed")
+	LiveLogEvent = mygo.NewEvent[LogEntry]("live:log")
+)
+
+const (
+	liveStopped      = "stopped"
+	livePreparing    = "preparing"
+	liveStarting     = "starting"
+	liveRunning      = "running"
+	liveReconnecting = "reconnecting"
+	liveError        = "error"
+)
+
+const (
+	liveDefaultPort = 8765
+	liveDefaultFPS  = 10
+	liveLogLimit    = 600
+)
+
+var errLiveCanceled = errors.New("已取消")
+
+func defaultLiveSettings() LiveSettings {
+	return LiveSettings{
+		SourceKind: "live",
+		Source:     "OBS Virtual Camera",
+		Port:       liveDefaultPort,
+		FPS:        liveDefaultFPS,
+		AutoLayout: true,
+		Team:       true,
+		LLM:        false,
+		LLMUrl:     "http://127.0.0.1:3425/v1/chat/completions",
+		LLMModel:   "auto/glm-5.3-flash",
+		Realtime:   true,
+	}
+}
+
+func normalizeLiveSettings(in LiveSettings) LiveSettings {
+	d := defaultLiveSettings()
+	if in.SourceKind != "live" && in.SourceKind != "file" {
+		in.SourceKind = d.SourceKind
+	}
+	in.Source = strings.TrimSpace(in.Source)
+	if in.Source == "" {
+		in.Source = d.Source
+	}
+	in.File = strings.TrimSpace(in.File)
+	if in.Port < 1024 || in.Port > 65535 {
+		in.Port = d.Port
+	}
+	if in.FPS < 1 || in.FPS > 30 {
+		in.FPS = d.FPS
+	}
+	in.LLMUrl = strings.TrimSpace(in.LLMUrl)
+	if in.LLMUrl == "" {
+		in.LLMUrl = d.LLMUrl
+	}
+	in.LLMModel = strings.TrimSpace(in.LLMModel)
+	if in.LLMModel == "" {
+		in.LLMModel = d.LLMModel
+	}
+	in.ModelsBaseURL = strings.TrimSpace(in.ModelsBaseURL)
+	in.FFmpegPath = strings.Trim(strings.TrimSpace(in.FFmpegPath), "\"")
+	in.FFmpegBaseURL = strings.TrimSpace(in.FFmpegBaseURL)
+	if in.OffsetX < -400 {
+		in.OffsetX = -400
+	}
+	if in.OffsetX > 400 {
+		in.OffsetX = 400
+	}
+	if in.OffsetY < -400 {
+		in.OffsetY = -400
+	}
+	if in.OffsetY > 400 {
+		in.OffsetY = 400
+	}
+	return in
+}
+
+type liveBundleManifest struct {
+	Version   string            `json:"version"`
+	CreatedAt string            `json:"createdAt"`
+	Files     map[string]string `json:"files"`
+}
+
+type liveModelAsset struct {
+	RelPath string `json:"relPath"`
+	Asset   string `json:"asset"`
+	Bytes   int64  `json:"bytes"`
+	SHA256  string `json:"sha256"`
+}
+
+type liveSession struct {
+	cmd        *exec.Cmd
+	cancel     context.CancelFunc
+	port       int
+	sourceKind string
+	source     string
+	startedAt  time.Time
+	stopping   atomic.Bool
+	readers    sync.WaitGroup
+	done       chan struct{}
+}
+
+// LiveManager owns the one live overlay server process, its downloadable
+// models, its log and its settings.
+type LiveManager struct {
+	core *Core
+
+	settingsMu sync.RWMutex
+	settings   LiveSettings
+
+	mu              sync.Mutex
+	state           string
+	message         string
+	lastError       string
+	startedAt       time.Time
+	session         *liveSession
+	preparing       bool
+	prepareCancel   context.CancelFunc
+	prepareGen      int
+	restartTimer    *time.Timer
+	restartGen      int
+	restartAttempts int
+	shortCrashes    int
+	health          *LiveHealth
+	clients         int
+	mode            string
+	healthFails     int
+	modelsReady     bool
+	modelsBytes     int64
+	modelsTotal     int64
+	progress        *LiveProgress
+
+	logMu   sync.Mutex
+	logs    []LogEntry
+	logPath string
+
+	cacheMu  sync.Mutex
+	sources  []LiveSource
+	sourceAt time.Time
+}
+
+func NewLiveManager(c *Core) *LiveManager {
+	return &LiveManager{
+		core:    c,
+		state:   liveStopped,
+		logPath: filepath.Join(c.DataDir(), "live", "live.log"),
+	}
+}
+
+func (m *LiveManager) settingsPath() string {
+	return filepath.Join(m.core.DataDir(), "live.json")
+}
+
+func (m *LiveManager) runtimeRoot() string {
+	return filepath.Join(m.core.DataDir(), "runtime", "live")
+}
+
+func (m *LiveManager) liveWorkingDir() string {
+	return filepath.Join(m.runtimeRoot(), "video-analyzer")
+}
+
+func (m *LiveManager) liveScript() string {
+	return filepath.Join(m.liveWorkingDir(), "live_next", "server.ts")
+}
+
+// Init loads live.json and refreshes the model cache. A user who enabled
+// start-on-launch gets the same asynchronous startup the button uses.
+func (m *LiveManager) Init() {
+	m.loadSettings()
+	m.refreshModels()
+	m.broadcast()
+	if m.Settings().StartOnLaunch {
+		go func() {
+			if err := m.Start(); err != nil {
+				m.appendLog("err", err.Error())
+			}
+		}()
+	}
+}
+
+func (m *LiveManager) loadSettings() {
+	s := defaultLiveSettings()
+	data, err := os.ReadFile(m.settingsPath())
+	if err == nil {
+		_ = json.Unmarshal(data, &s)
+	}
+	s = normalizeLiveSettings(s)
+	m.settingsMu.Lock()
+	m.settings = s
+	m.settingsMu.Unlock()
+}
+
+func (m *LiveManager) Settings() LiveSettings {
+	m.settingsMu.RLock()
+	defer m.settingsMu.RUnlock()
+	return m.settings
+}
+
+func (m *LiveManager) SaveSettings(in LiveSettings) (LiveSettings, error) {
+	s := normalizeLiveSettings(in)
+	m.settingsMu.Lock()
+	m.settings = s
+	m.settingsMu.Unlock()
+	if err := writeJSONAtomic(m.settingsPath(), s, 0o600); err != nil {
+		return s, err
+	}
+	m.broadcast()
+	return s, nil
+}
+
+// ------------------------------------------------------------------ status
+
+func (m *LiveManager) broadcast() {
+	LiveChanged.Broadcast(m.Status())
+}
+
+func (m *LiveManager) Status() LiveStatus {
+	s := m.Settings()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.statusLocked(s)
+}
+
+func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
+	port := s.Port
+	url := ""
+	sourceKind, source := s.SourceKind, s.Source
+	if sourceKind == "file" {
+		source = s.File
+	}
+	startedAt := m.startedAt
+	if m.session != nil {
+		port = m.session.port
+		sourceKind = m.session.sourceKind
+		source = m.session.source
+		startedAt = m.session.startedAt
+	}
+	if port > 0 {
+		url = fmt.Sprintf("http://127.0.0.1:%d/", port)
+	}
+	var health *LiveHealth
+	if m.health != nil {
+		cp := *m.health
+		health = &cp
+	}
+	var progress *LiveProgress
+	if m.progress != nil {
+		cp := *m.progress
+		progress = &cp
+	}
+	st := LiveStatus{
+		State:       m.state,
+		Message:     m.message,
+		Error:       m.lastError,
+		Running:     m.session != nil || m.preparing,
+		URL:         url,
+		Port:        port,
+		SourceKind:  sourceKind,
+		Source:      source,
+		StartedAt:   timeString(timePtr(startedAt)),
+		Clients:     m.clients,
+		Mode:        m.mode,
+		Health:      health,
+		Progress:    progress,
+		ModelsReady: m.modelsReady,
+		ModelsBytes: m.modelsBytes,
+		ModelsTotal: m.modelsTotal,
+		LogPath:     m.logPath,
+		AutoRestart: s.AutoRestart,
+	}
+	if !startedAt.IsZero() {
+		st.UptimeSeconds = int(time.Since(startedAt).Seconds())
+	}
+	return st
+}
+
+func (m *LiveManager) setState(state, message string) {
+	m.mu.Lock()
+	m.state = state
+	if message != "" {
+		m.message = message
+	}
+	m.mu.Unlock()
+	m.broadcast()
+}
+
+func (m *LiveManager) fail(err error) {
+	msg := err.Error()
+	m.appendLog("err", msg)
+	m.mu.Lock()
+	m.state = liveError
+	m.lastError = msg
+	m.message = ""
+	m.health = nil
+	m.clients = 0
+	m.progress = nil
+	m.preparing = false
+	m.mu.Unlock()
+	m.broadcast()
+}
+
+func (m *LiveManager) prepareGenAt(gen int) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.prepareGen == gen
+}
+
+func (m *LiveManager) resetToStopped(message string) {
+	m.mu.Lock()
+	m.state = liveStopped
+	m.message = message
+	m.lastError = ""
+	m.health = nil
+	m.clients = 0
+	m.progress = nil
+	m.startedAt = time.Time{}
+	m.preparing = false
+	m.mu.Unlock()
+	m.broadcast()
+}
+
+// ------------------------------------------------------------------ preflight
+
+func (m *LiveManager) Info() LiveInfo {
+	s := m.Settings()
+	info := LiveInfo{
+		Platform:         runtime.GOOS,
+		Supported:        runtime.GOOS == "windows",
+		RuntimeRoot:      m.runtimeRoot(),
+		LogPath:          m.logPath,
+		Port:             s.Port,
+		PortAvailable:    livePortAvailable(s.Port),
+		ConfiguredSource: s.Source,
+	}
+	if runtime.GOOS == "windows" {
+		info.SupportedDetail = "DirectShow"
+	} else {
+		info.SupportedDetail = "实时采集仅支持 Windows（DirectShow）；可用录像回放"
+	}
+
+	// The overlay only needs Deno itself, not the uploader bundle. Resolve the
+	// runtime directly so a missing s3si bundle cannot block the live page.
+	if deno, version, err := resolveDeno(); err != nil {
+		info.DenoError = err.Error()
+	} else {
+		info.DenoPath = deno
+		info.DenoVersion = version
+	}
+
+	ff, version, err := m.resolveFFmpeg()
+	if err != nil {
+		info.FFmpegError = err.Error()
+	} else {
+		info.FFmpegPath = ff
+		info.FFmpegVersion = version
+	}
+	if asset, _, err := m.ffmpegAsset(); err != nil {
+		info.FFmpegDownloadError = err.Error()
+	} else {
+		info.FFmpegDownloadable = true
+		info.FFmpegDownloadSize = asset.Bytes
+	}
+
+	ready, done, total := m.modelStatus()
+	info.ModelsReady = ready
+	info.ModelsBytes = done
+	info.ModelsTotal = total
+
+	if version, err := m.ensureScripts(false); err != nil {
+		info.ScriptError = err.Error()
+	} else {
+		info.ScriptVersion = version
+	}
+	return info
+}
+
+func ffmpegVersion(path string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "-version")
+	configureChildProcess(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("无法运行 ffmpeg: %w", err)
+	}
+	line := strings.SplitN(strings.TrimSpace(string(out)), "\n", 2)[0]
+	return strings.TrimSpace(line), nil
+}
+
+func (m *LiveManager) resolveFFmpeg() (string, string, error) {
+	s := m.Settings()
+	candidate := s.FFmpegPath
+	if candidate == "" {
+		// A previously downloaded managed binary wins over PATH, so a user who
+		// clicked "download ffmpeg" keeps using it even if PATH changes.
+		managed := m.managedFFmpegPath()
+		if fi, err := os.Stat(managed); err == nil && !fi.IsDir() {
+			candidate = managed
+		} else if p, err := exec.LookPath("ffmpeg"); err == nil {
+			candidate = p
+		} else {
+			return "", "", errors.New("未找到 ffmpeg，请在实时识别页一键下载或手动指定路径")
+		}
+	} else {
+		if fi, err := os.Stat(candidate); err == nil && fi.IsDir() {
+			exe := "ffmpeg"
+			if runtime.GOOS == "windows" {
+				exe = "ffmpeg.exe"
+			}
+			candidate = filepath.Join(candidate, exe)
+		}
+		if fi, err := os.Stat(candidate); err != nil || fi.IsDir() {
+			return "", "", fmt.Errorf("指定的 ffmpeg 不存在: %s", candidate)
+		}
+	}
+	version, err := ffmpegVersion(candidate)
+	if err != nil {
+		return "", "", err
+	}
+	return candidate, version, nil
+}
+
+func (m *LiveManager) Sources(force bool) ([]LiveSource, error) {
+	if runtime.GOOS != "windows" {
+		return []LiveSource{}, errors.New("实时采集仅支持 Windows（DirectShow）")
+	}
+	m.cacheMu.Lock()
+	if !force && time.Since(m.sourceAt) < 10*time.Second {
+		cached := append([]LiveSource(nil), m.sources...)
+		m.cacheMu.Unlock()
+		return cached, nil
+	}
+	m.cacheMu.Unlock()
+
+	ff, _, err := m.resolveFFmpeg()
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, ff, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy")
+	configureChildProcess(cmd)
+	out, _ := cmd.CombinedOutput()
+	text := string(out)
+	if strings.Contains(text, "Unknown input format") || strings.Contains(text, "Unknown input device") {
+		return nil, errors.New("ffmpeg 不支持 dshow，请使用带 DirectShow 的 Windows 版本")
+	}
+	re := regexp.MustCompile(`"([^"]+)"\s*\(video\)`)
+	seen := map[string]bool{}
+	var sources []LiveSource
+	for _, match := range re.FindAllStringSubmatch(text, -1) {
+		name := strings.TrimSpace(match[1])
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		sources = append(sources, LiveSource{Name: name, Kind: "video"})
+	}
+	m.cacheMu.Lock()
+	m.sources = append([]LiveSource(nil), sources...)
+	m.sourceAt = time.Now()
+	m.cacheMu.Unlock()
+	return sources, nil
+}
+
+// ---------------------------------------------------------------- scripts/models
+
+func (m *LiveManager) ensureScripts(copyFiles bool) (string, error) {
+	res, err := mygo.App.Path(mygo.PathResources)
+	if err != nil {
+		return "", err
+	}
+	src := filepath.Join(res, "live")
+	data, err := os.ReadFile(filepath.Join(src, "manifest.json"))
+	if err != nil {
+		return "", fmt.Errorf("安装包缺少实时识别脚本（%s），请运行 npm run bundle:live 后重新构建", src)
+	}
+	var man liveBundleManifest
+	if err := json.Unmarshal(data, &man); err != nil {
+		return "", fmt.Errorf("实时识别脚本 manifest 无效: %w", err)
+	}
+	if man.Version == "" {
+		return "", errors.New("实时识别脚本 manifest 缺少 version")
+	}
+	if !copyFiles {
+		return man.Version, nil
+	}
+
+	dest := m.runtimeRoot()
+	for rel, want := range man.Files {
+		if !safeLivePath(rel) {
+			return "", fmt.Errorf("实时识别脚本包含非法路径: %q", rel)
+		}
+		dst := filepath.Join(dest, filepath.FromSlash(rel))
+		if got, err := fileSHA256(dst); err == nil && strings.EqualFold(got, want) {
+			continue
+		}
+		body, err := os.ReadFile(filepath.Join(src, filepath.FromSlash(rel)))
+		if err != nil {
+			return "", fmt.Errorf("读取实时识别脚本 %s 失败: %w", rel, err)
+		}
+		if err := writeFileAtomic(dst, body, 0o600); err != nil {
+			return "", err
+		}
+	}
+	if err := writeJSONAtomic(filepath.Join(dest, "manifest.json"), man, 0o600); err != nil {
+		return "", err
+	}
+	return man.Version, nil
+}
+
+func safeLivePath(rel string) bool {
+	rel = filepath.ToSlash(rel)
+	if rel == "" || strings.HasPrefix(rel, "/") || strings.Contains(rel, ":") {
+		return false
+	}
+	for _, part := range strings.Split(rel, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *LiveManager) modelManifest() ([]liveModelAsset, error) {
+	candidates := []string{
+		filepath.Join(m.runtimeRoot(), "models.json"),
+	}
+	if res, err := mygo.App.Path(mygo.PathResources); err == nil {
+		candidates = append(candidates, filepath.Join(res, "live", "models.json"))
+	}
+	for _, path := range candidates {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var assets []liveModelAsset
+		if err := json.Unmarshal(data, &assets); err != nil {
+			return nil, err
+		}
+		return assets, nil
+	}
+	return nil, errors.New("缺少 models.json")
+}
+
+func (m *LiveManager) modelStatus() (bool, int64, int64) {
+	assets, err := m.modelManifest()
+	if err != nil {
+		return false, 0, 0
+	}
+	ready := true
+	var done, total int64
+	for _, item := range assets {
+		total += item.Bytes
+		fi, err := os.Stat(filepath.Join(m.runtimeRoot(), "video-analyzer", filepath.FromSlash(item.RelPath)))
+		if err == nil && fi.Size() == item.Bytes {
+			done += item.Bytes
+			continue
+		}
+		ready = false
+	}
+	return ready, done, total
+}
+
+func (m *LiveManager) refreshModels() (bool, int64, int64) {
+	ready, done, total := m.modelStatus()
+	m.mu.Lock()
+	m.modelsReady = ready
+	m.modelsBytes = done
+	m.modelsTotal = total
+	m.mu.Unlock()
+	return ready, done, total
+}
+
+// ---------------------------------------------------------------- lifecycle
+
+func (m *LiveManager) Prepare(force bool) error {
+	m.mu.Lock()
+	if m.preparing || m.session != nil {
+		m.mu.Unlock()
+		return errors.New("实时识别正在运行或准备中")
+	}
+	m.preparing = true
+	m.prepareGen++
+	gen := m.prepareGen
+	m.state = livePreparing
+	m.message = "正在准备实时识别"
+	m.lastError = ""
+	m.progress = nil
+	ctx, cancel := context.WithCancel(context.Background())
+	m.prepareCancel = cancel
+	m.mu.Unlock()
+	m.broadcast()
+
+	go func() {
+		defer func() {
+			m.mu.Lock()
+			if m.prepareGen == gen {
+				m.prepareCancel = nil
+				m.preparing = false
+			}
+			m.mu.Unlock()
+		}()
+		if err := m.prepareFiles(ctx, force); err != nil {
+			if !m.prepareGenAt(gen) {
+				return
+			}
+			if errors.Is(err, context.Canceled) {
+				m.resetToStopped("已取消")
+				return
+			}
+			m.fail(err)
+			return
+		}
+		if !m.prepareGenAt(gen) {
+			return
+		}
+		m.resetToStopped("模型已就绪")
+	}()
+	return nil
+}
+
+func (m *LiveManager) prepareFiles(ctx context.Context, force bool) error {
+	if _, err := m.ensureScripts(true); err != nil {
+		return err
+	}
+	ready, _, _ := m.refreshModels()
+	if ready && !force {
+		return nil
+	}
+	if err := m.runModels(ctx, force); err != nil {
+		return err
+	}
+	m.refreshModels()
+	return nil
+}
+
+func (m *LiveManager) runModels(ctx context.Context, force bool) error {
+	deno, _, err := resolveDeno()
+	if err != nil {
+		return err
+	}
+	script := filepath.Join(m.runtimeRoot(), "video-analyzer", "live_next", "models.ts")
+	args := []string{"run", "-A", script}
+	if force {
+		args = append(args, "--force")
+	}
+	m.appendLog("run", "[models] 开始下载/校验识别模型")
+	cmd := exec.CommandContext(ctx, deno, args...)
+	cmd.Dir = m.liveWorkingDir()
+	cmd.Env = m.childEnv("", true)
+	configureChildProcess(cmd)
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return fmt.Errorf("无法启动模型下载: %w", err)
+	}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go m.scanPipe(stdout, "out", &wg)
+	go m.scanPipe(stderr, "err", &wg)
+	err = cmd.Wait()
+	wg.Wait()
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return fmt.Errorf("模型下载失败: %w", err)
+	}
+	return nil
+}
+
+func (m *LiveManager) preflightStart(s LiveSettings) error {
+	if s.SourceKind == "file" {
+		if s.File == "" {
+			return errors.New("请选择录像文件")
+		}
+		if fi, err := os.Stat(s.File); err != nil || fi.IsDir() {
+			return fmt.Errorf("录像文件不存在: %s", s.File)
+		}
+	} else if strings.TrimSpace(s.Source) == "" {
+		return errors.New("请选择采集源")
+	}
+	if !runtimeSupportedFor(s.SourceKind) {
+		return errors.New("实时采集仅支持 Windows（DirectShow）；请改用录像回放")
+	}
+	if !livePortAvailable(s.Port) {
+		return fmt.Errorf("端口 %d 已被占用，请换一个端口", s.Port)
+	}
+	if _, _, err := m.resolveFFmpeg(); err != nil {
+		return err
+	}
+	if _, _, err := resolveDeno(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (m *LiveManager) Start() error {
+	return m.start(false)
+}
+
+func (m *LiveManager) start(auto bool) error {
+	if err := m.preflightStart(m.Settings()); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	if m.preparing {
+		m.mu.Unlock()
+		return errors.New("实时识别正在准备中")
+	}
+	if m.session != nil {
+		m.mu.Unlock()
+		return errors.New("实时识别已在运行")
+	}
+	if m.restartTimer != nil {
+		m.restartTimer.Stop()
+		m.restartTimer = nil
+	}
+	m.restartGen++
+	if !auto {
+		m.restartAttempts = 0
+		m.shortCrashes = 0
+	}
+	m.preparing = true
+	m.prepareGen++
+	gen := m.prepareGen
+	m.state = livePreparing
+	m.message = "正在准备实时识别"
+	m.lastError = ""
+	m.progress = nil
+	ctx, cancel := context.WithCancel(context.Background())
+	m.prepareCancel = cancel
+	m.mu.Unlock()
+	m.broadcast()
+
+	go func() {
+		defer func() {
+			m.mu.Lock()
+			if m.prepareGen == gen {
+				m.prepareCancel = nil
+				m.preparing = false
+			}
+			m.mu.Unlock()
+		}()
+		if err := m.prepareFiles(ctx, false); err != nil {
+			if !m.prepareGenAt(gen) {
+				return
+			}
+			if errors.Is(err, context.Canceled) {
+				m.resetToStopped("已取消")
+				return
+			}
+			m.fail(err)
+			return
+		}
+		m.mu.Lock()
+		if m.prepareGen != gen {
+			m.mu.Unlock()
+			return
+		}
+		m.state = liveStarting
+		m.message = "正在启动实时识别"
+		m.mu.Unlock()
+		m.broadcast()
+		if err := m.startProcess(m.Settings(), gen); err != nil {
+			if errors.Is(err, errLiveCanceled) || !m.prepareGenAt(gen) {
+				return
+			}
+			m.fail(err)
+		}
+	}()
+	return nil
+}
+
+func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
+	if s.SourceKind == "file" {
+		if s.File == "" {
+			return errors.New("请选择录像文件")
+		}
+		if fi, err := os.Stat(s.File); err != nil || fi.IsDir() {
+			return fmt.Errorf("录像文件不存在: %s", s.File)
+		}
+	} else if strings.TrimSpace(s.Source) == "" {
+		return errors.New("请选择采集源")
+	}
+	if !runtimeSupportedFor(s.SourceKind) {
+		return errors.New("实时采集仅支持 Windows（DirectShow）；请改用录像回放")
+	}
+	if !livePortAvailable(s.Port) {
+		return fmt.Errorf("端口 %d 已被占用，请换一个端口", s.Port)
+	}
+	ff, _, err := m.resolveFFmpeg()
+	if err != nil {
+		return err
+	}
+	deno, _, err := resolveDeno()
+	if err != nil {
+		return err
+	}
+	script := m.liveScript()
+	if fi, err := os.Stat(script); err != nil || fi.IsDir() {
+		return fmt.Errorf("实时识别脚本不完整: %s", script)
+	}
+
+	if _, err := os.Stat(filepath.Join(m.liveWorkingDir(), "node_modules", "onnxruntime-node")); err != nil {
+		m.appendLog("run", "[live] 首次启动会下载 onnxruntime-node 原生依赖，可能需要几分钟")
+		m.mu.Lock()
+		if m.progress == nil {
+			m.progress = &LiveProgress{Label: "运行时组件"}
+		}
+		m.mu.Unlock()
+		m.broadcast()
+	}
+
+	m.mu.Lock()
+	if m.prepareGen != gen {
+		m.mu.Unlock()
+		return errLiveCanceled
+	}
+	m.mu.Unlock()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cmd := exec.CommandContext(ctx, deno, liveServerArgs(s, script)...)
+	cmd.Dir = m.liveWorkingDir()
+	cmd.Env = m.childEnv(ff, true)
+	configureChildProcess(cmd)
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		cancel()
+		return err
+	}
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		cancel()
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		cancel()
+		return fmt.Errorf("无法启动实时识别: %w", err)
+	}
+
+	source := s.Source
+	if s.SourceKind == "file" {
+		source = s.File
+	}
+	sess := &liveSession{
+		cmd:        cmd,
+		cancel:     cancel,
+		port:       s.Port,
+		sourceKind: s.SourceKind,
+		source:     source,
+		startedAt:  time.Now(),
+		done:       make(chan struct{}),
+	}
+	sess.readers.Add(2)
+	go m.scanPipe(stdout, "out", &sess.readers)
+	go m.scanPipe(stderr, "err", &sess.readers)
+
+	m.mu.Lock()
+	if m.prepareGen != gen {
+		m.mu.Unlock()
+		sess.stopping.Store(true)
+		cancel()
+		killProcessTree(cmd)
+		return errLiveCanceled
+	}
+	m.session = sess
+	m.preparing = false
+	m.state = liveStarting
+	m.message = "正在启动实时识别"
+	m.lastError = ""
+	m.startedAt = sess.startedAt
+	m.health = nil
+	m.clients = 0
+	m.healthFails = 0
+	m.mu.Unlock()
+	m.broadcast()
+
+	go m.monitor(sess)
+	go m.pollHealth(ctx, sess)
+	return nil
+}
+
+func runtimeSupportedFor(kind string) bool {
+	if kind == "file" {
+		return runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "linux"
+	}
+	return runtime.GOOS == "windows"
+}
+
+func (m *LiveManager) Stop() error {
+	m.mu.Lock()
+	if m.prepareCancel != nil {
+		m.prepareCancel()
+		m.prepareCancel = nil
+	}
+	if m.restartTimer != nil {
+		m.restartTimer.Stop()
+		m.restartTimer = nil
+	}
+	m.restartGen++
+	m.restartAttempts = 0
+	m.shortCrashes = 0
+	m.prepareGen++
+	m.preparing = false
+	sess := m.session
+	if sess != nil {
+		sess.stopping.Store(true)
+	}
+	m.mu.Unlock()
+
+	if sess != nil {
+		if sess.cancel != nil {
+			sess.cancel()
+		}
+		killProcessTree(sess.cmd)
+		// Let monitor() reap the process and close its pipes. Without this a
+		// fast Stop -> Start sees the old session and the old port still held.
+		select {
+		case <-sess.done:
+		case <-time.After(3 * time.Second):
+			m.appendLog("err", "[live] 停止超时，仍将清理会话状态")
+		}
+	}
+	m.mu.Lock()
+	if m.session == sess {
+		m.session = nil
+	}
+	m.state = liveStopped
+	m.message = "已停止"
+	m.lastError = ""
+	m.health = nil
+	m.clients = 0
+	m.mode = ""
+	m.progress = nil
+	m.startedAt = time.Time{}
+	m.mu.Unlock()
+	m.broadcast()
+	return nil
+}
+
+func (m *LiveManager) monitor(sess *liveSession) {
+	defer close(sess.done)
+	err := sess.cmd.Wait()
+	sess.readers.Wait()
+
+	s := m.Settings()
+	m.mu.Lock()
+	if m.session != sess {
+		m.mu.Unlock()
+		return
+	}
+	m.session = nil
+	m.health = nil
+	m.clients = 0
+	m.mode = ""
+	stopping := sess.stopping.Load()
+	m.mu.Unlock()
+
+	if stopping {
+		m.resetToStopped("已停止")
+		return
+	}
+	if err != nil {
+		m.fail(fmt.Errorf("实时识别已退出: %w", err))
+	} else {
+		m.resetToStopped("进程已结束")
+	}
+	if !stopping && s.AutoRestart && s.SourceKind == "live" && !quitting.Load() {
+		lifetime := time.Since(sess.startedAt)
+		m.mu.Lock()
+		if lifetime < 30*time.Second {
+			m.shortCrashes++
+		} else {
+			m.shortCrashes = 0
+			m.restartAttempts = 0
+		}
+		crashes := m.shortCrashes
+		attempt := m.restartAttempts
+		m.mu.Unlock()
+		if crashes >= 5 {
+			m.appendLog("err", fmt.Sprintf("连续 %d 次短时崩溃，已停止自动重启", crashes))
+			return
+		}
+		shift := attempt
+		if shift > 3 {
+			shift = 3
+		}
+		delay := 3 * time.Second * time.Duration(1<<shift)
+		if delay > 30*time.Second {
+			delay = 30 * time.Second
+		}
+		m.mu.Lock()
+		m.restartAttempts++
+		m.mu.Unlock()
+		m.appendLog("run", fmt.Sprintf("%s 后自动重启实时识别（短时崩溃 %d/5）", delay, crashes))
+		m.scheduleAutoRestart(delay)
+	}
+}
+
+func (m *LiveManager) scheduleAutoRestart(delay time.Duration) {
+	m.mu.Lock()
+	if m.restartTimer != nil {
+		m.restartTimer.Stop()
+	}
+	m.restartGen++
+	gen := m.restartGen
+	m.restartTimer = time.AfterFunc(delay, func() {
+		m.mu.Lock()
+		if m.restartGen != gen {
+			m.mu.Unlock()
+			return
+		}
+		m.restartTimer = nil
+		busy := m.session != nil || m.preparing
+		m.mu.Unlock()
+		if busy || quitting.Load() {
+			return
+		}
+		s := m.Settings()
+		if !s.AutoRestart || s.SourceKind != "live" {
+			return
+		}
+		if err := m.start(true); err != nil {
+			m.appendLog("err", "自动重启失败: "+err.Error())
+		}
+	})
+	m.mu.Unlock()
+}
+
+func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool) []string {
+	env := append(os.Environ(),
+		"DENO_DIR="+filepath.Join(m.core.DataDir(), "deno-cache"),
+		"DENO_NO_UPDATE_CHECK=1",
+		"NO_COLOR=1",
+		"CLICOLOR=0",
+	)
+	s := m.Settings()
+	if base := strings.TrimSpace(s.ModelsBaseURL); base != "" {
+		env = append(env, "S3SI_MODELS_BASE_URL="+base)
+	}
+	if ffmpeg != "" {
+		env = append(env, "S3SI_FFMPEG="+ffmpeg)
+	}
+	if modelsProgress {
+		env = append(env, "S3SI_MODELS_PROGRESS=1")
+	}
+	return env
+}
+
+func liveServerArgs(s LiveSettings, script string) []string {
+	args := []string{
+		"run", "-A", script,
+		"--host", "127.0.0.1",
+		"--port", strconv.Itoa(s.Port),
+		"--fps", strconv.Itoa(s.FPS),
+	}
+	if s.SourceKind == "file" {
+		args = append(args, "--file", s.File)
+		if s.Loop {
+			args = append(args, "--loop")
+		}
+		if !s.Realtime {
+			args = append(args, "--no-realtime")
+		}
+	} else {
+		args = append(args, "--source", s.Source)
+	}
+	if s.AutoLayout {
+		args = append(args, "--auto-layout")
+	} else if s.OffsetX != 0 || s.OffsetY != 0 {
+		args = append(args, "--offset", fmt.Sprintf("%d,%d", s.OffsetX, s.OffsetY))
+	}
+	if !s.Team {
+		args = append(args, "--no-team")
+	}
+	if s.LLM {
+		args = append(args, "--llm-url", s.LLMUrl, "--llm-model", s.LLMModel)
+	} else {
+		args = append(args, "--no-llm")
+	}
+	return args
+}
+
+// ------------------------------------------------------------------ health
+
+type liveHealthzWire struct {
+	Mode    string `json:"mode"`
+	Clients int    `json:"clients"`
+	State   *struct {
+		Active        bool     `json:"active"`
+		Error         string   `json:"error"`
+		BattleID      int      `json:"battle_id"`
+		Kills         int      `json:"kills"`
+		Deaths        int      `json:"deaths"`
+		Assists       int      `json:"assists"`
+		AliveSelf     int      `json:"alive_self"`
+		AliveEnemy    int      `json:"alive_enemy"`
+		TeamKills     int      `json:"team_kills"`
+		TeamDeaths    int      `json:"team_deaths"`
+		BattleT       float64  `json:"battle_t"`
+		Timer         *float64 `json:"timer"`
+		FPS           float64  `json:"fps"`
+		Scene         string   `json:"scene"`
+		Context       string   `json:"context"`
+		HMM           string   `json:"hmm"`
+		Confidence    float64  `json:"confidence"`
+		LagMs         float64  `json:"lag_ms"`
+		ProcessMs     float64  `json:"process_ms"`
+		DroppedFrames int      `json:"dropped_frames"`
+		LayoutOffset  *struct {
+			Dx int `json:"dx"`
+			Dy int `json:"dy"`
+		} `json:"layout_offset"`
+	} `json:"state"`
+}
+
+func (m *LiveManager) pollHealth(ctx context.Context, sess *liveSession) {
+	client := &http.Client{Timeout: 900 * time.Millisecond}
+	url := fmt.Sprintf("http://127.0.0.1:%d/healthz", sess.port)
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		resp, err := client.Get(url)
+		if err != nil {
+			m.healthFailed(sess)
+			continue
+		}
+		var wire liveHealthzWire
+		err = json.NewDecoder(resp.Body).Decode(&wire)
+		resp.Body.Close()
+		if err != nil {
+			m.healthFailed(sess)
+			continue
+		}
+		m.healthOK(sess, wire)
+	}
+}
+
+func (m *LiveManager) healthFailed(sess *liveSession) {
+	m.mu.Lock()
+	if m.session != sess {
+		m.mu.Unlock()
+		return
+	}
+	m.healthFails++
+	changed := false
+	// Starting can legitimately take a while (first ORT install, cold ONNX
+	// load). Only a session that was already healthy can be "reconnecting";
+	// a dead startup is handled by monitor().
+	if m.healthFails >= 3 && m.state == liveRunning {
+		m.state = liveReconnecting
+		m.message = "暂无响应，正在重连"
+		changed = true
+	}
+	m.mu.Unlock()
+	if changed {
+		m.broadcast()
+	}
+}
+
+func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
+	h := &LiveHealth{}
+	if wire.State != nil {
+		s := wire.State
+		h.Active = s.Active
+		h.Error = s.Error
+		h.BattleID = s.BattleID
+		h.Kills = s.Kills
+		h.Deaths = s.Deaths
+		h.Assists = s.Assists
+		h.AliveSelf = s.AliveSelf
+		h.AliveEnemy = s.AliveEnemy
+		h.TeamKills = s.TeamKills
+		h.TeamDeaths = s.TeamDeaths
+		h.BattleT = s.BattleT
+		if s.Timer != nil {
+			h.Timer = *s.Timer
+			h.HasTimer = true
+		}
+		h.FPS = s.FPS
+		h.Scene = s.Scene
+		h.Context = s.Context
+		h.HMM = s.HMM
+		h.Confidence = s.Confidence
+		h.LagMs = s.LagMs
+		h.ProcessMs = s.ProcessMs
+		h.DroppedFrames = s.DroppedFrames
+		if s.LayoutOffset != nil {
+			h.LayoutX = s.LayoutOffset.Dx
+			h.LayoutY = s.LayoutOffset.Dy
+			h.HasLayout = true
+		}
+	}
+	m.mu.Lock()
+	if m.session != sess || sess.stopping.Load() {
+		m.mu.Unlock()
+		return
+	}
+	m.health = h
+	m.clients = wire.Clients
+	m.mode = wire.Mode
+	m.healthFails = 0
+	m.progress = nil
+	if m.state == liveStarting || m.state == liveReconnecting {
+		m.state = liveRunning
+		m.message = ""
+	}
+	m.mu.Unlock()
+	m.broadcast()
+}
+
+// ------------------------------------------------------------------ logs
+
+func (m *LiveManager) scanPipe(r interface{ Read([]byte) (int, error) }, stream string, wg *sync.WaitGroup) {
+	defer wg.Done()
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		m.appendLog(stream, sc.Text())
+	}
+}
+
+func (m *LiveManager) appendLog(stream, text string) {
+	text = strings.TrimRight(text, "\r\n")
+	if text == "" {
+		return
+	}
+	entry := LogEntry{
+		ProfileID: "live",
+		At:        time.Now().UTC().Format(time.RFC3339),
+		Stream:    stream,
+		Text:      text,
+	}
+	m.logMu.Lock()
+	m.logs = append(m.logs, entry)
+	if len(m.logs) > liveLogLimit {
+		m.logs = m.logs[len(m.logs)-liveLogLimit:]
+	}
+	logPath := m.logPath
+	m.logMu.Unlock()
+
+	// Progress ticks are frequent and already summarized by the progress bar;
+	// keep them in memory but out of the on-disk log.
+	if !strings.HasPrefix(text, "[models] progress ") {
+		if err := os.MkdirAll(filepath.Dir(logPath), 0o700); err == nil {
+			if f, err := os.OpenFile(logPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600); err == nil {
+				_, _ = f.WriteString(entry.At + " [" + stream + "] " + text + "\n")
+				_ = f.Close()
+			}
+		}
+	}
+	m.handleProgress(text)
+	LiveLogEvent.Broadcast(entry)
+}
+
+type liveProgressLine struct {
+	Index    int    `json:"index"`
+	Count    int    `json:"count"`
+	RelPath  string `json:"relPath"`
+	Asset    string `json:"asset"`
+	Received int64  `json:"received"`
+	Bytes    int64  `json:"bytes"`
+	Done     int64  `json:"done"`
+	Total    int64  `json:"total"`
+}
+
+func (m *LiveManager) handleProgress(line string) {
+	const prefix = "[models] progress "
+	if strings.HasPrefix(line, prefix) {
+		var p liveProgressLine
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, prefix)), &p); err != nil {
+			return
+		}
+		label := p.Asset
+		if label == "" {
+			label = p.RelPath
+		}
+		if p.Count > 0 {
+			label = fmt.Sprintf("%s (%d/%d)", label, p.Index, p.Count)
+		}
+		m.mu.Lock()
+		m.progress = &LiveProgress{Label: label, Done: p.Done, Total: p.Total}
+		m.mu.Unlock()
+		m.broadcast()
+		return
+	}
+	if strings.HasPrefix(line, "[models] downloading ") {
+		label := strings.TrimPrefix(line, "[models] downloading ")
+		if i := strings.Index(label, " ("); i > 0 {
+			label = label[:i]
+		}
+		m.mu.Lock()
+		if m.progress == nil {
+			m.progress = &LiveProgress{Label: label}
+		}
+		m.mu.Unlock()
+		m.broadcast()
+		return
+	}
+	if strings.Contains(line, "Download https://") {
+		m.mu.Lock()
+		if m.progress == nil {
+			m.progress = &LiveProgress{Label: "运行时组件"}
+		}
+		m.mu.Unlock()
+		m.broadcast()
+	}
+}
+
+func (m *LiveManager) Logs(limit int) []LogEntry {
+	m.logMu.Lock()
+	b := m.logs
+	m.logMu.Unlock()
+	if len(b) == 0 {
+		b = readLogFile("live", m.logPath, limit)
+	}
+	if limit > 0 && len(b) > limit {
+		b = b[len(b)-limit:]
+	}
+	out := make([]LogEntry, len(b))
+	copy(out, b)
+	return out
+}
+
+func (m *LiveManager) ClearLogs() error {
+	m.logMu.Lock()
+	m.logs = nil
+	m.logMu.Unlock()
+	if err := os.Remove(m.logPath); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+func (m *LiveManager) OpenLog() error {
+	if _, err := os.Stat(m.logPath); err != nil {
+		return errors.New("还没有实时识别日志")
+	}
+	return mygo.Shell.OpenPath(m.logPath)
+}
+
+func (m *LiveManager) OpenURL() error {
+	st := m.Status()
+	if !st.Running || st.URL == "" {
+		return errors.New("实时识别地址不可用")
+	}
+	return mygo.Shell.OpenExternal(st.URL)
+}
+
+func (m *LiveManager) PickFile() (string, error) {
+	lang := m.core.Language()
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent: m.core.win,
+		Title:  uiText(lang, "dialog.liveFileTitle"),
+		Filters: []mygo.FileFilter{{
+			Name:       uiText(lang, "dialog.liveFileFilter"),
+			Extensions: []string{"mkv", "mp4", "mov", "webm", "ts", "avi"},
+		}},
+	})
+	if err != nil {
+		return "", err
+	}
+	if len(paths) == 0 {
+		return "", errors.New("已取消")
+	}
+	return paths[0], nil
+}
+
+func livePortAvailable(port int) bool {
+	if port < 1 || port > 65535 {
+		return false
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	_ = ln.Close()
+	return true
+}

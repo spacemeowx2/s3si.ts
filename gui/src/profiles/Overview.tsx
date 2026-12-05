@@ -10,7 +10,7 @@ import {
   parseTime,
 } from "../utils/format";
 import { Icon } from "../components/icons";
-import { Spinner, StatusDot } from "../components/ui";
+import { Spinner, StatCard, StatusDot } from "../components/ui";
 import { EXPORTERS, profileStatus } from "./model";
 
 export function Overview({
@@ -229,25 +229,5 @@ export function Overview({
         </section>
       </div>
     </div>
-  );
-}
-
-function StatCard({
-  label,
-  value,
-  hint,
-  tone,
-}: {
-  label: string;
-  value: string;
-  hint: string;
-  tone: "ok" | "info" | "idle";
-}) {
-  return (
-    <section className={cls("card stat-card", `stat-${tone}`)}>
-      <span className="stat-label">{label}</span>
-      <strong className="stat-value">{value}</strong>
-      <span className="stat-hint">{hint}</span>
-    </section>
   );
 }

@@ -141,3 +141,117 @@ type Settings struct {
 	LastUpdateCheck *time.Time `json:"lastUpdateCheck,omitempty"`
 	S3siVersion     string     `json:"s3siVersion,omitempty"`
 }
+
+// LiveSettings are the GUI-side preferences of the live overlay server.
+// They live in <user data>/live.json, not in settings.json.
+type LiveSettings struct {
+	SourceKind    string `json:"sourceKind"` // "live" or "file"
+	Source        string `json:"source"`
+	File          string `json:"file"`
+	Loop          bool   `json:"loop"`
+	Realtime      bool   `json:"realtime"`
+	Port          int    `json:"port"`
+	FPS           int    `json:"fps"`
+	AutoLayout    bool   `json:"autoLayout"`
+	Team          bool   `json:"team"`
+	LLM           bool   `json:"llm"`
+	LLMUrl        string `json:"llmUrl"`
+	LLMModel      string `json:"llmModel"`
+	OffsetX       int    `json:"offsetX"`
+	OffsetY       int    `json:"offsetY"`
+	ModelsBaseURL string `json:"modelsBaseUrl"`
+	FFmpegPath    string `json:"ffmpegPath"`
+	FFmpegBaseURL string `json:"ffmpegBaseUrl"`
+	StartOnLaunch bool   `json:"startOnLaunch"`
+	AutoRestart   bool   `json:"autoRestart"`
+}
+
+// LiveSource is one capture device reported by ffmpeg's DirectShow list.
+type LiveSource struct {
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+}
+
+// LiveModel progress is shown while models download on demand.
+type LiveProgress struct {
+	Label string `json:"label"`
+	Done  int64  `json:"done"`
+	Total int64  `json:"total"`
+}
+
+// LiveHealth is the slice of /healthz used by the live page.
+type LiveHealth struct {
+	Active        bool    `json:"active"`
+	Error         string  `json:"error"`
+	BattleID      int     `json:"battleId"`
+	Kills         int     `json:"kills"`
+	Deaths        int     `json:"deaths"`
+	Assists       int     `json:"assists"`
+	AliveSelf     int     `json:"aliveSelf"`
+	AliveEnemy    int     `json:"aliveEnemy"`
+	TeamKills     int     `json:"teamKills"`
+	TeamDeaths    int     `json:"teamDeaths"`
+	BattleT       float64 `json:"battleT"`
+	Timer         float64 `json:"timer"`
+	HasTimer      bool    `json:"hasTimer"`
+	FPS           float64 `json:"fps"`
+	Scene         string  `json:"scene"`
+	Context       string  `json:"context"`
+	HMM           string  `json:"hmm"`
+	Confidence    float64 `json:"confidence"`
+	LagMs         float64 `json:"lagMs"`
+	ProcessMs     float64 `json:"processMs"`
+	DroppedFrames int     `json:"droppedFrames"`
+	LayoutX       int     `json:"layoutX"`
+	LayoutY       int     `json:"layoutY"`
+	HasLayout     bool    `json:"hasLayout"`
+}
+
+// LiveStatus is the live server state pushed to the page.
+type LiveStatus struct {
+	State         string        `json:"state"` // stopped|preparing|starting|running|reconnecting|error
+	Message       string        `json:"message"`
+	Error         string        `json:"error"`
+	Running       bool          `json:"running"`
+	URL           string        `json:"url"`
+	Port          int           `json:"port"`
+	SourceKind    string        `json:"sourceKind"`
+	Source        string        `json:"source"`
+	StartedAt     string        `json:"startedAt"`
+	UptimeSeconds int           `json:"uptimeSeconds"`
+	Clients       int           `json:"clients"`
+	Mode          string        `json:"mode"`
+	Health        *LiveHealth   `json:"health"`
+	Progress      *LiveProgress `json:"progress"`
+	ModelsReady   bool          `json:"modelsReady"`
+	ModelsBytes   int64         `json:"modelsBytes"`
+	ModelsTotal   int64         `json:"modelsTotal"`
+	LogPath       string        `json:"logPath"`
+	AutoRestart   bool          `json:"autoRestart"`
+}
+
+// LiveInfo is the preflight report shown before starting.
+type LiveInfo struct {
+	Platform            string `json:"platform"`
+	Supported           bool   `json:"supported"`
+	SupportedDetail     string `json:"supportedDetail"`
+	DenoPath            string `json:"denoPath"`
+	DenoVersion         string `json:"denoVersion"`
+	DenoError           string `json:"denoError"`
+	FFmpegPath          string `json:"ffmpegPath"`
+	FFmpegVersion       string `json:"ffmpegVersion"`
+	FFmpegError         string `json:"ffmpegError"`
+	FFmpegDownloadable  bool   `json:"ffmpegDownloadable"`
+	FFmpegDownloadSize  int64  `json:"ffmpegDownloadSize"`
+	FFmpegDownloadError string `json:"ffmpegDownloadError"`
+	ModelsReady         bool   `json:"modelsReady"`
+	ModelsBytes         int64  `json:"modelsBytes"`
+	ModelsTotal         int64  `json:"modelsTotal"`
+	RuntimeRoot         string `json:"runtimeRoot"`
+	ScriptVersion       string `json:"scriptVersion"`
+	ScriptError         string `json:"scriptError"`
+	LogPath             string `json:"logPath"`
+	Port                int    `json:"port"`
+	PortAvailable       bool   `json:"portAvailable"`
+	ConfiguredSource    string `json:"configuredSource"`
+}
