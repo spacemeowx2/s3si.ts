@@ -1,0 +1,47 @@
+{
+  "match_id": "2026-11-29_07-04-37",
+  "source": "manual frame review at 2 Hz plus the result-screen totals",
+  "annotated_subset": false,
+  "scope": {
+    "annotation_scope": "full battle 64.0-371.0 s; every death was confirmed on a frame showing either the centre banner or the bottom-right countdown",
+    "verified_deaths": 7,
+    "verified_kill_feed_rows": 12,
+    "result_screen": {
+      "t": 400.0,
+      "turf_p": 1360,
+      "splats_and_assists": 16,
+      "deaths": 7,
+      "specials": 4,
+      "outcome": "LOSE"
+    },
+    "note": "The result screen combines splats and assists in its first counter (16); the 12 events below are the direct '击倒了<name>' feed rows. The 7 result-screen deaths match the 7 verified death frames. The old live overlay reported 9 kills / 10 deaths at 375 s and disagrees with the result screen."
+  },
+  "result": {
+    "outcome": "LOSE",
+    "turf_p": 1360,
+    "splats_and_assists": 16,
+    "deaths": 7,
+    "specials": 4
+  },
+  "events": [
+    { "event": "kill", "t": 97.5, "victim": "みかたげーたのしい" },
+    { "event": "kill", "t": 107.88, "victim": "Cardinal" },
+    { "event": "kill", "t": 110.5, "victim": "みちょべるみ" },
+    { "event": "death", "t": 130.0 },
+    { "event": "kill", "t": 156.0, "victim": "ごまあぶら〜" },
+    { "event": "death", "t": 157.95 },
+    { "event": "kill", "t": 189.0, "victim": "Cardinal" },
+    { "event": "kill", "t": 193.38, "victim": "ごまあぶら〜" },
+    { "event": "death", "t": 208.0 },
+    { "event": "kill", "t": 219.38, "victim": "みかたげーたのしい" },
+    { "event": "kill", "t": 252.88, "victim": "みちょべるみ" },
+    { "event": "kill", "t": 256.5, "victim": "ごまあぶら〜" },
+    { "event": "death", "t": 267.4 },
+    { "event": "kill", "t": 303.38, "victim": "ごまあぶら〜" },
+    { "event": "kill", "t": 311.0, "victim": "みかたげーたのしい" },
+    { "event": "death", "t": 314.0 },
+    { "event": "kill", "t": 341.0, "victim": "みかたげーたのしい" },
+    { "event": "death", "t": 347.0 },
+    { "event": "death", "t": 362.9 }
+  ]
+}

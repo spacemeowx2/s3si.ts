@@ -1,0 +1,856 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=1920, height=1080">
+    <title>S3 Live Overlay</title>
+    <style>
+    :root {
+      --ink: #17131f;
+      --paper: #f7f3e8;
+      --orange: #ff8a00;
+      --orange-soft: #ffb347;
+      --blue: #2a6cff;
+      --blue-soft: #7aa7ff;
+      --green: #b6ff3b;
+      --red: #ff5c7a;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    html,
+    body {
+      margin: 0;
+      width: 1920px;
+      height: 1080px;
+      overflow: hidden;
+      background: transparent;
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      color: var(--paper);
+    }
+    #hud {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      transition: opacity .25s ease;
+    }
+    #hud.idle {
+      opacity: 0;
+    }
+
+    .panel {
+      background: rgba(15, 13, 22, .84);
+      border: 3px solid rgba(255,255,255,.14);
+      border-radius: 18px 26px 16px 24px;
+      box-shadow: 0 10px 30px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.12);
+      backdrop-filter: blur(2px);
+    }
+
+    /* Top-left: K/D only. The game kill feed and respawn icon are on the
+       right side; nothing here may reach x>=560 below y=860. */
+    #score {
+      position: absolute;
+      left: 52px;
+      top: 38px;
+      display: flex;
+      gap: 10px;
+    }
+    .scorebox {
+      min-width: 150px;
+      padding: 10px 22px 12px;
+      text-align: center;
+      position: relative;
+      overflow: hidden;
+    }
+    .scorebox b {
+      display: block;
+      font-size: 62px;
+      line-height: .95;
+      font-weight: 900;
+      letter-spacing: -.03em;
+      text-shadow: 0 4px 0 rgba(0,0,0,.35);
+    }
+    .scorebox span {
+      display: block;
+      margin-top: 2px;
+      font-size: 16px;
+      font-weight: 900;
+      letter-spacing: .18em;
+      opacity: .85;
+    }
+    #kbox b {
+      color: var(--orange);
+    }
+    #dbox b {
+      color: var(--blue-soft);
+    }
+    #kbox::after,
+    #dbox::after {
+      content: "";
+      position: absolute;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      height: 5px;
+      background: linear-gradient(90deg, var(--orange), var(--orange-soft));
+    }
+    #dbox::after {
+      background: linear-gradient(90deg, var(--blue), var(--blue-soft));
+    }
+
+    #team-status {
+      position: absolute;
+      left: 52px;
+      top: 150px;
+      display: flex;
+      align-items: center;
+      gap: 18px;
+      padding: 8px 16px;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: .10em;
+      color: rgba(255,255,255,.7);
+    }
+    #team-status b {
+      font-size: 22px;
+      line-height: 1;
+      color: var(--paper);
+    }
+    #alive-self {
+      color: var(--green) !important;
+    }
+    #alive-enemy {
+      color: var(--red) !important;
+    }
+    #team-status .team-kd {
+      padding-left: 14px;
+      border-left: 1px solid rgba(255,255,255,.14);
+      letter-spacing: .08em;
+    }
+    #team-status .team-kd b {
+      font-size: 18px;
+      color: var(--orange-soft);
+    }
+
+    /* Per-victim counts, left column only. */
+    #victims {
+      position: absolute;
+      left: 52px;
+      top: 200px;
+      width: 500px;
+      padding: 14px 18px 10px;
+    }
+    .panel-title {
+      font-size: 14px;
+      font-weight: 900;
+      letter-spacing: .18em;
+      color: var(--orange-soft);
+      margin-bottom: 6px;
+    }
+    #victim-list {
+      display: flex;
+      flex-direction: column;
+    }
+    .victim-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 7px 0;
+      border-top: 1px solid rgba(255,255,255,.08);
+      min-height: 48px;
+    }
+    .victim-row:first-child {
+      border-top: 0;
+    }
+    .victim-name {
+      font-size: 24px;
+      font-weight: 900;
+      line-height: 1.2;
+      max-width: 370px;
+    }
+    .victim-meaning {
+      font-style: normal;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0;
+      color: rgba(255,255,255,.58);
+      margin-left: 3px;
+    }
+    .victim-count {
+      margin-left: auto;
+      font-size: 28px;
+      font-weight: 900;
+      color: var(--orange);
+      letter-spacing: -.02em;
+    }
+    .victim-empty {
+      padding: 10px 0 12px;
+      font-size: 18px;
+      font-weight: 800;
+      letter-spacing: .12em;
+      color: rgba(255,255,255,.45);
+    }
+
+    /* Cumulative K/D timeline. Kept below the map's left-middle ally badge
+       (full-frame y 465-585) and above the bottom-left control indicator. */
+    #chart-panel {
+      position: absolute;
+      left: 30px;
+      top: 600px;
+      width: 480px;
+      padding: 12px 16px 8px;
+      background: rgba(15, 13, 22, .93);
+    }
+    .chart-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 2px;
+    }
+    .chart-title {
+      font-size: 14px;
+      font-weight: 900;
+      letter-spacing: .16em;
+      color: var(--orange-soft);
+    }
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      gap: 6px 10px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: .06em;
+      color: rgba(255,255,255,.7);
+    }
+    .legend i {
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      margin-right: 5px;
+      vertical-align: -1px;
+    }
+    .legend .k {
+      background: var(--orange);
+    }
+    .legend .d {
+      background: var(--blue-soft);
+    }
+    .legend .tk {
+      background: var(--orange-soft);
+      opacity: .65;
+    }
+    .legend .td {
+      background: var(--blue-soft);
+      opacity: .65;
+    }
+    #chart {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    #multi {
+      position: absolute;
+      left: 50%;
+      top: 220px;
+      transform: translateX(-50%);
+      font-size: 96px;
+      font-weight: 900;
+      letter-spacing: .02em;
+      color: #fff;
+      text-shadow:
+        0 0 0 #000,
+        4px 4px 0 #000,
+        -4px 4px 0 #000,
+        4px -4px 0 #000,
+        -4px -4px 0 #000,
+        0 18px 40px rgba(0,0,0,.5);
+      opacity: 0;
+      pointer-events: none;
+    }
+    #multi.show {
+      animation: pop 1.4s cubic-bezier(.2,.9,.2,1.3) both;
+    }
+    @keyframes pop {
+      0% {
+        opacity: 0;
+        transform: translateX(-50%) scale(.6) rotate(-4deg);
+      }
+      18% {
+        opacity: 1;
+        transform: translateX(-50%) scale(1.12) rotate(2deg);
+      }
+      32% {
+        transform: translateX(-50%) scale(1) rotate(-1deg);
+      }
+      78% {
+        opacity: 1;
+        transform: translateX(-50%) scale(1.02) rotate(0);
+      }
+      100% {
+        opacity: 0;
+        transform: translateX(-50%) scale(.98);
+      }
+    }
+    /* Latency badge. Hidden while the pipeline keeps up; it only appears
+       when the picture we analyse is older than the game, so a stall can
+       never go unnoticed on stream. */
+    #lag {
+      position: absolute;
+      right: 36px;
+      top: 26px;
+      padding: 8px 16px;
+      border-radius: 12px;
+      background: rgba(96, 8, 20, .88);
+      border: 2px solid rgba(255, 92, 122, .9);
+      box-shadow: 0 6px 18px rgba(0, 0, 0, .45);
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: .06em;
+      color: #ffdbe2;
+      opacity: 0;
+      transition: opacity .2s ease;
+      pointer-events: none;
+    }
+    #lag.show {
+      opacity: 1;
+    }
+    </style>
+  </head>
+  <body>
+    <div id="lag"></div>
+    <div id="hud" class="idle">
+      <div id="score">
+        <div class="panel scorebox"
+          id="kbox"><b id="kills">0</b><span>KILLS</span></div>
+        <div class="panel scorebox"
+          id="dbox"><b id="deaths">0</b><span>DEATHS</span></div>
+      </div>
+
+      <div id="team-status" class="panel">
+        <span>ALIVE <b id="alive-self">4</b> : <b id="alive-enemy">4</b></span>
+        <span
+          class="team-kd">TEAM K <b id="team-kills">0</b> / D <b id="team-deaths">0</b></span>
+      </div>
+
+      <div id="victims" class="panel">
+        <div class="panel-title">ENEMIES</div>
+        <div id="victim-list"></div>
+      </div>
+
+      <div id="chart-panel" class="panel">
+        <div class="chart-head">
+          <span class="chart-title">K/D TIMELINE</span>
+          <span class="legend">
+            <span><i class="k"></i>K</span>
+            <span><i class="d"></i>D</span>
+            <span><i class="tk"></i>TEAM K</span>
+            <span><i class="td"></i>TEAM D</span>
+          </span>
+        </div>
+        <canvas id="chart" width="1000" height="520"></canvas>
+      </div>
+
+      <div id="multi"></div>
+    </div>
+    <script>
+    (() => {
+      const $ = (id) => document.getElementById(id);
+      const victimList = $("victim-list");
+      const chart = $("chart");
+      const ctx = chart.getContext("2d");
+
+      let kills = 0;
+      let deaths = 0;
+      let aliveSelf = 4;
+      let aliveEnemy = 4;
+      let teamKills = 0;
+      let teamDeaths = 0;
+      let killTimes = [];
+      let multiTimer = null;
+      let victims = [];
+      let pendingNames = new Map();
+      let chartPoints = [];
+      let lastChartT = 0;
+      let battleId = 0;
+      let lastMsgAt = Date.now();
+      let pipelineLag = 0;
+      let failures = 0;
+
+      function setCounts(k, d) {
+        kills = Number(k) || 0;
+        deaths = Number(d) || 0;
+        $("kills").textContent = kills;
+        $("deaths").textContent = deaths;
+      }
+
+      function setVisible(visible) {
+        $("hud").classList.toggle("idle", !visible);
+      }
+
+      function setTeam(msg) {
+        if (typeof msg.alive_self === "number") aliveSelf = msg.alive_self;
+        if (typeof msg.alive_enemy === "number") aliveEnemy = msg.alive_enemy;
+        if (typeof msg.team_kills === "number") teamKills = msg.team_kills;
+        if (typeof msg.team_deaths === "number") teamDeaths = msg.team_deaths;
+        $("alive-self").textContent = aliveSelf;
+        $("alive-enemy").textContent = aliveEnemy;
+        $("team-kills").textContent = teamKills;
+        $("team-deaths").textContent = teamDeaths;
+      }
+
+      function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, (c) =>
+          ({
+            "&": "&amp;",
+            "<": "&lt;",
+            ">": "&gt;",
+            '"': "&quot;",
+            "'": "&#39;",
+          })[c]);
+      }
+
+      // ---- victim rows ------------------------------------------------------
+      // The server assigns one identity per player, so OCR spellings of the
+      // same name never split into separate rows.  Until the vision model
+      // answers, the row shows the OCR reading; the late name event replaces
+      // it for every kill of that identity.
+
+      function addVictim(candidate) {
+        const pending = candidate.clusterId != null
+          ? pendingNames.get(candidate.clusterId)
+          : null;
+        if (pending && candidate.clusterId != null) {
+          pendingNames.delete(candidate.clusterId);
+        }
+        victims.push({
+          text: pending?.name || candidate.text || null,
+          meaning: pending?.meaning || candidate.meaning || null,
+          clusterId: candidate.clusterId != null ? candidate.clusterId : null,
+          count: 1,
+        });
+        mergeVictims();
+        victims.sort((a, b) => b.count - a.count);
+        victims = victims.slice(0, 4);
+        renderVictims();
+      }
+
+      function mergeVictims() {
+        const byKey = new Map();
+        const merged = [];
+        for (const v of victims) {
+          const key = v.clusterId != null
+            ? `id:${v.clusterId}`
+            : v.text
+            ? `text:${v.text}`
+            : null;
+          if (key == null) {
+            merged.push(v);
+            continue;
+          }
+          const existing = byKey.get(key);
+          if (existing) {
+            existing.count += v.count;
+            if (!existing.meaning && v.meaning) existing.meaning = v.meaning;
+            if (!existing.text && v.text) existing.text = v.text;
+          } else {
+            byKey.set(key, v);
+            merged.push(v);
+          }
+        }
+        victims = merged;
+      }
+
+      function applyName(id, name, meaning, merged) {
+        const ids = new Set([id, ...(Array.isArray(merged) ? merged : [])]);
+        let hit = false;
+        for (const v of victims) {
+          if (ids.has(v.clusterId)) {
+            v.clusterId = id;
+            v.text = name;
+            v.meaning = meaning || null;
+            hit = true;
+          }
+        }
+        for (const old of ids) {
+          if (old !== id) pendingNames.delete(old);
+        }
+        if (!hit) {
+          pendingNames.set(id, { name, meaning: meaning || null });
+          return;
+        }
+        mergeVictims();
+        victims.sort((a, b) => b.count - a.count);
+        victims = victims.slice(0, 4);
+        renderVictims();
+      }
+
+      function renderVictims() {
+        if (victims.length === 0) {
+          victimList.innerHTML =
+            '<div class="victim-empty">WAITING FOR SPLATS</div>';
+          return;
+        }
+        victimList.innerHTML = victims.map((v) => {
+          const meaning = v.meaning
+            ? `<em class="victim-meaning">（${escapeHtml(v.meaning)}）</em>`
+            : "";
+          const name = v.text
+            ? `<span class="victim-name">${escapeHtml(v.text)}${meaning}</span>`
+            : `<span class="victim-name">ENEMY${meaning}</span>`;
+          return `<div class="victim-row">${name}<span class="victim-count">x${v.count}</span></div>`;
+        }).join("");
+      }
+
+      function addKillVictim(ev) {
+        addVictim({
+          text: ev.victim || null,
+          meaning: ev.victim_meaning || ev.meaning || null,
+          clusterId: ev.victim_id != null ? ev.victim_id : null,
+        });
+      }
+
+      // ---- cumulative K/D chart ---------------------------------------------
+      function formatTime(sec) {
+        const s = Math.max(0, Math.round(sec));
+        return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+      }
+
+      function addChartPoint(t, k, d, tk = teamKills, td = teamDeaths) {
+        if (typeof t !== "number" || !isFinite(t)) return;
+        if (t < lastChartT - 2) {
+          chartPoints = [];
+          lastChartT = 0;
+        }
+        // Kill/death events carry the time the ribbon appeared, which can be
+        // older than the last state broadcast. Draw them at "now" so the line
+        // never travels backwards.
+        if (t < lastChartT) t = lastChartT;
+        // Always anchor the timeline at the battle start, even if the first
+        // state/event arrives a few seconds in.
+        if (chartPoints.length === 0 && t > 0.5) {
+          chartPoints.push({ t: 0, k: 0, d: 0, tk: 0, td: 0 });
+        }
+        lastChartT = Math.max(lastChartT, t);
+        const last = chartPoints[chartPoints.length - 1];
+        if (
+          last && Math.abs(last.t - t) < 0.01 &&
+          last.k === k && last.d === d && last.tk === tk && last.td === td
+        ) return;
+        chartPoints.push({ t, k, d, tk, td });
+        if (chartPoints.length > 900) chartPoints.shift();
+        drawChart();
+      }
+
+      function drawChart() {
+        const W = chart.width;
+        const H = chart.height;
+        const padL = 62;
+        const padR = 62;
+        const padT = 18;
+        const padB = 46;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+        ctx.clearRect(0, 0, W, H);
+        if (chartPoints.length === 0) {
+          chartPoints = [{ t: 0, k: 0, d: 0, tk: 0, td: 0 }];
+        }
+
+        const xMax = lastChartT > 180
+          ? Math.ceil((lastChartT + 10) / 60) * 60
+          : Math.max(60, Math.ceil((lastChartT + 10) / 30) * 30);
+        // Two independent scales: personal K/D on the left, team K/D on the
+        // right. Team totals dwarf personal counts, so one shared axis would
+        // flatten the personal lines.
+        const personalMax = Math.max(
+          4,
+          ...chartPoints.map((p) => Math.max(p.k, p.d)),
+        );
+        const teamMax = Math.max(
+          4,
+          ...chartPoints.map((p) => Math.max(p.tk ?? 0, p.td ?? 0)),
+        );
+        const yMaxP = Math.ceil(personalMax / 2) * 2;
+        const yMaxT = Math.ceil(teamMax / 2) * 2;
+
+        const X = (t) => padL + (t / xMax) * plotW;
+        const Yp = (v) => padT + plotH - (v / yMaxP) * plotH;
+        const Yt = (v) => padT + plotH - (v / yMaxT) * plotH;
+
+        ctx.lineWidth = 1;
+        ctx.font = "600 20px 'Segoe UI', sans-serif";
+        ctx.textBaseline = "middle";
+
+        // Grid + time labels.
+        const xStep = xMax <= 180 ? 30 : 60;
+        for (let t = 0; t <= xMax; t += xStep) {
+          const x = X(t);
+          ctx.strokeStyle = "rgba(255,255,255,.10)";
+          ctx.beginPath();
+          ctx.moveTo(x, padT);
+          ctx.lineTo(x, padT + plotH);
+          ctx.stroke();
+          if (t % 60 === 0 || xStep === 30) {
+            ctx.fillStyle = "rgba(255,255,255,.55)";
+            ctx.textAlign = "center";
+            ctx.fillText(formatTime(t), x, H - 20);
+          }
+        }
+
+        // A few unlabelled horizontal guides; only the two scale maxima are
+        // printed, one on each side.
+        for (let i = 0; i <= 4; i++) {
+          const y = padT + (plotH * i) / 4;
+          ctx.strokeStyle = "rgba(255,255,255,.08)";
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(padL + plotW, y);
+          ctx.stroke();
+        }
+        ctx.font = "700 18px 'Segoe UI', sans-serif";
+        ctx.fillStyle = "rgba(255,255,255,.72)";
+        ctx.textAlign = "left";
+        ctx.fillText(String(yMaxP), 10, padT + 8);
+        ctx.textAlign = "right";
+        ctx.fillText(String(yMaxT), W - 10, padT + 8);
+        ctx.font = "700 11px 'Segoe UI', sans-serif";
+        ctx.fillStyle = "rgba(255,255,255,.42)";
+        ctx.textAlign = "left";
+        ctx.fillText("SELF", 10, padT + 26);
+        ctx.textAlign = "right";
+        ctx.fillText("TEAM", W - 10, padT + 26);
+
+        const line = (
+          key,
+          color,
+          dash = false,
+          width = 5,
+          alpha = 1,
+          scale = Yp,
+        ) => {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          ctx.lineJoin = "round";
+          ctx.lineCap = "round";
+          ctx.globalAlpha = alpha;
+          ctx.setLineDash(dash ? [12, 9] : []);
+          ctx.shadowColor = color;
+          ctx.shadowBlur = dash ? 0 : 10;
+          ctx.beginPath();
+          chartPoints.forEach((p, i) => {
+            const x = X(p.t);
+            const y = scale(p[key] ?? 0);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+          ctx.shadowBlur = 0;
+        };
+        line("tk", "#ffb347", true, 3, .8, Yt);
+        line("td", "#7aa7ff", true, 3, .8, Yt);
+        line("k", "#ff8a00");
+        line("d", "#7aa7ff");
+
+        // Event dots, only where the count changed.
+        let prevK = -1;
+        let prevD = -1;
+        for (const p of chartPoints) {
+          if (p.k !== prevK) {
+            ctx.fillStyle = "#ff8a00";
+            ctx.beginPath();
+            ctx.arc(X(p.t), Yp(p.k), 4, 0, Math.PI * 2);
+            ctx.fill();
+            prevK = p.k;
+          }
+          if (p.d !== prevD) {
+            ctx.fillStyle = "#7aa7ff";
+            ctx.beginPath();
+            ctx.arc(X(p.t), Yp(p.d), 4, 0, Math.PI * 2);
+            ctx.fill();
+            prevD = p.d;
+          }
+        }
+      }
+
+      // ---- multi-kill banner -------------------------------------------------
+      function chainKill() {
+        const now = performance.now();
+        killTimes = killTimes.filter((t) => now - t < 6000);
+        killTimes.push(now);
+        const n = killTimes.length;
+        if (n >= 2) {
+          showMulti(n >= 4 ? "QUAD KILL" : n === 3 ? "TRIPLE KILL" : "DOUBLE KILL");
+        }
+      }
+
+      function showMulti(text) {
+        const el = $("multi");
+        el.textContent = text;
+        el.classList.remove("show");
+        void el.offsetWidth;
+        el.classList.add("show");
+        clearTimeout(multiTimer);
+        multiTimer = setTimeout(() => el.classList.remove("show"), 1500);
+      }
+
+      function resetOverlay() {
+        setCounts(0, 0);
+        setTeam({
+          alive_self: 4,
+          alive_enemy: 4,
+          team_kills: 0,
+          team_deaths: 0,
+        });
+        victims = [];
+        pendingNames = new Map();
+        chartPoints = [];
+        lastChartT = 0;
+        killTimes = [];
+        renderVictims();
+        drawChart();
+      }
+
+      function connect() {
+        const proto = location.protocol === "https:" ? "wss" : "ws";
+        const ws = new WebSocket(`${proto}://${location.host}/ws`);
+        ws.onmessage = (e) => {
+          lastMsgAt = Date.now();
+          let msg;
+          try {
+            msg = JSON.parse(e.data);
+          } catch {
+            return;
+          }
+          if (msg.type === "reset") {
+            resetOverlay();
+            return;
+          }
+          if (msg.type === "name") {
+            if (msg.id && msg.victim) {
+              applyName(
+                msg.id,
+                msg.victim,
+                msg.meaning || null,
+                msg.merged || [],
+              );
+            }
+            return;
+          }
+          if (msg.type === "hydrate") {
+            // A Browser Source opened/reloaded mid-battle receives the full
+            // accumulated victims + chart immediately instead of waiting for
+            // the next kill.
+            if (typeof msg.battle_id === "number") battleId = msg.battle_id;
+            const list = Array.isArray(msg.victims) ? msg.victims : [];
+            victims = list.map((v) => ({
+              text: v.name || v.victim || null,
+              meaning: v.meaning || null,
+              clusterId: v.id != null ? v.id : null,
+              count: Number(v.count) || 0,
+            }));
+            mergeVictims();
+            victims.sort((a, b) => b.count - a.count);
+            victims = victims.slice(0, 4);
+            const points = Array.isArray(msg.chartPoints) ? msg.chartPoints : [];
+            chartPoints = points.map((p) => ({
+              t: Number(p.t) || 0,
+              k: Number(p.k) || 0,
+              d: Number(p.d) || 0,
+              tk: Number(p.tk) || 0,
+              td: Number(p.td) || 0,
+            })).slice(-900);
+            lastChartT = chartPoints.length
+              ? chartPoints[chartPoints.length - 1].t
+              : 0;
+            renderVictims();
+            drawChart();
+            return;
+          }
+          if (msg.type === "state") {
+            const live = msg.live === true;
+            pipelineLag = Number(msg.lag_ms) || 0;
+            setVisible(!live || msg.active === true);
+            // The analyzer increments battle_id when a battle starts. That is
+            // the authoritative reset signal, not a 0/0 count heuristic.
+            if (typeof msg.battle_id === "number" && msg.battle_id !== battleId) {
+              battleId = msg.battle_id;
+              resetOverlay();
+            }
+            setCounts(msg.kills, msg.deaths);
+            setTeam(msg);
+            if (msg.active && typeof msg.battle_t === "number") {
+              addChartPoint(
+                msg.battle_t,
+                msg.kills,
+                msg.deaths,
+                msg.team_kills,
+                msg.team_deaths,
+              );
+            }
+            return;
+          }
+          if (msg.type === "event") {
+            setVisible(true);
+            if (typeof msg.kills === "number") setCounts(msg.kills, msg.deaths);
+            setTeam(msg);
+            if (typeof msg.battle_t === "number") {
+              addChartPoint(
+                msg.battle_t,
+                msg.kills,
+                msg.deaths,
+                msg.team_kills,
+                msg.team_deaths,
+              );
+            }
+            if (msg.event === "kill") {
+              addKillVictim(msg);
+              chainKill();
+            }
+          }
+        };
+        ws.onopen = () => {
+          failures = 0;
+          lastMsgAt = Date.now();
+        };
+        ws.onclose = () => {
+          failures++;
+          // Chromium throttles timers in hidden browser sources, so a dead
+          // socket can stay dead for minutes.  After a long outage reload the
+          // page: that also picks up a newer overlay.html from the server.
+          if (failures > 15) {
+            location.reload();
+            return;
+          }
+          setTimeout(connect, failures < 3 ? 500 : 1500);
+        };
+        ws.onerror = () => ws.close();
+      }
+
+      // Surface a stalled pipeline or a dead socket on the page itself; a
+      // silent overlay would otherwise look like "the analyser is just slow".
+      setInterval(() => {
+        const silence = Date.now() - lastMsgAt;
+        const lag = Math.max(pipelineLag, silence - 1500);
+        const el = $("lag");
+        if (silence > 4000) {
+          el.textContent = `⚠ 数据中断 ${Math.round(silence / 1000)}s`;
+        } else if (lag > 900) {
+          el.textContent = `⚠ 延迟 ${(lag / 1000).toFixed(1)}s`;
+        } else {
+          el.classList.remove("show");
+          return;
+        }
+        el.classList.add("show");
+      }, 500);
+
+      renderVictims();
+      drawChart();
+      connect();
+    })();
+    </script>
+  </body>
+</html>

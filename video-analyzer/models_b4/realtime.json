@@ -1,0 +1,24 @@
+{
+  "icon": {
+    "slope": 0.46,
+    "hazard_alive_per_s": 0.0132,
+    "hazard_dead_per_s": 0.1514,
+    "lr_min": -4.0155,
+    "lr_max": 6.6357,
+    "val_video": "2026-11-26 03-04-28.mkv"
+  },
+  "map": {
+    "row_slope": 0.93,
+    "row_confusion": [
+      [
+        1173,
+        0
+      ],
+      [
+        15,
+        125
+      ]
+    ],
+    "val_video": "2026-11-26 06-43-18.mkv"
+  }
+}

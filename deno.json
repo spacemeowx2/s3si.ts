@@ -6,7 +6,13 @@
     "fmt:check": "deno fmt --check",
     "lint": "deno lint",
     "run": "deno run -A",
+    "live": "deno task --cwd video-analyzer live",
     "gen": "deno run -A ./scripts/update-constant.ts"
+  },
+  "test": {
+    "include": [
+      "src/"
+    ]
   },
   "fmt": {
     "exclude": [
@@ -15,7 +21,14 @@
       ".vscode/",
       ".github/",
       "gui/",
-      "profile.json"
+      "profile.json",
+      "video-analyzer/models_b4/",
+      "video-analyzer/detect/models/",
+      "video-analyzer/recognition/models/",
+      "video-analyzer/recognition/gold/",
+      "video-analyzer/temporal/models/",
+      "video-analyzer/eval/truth/",
+      "video-analyzer/matches/"
     ]
   },
   "lint": {
@@ -25,7 +38,14 @@
       ".vscode/",
       ".github/",
       "gui/",
-      "profile.json"
+      "profile.json",
+      "video-analyzer/models_b4/",
+      "video-analyzer/detect/models/",
+      "video-analyzer/recognition/models/",
+      "video-analyzer/recognition/gold/",
+      "video-analyzer/temporal/models/",
+      "video-analyzer/eval/truth/",
+      "video-analyzer/matches/"
     ]
   }
 }
