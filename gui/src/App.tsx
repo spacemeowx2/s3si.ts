@@ -112,6 +112,11 @@ const EXPORTERS: Record<string, { label: string; hint: string }> = {
 
 const ALL_EXPORTERS = ["stat.ink", "splashcat", "file"];
 
+const LOGIN_MODES: Array<[string, string, string]> = [
+  ["external", "默认浏览器", "登录后把 npf71… 回调链接粘贴回 s3si"],
+  ["embedded", "内嵌窗口", "在应用内打开 Nintendo 登录页"],
+];
+
 const LANGS = [
   ["zh-CN", "简体中文"],
   ["zh-TW", "繁體中文"],
@@ -402,6 +407,7 @@ function ProfileSettings({
     intervalMinutes: profile.intervalMinutes,
     exporters: profile.exporters.slice(),
     userLang: profile.userLang || "zh-CN",
+    loginMode: profile.loginMode || "external",
     nxapiClientId: profile.nxapiClientId || "",
     statInkApiKey: profile.statInkApiKey || "",
     splashcatApiKey: profile.splashcatApiKey || "",
@@ -511,6 +517,19 @@ function ProfileSettings({
             {form.exporters.includes("splashcat") ? (
               <small>Splashcat 需要英文名称数据，使用 Splashcat 时会自动设为 English (US)。</small>
             ) : null}
+          </label>
+          <label className="field">
+            <span>登录方式</span>
+            <select value={form.loginMode} onChange={(e) => set("loginMode", e.target.value)}>
+              {LOGIN_MODES.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
+            <small>
+              {LOGIN_MODES.find(([value]) => value === form.loginMode)?.[2]}
+            </small>
           </label>
         </div>
       </section>
@@ -852,15 +871,18 @@ export default function App() {
     }
   };
 
-  const beginLogin = (p: ProfileView) => {
+  const beginLogin = (p: ProfileView, mode?: string) => {
+    const loginMode =
+      mode || p.loginMode || (appInfo?.platform === "darwin" ? "external" : "embedded");
     setManualUrl("");
     setLoginState({
       profileId: p.id,
       state: "waiting",
       message: "正在准备 Nintendo 登录…",
       url: "",
+      mode: loginMode,
     });
-    S3SI.login(p.id).catch((err) => {
+    S3SI.login(p.id, loginMode).catch((err) => {
       setLoginState(null);
       notify("error", errText(err));
     });
@@ -922,6 +944,26 @@ export default function App() {
   const loginProfile = loginState
     ? profiles.find((p) => p.id === loginState.profileId) ?? null
     : null;
+
+  const manualCallbackForm = (
+    <div className="manual-row">
+      <input
+        type="text"
+        value={manualUrl}
+        onChange={(e) => setManualUrl(e.target.value)}
+        placeholder="npf71b963c1b7b6d119://auth#session_token_code=…"
+        autoFocus={loginState?.mode === "external"}
+      />
+      <button
+        type="button"
+        className="btn small"
+        onClick={() => void submitManual()}
+        disabled={manualBusy || !manualUrl.trim()}
+      >
+        {manualBusy ? <Spinner size={14} /> : "提交"}
+      </button>
+    </div>
+  );
 
   return (
     <div className="app">
@@ -1267,6 +1309,10 @@ export default function App() {
               <li>会发送到 nxapi：Nintendo Account ID、ID token、Coral token，以及 Coral API 请求与响应数据。</li>
               <li>不会发送到 nxapi：你的 Nintendo 密码和 session token。</li>
             </ul>
+            <p className="consent-note">
+              当前登录方式：
+              {consentFor.loginMode === "embedded" ? "内嵌窗口" : "默认浏览器"}，可在「设置 → 登录方式」中切换。
+            </p>
             <p className="consent-note">选择“同意并继续”后，这个 profile 会记住你的同意状态。</p>
           </div>
           <div className="modal-actions">
@@ -1302,7 +1348,9 @@ export default function App() {
                 <strong>{loginState.message}</strong>
                 <p>
                   {loginState.state === "waiting"
-                    ? "在弹出的 Nintendo 窗口中登录，完成后会自动返回。"
+                    ? loginState.mode === "external"
+                      ? "已用默认浏览器打开登录页。登录后浏览器会跳到 npf71… 地址，复制整条链接粘贴到下方。"
+                      : "在弹出的 Nintendo 窗口中登录，完成后会自动返回。"
                     : loginState.state === "success"
                       ? "SplatNet 令牌已更新。"
                       : ""}
@@ -1319,28 +1367,23 @@ export default function App() {
                     onClick={() => void runAction(() => S3SI.openURL(loginState.url))}
                   >
                     <Icon name="external" size={15} />
-                    重新打开登录页
+                    {loginState.mode === "external" ? "重新打开浏览器" : "重新打开登录页"}
                   </button>
                 ) : null}
-                <details className="manual-login">
-                  <summary>登录窗口没有自动完成？手动粘贴回调链接</summary>
-                  <div className="manual-row">
-                    <input
-                      type="text"
-                      value={manualUrl}
-                      onChange={(e) => setManualUrl(e.target.value)}
-                      placeholder="npf71b963c1b7b6d119://auth#session_token_code=…"
-                    />
-                    <button
-                      type="button"
-                      className="btn small"
-                      onClick={() => void submitManual()}
-                      disabled={manualBusy || !manualUrl.trim()}
-                    >
-                      {manualBusy ? <Spinner size={14} /> : "提交"}
-                    </button>
+                {loginState.mode === "external" ? (
+                  <div className="manual-login">
+                    <p className="manual-hint">
+                      登录完成后，复制浏览器地址栏里 npf71b963c1b7b6d119://auth#session_token_code=…
+                      开头的整条链接：
+                    </p>
+                    {manualCallbackForm}
                   </div>
-                </details>
+                ) : (
+                  <details className="manual-login">
+                    <summary>登录窗口没有自动完成？手动粘贴回调链接</summary>
+                    {manualCallbackForm}
+                  </details>
+                )}
               </>
             ) : null}
 

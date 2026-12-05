@@ -49,7 +49,7 @@ func (s *Service) AcceptNxapiConsent(id string) error {
 	return s.core.SetNxapiConsent(id)
 }
 
-func (s *Service) Login(id string) error { return s.core.login.Start(id) }
+func (s *Service) Login(id, mode string) error { return s.core.login.Start(id, mode) }
 
 func (s *Service) SubmitLoginURL(id, rawURL string) error {
 	return s.core.login.SubmitURL(id, rawURL)

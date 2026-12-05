@@ -1628,6 +1628,13 @@ input::placeholder {
   cursor: pointer;
 }
 
+.manual-hint {
+  margin: 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
 .manual-row {
   display: flex;
   gap: 7px;

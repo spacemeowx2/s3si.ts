@@ -25,6 +25,7 @@ export interface LoginUpdate {
   state: string;
   message: string;
   url: string;
+  mode: string;
 }
 
 /** Notice is a small message for the UI. */
@@ -41,6 +42,7 @@ export interface ProfileInput {
   intervalMinutes: number;
   exporters: string[];
   userLang: string;
+  loginMode: string;
   nxapiClientId: string;
   statInkApiKey: string;
   splashcatApiKey: string;
@@ -68,6 +70,7 @@ export interface ProfileView {
   hasSessionToken: boolean;
   hasGToken: boolean;
   nxapiConsent: boolean;
+  loginMode: string;
   lastRunAt: string;
   lastSuccessAt: string;
   nextRunAt: string;
@@ -128,7 +131,7 @@ export const S3SI = {
   deleteProfile: bind<[string], void>("S3SI.DeleteProfile", (id: string) => [id]),
   importProfile: bind<[], ProfileView>("S3SI.ImportProfile", () => []),
   installS3siUpdate: bind<[], UpdateInfo>("S3SI.InstallS3siUpdate", () => []),
-  login: bind<[string], void>("S3SI.Login", (id: string) => [id]),
+  login: bind<[string, string], void>("S3SI.Login", (id: string, mode: string) => [id, mode]),
   logs: bind<[string, number], LogEntry[]>("S3SI.Logs", (id: string, limit: number) => [id, limit]),
   openDataDir: bind<[], void>("S3SI.OpenDataDir", () => []),
   openLogFile: bind<[string], void>("S3SI.OpenLogFile", (id: string) => [id]),

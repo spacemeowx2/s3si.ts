@@ -46,6 +46,7 @@ func newProfile(id, dir, name string) *Profile {
 			Enabled:         true,
 			IntervalMinutes: 30,
 			Exporters:       []string{"stat.ink"},
+			LoginMode:       defaultLoginMode(),
 			CreatedAt:       now,
 			NextRunAt:       &next,
 		},
@@ -82,6 +83,9 @@ func (p *Profile) load() error {
 	}
 	if len(p.meta.Exporters) == 0 {
 		p.meta.Exporters = []string{"stat.ink"}
+	}
+	if p.meta.LoginMode == "" {
+		p.meta.LoginMode = defaultLoginMode()
 	}
 	if p.meta.CreatedAt.IsZero() {
 		p.meta.CreatedAt = time.Now()
@@ -224,6 +228,7 @@ func (p *Profile) view() ProfileView {
 		Enabled:          m.Enabled,
 		IntervalMinutes:  m.IntervalMinutes,
 		Exporters:        slices.Clone(exporters),
+		LoginMode:        m.LoginMode,
 		UserLang:         jsonString(state, "userLang"),
 		NxapiClientId:    jsonString(state, "nxapiClientId"),
 		StatInkApiKey:    jsonString(state, "statInkApiKey"),
@@ -258,6 +263,10 @@ func (p *Profile) apply(in ProfileInput) error {
 	if len(exporters) == 0 {
 		return errors.New("至少选择一个导出目标")
 	}
+	loginMode, err := normalizeLoginMode(in.LoginMode)
+	if err != nil {
+		return err
+	}
 
 	state, err := p.readState()
 	if err != nil {
@@ -289,6 +298,7 @@ func (p *Profile) apply(in ProfileInput) error {
 	p.meta.Enabled = in.Enabled
 	p.meta.IntervalMinutes = in.IntervalMinutes
 	p.meta.Exporters = exporters
+	p.meta.LoginMode = loginMode
 	if wasBlocked && !nowBlocked {
 		// The previous "API key missing" failure is no longer relevant.
 		p.meta.LastError = ""

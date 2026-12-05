@@ -29,12 +29,14 @@ against the SHA-256 in `manifest.json`.
   (owned by s3si.ts); GUI metadata lives in `gui.json` next to it. The user
   data folder is `%APPDATA%\s3si` on Windows, `~/Library/Application
   Support/s3si` on macOS and `~/.config/s3si` on Linux.
-- **Login.** The bundled `login-daemon.js` (a bundle of `src/daemon.ts`) runs
-  the JSON-RPC `loginSteps` handshake. Nintendo's page opens in an untrusted
-  web view; the `npf71b963c1b7b6d119://auth` callback is caught with
-  `OnWillNavigate` (and by a preload script as a fallback), then the session
-  token is written to `profile.json` before `--login-only` refreshes the
-  SplatNet tokens.
+- **Login.** macOS uses the default browser by default; after signing in,
+  paste the `npf71…://auth#session_token_code=…` link back into the login
+  dialog. Windows and Linux use the embedded window. Each profile can switch
+  between both under **设置 → 登录方式**. The `npf71b963c1b7b6d119://auth`
+  callback is caught with `OnWillNavigate` (and by a preload script as a
+  fallback) when the embedded window is used; either way the session token is
+  written to `profile.json` before `--login-only` refreshes the SplatNet
+  tokens.
 - **SplatNet.** Each profile gets a persistent cookie jar and a window
   showing `https://api.lp1.av5ja.srv.nintendo.net/?lang=…`, signed in by the
   profile's `gToken`.

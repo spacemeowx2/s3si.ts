@@ -10,6 +10,7 @@ type ProfileMeta struct {
 	Enabled         bool       `json:"enabled"`
 	IntervalMinutes int        `json:"intervalMinutes"`
 	Exporters       []string   `json:"exporters"`
+	LoginMode       string     `json:"loginMode"`
 	CreatedAt       time.Time  `json:"createdAt"`
 	LastRunAt       *time.Time `json:"lastRunAt,omitempty"`
 	LastSuccessAt   *time.Time `json:"lastSuccessAt,omitempty"`
@@ -37,6 +38,7 @@ type ProfileView struct {
 	HasSessionToken  bool     `json:"hasSessionToken"`
 	HasGToken        bool     `json:"hasGToken"`
 	NxapiConsent     bool     `json:"nxapiConsent"`
+	LoginMode        string   `json:"loginMode"`
 	LastRunAt        string   `json:"lastRunAt"`
 	LastSuccessAt    string   `json:"lastSuccessAt"`
 	NextRunAt        string   `json:"nextRunAt"`
@@ -56,6 +58,7 @@ type ProfileInput struct {
 	IntervalMinutes int      `json:"intervalMinutes"`
 	Exporters       []string `json:"exporters"`
 	UserLang        string   `json:"userLang"`
+	LoginMode       string   `json:"loginMode"`
 	NxapiClientId   string   `json:"nxapiClientId"`
 	StatInkApiKey   string   `json:"statInkApiKey"`
 	SplashcatApiKey string   `json:"splashcatApiKey"`
@@ -113,6 +116,7 @@ type LoginUpdate struct {
 	State     string `json:"state"`
 	Message   string `json:"message"`
 	URL       string `json:"url"`
+	Mode      string `json:"mode"`
 }
 
 // Notice is a small message for the UI.

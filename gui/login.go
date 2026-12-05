@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -20,9 +21,38 @@ import (
 
 const nintendoCallbackScheme = "npf71b963c1b7b6d119"
 
-// LoginFlow runs Nintendo's browser login in an embedded web view and
-// exchanges the callback for a session token through the bundled JSON-RPC
-// daemon.
+const (
+	// LoginModeExternal completes Nintendo's login in the user's default
+	// browser and asks them to paste the npf71... callback link back.
+	LoginModeExternal = "external"
+	// LoginModeEmbedded shows Nintendo's page in an app window.
+	LoginModeEmbedded = "embedded"
+)
+
+// defaultLoginMode picks the login the platform handles best. Nintendo's
+// account page rejects some embedded macOS web views, so the default browser
+// is the safer path there. Windows and Linux keep the embedded window.
+func defaultLoginMode() string {
+	if runtime.GOOS == "darwin" {
+		return LoginModeExternal
+	}
+	return LoginModeEmbedded
+}
+
+func normalizeLoginMode(mode string) (string, error) {
+	switch strings.TrimSpace(mode) {
+	case "":
+		return defaultLoginMode(), nil
+	case LoginModeExternal, LoginModeEmbedded:
+		return strings.TrimSpace(mode), nil
+	default:
+		return "", errors.New("未知的登录方式")
+	}
+}
+
+// LoginFlow runs Nintendo's browser login, in the default browser or an
+// embedded web view, and exchanges the callback for a session token through
+// the bundled JSON-RPC daemon.
 type LoginFlow struct {
 	core *Core
 	mu   sync.Mutex
@@ -31,6 +61,7 @@ type LoginFlow struct {
 
 type loginAttempt struct {
 	profileID string
+	mode      string
 	cancel    context.CancelFunc
 	urlCh     chan string
 	once      sync.Once
@@ -40,10 +71,14 @@ type loginAttempt struct {
 
 func NewLoginFlow(c *Core) *LoginFlow { return &LoginFlow{core: c} }
 
-func (f *LoginFlow) Start(id string) error {
+func (f *LoginFlow) Start(id, mode string) error {
 	p, ok := f.core.profile(id)
 	if !ok {
 		return errors.New("profile 不存在")
+	}
+	mode, err := normalizeLoginMode(mode)
+	if err != nil {
+		return err
 	}
 	state, err := p.readState()
 	if err != nil {
@@ -59,10 +94,12 @@ func (f *LoginFlow) Start(id string) error {
 		return errors.New("已有登录正在进行")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	a := &loginAttempt{profileID: id, cancel: cancel, urlCh: make(chan string, 1)}
+	a := &loginAttempt{profileID: id, mode: mode, cancel: cancel, urlCh: make(chan string, 1)}
 	f.cur = a
 	f.mu.Unlock()
 
+	p.updateMeta(func(m *ProfileMeta) { m.LoginMode = mode })
+	f.core.broadcastProfiles()
 	go f.run(ctx, a)
 	return nil
 }
@@ -124,10 +161,25 @@ func (f *LoginFlow) run(ctx context.Context, a *loginAttempt) {
 		f.finish(a, "error", "登录组件没有返回登录地址", "")
 		return
 	}
-	f.broadcast(a, "waiting", "请在弹出的窗口中完成 Nintendo 登录", step1.URL)
 
-	callback, err := f.waitCallback(ctx, a, step1.URL)
+	var callback string
+	if a.mode == LoginModeExternal {
+		f.broadcast(a, "waiting", "请在默认浏览器中完成 Nintendo 登录，然后粘贴回调链接", step1.URL)
+		f.core.logs.Append(p.ID, p.logPath(), "login", "已在默认浏览器打开 Nintendo 登录页")
+		if err := mygo.Shell.OpenExternal(step1.URL); err != nil {
+			f.core.logs.Append(p.ID, p.logPath(), "login", "打开默认浏览器失败: "+err.Error())
+			f.broadcast(a, "waiting", "打开默认浏览器失败，请点击“重新打开登录页”", step1.URL)
+		}
+		callback, err = f.waitExternal(ctx, a)
+	} else {
+		f.broadcast(a, "waiting", "请在弹出的窗口中完成 Nintendo 登录", step1.URL)
+		callback, err = f.waitCallback(ctx, a, step1.URL)
+	}
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			f.finish(a, "canceled", "已取消登录", "")
+			return
+		}
 		f.finish(a, "error", err.Error(), "")
 		return
 	}
@@ -179,6 +231,20 @@ func (f *LoginFlow) run(ctx context.Context, a *loginAttempt) {
 		return
 	}
 	f.finish(a, "success", "登录成功", "")
+}
+
+// waitExternal waits for the callback link the user copies from their
+// browser. The browser cannot open the app's custom scheme reliably, so the
+// login modal asks for the whole npf71... URL instead.
+func (f *LoginFlow) waitExternal(ctx context.Context, a *loginAttempt) (string, error) {
+	select {
+	case cb := <-a.urlCh:
+		return cb, nil
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case <-time.After(10 * time.Minute):
+		return "", errors.New("登录超时，请重试")
+	}
 }
 
 func (f *LoginFlow) waitCallback(ctx context.Context, a *loginAttempt, authURL string) (string, error) {
@@ -282,6 +348,7 @@ func (f *LoginFlow) broadcast(a *loginAttempt, state, msg, link string) {
 		State:     state,
 		Message:   msg,
 		URL:       link,
+		Mode:      a.mode,
 	})
 }
 
