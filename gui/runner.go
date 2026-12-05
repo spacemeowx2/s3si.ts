@@ -38,6 +38,10 @@ func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 	if !ok {
 		return errBusy
 	}
+	// Tell the UI the profile is busy before the process starts, not only
+	// when it finishes. Otherwise the overview and buttons keep looking idle
+	// for the whole upload.
+	r.core.broadcastProfiles()
 	defer func() {
 		release()
 		// finish broadcasts while the run is still marked busy; broadcast
