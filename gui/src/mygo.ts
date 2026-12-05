@@ -11,6 +11,124 @@ export interface AppInfo {
   dataDir: string;
 }
 
+/** LiveHealth is the slice of /healthz used by the live page. */
+export interface LiveHealth {
+  active: boolean;
+  error: string;
+  battleId: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  aliveSelf: number;
+  aliveEnemy: number;
+  teamKills: number;
+  teamDeaths: number;
+  battleT: number;
+  timer: number;
+  hasTimer: boolean;
+  fps: number;
+  scene: string;
+  context: string;
+  hmm: string;
+  confidence: number;
+  lagMs: number;
+  processMs: number;
+  droppedFrames: number;
+  layoutX: number;
+  layoutY: number;
+  hasLayout: boolean;
+}
+
+/** LiveInfo is the preflight report shown before starting. */
+export interface LiveInfo {
+  platform: string;
+  supported: boolean;
+  supportedDetail: string;
+  denoPath: string;
+  denoVersion: string;
+  denoError: string;
+  ffmpegPath: string;
+  ffmpegVersion: string;
+  ffmpegError: string;
+  ffmpegDownloadable: boolean;
+  ffmpegDownloadSize: number;
+  ffmpegDownloadError: string;
+  modelsReady: boolean;
+  modelsBytes: number;
+  modelsTotal: number;
+  runtimeRoot: string;
+  scriptVersion: string;
+  scriptError: string;
+  logPath: string;
+  port: number;
+  portAvailable: boolean;
+  configuredSource: string;
+}
+
+/** LiveModel progress is shown while models download on demand. */
+export interface LiveProgress {
+  label: string;
+  done: number;
+  total: number;
+}
+
+/**
+ * LiveSettings are the GUI-side preferences of the live overlay server.
+ * They live in <user data>/live.json, not in settings.json.
+ */
+export interface LiveSettings {
+  /** "live" or "file" */
+  sourceKind: string;
+  source: string;
+  file: string;
+  loop: boolean;
+  realtime: boolean;
+  port: number;
+  fps: number;
+  autoLayout: boolean;
+  team: boolean;
+  llm: boolean;
+  llmUrl: string;
+  llmModel: string;
+  offsetX: number;
+  offsetY: number;
+  modelsBaseUrl: string;
+  ffmpegPath: string;
+  ffmpegBaseUrl: string;
+  startOnLaunch: boolean;
+  autoRestart: boolean;
+}
+
+/** LiveSource is one capture device reported by ffmpeg's DirectShow list. */
+export interface LiveSource {
+  name: string;
+  kind: string;
+}
+
+/** LiveStatus is the live server state pushed to the page. */
+export interface LiveStatus {
+  /** stopped|preparing|starting|running|reconnecting|error */
+  state: string;
+  message: string;
+  error: string;
+  running: boolean;
+  url: string;
+  port: number;
+  sourceKind: string;
+  source: string;
+  startedAt: string;
+  uptimeSeconds: number;
+  clients: number;
+  mode: string;
+  health: LiveHealth | null;
+  progress: LiveProgress | null;
+  modelsReady: boolean;
+  modelsBytes: number;
+  modelsTotal: number;
+  logPath: string;
+  autoRestart: boolean;
+}
+
 /** LogEntry is one line of an s3si run. */
 export interface LogEntry {
   profileId: string;
@@ -129,24 +247,38 @@ export const S3SI = {
   checkGUIUpdate: bind<[], void>("S3SI.CheckGUIUpdate", () => []),
   checkS3siUpdate: bind<[], UpdateInfo>("S3SI.CheckS3siUpdate", () => []),
   checkShellUpdate: bind<[], ShellUpdate>("S3SI.CheckShellUpdate", () => []),
+  clearLiveLogs: bind<[], void>("S3SI.ClearLiveLogs", () => []),
   clearLogs: bind<[string], void>("S3SI.ClearLogs", (id: string) => [id]),
+  copyText: bind<[string], void>("S3SI.CopyText", (text: string) => [text]),
   createProfile: bind<[string], ProfileView>("S3SI.CreateProfile", (name: string) => [name]),
   deleteProfile: bind<[string], void>("S3SI.DeleteProfile", (id: string) => [id]),
   importProfile: bind<[], ProfileView>("S3SI.ImportProfile", () => []),
   installS3siUpdate: bind<[], UpdateInfo>("S3SI.InstallS3siUpdate", () => []),
+  liveInfo: bind<[], LiveInfo>("S3SI.LiveInfo", () => []),
+  liveLogs: bind<[number], LogEntry[]>("S3SI.LiveLogs", (limit: number) => [limit]),
+  liveSettings: bind<[], LiveSettings>("S3SI.LiveSettings", () => []),
+  liveSources: bind<[boolean], LiveSource[]>("S3SI.LiveSources", (force: boolean) => [force]),
+  liveStatus: bind<[], LiveStatus>("S3SI.LiveStatus", () => []),
   login: bind<[string], void>("S3SI.Login", (id: string) => [id]),
   logs: bind<[string, number], LogEntry[]>("S3SI.Logs", (id: string, limit: number) => [id, limit]),
   openDataDir: bind<[], void>("S3SI.OpenDataDir", () => []),
+  openLiveLog: bind<[], void>("S3SI.OpenLiveLog", () => []),
+  openLiveURL: bind<[], void>("S3SI.OpenLiveURL", () => []),
   openLogFile: bind<[string], void>("S3SI.OpenLogFile", (id: string) => [id]),
   openProfileDir: bind<[string], void>("S3SI.OpenProfileDir", (id: string) => [id]),
   openSplatnet: bind<[string], void>("S3SI.OpenSplatnet", (id: string) => [id]),
   openURL: bind<[string], void>("S3SI.OpenURL", (raw: string) => [raw]),
   pauseAll: bind<[], void>("S3SI.PauseAll", () => []),
+  pickFFmpegFile: bind<[], string>("S3SI.PickFFmpegFile", () => []),
+  pickLiveFile: bind<[], string>("S3SI.PickLiveFile", () => []),
+  prepareFFmpeg: bind<[boolean], void>("S3SI.PrepareFFmpeg", (force: boolean) => [force]),
+  prepareLive: bind<[boolean], void>("S3SI.PrepareLive", (force: boolean) => [force]),
   profiles: bind<[], ProfileView[]>("S3SI.Profiles", () => []),
   resumeAll: bind<[], void>("S3SI.ResumeAll", () => []),
   runAll: bind<[], void>("S3SI.RunAll", () => []),
   runNow: bind<[string], void>("S3SI.RunNow", (id: string) => [id]),
   runtime: bind<[], RuntimeView>("S3SI.Runtime", () => []),
+  saveLiveSettings: bind<[LiveSettings], LiveSettings>("S3SI.SaveLiveSettings", (in_: LiveSettings) => [in_]),
   saveProfile: bind<[ProfileInput], ProfileView>("S3SI.SaveProfile", (in_: ProfileInput) => [in_]),
   setAutoCheckUpdate: bind<[boolean], void>("S3SI.SetAutoCheckUpdate", (enabled: boolean) => [enabled]),
   setEnabled: bind<[string, boolean], void>("S3SI.SetEnabled", (id: string, enabled: boolean) => [id, enabled]),
@@ -155,6 +287,8 @@ export const S3SI = {
   /** SetLoginMode stores the app-wide browser/web-view preference. */
   setLoginMode: bind<[string], void>("S3SI.SetLoginMode", (mode: string) => [mode]),
   setUpdateRepo: bind<[string], void>("S3SI.SetUpdateRepo", (repo: string) => [repo]),
+  startLive: bind<[], void>("S3SI.StartLive", () => []),
+  stopLive: bind<[], void>("S3SI.StopLive", () => []),
   submitLoginURL: bind<[string, string], void>("S3SI.SubmitLoginURL", (id: string, rawURL: string) => [id, rawURL]),
 } as const;
 
@@ -168,4 +302,6 @@ export const events = {
   notice: event<Notice>("notice"),
   runtimeChanged: event<RuntimeView>("runtime:changed"),
   updateState: event<UpdateInfo>("update:state"),
+  liveChanged: event<LiveStatus>("live:changed"),
+  liveLog: event<LogEntry>("live:log"),
 } as const;

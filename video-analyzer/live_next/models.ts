@@ -78,6 +78,33 @@ export const MODEL_MANIFEST: readonly ModelAsset[] = [
 const HERE = import.meta.dirname ?? ".";
 export const DEFAULT_VIDEO_ANALYZER_ROOT = join(HERE, "..");
 
+/** Read an optional env var without requiring --allow-env (file runner). */
+function env(name: string): string | undefined {
+  try {
+    return Deno.env.get(name)?.trim() || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** One download progress tick, emitted while a model is being fetched. */
+export type ModelProgress = {
+  /** 1-based position in the manifest. */
+  index: number;
+  /** Number of assets in this manifest. */
+  count: number;
+  relPath: string;
+  asset: string;
+  /** Bytes received for this asset so far. */
+  received: number;
+  /** Size of this asset. */
+  bytes: number;
+  /** Bytes received across the whole manifest (completed assets + this one). */
+  done: number;
+  /** Size of the whole manifest. */
+  total: number;
+};
+
 export type EnsureModelsOptions = {
   /** Root `video-analyzer/` directory. Defaults to `..` relative to `live_next/`. */
   rootDir?: string;
@@ -89,6 +116,8 @@ export type EnsureModelsOptions = {
   force?: boolean;
   /** Logger for download progress. Defaults to `console.error`. */
   log?: (line: string) => void;
+  /** Receives throttled progress ticks while an asset downloads. */
+  onProgress?: (progress: ModelProgress) => void;
 };
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
@@ -114,20 +143,25 @@ export async function ensureModels(
   opts: EnsureModelsOptions = {},
 ): Promise<string[]> {
   const rootDir = opts.rootDir ?? DEFAULT_VIDEO_ANALYZER_ROOT;
-  const rawBase = opts.baseUrl ??
-    Deno.env.get("S3SI_MODELS_BASE_URL")?.trim() ??
+  const rawBase = opts.baseUrl ?? env("S3SI_MODELS_BASE_URL") ??
     DEFAULT_MODELS_BASE_URL;
   const baseUrl = rawBase.replace(/\/+$/, "");
   const manifest = opts.manifest ?? MODEL_MANIFEST;
   const log = opts.log ?? console.error;
   const downloaded: string[] = [];
+  const totalBytes = manifest.reduce((sum, item) => sum + item.bytes, 0);
+  let completedBytes = 0;
+  const showProgress = env("S3SI_MODELS_PROGRESS") === "1";
 
-  for (const item of manifest) {
+  for (const [index, item] of manifest.entries()) {
     const dest = join(rootDir, item.relPath);
     if (!opts.force) {
       try {
         const stat = await Deno.stat(dest);
-        if (stat.isFile && stat.size === item.bytes) continue;
+        if (stat.isFile && stat.size === item.bytes) {
+          completedBytes += item.bytes;
+          continue;
+        }
       } catch (error) {
         if (!(error instanceof Deno.errors.NotFound)) throw error;
       }
@@ -141,7 +175,56 @@ export async function ensureModels(
         `Failed to download ${item.asset} from ${url}: HTTP ${response.status}`,
       );
     }
-    const bytes = new Uint8Array(await response.arrayBuffer());
+
+    // Throttle progress ticks so a fast download does not flood the log the
+    // GUI parses, but always emit the final byte count for this asset.
+    let lastTick = 0;
+    const emit = (received: number) => {
+      const now = performance.now();
+      if (received < item.bytes && now - lastTick < 250) return;
+      lastTick = now;
+      const progress: ModelProgress = {
+        index: index + 1,
+        count: manifest.length,
+        relPath: item.relPath,
+        asset: item.asset,
+        received,
+        bytes: item.bytes,
+        done: completedBytes + received,
+        total: totalBytes,
+      };
+      opts.onProgress?.(progress);
+      if (showProgress) log(`[models] progress ${JSON.stringify(progress)}`);
+    };
+
+    let bytes: Uint8Array;
+    const body = response.body;
+    if (body) {
+      const reader = body.getReader();
+      const buffer = new Uint8Array(item.bytes);
+      let offset = 0;
+      try {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (offset + value.byteLength > item.bytes) {
+            throw new Error(
+              `Size mismatch for ${item.asset}: received more than ${item.bytes} B`,
+            );
+          }
+          buffer.set(value, offset);
+          offset += value.byteLength;
+          emit(offset);
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      bytes = buffer.subarray(0, offset);
+    } else {
+      bytes = new Uint8Array(await response.arrayBuffer());
+      emit(item.bytes);
+    }
+
     if (bytes.byteLength !== item.bytes) {
       throw new Error(
         `Size mismatch for ${item.asset}: expected ${item.bytes} B, got ${bytes.byteLength} B`,
@@ -163,6 +246,7 @@ export async function ensureModels(
       await Deno.remove(tmp).catch(() => undefined);
       throw error;
     }
+    completedBytes += item.bytes;
     downloaded.push(item.relPath);
   }
 

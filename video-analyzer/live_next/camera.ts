@@ -422,6 +422,19 @@ export async function* latestFrameStream<T>(
  * Live mode runs a latest-frame mailbox, so `t` is real monotonic seconds
  * since the first captured frame and stale frames never enter the decoders.
  */
+/**
+ * The GUI may manage a portable ffmpeg instead of relying on PATH. An explicit
+ * `S3SI_FFMPEG` wins; otherwise ffmpeg is resolved from PATH as before.
+ */
+function ffmpegCommand(): string {
+  try {
+    return Deno.env.get("S3SI_FFMPEG")?.trim() || "ffmpeg";
+  } catch {
+    // Older file-runner commands do not grant --allow-env.
+    return "ffmpeg";
+  }
+}
+
 export async function* readCameraFrames(
   opts: CameraOptions,
 ): AsyncGenerator<CameraFrame> {
@@ -429,7 +442,7 @@ export async function* readCameraFrames(
   const frameHeight = includeTeam ? FRAME_H : FRAME_H_NO_TEAM;
   const frameBytes = FRAME_W * frameHeight * 3;
   const dropStale = opts.dropStale ?? !opts.file;
-  const child = new Deno.Command("ffmpeg", {
+  const child = new Deno.Command(ffmpegCommand(), {
     args: cameraArgs(opts),
     stdin: "null",
     stdout: "piped",
