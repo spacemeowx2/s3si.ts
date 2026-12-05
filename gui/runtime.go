@@ -143,6 +143,7 @@ func (r *RuntimeManager) Info() RuntimeView {
 		DenoPath:        r.denoPath,
 		Repo:            r.core.Settings().S3siRepo,
 		AutoCheckUpdate: r.core.Settings().AutoCheckUpdate,
+		LoginMode:       r.core.LoginMode(),
 		DataDir:         r.core.DataDir(),
 	}
 	if r.bundle != nil {

@@ -62,6 +62,7 @@ func NewCore() *Core {
 		settings: Settings{
 			S3siRepo:        "spacemeowx2/s3si.ts",
 			AutoCheckUpdate: true,
+			LoginMode:       defaultLoginMode(),
 		},
 		stopCh:   make(chan struct{}),
 		splatWin: map[string]*mygo.Window{},
@@ -96,6 +97,9 @@ func (c *Core) loadSettings() {
 	if s.S3siRepo == "" {
 		s.S3siRepo = "spacemeowx2/s3si.ts"
 	}
+	if s.LoginMode == "" {
+		s.LoginMode = defaultLoginMode()
+	}
 	c.settings = s
 	c.settingsMu.Unlock()
 }
@@ -111,6 +115,31 @@ func (c *Core) Settings() Settings {
 	c.settingsMu.RLock()
 	defer c.settingsMu.RUnlock()
 	return c.settings
+}
+
+// LoginMode is an app-wide preference: the same browser choice applies to
+// every profile on this machine.
+func (c *Core) LoginMode() string {
+	c.settingsMu.RLock()
+	mode := c.settings.LoginMode
+	c.settingsMu.RUnlock()
+	if mode == "" {
+		return defaultLoginMode()
+	}
+	return mode
+}
+
+func (c *Core) SetLoginMode(mode string) error {
+	mode, err := normalizeLoginMode(mode)
+	if err != nil {
+		return err
+	}
+	c.settingsMu.Lock()
+	c.settings.LoginMode = mode
+	c.settingsMu.Unlock()
+	c.saveSettings()
+	c.broadcastRuntime()
+	return nil
 }
 
 func (c *Core) loadProfiles() {

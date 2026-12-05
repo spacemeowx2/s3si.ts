@@ -71,12 +71,12 @@ type loginAttempt struct {
 
 func NewLoginFlow(c *Core) *LoginFlow { return &LoginFlow{core: c} }
 
-func (f *LoginFlow) Start(id, mode string) error {
+func (f *LoginFlow) Start(id string) error {
 	p, ok := f.core.profile(id)
 	if !ok {
 		return errors.New("profile 不存在")
 	}
-	mode, err := normalizeLoginMode(mode)
+	mode, err := normalizeLoginMode(f.core.LoginMode())
 	if err != nil {
 		return err
 	}
@@ -98,8 +98,6 @@ func (f *LoginFlow) Start(id, mode string) error {
 	f.cur = a
 	f.mu.Unlock()
 
-	p.updateMeta(func(m *ProfileMeta) { m.LoginMode = mode })
-	f.core.broadcastProfiles()
 	go f.run(ctx, a)
 	return nil
 }

@@ -10,7 +10,6 @@ type ProfileMeta struct {
 	Enabled         bool       `json:"enabled"`
 	IntervalMinutes int        `json:"intervalMinutes"`
 	Exporters       []string   `json:"exporters"`
-	LoginMode       string     `json:"loginMode"`
 	CreatedAt       time.Time  `json:"createdAt"`
 	LastRunAt       *time.Time `json:"lastRunAt,omitempty"`
 	LastSuccessAt   *time.Time `json:"lastSuccessAt,omitempty"`
@@ -38,7 +37,6 @@ type ProfileView struct {
 	HasSessionToken  bool     `json:"hasSessionToken"`
 	HasGToken        bool     `json:"hasGToken"`
 	NxapiConsent     bool     `json:"nxapiConsent"`
-	LoginMode        string   `json:"loginMode"`
 	LastRunAt        string   `json:"lastRunAt"`
 	LastSuccessAt    string   `json:"lastSuccessAt"`
 	NextRunAt        string   `json:"nextRunAt"`
@@ -58,7 +56,6 @@ type ProfileInput struct {
 	IntervalMinutes int      `json:"intervalMinutes"`
 	Exporters       []string `json:"exporters"`
 	UserLang        string   `json:"userLang"`
-	LoginMode       string   `json:"loginMode"`
 	NxapiClientId   string   `json:"nxapiClientId"`
 	StatInkApiKey   string   `json:"statInkApiKey"`
 	SplashcatApiKey string   `json:"splashcatApiKey"`
@@ -86,6 +83,7 @@ type RuntimeView struct {
 	S3siCommit      string `json:"s3siCommit"`
 	Repo            string `json:"repo"`
 	AutoCheckUpdate bool   `json:"autoCheckUpdate"`
+	LoginMode       string `json:"loginMode"`
 	UpdateAvailable bool   `json:"updateAvailable"`
 	LatestVersion   string `json:"latestVersion"`
 	DataDir         string `json:"dataDir"`
@@ -136,6 +134,7 @@ type AppInfo struct {
 type Settings struct {
 	S3siRepo        string     `json:"s3siRepo"`
 	AutoCheckUpdate bool       `json:"autoCheckUpdate"`
+	LoginMode       string     `json:"loginMode"`
 	LastUpdateCheck *time.Time `json:"lastUpdateCheck,omitempty"`
 	S3siVersion     string     `json:"s3siVersion,omitempty"`
 }

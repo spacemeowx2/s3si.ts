@@ -42,7 +42,6 @@ export interface ProfileInput {
   intervalMinutes: number;
   exporters: string[];
   userLang: string;
-  loginMode: string;
   nxapiClientId: string;
   statInkApiKey: string;
   splashcatApiKey: string;
@@ -70,7 +69,6 @@ export interface ProfileView {
   hasSessionToken: boolean;
   hasGToken: boolean;
   nxapiConsent: boolean;
-  loginMode: string;
   lastRunAt: string;
   lastSuccessAt: string;
   nextRunAt: string;
@@ -93,6 +91,7 @@ export interface RuntimeView {
   s3siCommit: string;
   repo: string;
   autoCheckUpdate: boolean;
+  loginMode: string;
   updateAvailable: boolean;
   latestVersion: string;
   dataDir: string;
@@ -131,7 +130,7 @@ export const S3SI = {
   deleteProfile: bind<[string], void>("S3SI.DeleteProfile", (id: string) => [id]),
   importProfile: bind<[], ProfileView>("S3SI.ImportProfile", () => []),
   installS3siUpdate: bind<[], UpdateInfo>("S3SI.InstallS3siUpdate", () => []),
-  login: bind<[string, string], void>("S3SI.Login", (id: string, mode: string) => [id, mode]),
+  login: bind<[string], void>("S3SI.Login", (id: string) => [id]),
   logs: bind<[string, number], LogEntry[]>("S3SI.Logs", (id: string, limit: number) => [id, limit]),
   openDataDir: bind<[], void>("S3SI.OpenDataDir", () => []),
   openLogFile: bind<[string], void>("S3SI.OpenLogFile", (id: string) => [id]),
@@ -147,6 +146,8 @@ export const S3SI = {
   saveProfile: bind<[ProfileInput], ProfileView>("S3SI.SaveProfile", (in_: ProfileInput) => [in_]),
   setAutoCheckUpdate: bind<[boolean], void>("S3SI.SetAutoCheckUpdate", (enabled: boolean) => [enabled]),
   setEnabled: bind<[string, boolean], void>("S3SI.SetEnabled", (id: string, enabled: boolean) => [id, enabled]),
+  /** SetLoginMode stores the app-wide browser/web-view preference. */
+  setLoginMode: bind<[string], void>("S3SI.SetLoginMode", (mode: string) => [mode]),
   setUpdateRepo: bind<[string], void>("S3SI.SetUpdateRepo", (repo: string) => [repo]),
   submitLoginURL: bind<[string, string], void>("S3SI.SubmitLoginURL", (id: string, rawURL: string) => [id, rawURL]),
 } as const;

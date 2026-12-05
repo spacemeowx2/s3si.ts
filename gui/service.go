@@ -49,7 +49,7 @@ func (s *Service) AcceptNxapiConsent(id string) error {
 	return s.core.SetNxapiConsent(id)
 }
 
-func (s *Service) Login(id, mode string) error { return s.core.login.Start(id, mode) }
+func (s *Service) Login(id string) error { return s.core.login.Start(id) }
 
 func (s *Service) SubmitLoginURL(id, rawURL string) error {
 	return s.core.login.SubmitURL(id, rawURL)
@@ -135,4 +135,9 @@ func (s *Service) SetAutoCheckUpdate(enabled bool) error {
 	s.core.settingsMu.Unlock()
 	s.core.saveSettings()
 	return nil
+}
+
+// SetLoginMode stores the app-wide browser/web-view preference.
+func (s *Service) SetLoginMode(mode string) error {
+	return s.core.SetLoginMode(mode)
 }

@@ -31,12 +31,12 @@ against the SHA-256 in `manifest.json`.
   Support/s3si` on macOS and `~/.config/s3si` on Linux.
 - **Login.** macOS uses the default browser by default; after signing in,
   paste the `npf71…://auth#session_token_code=…` link back into the login
-  dialog. Windows and Linux use the embedded window. Each profile can switch
-  between both under **设置 → 登录方式**. The `npf71b963c1b7b6d119://auth`
-  callback is caught with `OnWillNavigate` (and by a preload script as a
-  fallback) when the embedded window is used; either way the session token is
-  written to `profile.json` before `--login-only` refreshes the SplatNet
-  tokens.
+  dialog. Windows and Linux use the embedded window. The choice is an app-wide
+  preference under **设置与更新 → Nintendo 登录**, not a per-profile setting.
+  The `npf71b963c1b7b6d119://auth` callback is caught with `OnWillNavigate`
+  (and by a preload script as a fallback) when the embedded window is used;
+  either way the session token is written to `profile.json` before
+  `--login-only` refreshes the SplatNet tokens.
 - **SplatNet.** Each profile gets a persistent cookie jar and a window
   showing `https://api.lp1.av5ja.srv.nintendo.net/?lang=…`, signed in by the
   profile's `gToken`.

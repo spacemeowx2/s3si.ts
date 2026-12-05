@@ -407,7 +407,6 @@ function ProfileSettings({
     intervalMinutes: profile.intervalMinutes,
     exporters: profile.exporters.slice(),
     userLang: profile.userLang || "zh-CN",
-    loginMode: profile.loginMode || "external",
     nxapiClientId: profile.nxapiClientId || "",
     statInkApiKey: profile.statInkApiKey || "",
     splashcatApiKey: profile.splashcatApiKey || "",
@@ -517,19 +516,6 @@ function ProfileSettings({
             {form.exporters.includes("splashcat") ? (
               <small>Splashcat 需要英文名称数据，使用 Splashcat 时会自动设为 English (US)。</small>
             ) : null}
-          </label>
-          <label className="field">
-            <span>登录方式</span>
-            <select value={form.loginMode} onChange={(e) => set("loginMode", e.target.value)}>
-              {LOGIN_MODES.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-            <small>
-              {LOGIN_MODES.find(([value]) => value === form.loginMode)?.[2]}
-            </small>
           </label>
         </div>
       </section>
@@ -871,18 +857,16 @@ export default function App() {
     }
   };
 
-  const beginLogin = (p: ProfileView, mode?: string) => {
-    const loginMode =
-      mode || p.loginMode || (appInfo?.platform === "darwin" ? "external" : "embedded");
+  const beginLogin = (p: ProfileView) => {
     setManualUrl("");
     setLoginState({
       profileId: p.id,
       state: "waiting",
       message: "正在准备 Nintendo 登录…",
       url: "",
-      mode: loginMode,
+      mode: runtime?.loginMode || (appInfo?.platform === "darwin" ? "external" : "embedded"),
     });
-    S3SI.login(p.id, loginMode).catch((err) => {
+    S3SI.login(p.id).catch((err) => {
       setLoginState(null);
       notify("error", errText(err));
     });
@@ -1311,7 +1295,8 @@ export default function App() {
             </ul>
             <p className="consent-note">
               当前登录方式：
-              {consentFor.loginMode === "embedded" ? "内嵌窗口" : "默认浏览器"}，可在「设置 → 登录方式」中切换。
+              {runtime?.loginMode === "embedded" ? "内嵌窗口" : "默认浏览器"}
+              ，可在「设置与更新 → Nintendo 登录」中切换。
             </p>
             <p className="consent-note">选择“同意并继续”后，这个 profile 会记住你的同意状态。</p>
           </div>
@@ -1739,12 +1724,33 @@ function UpdateDialog({
   const [shellBusy, setShellBusy] = useState(false);
   const [repo, setRepo] = useState(runtime?.repo ?? "");
   const [auto, setAuto] = useState(runtime?.autoCheckUpdate ?? true);
+  const [loginMode, setLoginMode] = useState(
+    runtime?.loginMode ?? (appInfo?.platform === "darwin" ? "external" : "embedded"),
+  );
+  const [loginModeBusy, setLoginModeBusy] = useState(false);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     setRepo(runtime?.repo ?? "");
     setAuto(runtime?.autoCheckUpdate ?? true);
-  }, [runtime?.repo, runtime?.autoCheckUpdate]);
+    setLoginMode(runtime?.loginMode ?? (appInfo?.platform === "darwin" ? "external" : "embedded"));
+  }, [runtime?.repo, runtime?.autoCheckUpdate, runtime?.loginMode]);
+
+  const changeLoginMode = async (mode: string) => {
+    const previous = loginMode;
+    setLoginMode(mode);
+    setLoginModeBusy(true);
+    try {
+      await S3SI.setLoginMode(mode);
+      await refreshRuntime();
+      notify("success", "登录方式已更新");
+    } catch (err) {
+      setLoginMode(previous);
+      notify("error", errText(err));
+    } finally {
+      setLoginModeBusy(false);
+    }
+  };
 
   const check = async () => {
     setChecking(true);
@@ -1844,6 +1850,28 @@ function UpdateDialog({
               打开数据目录
             </button>
           </div>
+        </section>
+
+        <section className="card update-section">
+          <h3>Nintendo 登录</h3>
+          <div className="form-grid">
+            <label className="field">
+              <span>登录方式</span>
+              <select
+                value={loginMode}
+                onChange={(e) => void changeLoginMode(e.target.value)}
+                disabled={loginModeBusy}
+              >
+                {LOGIN_MODES.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+              <small>{LOGIN_MODES.find(([value]) => value === loginMode)?.[2]}</small>
+            </label>
+          </div>
+          <p className="card-hint">这是整台机器的偏好，所有 profile 共用。macOS 推荐使用默认浏览器。</p>
         </section>
 
         <section className="card update-section">
