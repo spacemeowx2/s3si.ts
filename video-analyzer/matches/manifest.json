@@ -1,0 +1,114 @@
+{
+  "matches": [
+    {
+      "match_id": "2026-11-22_22-54-17",
+      "recording": "2026-11-22 22-54-17.mkv",
+      "duration_s": 2060.2,
+      "width": 1920,
+      "height": 1080,
+      "fps": 60.0,
+      "codec": "h264",
+      "splatnet": null,
+      "result_screen": null
+    },
+    {
+      "match_id": "2026-11-22_23-28-39",
+      "recording": "2026-11-22 23-28-39.mkv",
+      "duration_s": 18.284,
+      "width": 1920,
+      "height": 1080,
+      "fps": 60.0,
+      "codec": "h264",
+      "splatnet": null,
+      "result_screen": null
+    },
+    {
+      "match_id": "2026-11-26_03-04-28",
+      "recording": "2026-11-26 03-04-28.mkv",
+      "duration_s": 1075.067,
+      "width": 1920,
+      "height": 1080,
+      "fps": 60.0,
+      "codec": "h264",
+      "splatnet": null,
+      "result_screen": null
+    },
+    {
+      "match_id": "2026-11-26_06-43-18",
+      "recording": "2026-11-26 06-43-18.mkv",
+      "duration_s": 909.65,
+      "width": 1920,
+      "height": 1080,
+      "fps": 60.0,
+      "codec": "h264",
+      "splatnet": null,
+      "result_screen": null
+    },
+    {
+      "match_id": "2026-11-26_08-10-18",
+      "recording": "2026-11-26 08-10-18.mkv",
+      "duration_s": 410.304,
+      "width": 1920,
+      "height": 1080,
+      "fps": 60.0,
+      "codec": "h264",
+      "splatnet": null,
+      "result_screen": null
+    },
+    {
+      "match_id": "2026-11-27_05-36-09",
+      "recording": "2026-11-27 05-36-09.mkv",
+      "duration_s": 353.13,
+      "width": 1920,
+      "height": 1080,
+      "fps": 60.0,
+      "codec": "h264",
+      "splatnet": null,
+      "result_screen": null
+    },
+    {
+      "match_id": "2026-11-29_07-04-37",
+      "recording": "2026-11-29 07-04-37.mkv",
+      "duration_s": 412.25,
+      "width": 1920,
+      "height": 1080,
+      "fps": 60.0,
+      "codec": "h264",
+      "splatnet": null,
+      "result_screen": null
+    },
+    {
+      "match_id": "Replay_2026-11-26_23-22-37",
+      "recording": "Replay 2026-11-26 23-22-37.mkv",
+      "duration_s": 597.2,
+      "width": 1920,
+      "height": 1080,
+      "fps": 60.0,
+      "codec": "h264",
+      "splatnet": null,
+      "result_screen": null
+    },
+    {
+      "match_id": "Replay_2026-11-27_00-29-41",
+      "recording": "Replay 2026-11-27 00-29-41.mkv",
+      "duration_s": 600.001,
+      "width": 1920,
+      "height": 1080,
+      "fps": 60.0,
+      "codec": "h264",
+      "splatnet": null,
+      "result_screen": null
+    },
+    {
+      "match_id": "Replay_2026-11-28_22-07-43",
+      "recording": "Replay 2026-11-28 22-07-43.mkv",
+      "duration_s": 599.45,
+      "width": 1920,
+      "height": 1080,
+      "fps": 60.0,
+      "codec": "h264",
+      "splatnet": null,
+      "result_screen": null
+    }
+  ]
+}

@@ -31,3 +31,7 @@ jobs:
         run: deno check ${{ steps.entries.outputs.paths }}
       - name: Run tests
         run: deno test
+      - name: Run video-analyzer live_next tests
+        working-directory: video-analyzer
+        run: deno task test
+        if: ${{ matrix.deno == '2.x' }}

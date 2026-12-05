@@ -1,0 +1,94 @@
+# Live path (OCR + context + temporal)
+
+Deno/TypeScript live implementation of the recognition stack. No Python service
+is involved: ffmpeg supplies frames, `onnxruntime-node` runs the models, and the
+same modules are used by the file runner, the evaluator and the OBS server.
+
+```text
+capture / recording
+  -> camera.ts          one ffmpeg process, stacked native crops + 512x288 context (live mailbox + monotonic clock)
+  -> context.ts         MobileNetV3-Large screen context (hud/map/finish/result/menu)
+  -> layout.ts          zero-cost HUD offset from the context model's `offset` head
+  -> ocr.ts             timer, respawn, death banner, kill feed
+  -> temporal.ts        causal 7-state HMM (bounded history) + 1-to-1 feed tracker
+  -> text.ts / names.ts shared text folding + victim identity clustering
+  -> llm-name.ts        vision LLM: canonical name, verb, Chinese meaning
+  -> team.ts            8-slot top-HUD / X-map icon ledger (team K/D, alive)
+  -> pipeline.ts        event-scheduled OCR, observations, events, state
+  -> server.ts          OBS Browser Source at http://127.0.0.1:8765/ (auto-reconnect + hydrate)
+```
+
+The temporal decoder owns screen state and battle sessions. OCR readers are
+triggered by content and by the decoded state instead of running every frame:
+
+| reader    | schedule             | trigger                              |
+| --------- | -------------------- | ------------------------------------ |
+| context   | 10 Hz                | every frame                          |
+| timer     | 2 Hz + HUD onset     | `hud` context or cached value stale  |
+| death     | every frame (layout) | large centre text block appears      |
+| respawn   | 2 Hz while dead      | HMM dead posterior or visible banner |
+| kill feed | 2.5 Hz               | text-column signature changed        |
+
+Every decoded feed row is passed to the tracker, oldest first. A double kill
+puts a second row under the first within one OCR interval; reading only the
+bottom row loses the older kill, so the whole visible stack is decoded. A row is
+read as soon as the text column changes, but counts only after 0.25 s on screen:
+the opening frames of a slide-in can OCR as a truncated name.
+
+No reader closes a state for a fixed time. The only evidence fill is explicit: a
+readable battle timer proves the live HUD is up (the X-map, Finish, result and
+menu hide it), and before the first HUD/timer frame the loading map/menu is not
+a battle.
+
+Victim identity is separate from counting. `names.ts` groups OCR spellings of
+one player with normalized edit distance, weighted by the recognizer score, and
+the vision LLM (default `auto/glm-5.3-flash` on `127.0.0.1:3425`) reads each
+kill card for the canonical name and a short Chinese meaning. The kill is
+counted immediately from the decoded row; the late LLM reading only renames the
+row. `--no-llm` disables the call.
+
+## Commands
+
+```sh
+# offline replay, writes events and observations
+deno run --allow-read --allow-run --allow-write --allow-ffi \
+  video-analyzer/live_next/run_file.ts \
+  --file "recordings/2026-11-29 07-04-37.mkv" --match m1129 \
+  --start 60 --duration 360
+
+# OBS Browser Source, 1920x1080, transparent
+# (team K/D uses the 8-slot ledger; --no-team disables it;
+#  the vision LLM name/meaning is on by default, --no-llm disables it)
+deno run -A video-analyzer/live_next/server.ts --source "OBS Virtual Camera"
+
+# same overlay on a recording
+deno run -A video-analyzer/live_next/server.ts \
+  --file "recordings/2026-11-29 07-04-37.mkv" --start 60 --no-realtime
+```
+
+## Model files
+
+- `detect/models/context_mnv3s_512.onnx` – screen context + top-HUD offset.
+- `recognition/models/ch_PP-OCRv5_rec_mobile_infer.onnx` – single multilingual
+  OCR head, with `ppocrv5_dict.txt`; the game-font digit model is alongside.
+- `temporal/models/hmm.json` – transition/emission tables and feature grid.
+- `models_b4/` – icon3_v2/maprow/realtime calibration for the 8-slot ledger. The
+  ledger matched team truth exactly on m0810 (28/22) and m0643 (27/35); it is
+  enabled by default in `server.ts` and opt-in via `--team` in `run_file.ts`.
+
+## Checks
+
+```sh
+deno test --allow-read --allow-ffi --allow-env video-analyzer/live_next/
+deno run --allow-read video-analyzer/live_next/temporal_check.ts
+deno run --allow-read --allow-run --allow-ffi --allow-env \
+  video-analyzer/live_next/eval_lomo.ts --auto-layout
+deno run --allow-read --allow-run --allow-ffi video-analyzer/live_next/context_check.ts \
+  --video "recordings/2026-11-29 07-04-37.mkv" --t 157
+deno run --allow-read --allow-run --allow-ffi video-analyzer/live_next/ocr_check.ts \
+  --video "recordings/2026-11-29 07-04-37.mkv" --t 159
+deno run --allow-read video-analyzer/live_next/hmm_check.ts --obs <observations.jsonl>
+```
+
+`temporal_check.ts` asserts the Deno HMM port reproduces the committed m1129
+Python reference: 1 session, 7 deaths, 12 feed kills.

@@ -1,0 +1,157 @@
+{
+  "model": "video-analyzer/detect/models/context_mnv3s_512.onnx",
+  "validation_match": "m1122a",
+  "method": "validation match only; per-class max(0.5, p95 of negative-class probability + 0.10); other is never emitted",
+  "thresholds": {
+    "hud": 0.5,
+    "map_open": 0.5,
+    "finish_banner": 0.5,
+    "result_screen": 0.5,
+    "menu": 0.5,
+    "other": 0.9
+  },
+  "negative_stats": {
+    "hud": {
+      "pos_min": 0.7651403793299001,
+      "pos_median": 0.9444328751679594,
+      "neg_p95": 0.03046380641459724,
+      "neg_p99": 0.22315510628835244,
+      "neg_max": 0.7240499706043524
+    },
+    "map_open": {
+      "pos_min": 0.6113251540270775,
+      "pos_median": 0.9434789686595675,
+      "neg_p95": 0.014324400332578419,
+      "neg_p99": 0.01921798866950231,
+      "neg_max": 0.02958661355566415
+    },
+    "finish_banner": {
+      "pos_min": 0.9605220452677915,
+      "pos_median": 0.9624568361539412,
+      "neg_p95": 0.019832451372004588,
+      "neg_p99": 0.02457408799081449,
+      "neg_max": 0.13175437091128275
+    },
+    "result_screen": {
+      "pos_min": 0.15373315260758363,
+      "pos_median": 0.96237538835638,
+      "neg_p95": 0.06682306453728205,
+      "neg_p99": 0.09564661289674306,
+      "neg_max": 0.1016173947753622
+    },
+    "menu": {
+      "pos_min": 0.8124172768068664,
+      "pos_median": 0.9144329535523489,
+      "neg_p95": 0.017030064991782546,
+      "neg_p99": 0.08296179018276384,
+      "neg_max": 0.9641343074327784
+    },
+    "other": {
+      "pos_min": 0.007835446667649749,
+      "pos_median": 0.9374345662729304,
+      "neg_p95": 0.03108209383862043,
+      "neg_p99": 0.11493260618273474,
+      "neg_max": 0.2838887895529286
+    }
+  },
+  "sweep": [
+    {
+      "threshold": 0.3,
+      "coverage": 0.9587426326129665,
+      "known_accuracy": 0.9897540983606558,
+      "unknown_rate": 0.04125736738703345,
+      "confident_errors": 5
+    },
+    {
+      "threshold": 0.35,
+      "coverage": 0.9587426326129665,
+      "known_accuracy": 0.9897540983606558,
+      "unknown_rate": 0.04125736738703345,
+      "confident_errors": 5
+    },
+    {
+      "threshold": 0.4,
+      "coverage": 0.9587426326129665,
+      "known_accuracy": 0.9897540983606558,
+      "unknown_rate": 0.04125736738703345,
+      "confident_errors": 5
+    },
+    {
+      "threshold": 0.45,
+      "coverage": 0.9587426326129665,
+      "known_accuracy": 0.9897540983606558,
+      "unknown_rate": 0.04125736738703345,
+      "confident_errors": 5
+    },
+    {
+      "threshold": 0.5,
+      "coverage": 0.9587426326129665,
+      "known_accuracy": 0.9897540983606558,
+      "unknown_rate": 0.04125736738703345,
+      "confident_errors": 5
+    },
+    {
+      "threshold": 0.55,
+      "coverage": 0.9587426326129665,
+      "known_accuracy": 0.9897540983606558,
+      "unknown_rate": 0.04125736738703345,
+      "confident_errors": 5
+    },
+    {
+      "threshold": 0.6,
+      "coverage": 0.9587426326129665,
+      "known_accuracy": 0.9897540983606558,
+      "unknown_rate": 0.04125736738703345,
+      "confident_errors": 5
+    },
+    {
+      "threshold": 0.65,
+      "coverage": 0.9548133595284872,
+      "known_accuracy": 0.9897119341563786,
+      "unknown_rate": 0.04518664047151277,
+      "confident_errors": 5
+    },
+    {
+      "threshold": 0.7,
+      "coverage": 0.9528487229862476,
+      "known_accuracy": 0.9896907216494846,
+      "unknown_rate": 0.047151277013752435,
+      "confident_errors": 5
+    },
+    {
+      "threshold": 0.75,
+      "coverage": 0.9508840864440079,
+      "known_accuracy": 0.9917355371900827,
+      "unknown_rate": 0.0491159135559921,
+      "confident_errors": 4
+    },
+    {
+      "threshold": 0.8,
+      "coverage": 0.9410609037328095,
+      "known_accuracy": 0.9916492693110647,
+      "unknown_rate": 0.058939096267190516,
+      "confident_errors": 4
+    },
+    {
+      "threshold": 0.85,
+      "coverage": 0.9214145383104125,
+      "known_accuracy": 0.9914712153518124,
+      "unknown_rate": 0.07858546168958747,
+      "confident_errors": 4
+    },
+    {
+      "threshold": 0.9,
+      "coverage": 0.8487229862475442,
+      "known_accuracy": 0.9907407407407407,
+      "unknown_rate": 0.15127701375245584,
+      "confident_errors": 4
+    },
+    {
+      "threshold": 0.95,
+      "coverage": 0.3889980353634578,
+      "known_accuracy": 0.9848484848484849,
+      "unknown_rate": 0.6110019646365422,
+      "confident_errors": 3
+    }
+  ]
+}

@@ -1,0 +1,23 @@
+out/
+classifier/data/
+*.log
+
+# Downloaded game audio / extracted PCM (copyrighted, large)
+audio/sfx/
+audio/**/*.wav
+audio/**/*.mp3
+audio/**/*.npy
+*.audio16k.npy
+
+# Kill-feed extracted frames and trained checkpoints (regenerable, large)
+killfeed/data/
+killfeed/*.pt
+killfeed/__pycache__/
+
+# Deployed ONNX models + OCR dict (downloaded from GitHub Release `video-models-v1`)
+*.onnx
+*.onnx.data
+*.part
+recognition/models/ppocrv5_dict.txt
+node_modules/
+deno.lock

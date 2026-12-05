@@ -1,0 +1,1146 @@
+/**
+ * OCR + context + temporal live pipeline.
+ *
+ * Every frame runs the screen-context classifier and the causal HMM.  The
+ * expensive OCR readers are event-scheduled instead of run on every frame:
+ *
+ *   timer    2 Hz, always (cheap; proves the battle HUD is up)
+ *   death    2 Hz while a battle is open
+ *   respawn  2 Hz while a battle is open and the HMM believes the player is dead
+ *   feed     2.5 Hz while a battle is open
+ *
+ * Recognition never gates a state for a fixed time.  The HMM owns the screen
+ * state; the scheduler only decides when to spend an inference.
+ */
+
+import { ContextClassifier, type Signals } from "./context.ts";
+import {
+  type CameraFrame,
+  type CameraOptions,
+  readCameraFrames,
+} from "./camera.ts";
+import { HudOffsetAggregator, type LayoutOffset } from "./layout.ts";
+import {
+  HMMParams,
+  type Observation,
+  OnlineFusion,
+  type StepEvent,
+} from "./temporal.ts";
+import { Crop, hasDeathText, SplatoonOCR } from "./ocr.ts";
+import { NameBook } from "./names.ts";
+import { type LlmNameOptions, recognizeName } from "./llm-name.ts";
+import { bgrToPngDataUrl } from "./png.ts";
+import { TeamLedger, type TeamState } from "./team.ts";
+
+export type PipelineOptions = CameraOptions & {
+  models: string;
+  recognitionModels: string;
+  contextModel: string;
+  hmm: string;
+  /** Optional closed-set roster for kill-feed victim matching. */
+  roster?: string[] | null;
+  /** Enables the eight-slot icon/map ledger (models_b4). */
+  teamModels?: string;
+  /** Vision LLM for the canonical victim name and its Chinese meaning. */
+  llm?: LlmNameOptions;
+  /** Fixed top-HUD calibration offset in nominal 1920x1080 space. */
+  layoutOffset?: LayoutOffset;
+  /**
+   * Infer `layoutOffset` from the context model's `offset` head.  No extra
+   * model is loaded: confident `hud` frames already carry `(dx, dy)`.
+   */
+  autoLayout?: boolean;
+  /**
+   * @deprecated Alias for `autoLayout`; the old `hud11n_960.onnx` one-shot
+   * detector is no longer loaded.
+   */
+  layoutModel?: string;
+  /** Optional threshold calibration JSON for `contextModel`. */
+  contextCalibration?: string;
+  log?: (line: string) => void;
+  trace?: boolean;
+  onObservation?: (observation: Observation) => void;
+  /** Late canonical name for an identity (LLM reading). */
+  onName?: (
+    update: {
+      id: number;
+      victim: string;
+      meaning: string | null;
+      merged: number[];
+    },
+  ) => void;
+};
+
+export type PipelineEvent =
+  | {
+    type: "session_start";
+    t: number;
+    session_id: number;
+    battle_id: number;
+  }
+  | {
+    type: "session_end";
+    t: number;
+    session_id: number;
+    battle_id: number;
+    kills: number;
+    deaths: number;
+  }
+  | {
+    type: "death";
+    t: number;
+    session_id: number;
+    battle_id: number;
+    episode_id: number;
+    deaths: number;
+    confidence: number;
+  }
+  | {
+    type: "death_end";
+    t: number;
+    session_id: number | null;
+    episode_id: number;
+    duration: number;
+  }
+  | {
+    type: "kill" | "assist";
+    t: number;
+    session_id: number | null;
+    battle_id: number;
+    victim: string | null;
+    /** Stable per-battle identity; the overlay groups rows by this. */
+    victim_id: number;
+    victim_meaning: string | null;
+    marker: string;
+    kills: number;
+  };
+
+export type PipelineState = {
+  type: "state";
+  live: true;
+  t: number;
+  battle_id: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  alive_self: number;
+  alive_enemy: number;
+  team_kills: number;
+  team_deaths: number;
+  battle_t: number;
+  fps: number;
+  source: string;
+  active: boolean;
+  scene?: string;
+  kills_matched: number;
+  kills_unmatched: number;
+  slots?: string[];
+  ledger_deaths?: number;
+  /** Live diagnostics: what the screen context and HMM saw last frame. */
+  context?: string;
+  confidence?: number;
+  signals?: Signals;
+  timer?: number | null;
+  hmm?: string;
+  /** How far the analysis clock trails the wall clock, in ms. */
+  lag_ms?: number;
+  /** Wall time the last frame spent in process(), in ms. */
+  process_ms?: number;
+  /** Live mailbox: raw frames dropped before they reached the decoders. */
+  dropped_frames?: number;
+  /** Measured or explicit top-HUD offset in nominal 1920x1080 space. */
+  layout_offset?: LayoutOffset;
+};
+
+type OcrCache = {
+  timer: { t: number; seconds: number | null; confidence: number };
+  death: {
+    t: number;
+    visible: boolean;
+    kind: string | null;
+    confidence: number;
+  };
+  respawn: { t: number; seconds: number | null; confidence: number };
+  /** Every decoded kill row from the latest OCR tick, oldest (top) first. */
+  feed: {
+    t: number;
+    rows: Array<{
+      marker: string;
+      victim: string;
+      key: string | null;
+      confidence: number;
+      /** Top edge of the row inside the feed crop; disambiguates stacked cards. */
+      y: number;
+      /** Full-width row image for the vision LLM. */
+      card: Crop;
+    }>;
+  } | null;
+};
+
+const FEED_STRIDE = 4;
+const TIMER_STRIDE = 5;
+const DEATH_STRIDE = 5;
+/** Same acceptance floor as the offline adapter: low-confidence timer reads
+ * are loading-screen noise, not battle time. */
+const MIN_TIMER_CONFIDENCE = 0.8;
+
+/**
+ * Coarse white-text signature of the kill-feed text column.  The feed is a
+ * static stack of rows; only a new row changes the signature, so unchanged
+ * frames skip both OCR heads.  This is a content trigger, not a hold timer.
+ */
+function feedSignature(crop: Crop): number {
+  let hash = 2166136261;
+  const x0 = Math.min(169, Math.max(0, crop.width - 1));
+  for (let y = 0; y < crop.height; y += 2) {
+    for (let x = x0; x < crop.width; x += 2) {
+      const i = (y * crop.width + x) * 3;
+      const luma = (crop.data[i] + crop.data[i + 1] + crop.data[i + 2]) / 3;
+      if (luma >= 170) {
+        hash ^= ((x << 9) | y) >>> 0;
+        hash = Math.imul(hash, 16777619) >>> 0;
+      }
+    }
+  }
+  return hash;
+}
+
+export class LivePipeline {
+  #opts: PipelineOptions;
+  #context: ContextClassifier;
+  #ocr: SplatoonOCR;
+  #fusion: OnlineFusion;
+  #team: TeamLedger | null = null;
+  #teamState: TeamState | null = null;
+  #cache: OcrCache = {
+    timer: { t: -Infinity, seconds: null, confidence: 0 },
+    death: { t: -Infinity, visible: false, kind: null, confidence: 0 },
+    respawn: { t: -Infinity, seconds: null, confidence: 0 },
+    feed: null,
+  };
+  #frames = 0;
+  #feedSig = -1;
+  #lastFeedOcrT = -Infinity;
+  #names = new NameBook();
+  #llmQueue: Array<() => Promise<void>> = [];
+  #llmInFlight = 0;
+  #llmFailed = false;
+  #kills = 0;
+  #deaths = 0;
+  #assists = 0;
+  #battleId = 0;
+  #battleStart = 0;
+  #sessionStart = -1;
+  #lastCtx:
+    | { t: number; signals: Signals; cls: string; confidence: number }
+    | null = null;
+  #lastState: PipelineState | null = null;
+  #lastHmm = "";
+  #menuScore = 0;
+  #suppressed = false;
+  #lastT = 0;
+  /** Wall clock of the first frame and the t it carried. */
+  #startWall = 0;
+  #startT = 0;
+  /** Live mailbox: capture time of the last frame, clock origin, and drops. */
+  #liveClockOriginMs: number | null = null;
+  #lastCapturedAtMs: number | undefined;
+  #droppedBase = 0;
+  #droppedInRun = 0;
+  /** Wall time the last process() call took, in ms. */
+  #processMs = 0;
+  #log: (line: string) => void;
+  /** Applied HUD offset; auto-calibration or the explicit option. */
+  #layoutOffset: LayoutOffset | undefined;
+  #autoLayout: boolean;
+  #layoutAggregator = new HudOffsetAggregator(15);
+  #layoutDone = true;
+  /** Game-clock anchor so chart x-axis tracks real battle time (0:00..5:00+). */
+  #clockDuration: number | null = null;
+  #clockPrevTimer: number | null = null;
+  #clockZeroSamples: number[] = [];
+  #clockZeroT: number | null = null;
+  /**
+   * Infers which ally slot (0..3) belongs to the player by cross-correlating
+   * HMM-confirmed personal deaths against top-HUD slot transitions.  Never
+   * assumes slot 0 is the player (Splatoon 3 sorts icons by weapon range).
+   */
+  #slotPrevState: string[] = ["A", "A", "A", "A"];
+  #slotLastDeathT: number[] = [-Infinity, -Infinity, -Infinity, -Infinity];
+  #slotDeathVotes: number[] = [0, 0, 0, 0];
+  #detectedPlayerSlot: number | null = null;
+  #lastPersonalDeathT = -Infinity;
+
+  private constructor(
+    opts: PipelineOptions,
+    context: ContextClassifier,
+    ocr: SplatoonOCR,
+    fusion: OnlineFusion,
+  ) {
+    this.#opts = opts;
+    this.#context = context;
+    this.#ocr = ocr;
+    this.#fusion = fusion;
+    this.#log = opts.log ?? (() => undefined);
+    this.#layoutOffset = opts.layoutOffset;
+    // An explicit offset wins; otherwise auto-calibration runs only when it
+    // was requested.  `layoutModel` is kept as a deprecated alias so old
+    // callers enable the path without loading the removed detector.
+    this.#autoLayout = opts.autoLayout === true ||
+      opts.layoutModel !== undefined;
+    this.#layoutDone = !this.#autoLayout || opts.layoutOffset !== undefined;
+  }
+
+  static async create(opts: PipelineOptions): Promise<LivePipeline> {
+    const [context, ocr, params, team] = await Promise.all([
+      ContextClassifier.create(opts.contextModel, opts.contextCalibration),
+      SplatoonOCR.create(opts.recognitionModels),
+      HMMParams.load(opts.hmm),
+      opts.teamModels
+        ? TeamLedger.create(opts.teamModels)
+        : Promise.resolve(null),
+    ]);
+    const pipeline = new LivePipeline(
+      opts,
+      context,
+      ocr,
+      // Live server runs are unbounded; keep the frame tail and event history
+      // small.  File replay keeps the full arrays for offline comparison.
+      new OnlineFusion(params, {
+        maxFrames: 64,
+        maxHistory: opts.file ? Infinity : 200,
+      }),
+    );
+    pipeline.#team = team;
+    return pipeline;
+  }
+
+  get fusion(): OnlineFusion {
+    return this.#fusion;
+  }
+
+  get state(): PipelineState {
+    return this.#snapshot();
+  }
+
+  /** Feed one camera frame; returns events that became final on this frame. */
+  async process(frame: CameraFrame): Promise<PipelineEvent[]> {
+    this.#frames++;
+    this.#lastT = frame.t;
+    if (frame.capturedAtMs !== undefined) {
+      this.#lastCapturedAtMs = frame.capturedAtMs;
+    }
+    if (frame.dropped !== undefined) this.#droppedInRun = frame.dropped;
+    if (this.#cache.feed && frame.t - this.#cache.feed.t > 0.6) {
+      this.#cache.feed = null;
+    }
+    if (this.#opts.trace) {
+      this.#log(`frame ${this.#frames} t=${frame.t.toFixed(1)}`);
+    }
+    const prediction = await this.#context.predict(
+      frame.context,
+      512,
+      288,
+      frame.t,
+    );
+    if (this.#opts.trace) this.#log(`  context ${prediction.class}`);
+    const signals = prediction.signals;
+    this.#lastCtx = {
+      t: frame.t,
+      signals,
+      cls: prediction.class,
+      confidence: prediction.confidence,
+    };
+    const inBattle = this.#fusion.sessionOpen;
+    const active = inBattle || signals.hud === true ||
+      signals.map_open === true;
+    // Kick the icon/map ledger off now and let it overlap the OCR readers
+    // below.  It is independent single-threaded ONNX work; awaiting it here
+    // would serialize the whole frame.
+    const teamPromise = this.#team && active &&
+        (signals.hud === true || signals.map_open === true)
+      ? this.#team.observe(frame, signals)
+      : null;
+
+    const timer = this.#cache.timer;
+    const liveTimer = timer.seconds !== null && timer.seconds > 0 &&
+      timer.confidence >= MIN_TIMER_CONFIDENCE &&
+      frame.t - timer.t <= 2.5;
+    const menuish = prediction.class === "menu" ||
+      prediction.class === "result_screen";
+    // A readable counting battle timer contradicts a menu/result frame; do
+    // not let transient menu hits accumulate during live play.
+    if (liveTimer) this.#menuScore = 0;
+    else {
+      // Flicker-tolerant evidence: a menu/result frame adds one, any other
+      // frame decays one.  Five net frames close the battle; one blip cannot.
+      this.#menuScore = menuish
+        ? Math.min(8, this.#menuScore + 1)
+        : Math.max(0, this.#menuScore - 1);
+    }
+    const forcedEvents: StepEvent[] = [];
+    if (this.#menuScore >= 5 && !liveTimer) {
+      if (this.#fusion.sessionOpen) {
+        forcedEvents.push(...this.#fusion.forceSessionEnd(frame.t));
+        this.#feedSig = -1;
+      }
+      this.#suppressed = true;
+      this.#menuScore = 0;
+    }
+    if (this.#opts.trace) {
+      this.#log(
+        `trace t=${frame.t.toFixed(1)} ctx=${prediction.class} ` +
+          `conf=${prediction.confidence.toFixed(3)} ` +
+          `hud=${signals.hud} map=${signals.map_open} ` +
+          `menu=${signals.menu} finish=${signals.finish_banner} ` +
+          `result=${signals.result_screen}`,
+      );
+    }
+
+    if (
+      this.#frames % TIMER_STRIDE === 0 ||
+      this.#cache.timer.t < 0 ||
+      // Read immediately on HUD onset (or while the timer is still missing),
+      // then let the stride hold the steady 2 Hz cadence.
+      (signals.hud === true && this.#cache.timer.seconds === null &&
+        frame.t - this.#cache.timer.t >= 0.2)
+    ) {
+      const reading = await this.#ocr.timerCrop(frame.timer);
+      this.#cache.timer = {
+        t: frame.t,
+        seconds: reading.rejected ? null : reading.seconds,
+        confidence: reading.confidence,
+      };
+      this.#updateClock(frame.t, this.#cache.timer);
+      if (this.#opts.trace) this.#log(`  timer ${this.#cache.timer.seconds}`);
+    }
+
+    // Zero-cost layout calibration using the context model's offset head,
+    // gated to live in-battle HUD frames so lobby/transition frames cannot
+    // lock a stale offset across subsequent battles.
+    const liveTimerNow = this.#cache.timer.seconds !== null &&
+      this.#cache.timer.seconds > 0 &&
+      this.#cache.timer.confidence >= MIN_TIMER_CONFIDENCE &&
+      frame.t - this.#cache.timer.t <= 2.5;
+    this.#maybeCalibrate(signals, prediction, liveTimerNow);
+
+    const deadNow = this.#deadPosterior() >= 0.5;
+    // The feed is also visible on the death cam and the X-map.  Only the
+    // result/menu screens replace it.
+    const feedVisible = signals.result_screen !== true && signals.menu !== true;
+    if (active && signals.hud === true) {
+      // Layout trigger first: the banner is a large centre text block.  That
+      // tells us a death may have started on this frame without paying for the
+      // recogniser on every ordinary frame.  The stride keeps a slow refresh
+      // when the trigger is quiet (a dim or partially covered banner).
+      const candidate = hasDeathText(frame.death);
+      if (!candidate) {
+        if (signals.hud === true) {
+          this.#cache.death = {
+            t: frame.t,
+            visible: false,
+            kind: null,
+            confidence: 0,
+          };
+        }
+      } else if (!this.#cache.death.visible || this.#frames % 2 === 0) {
+        // Re-read the text while any large centre line is present.  The
+        // respawn prompt and other centre panels also satisfy the layout
+        // trigger, so a cached "death visible" must not live forever.
+        const reading = await this.#ocr.deathCrop(frame.death);
+        this.#cache.death = {
+          t: frame.t,
+          visible: reading.kind === "cause" || reading.kind === "player",
+          kind: reading.kind,
+          confidence: reading.confidence,
+        };
+        if (this.#opts.trace) this.#log(`  death ${this.#cache.death.kind}`);
+      } else {
+        this.#cache.death.t = frame.t;
+      }
+    }
+
+    // Cross-signal death fusion: the HMM can lag a real death by a frame or
+    // two, so also wake the real respawn reader while the team ledger says the
+    // player is down.  `#teamState` is the prior frame's result (teamPromise is
+    // still overlapped below); at 10 Hz that is at most ~0.1 s old, and this
+    // only schedules a genuine respawn OCR read - it never fabricates a death
+    // banner for the HMM.
+    const teamDown = this.#detectedPlayerSlot !== null
+      ? this.#teamState?.slots[this.#detectedPlayerSlot] === "D"
+      : (this.#teamState?.slots.slice(0, 4).includes("D") ?? false);
+    if (
+      active && feedVisible &&
+      (deadNow || this.#cache.death.visible || teamDown)
+    ) {
+      if (this.#frames % DEATH_STRIDE === 0) {
+        const reading = await this.#ocr.respawnCrop(frame.respawn);
+        this.#cache.respawn = {
+          t: frame.t,
+          seconds: reading.rejected ? null : reading.seconds,
+          confidence: reading.confidence,
+        };
+        if (this.#opts.trace) {
+          this.#log(`  respawn ${this.#cache.respawn.seconds}`);
+        }
+      }
+    }
+
+    // A new row is fully visible only until the next row pushes it up, so it
+    // must be read as soon as the text column changes instead of waiting for
+    // the next stride tick.  The row tracker needs two readings before it
+    // counts a row, so a one-frame slide-in artifact cannot mint a kill; the
+    // 0.1 s floor caps an animated feed.
+    if (active && feedVisible) {
+      const signature = feedSignature(frame.feed);
+      const changed = signature !== this.#feedSig;
+      const due = this.#frames % FEED_STRIDE === 0;
+      if ((changed || due) && frame.t - this.#lastFeedOcrT >= 0.1) {
+        this.#feedSig = signature;
+        this.#lastFeedOcrT = frame.t;
+        const rows = await this.#ocr.killfeedCrop(
+          frame.feed,
+          this.#opts.roster ?? null,
+        );
+        // Assists are deliberately not a live signal; death rows must never
+        // count as kills.  Keep every decoded kill row: a second row can push
+        // the first out of view between two OCR ticks.  A row partially
+        // clipped by the crop edge still decodes the outgoing or incoming
+        // name; the row tracker's identity window drops the one already
+        // counted, so the clipped row that is genuinely new still counts.
+        const kills = rows.filter((item) =>
+          item.marker === "kill" && item.victim
+        );
+        this.#cache.feed = kills.length
+          ? {
+            t: frame.t,
+            rows: kills.map((item) => ({
+              marker: item.marker!,
+              victim: item.victim!,
+              key: item.rawVictim,
+              confidence: item.confidence,
+              y: Math.round((item.box.y1 + item.box.y2) / 2),
+              card: frame.feed.sub(
+                0,
+                Math.max(0, item.box.y1 - 8),
+                frame.feed.width,
+                Math.min(item.box.y2 + 8, frame.feed.height),
+              ),
+            })),
+          }
+          : null;
+        if (this.#opts.trace) {
+          this.#log(
+            `  feed ${
+              kills.map((item) => `${item.marker}:${item.victim}`).join(
+                " | ",
+              ) || "-"
+            }`,
+          );
+        }
+      }
+    } else if (!active) {
+      this.#cache.feed = null;
+      this.#feedSig = -1;
+      this.#lastFeedOcrT = -Infinity;
+    }
+
+    if (
+      this.#opts.trace &&
+      (this.#frames % TIMER_STRIDE === 0 || this.#frames % FEED_STRIDE === 0)
+    ) {
+      this.#log(
+        `ocr t=${frame.t.toFixed(1)} timer=${this.#cache.timer.seconds} ` +
+          `death=${this.#cache.death.visible}:${this.#cache.death.kind} ` +
+          `respawn=${this.#cache.respawn.seconds} ` +
+          `feed=${
+            this.#cache.feed?.rows.map((row) => row.victim).join("|") ?? "-"
+          }`,
+      );
+    }
+    if (this.#suppressed) {
+      const timer = this.#cache.timer;
+      const fresh = timer.seconds !== null &&
+        timer.confidence >= MIN_TIMER_CONFIDENCE &&
+        frame.t - timer.t <= 0.6;
+      if (fresh && signals.hud === true) this.#suppressed = false;
+    }
+
+    if (teamPromise) {
+      this.#teamState = await teamPromise;
+      if (this.#fusion.sessionOpen) {
+        for (let s = 0; s < 4; s++) {
+          const cur = this.#teamState.slots[s] ?? "A";
+          if (cur === "D" && this.#slotPrevState[s] !== "D") {
+            this.#slotLastDeathT[s] = frame.t;
+          }
+          this.#slotPrevState[s] = cur;
+        }
+      }
+    }
+    const observation = this.#observation(frame.t, signals, active);
+    this.#opts.onObservation?.(observation);
+    const result = this.#fusion.step(observation);
+    const prevHmm = this.#lastHmm;
+    this.#lastHmm = result.frame.state;
+    if (this.#opts.trace) {
+      this.#log(
+        `  fusion state=${result.frame.state} session=${this.#fusion.sessionOpen} ` +
+          `active=${this.#activeNow()}`,
+      );
+    }
+    const events = this.#mapEvents(
+      [...forcedEvents, ...result.events],
+      frame.t,
+    );
+    // Recover a buzzer-beater personal death cut off by the Finish banner
+    // before the game's death card / respawn timer had time to appear (~2.8 s).
+    // Only fires when the player's actual ally slot (0..3) was uniquely
+    // identified from earlier HMM-confirmed personal deaths in this battle.
+    const enteringFinish = prevHmm !== "finish" && this.#lastHmm === "finish";
+    const endIdx = events.findIndex((e) => e.type === "session_end");
+    const playerSlot = this.#detectedPlayerSlot;
+    const lastPlayerDeathT = playerSlot !== null
+      ? this.#slotLastDeathT[playerSlot]
+      : -Infinity;
+    if (
+      (enteringFinish || endIdx >= 0) &&
+      playerSlot !== null &&
+      lastPlayerDeathT >= 0 &&
+      lastPlayerDeathT > this.#lastPersonalDeathT + 2.0 &&
+      frame.t - lastPlayerDeathT <= 6.0
+    ) {
+      this.#deaths++;
+      this.#lastPersonalDeathT = frame.t;
+      const deathEvent: PipelineEvent = {
+        type: "death",
+        t: frame.t,
+        session_id: this.#fusion.sessions.length
+          ? this.#fusion.sessions[this.#fusion.sessions.length - 1].id
+          : 0,
+        battle_id: this.#battleId,
+        episode_id: -1,
+        deaths: this.#deaths,
+        confidence: 0.9,
+      };
+      if (endIdx >= 0) {
+        events.splice(endIdx, 0, deathEvent);
+        const endEv = events[endIdx + 1];
+        if (endEv && endEv.type === "session_end") endEv.deaths = this.#deaths;
+      } else {
+        events.push(deathEvent);
+      }
+    }
+    this.#lastState = this.#snapshot(result.frame.state);
+    return events;
+  }
+
+  finish(): PipelineEvent[] {
+    return this.#mapEvents(this.#fusion.finalize(), this.#lastT);
+  }
+
+  #deadPosterior(): number {
+    const frames = this.#fusion.frames;
+    return frames.length ? frames[frames.length - 1].dead_posterior : 0;
+  }
+
+  /**
+   * Zero-cost layout calibration from the context model's offset head.
+   *
+   * Every confident `hud` frame carries a predicted `(dx, dy)` in nominal
+   * 1920x1080 pixels.  After 15 such frames the per-axis median is applied to
+   * the top-HUD icon windows; no extra model and no extra inference.
+   */
+  #maybeCalibrate(
+    signals: Signals,
+    prediction: { confidence: number; offset?: LayoutOffset },
+    liveTimer: boolean,
+  ): void {
+    if (this.#layoutDone || !this.#autoLayout) return;
+    if (!this.#fusion.sessionOpen || !liveTimer) return;
+    if (signals.hud !== true || prediction.confidence < 0.85) return;
+    if (!prediction.offset) return;
+
+    this.#layoutAggregator.add(prediction.offset);
+    if (!this.#layoutAggregator.ready) return;
+
+    const offset = this.#layoutAggregator.estimate();
+    if (!offset) return;
+    this.#layoutOffset = offset;
+    this.#team?.setOffset(offset.dx, offset.dy);
+    this.#layoutDone = true;
+    this.#log(
+      `[layout] calibrated hud offset dx=${offset.dx} dy=${offset.dy} ` +
+        `(frames=${this.#layoutAggregator.count})`,
+    );
+  }
+
+  #updateClock(
+    t: number,
+    timer: { t: number; seconds: number | null; confidence: number },
+  ): void {
+    if (
+      !this.#fusion.sessionOpen ||
+      timer.seconds === null ||
+      timer.confidence < MIN_TIMER_CONFIDENCE ||
+      timer.seconds <= 0 ||
+      timer.seconds > 300
+    ) return;
+    if (this.#clockDuration === null) {
+      if (timer.seconds > 180) {
+        this.#clockDuration = 300;
+      } else if (
+        timer.seconds >= 175 &&
+        timer.seconds <= 180 &&
+        this.#sessionStart >= 0 &&
+        t - this.#sessionStart <= 12
+      ) {
+        this.#clockDuration = 180;
+      }
+    }
+    const prev = this.#clockPrevTimer;
+    this.#clockPrevTimer = timer.seconds;
+    if (this.#clockDuration === null) return;
+    if (timer.seconds >= this.#clockDuration) return;
+    const estZero = t - (this.#clockDuration - timer.seconds);
+    if (
+      prev !== null && timer.seconds < prev && this.#clockZeroSamples.length < 5
+    ) {
+      this.#clockZeroSamples.push(estZero);
+      const sorted = [...this.#clockZeroSamples].sort((a, b) => a - b);
+      this.#clockZeroT = sorted[Math.floor(sorted.length / 2)];
+    } else if (this.#clockZeroT === null) {
+      this.#clockZeroT = estZero;
+    }
+  }
+
+  #battleTime(
+    t: number,
+    session: { start: number } | undefined,
+    active: boolean,
+  ): number {
+    if (!session || !active) return 0;
+    if (this.#clockZeroT !== null) return Math.max(0, t - this.#clockZeroT);
+    if (this.#clockDuration !== null) return 0;
+    return Math.max(0, t - session.start);
+  }
+
+  #observation(t: number, signals: Signals, active: boolean): Observation {
+    const timer = this.#cache.timer;
+    const timerValid = timer.seconds !== null &&
+      timer.confidence >= MIN_TIMER_CONFIDENCE &&
+      t - timer.t <= 0.6;
+    const death = this.#cache.death;
+    const deathFresh = t - death.t <= 0.6;
+    const respawn = this.#cache.respawn;
+    const respawnValid = respawn.seconds !== null && t - respawn.t <= 0.6;
+    const feed = this.#cache.feed;
+    const feedFresh = feed !== null && t - feed.t <= 0.5;
+
+    const sessionOpen = this.#fusion.sessionOpen;
+    let map = signals.map_open;
+    let hud = signals.hud;
+    let menu = signals.menu;
+    let finish = signals.finish_banner;
+    let result = signals.result_screen;
+    let timerObs = timerValid
+      ? { visible: true, seconds: timer.seconds }
+      : null;
+
+    if (
+      this.#suppressed || (!sessionOpen && !timerValid && signals.hud !== true)
+    ) {
+      // Before the first readable HUD/timer frame there is no battle.  The
+      // pre-battle loading map and VS screen otherwise open phantom HMM
+      // sessions.  This gate is released by HUD evidence, not by a timer.
+      map = false;
+      hud = false;
+      menu = true;
+      finish = false;
+      result = false;
+      timerObs = null;
+    } else if (sessionOpen && signals.hud === null && timerValid) {
+      // A readable battle timer proves the normal HUD is up: the X-map,
+      // Finish banner, result and menu all hide it.  Fill the classifier's
+      // abstention instead of feeding ``live + map=unknown`` to the HMM,
+      // which otherwise decodes a false death at the battle-start transition.
+      map = false;
+      hud = true;
+      menu = false;
+      finish = false;
+      result = false;
+    }
+
+    // The X-map, Finish banner, result and menu replace the battle HUD; a
+    // timer cached from just before the transition is stale evidence, not a
+    // live HUD read.
+    if (map === true || finish === true || result === true || menu === true) {
+      timerObs = null;
+    }
+
+    let deathBanner: boolean | null = null;
+    if (active && hud !== false) {
+      if (deathFresh && death.visible) deathBanner = true;
+      else if (map === true) deathBanner = null;
+      else deathBanner = false;
+    }
+
+    const feedRows = feedFresh && active && result !== true && menu !== true
+      ? feed!.rows.map((row) => ({
+        marker: row.marker,
+        victim: row.victim,
+        key: row.key,
+        confidence: row.confidence,
+        y: row.y,
+      }))
+      : [];
+
+    return {
+      t,
+      map,
+      hud,
+      menu,
+      finish_banner: finish,
+      result_screen: result,
+      timer: timerObs,
+      death_banner: deathBanner,
+      respawn: respawnValid && active && (hud !== false || map === true)
+        ? { visible: true, seconds: respawn.seconds }
+        : null,
+      feed: feedRows.length ? feedRows[feedRows.length - 1] : null,
+      feedRows,
+      overlay: null,
+    };
+  }
+
+  #mapEvents(events: StepEvent[], t: number): PipelineEvent[] {
+    const out: PipelineEvent[] = [];
+    for (const event of events) {
+      const mapped = this.#mapEvent(event, t);
+      if (mapped) out.push(mapped);
+    }
+    return out;
+  }
+
+  #mapEvent(event: StepEvent, t: number): PipelineEvent | null {
+    switch (event.type) {
+      case "session_start": {
+        this.#battleId++;
+        this.#battleStart = event.t;
+        this.#sessionStart = event.t;
+        this.#kills = 0;
+        this.#deaths = 0;
+        this.#assists = 0;
+        this.#team?.reset();
+        this.#teamState = null;
+        this.#names.reset();
+        this.#llmQueue = [];
+        this.#clockDuration = null;
+        this.#clockPrevTimer = null;
+        this.#clockZeroSamples = [];
+        this.#clockZeroT = null;
+        this.#slotPrevState = ["A", "A", "A", "A"];
+        this.#slotLastDeathT = [-Infinity, -Infinity, -Infinity, -Infinity];
+        this.#slotDeathVotes = [0, 0, 0, 0];
+        this.#detectedPlayerSlot = null;
+        this.#lastPersonalDeathT = -Infinity;
+        if (this.#autoLayout && !this.#opts.layoutOffset) {
+          this.#layoutAggregator = new HudOffsetAggregator(15);
+          this.#layoutDone = false;
+        }
+        this.#cache.feed = null;
+        this.#feedSig = -1;
+        this.#lastFeedOcrT = -Infinity;
+        this.#cache.death = {
+          t: -Infinity,
+          visible: false,
+          kind: null,
+          confidence: 0,
+        };
+        this.#cache.respawn = { t: -Infinity, seconds: null, confidence: 0 };
+        return {
+          type: "session_start",
+          t: event.t,
+          session_id: event.session_id ?? 0,
+          battle_id: this.#battleId,
+        };
+      }
+      case "session_end":
+        return {
+          type: "session_end",
+          t: event.t,
+          session_id: event.session_id ?? 0,
+          battle_id: this.#battleId,
+          kills: this.#kills,
+          deaths: this.#deaths,
+        };
+      case "death_start": {
+        this.#deaths++;
+        this.#lastPersonalDeathT = event.t;
+        for (let s = 0; s < 4; s++) {
+          if (
+            event.t - this.#slotLastDeathT[s] <= 6.0 ||
+            this.#teamState?.slots[s] === "D"
+          ) {
+            this.#slotDeathVotes[s]++;
+          }
+        }
+        let bestSlot = -1;
+        let bestVotes = 0;
+        let secondVotes = 0;
+        for (let s = 0; s < 4; s++) {
+          const v = this.#slotDeathVotes[s];
+          if (v > bestVotes) {
+            secondVotes = bestVotes;
+            bestVotes = v;
+            bestSlot = s;
+          } else if (v > secondVotes) {
+            secondVotes = v;
+          }
+        }
+        this.#detectedPlayerSlot = bestVotes >= 2 && bestVotes > secondVotes
+          ? bestSlot
+          : null;
+        return {
+          type: "death",
+          t: event.t,
+          session_id: event.session_id ?? 0,
+          battle_id: this.#battleId,
+          episode_id: event.episode_id ?? 0,
+          deaths: this.#deaths,
+          confidence: event.posterior ?? 0,
+        };
+      }
+      case "death_end":
+        return {
+          type: "death_end",
+          t: event.t,
+          session_id: event.session_id ?? null,
+          episode_id: event.episode_id ?? 0,
+          duration: event.duration ?? 0,
+        };
+      case "kill_feed": {
+        // Assists are out of scope; only a direct kill increments K.
+        if (event.marker !== "kill" || !event.victim) return null;
+        const identity = this.#names.observe(
+          event.victim,
+          event.confidence ?? 1,
+          event.t,
+        );
+        const rows = this.#cache.feed?.rows ?? [];
+        const card = rows.find((row) => row.victim === event.victim) ??
+          rows[rows.length - 1];
+        if (card) {
+          this.#enqueueName(
+            identity.id,
+            card.card,
+            event.victim,
+            this.#battleId,
+          );
+        }
+        this.#kills++;
+        return {
+          type: "kill",
+          t: event.t,
+          session_id: event.session_id ?? null,
+          battle_id: this.#battleId,
+          victim: identity.name,
+          victim_id: identity.id,
+          victim_meaning: identity.meaning,
+          marker: "kill",
+          kills: this.#kills,
+        };
+      }
+      default:
+        return {
+          type: "session_end",
+          t,
+          session_id: 0,
+          battle_id: this.#battleId,
+          kills: this.#kills,
+          deaths: this.#deaths,
+        };
+    }
+  }
+
+  /**
+   * Read the row with the vision model.  The kill is already counted; this
+   * only replaces the OCR spelling with the canonical name + Chinese meaning.
+   * Two calls run at once so a slow gateway cannot stall the frame loop.
+   */
+  #enqueueName(
+    id: number,
+    card: Crop,
+    ocrText: string,
+    generation: number,
+  ): void {
+    const llm = this.#opts.llm;
+    if (!llm) return;
+    this.#llmQueue.push(async () => {
+      try {
+        const png = bgrToPngDataUrl(card.data, card.width, card.height, 3);
+        const reading = await recognizeName(
+          png,
+          llm,
+          ocrText,
+          this.#names.knownNames(),
+        );
+        // A later success re-enables logging so a transient outage does not
+        // silence the next, different failure for the rest of the stream.
+        this.#llmFailed = false;
+        if (!reading || generation !== this.#battleId) return;
+        const applied = this.#names.applyLlm(id, reading.name, reading.meaning);
+        if (!applied) return;
+        if (reading.verb && reading.verb !== "kill") {
+          this.#log(
+            `llm: ${reading.name} read as ${reading.verb}, kill-feed marker was kill`,
+          );
+        }
+        this.#opts.onName?.({
+          id: applied.id,
+          victim: applied.name,
+          meaning: applied.meaning,
+          merged: applied.merged,
+        });
+      } catch (error) {
+        if (!this.#llmFailed) {
+          this.#llmFailed = true;
+          this.#log(
+            `llm name failed: ${
+              error instanceof Error ? error.message : error
+            }`,
+          );
+        }
+      }
+    });
+    this.#drainLlm();
+  }
+
+  #drainLlm(): void {
+    while (this.#llmInFlight < 2 && this.#llmQueue.length) {
+      const task = this.#llmQueue.shift()!;
+      this.#llmInFlight++;
+      task().finally(() => {
+        this.#llmInFlight--;
+        this.#drainLlm();
+      });
+    }
+  }
+
+  #activeNow(): boolean {
+    const timer = this.#cache.timer;
+    const timerFresh = timer.seconds !== null &&
+      timer.confidence >= MIN_TIMER_CONFIDENCE &&
+      this.#lastT - timer.t <= 2.5;
+    const phase = this.#lastCtx?.cls;
+    // The map hides the timer and its fade frames can classify as unknown.
+    // While the HMM still says this is live/dead/map/finish, keep the overlay
+    // visible instead of flickering off for the duration of the held map.
+    const hmmBattle = this.#lastHmm === "live" ||
+      this.#lastHmm === "dead" ||
+      this.#lastHmm === "map" ||
+      this.#lastHmm === "dead_map" ||
+      this.#lastHmm === "finish";
+    const battlePhase = timerFresh ||
+      hmmBattle ||
+      phase === "map_open" ||
+      phase === "finish_banner";
+    return this.#fusion.sessionOpen &&
+      battlePhase &&
+      phase !== "menu" &&
+      phase !== "result_screen";
+  }
+
+  #snapshot(scene?: string): PipelineState {
+    const session = this.#fusion.sessions[this.#fusion.sessions.length - 1];
+    const active = this.#activeNow();
+    return {
+      type: "state",
+      live: true,
+      t: this.#lastT,
+      battle_id: this.#battleId,
+      kills: this.#kills,
+      deaths: this.#deaths,
+      assists: this.#assists,
+      alive_self: this.#teamState?.aliveSelf ?? 4,
+      alive_enemy: this.#teamState?.aliveEnemy ?? 4,
+      team_kills: this.#teamState?.teamKills ?? 0,
+      team_deaths: this.#teamState?.teamDeaths ?? 0,
+      battle_t: this.#battleTime(this.#lastT, session, active),
+      fps: this.#opts.fps ?? 10,
+      source: this.#opts.file ?? this.#opts.device ?? "camera",
+      active,
+      scene,
+      kills_matched: this.#kills,
+      kills_unmatched: 0,
+      slots: this.#teamState?.slots,
+      ledger_deaths: this.#teamState?.personalDeaths,
+      context: this.#lastCtx?.cls,
+      confidence: this.#lastCtx?.confidence,
+      signals: this.#lastCtx?.signals,
+      timer: this.#cache.timer.seconds,
+      hmm: this.#lastHmm,
+      lag_ms: this.#lagMs(),
+      process_ms: Math.round(this.#processMs),
+      ...(this.#layoutOffset ? { layout_offset: this.#layoutOffset } : {}),
+      ...(!this.#opts.file || this.#droppedBase + this.#droppedInRun > 0
+        ? { dropped_frames: this.#droppedBase + this.#droppedInRun }
+        : {}),
+    };
+  }
+
+  #lagMs(): number {
+    // Live: compare the last captured frame against the wall clock now, so
+    // mailbox drops and slow inference both show up as real picture age.
+    if (this.#lastCapturedAtMs !== undefined) {
+      return Math.max(
+        0,
+        Math.round(performance.now() - this.#lastCapturedAtMs),
+      );
+    }
+    // File replay is not a live picture, so there is no wall-clock lag.
+    if (this.#opts.file && this.#opts.realtime === false) return 0;
+    if (!this.#startWall) return 0;
+    return Math.max(
+      0,
+      Math.round(
+        performance.now() - this.#startWall -
+          (this.#lastT - this.#startT) * 1000,
+      ),
+    );
+  }
+
+  async *run(): AsyncGenerator<
+    { state: PipelineState; events: PipelineEvent[] }
+  > {
+    // Re-entrant after a live camera restart: preserve the monotonic live
+    // clock origin across reconnects so `frame.t` never jumps back to 0 (which
+    // would freeze OCR caches, FeedTracker and RosterLedger time deltas).
+    this.#startWall = 0;
+    this.#startT = 0;
+    this.#droppedBase += this.#droppedInRun;
+    this.#droppedInRun = 0;
+    if (!this.#opts.file && this.#liveClockOriginMs === null) {
+      this.#liveClockOriginMs = performance.now();
+    }
+    for await (
+      const frame of readCameraFrames({
+        ...this.#opts,
+        includeTeam: Boolean(this.#opts.teamModels),
+        layoutOffset: this.#opts.layoutOffset,
+        clockOriginMs: this.#liveClockOriginMs ?? undefined,
+      })
+    ) {
+      if (!this.#startWall) {
+        this.#startWall = performance.now();
+        this.#startT = frame.t;
+      }
+      const started = performance.now();
+      const events = await this.process(frame);
+      this.#processMs = performance.now() - started;
+      yield { state: this.state, events };
+    }
+    const events = this.finish();
+    if (events.length) yield { state: this.state, events };
+  }
+}

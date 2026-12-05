@@ -1,0 +1,499 @@
+/**
+ * OBS overlay server for the OCR/context/temporal live path.
+ *
+ * It serves the existing `live/overlay.html` unchanged and feeds it the same
+ * `state` / `event` messages, but the counts now come from the context + OCR +
+ * HMM decoder rather than the old scene/kill-card models.
+ *
+ *   deno run -A video-analyzer/live_next/server.ts --source "OBS Virtual Camera"
+ *   deno run -A video-analyzer/live_next/server.ts --file "recordings/a.mkv" \
+ *     --start 60 --duration 360 --no-realtime
+ */
+
+import { join } from "node:path";
+import type { LayoutOffset } from "./layout.ts";
+import { ensureModels } from "./models.ts";
+import {
+  LivePipeline,
+  type PipelineEvent,
+  type PipelineState,
+} from "./pipeline.ts";
+
+const HERE = import.meta.dirname ?? ".";
+const OVERLAY_PATH = join(HERE, "overlay.html");
+
+type Args = {
+  host: string;
+  port: number;
+  source?: string;
+  file?: string;
+  start?: number;
+  duration?: number;
+  loop: boolean;
+  realtime: boolean;
+  fps: number;
+  match?: string;
+  team: boolean;
+  noLlm: boolean;
+  llmUrl: string;
+  llmModel: string;
+  offset?: LayoutOffset;
+  autoLayout: boolean;
+};
+
+function parseOffset(value: string): LayoutOffset {
+  const parts = value.split(",").map((part) => Number(part.trim()));
+  if (parts.length !== 2 || !parts.every((part) => Number.isFinite(part))) {
+    throw new Error(`--offset expects <dx>,<dy>, got ${value}`);
+  }
+  return { dx: Math.round(parts[0]), dy: Math.round(parts[1]) };
+}
+
+function parseArgs(argv: string[]): Args {
+  const args: Args = {
+    host: "127.0.0.1",
+    port: 8765,
+    loop: false,
+    realtime: true,
+    fps: 10,
+    team: true,
+    noLlm: false,
+    llmUrl: "http://127.0.0.1:3425/v1/chat/completions",
+    llmModel: "auto/glm-5.3-flash",
+    autoLayout: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const key = argv[i];
+    const value = argv[i + 1];
+    switch (key) {
+      case "--host":
+        args.host = value;
+        i++;
+        break;
+      case "--port":
+        args.port = Number(value);
+        i++;
+        break;
+      case "--source":
+        args.source = value;
+        i++;
+        break;
+      case "--file":
+        args.file = value;
+        i++;
+        break;
+      case "--start":
+        args.start = Number(value);
+        i++;
+        break;
+      case "--duration":
+        args.duration = Number(value);
+        i++;
+        break;
+      case "--loop":
+        args.loop = true;
+        break;
+      case "--no-realtime":
+        args.realtime = false;
+        break;
+      case "--fps":
+        args.fps = Number(value);
+        i++;
+        break;
+      case "--match":
+        args.match = value;
+        i++;
+        break;
+      case "--no-team":
+        args.team = false;
+        break;
+      case "--no-llm":
+        args.noLlm = true;
+        break;
+      case "--llm-url":
+        args.llmUrl = value;
+        i++;
+        break;
+      case "--llm-model":
+        args.llmModel = value;
+        i++;
+        break;
+      case "--offset":
+        args.offset = parseOffset(value);
+        i++;
+        break;
+      case "--auto-layout":
+        args.autoLayout = true;
+        break;
+      case "--help":
+      case "-h":
+        console.log(
+          "deno run -A video-analyzer/live_next/server.ts " +
+            '[--source "OBS Virtual Camera"] [--file path --start s --duration s --loop] ' +
+            "[--port 8765] [--match m1129] [--no-team] [--no-llm] " +
+            "[--offset dx,dy] [--auto-layout] " +
+            "[--llm-url url] [--llm-model model]",
+        );
+        Deno.exit(0);
+        break;
+      default:
+        if (key.startsWith("-")) throw new Error(`unknown option: ${key}`);
+    }
+  }
+  if (args.source && args.file) {
+    throw new Error("use --source or --file, not both");
+  }
+  return args;
+}
+
+const args = parseArgs(Deno.args);
+if (!args.source && !args.file) {
+  console.error("use --source or --file (see --help)");
+  Deno.exit(2);
+}
+
+let roster: string[] | null = null;
+if (args.match) {
+  try {
+    const all = JSON.parse(
+      await Deno.readTextFile(
+        join(HERE, "..", "recognition", "gold", "rosters.json"),
+      ),
+    ) as Record<string, string[]>;
+    roster = all[args.match] ?? null;
+  } catch {
+    roster = null;
+  }
+}
+
+const overlayHtml = await Deno.readTextFile(OVERLAY_PATH);
+const clients = new Set<WebSocket>();
+let state: PipelineState | null = null;
+let lastStateAt = -Infinity;
+
+/** Per-victim kill counts for the current battle, replayed on (re)connect. */
+type BattleVictim = {
+  id: number;
+  victim: string;
+  meaning: string | null;
+  count: number;
+};
+/** Cumulative K/D timeline for the current battle, replayed on (re)connect. */
+type BattleChartPoint = {
+  t: number;
+  k: number;
+  d: number;
+  tk: number;
+  td: number;
+};
+let battleVictims: BattleVictim[] = [];
+let battleChart: BattleChartPoint[] = [];
+const MAX_CHART_POINTS = 900;
+
+function resetBattleHistory(): void {
+  battleVictims = [];
+  battleChart = [];
+}
+
+type KillEvent = Extract<PipelineEvent, { victim_id: number }>;
+
+function recordKill(event: KillEvent): void {
+  let victim = battleVictims.find((item) => item.id === event.victim_id);
+  if (!victim) {
+    victim = {
+      id: event.victim_id,
+      victim: event.victim ?? "",
+      meaning: event.victim_meaning,
+      count: 0,
+    };
+    battleVictims.push(victim);
+  }
+  victim.count++;
+  if (event.victim) victim.victim = event.victim;
+  if (event.victim_meaning) victim.meaning = event.victim_meaning;
+}
+
+function recordChartPoint(
+  t: number,
+  k: number,
+  d: number,
+  tk: number,
+  td: number,
+): void {
+  if (!Number.isFinite(t)) return;
+  const last = battleChart[battleChart.length - 1];
+  const clampedT = last ? Math.max(last.t, t) : Math.max(0, t);
+  const point = { t: clampedT, k, d, tk, td };
+  if (
+    last && Math.abs(last.t - point.t) < 0.01 &&
+    last.k === point.k && last.d === point.d &&
+    last.tk === point.tk && last.td === point.td
+  ) return;
+  battleChart.push(point);
+  if (battleChart.length > MAX_CHART_POINTS) {
+    battleChart.splice(0, battleChart.length - MAX_CHART_POINTS);
+  }
+}
+
+function renameVictim(
+  update: {
+    id: number;
+    victim: string;
+    meaning: string | null;
+    merged: number[];
+  },
+): void {
+  const merged = new Set(update.merged ?? []);
+  let target = battleVictims.find((item) => item.id === update.id);
+  if (!target && merged.size) {
+    target = battleVictims.find((item) => merged.has(item.id));
+    if (target) {
+      merged.delete(target.id);
+      target.id = update.id;
+    }
+  }
+  if (!target) {
+    if (!battleVictims.length) return;
+    target = {
+      id: update.id,
+      victim: update.victim,
+      meaning: update.meaning,
+      count: 0,
+    };
+    battleVictims.push(target);
+  }
+  target.victim = update.victim;
+  target.meaning = update.meaning;
+  if (merged.size) {
+    for (const old of merged) {
+      const row = battleVictims.find((item) => item.id === old);
+      if (!row || row === target) continue;
+      target.count += row.count;
+      if (!target.victim && row.victim) target.victim = row.victim;
+      if (!target.meaning && row.meaning) target.meaning = row.meaning;
+      battleVictims = battleVictims.filter((item) => item !== row);
+    }
+  }
+}
+
+function broadcast(message: unknown): void {
+  const payload = JSON.stringify(message);
+  for (const socket of [...clients]) {
+    if (socket.readyState !== WebSocket.OPEN) {
+      clients.delete(socket);
+      continue;
+    }
+    try {
+      socket.send(payload);
+    } catch {
+      clients.delete(socket);
+    }
+  }
+}
+
+function withEvent(
+  event: PipelineEvent,
+  source: PipelineState,
+): Record<string, unknown> {
+  return {
+    type: "event",
+    event: event.type,
+    t: event.t,
+    battle_id: source.battle_id,
+    battle_t: Math.max(0, source.battle_t - (source.t - event.t)),
+    kills: source.kills,
+    deaths: source.deaths,
+    alive_self: source.alive_self,
+    alive_enemy: source.alive_enemy,
+    team_kills: source.team_kills,
+    team_deaths: source.team_deaths,
+    victim: event.type === "kill" ? event.victim : undefined,
+    victim_id: event.type === "kill" ? event.victim_id : undefined,
+    victim_meaning: event.type === "kill" ? event.victim_meaning : undefined,
+  };
+}
+
+await ensureModels();
+const pipeline = await LivePipeline.create({
+  device: args.source,
+  file: args.file,
+  start: args.start,
+  duration: args.duration,
+  loop: args.loop,
+  realtime: args.realtime,
+  fps: args.fps,
+  models: join(HERE, "..", "models_b4"),
+  recognitionModels: join(HERE, "..", "recognition", "models"),
+  contextModel: join(
+    HERE,
+    "..",
+    "detect",
+    "models",
+    "context_mnv3s_512.onnx",
+  ),
+  contextCalibration: join(
+    HERE,
+    "..",
+    "detect",
+    "models",
+    "context_small_calibration.json",
+  ),
+  hmm: join(HERE, "..", "temporal", "models", "hmm.json"),
+  roster,
+  teamModels: args.team ? join(HERE, "..", "models_b4") : undefined,
+  layoutOffset: args.offset,
+  autoLayout: args.autoLayout,
+  llm: args.noLlm ? undefined : { url: args.llmUrl, model: args.llmModel },
+  onName: (update) => {
+    renameVictim(update);
+    broadcast({
+      type: "name",
+      id: update.id,
+      victim: update.victim,
+      meaning: update.meaning,
+      merged: update.merged,
+    });
+  },
+  log: console.log,
+});
+
+state = pipeline.state;
+
+function handler(request: Request): Response {
+  const url = new URL(request.url);
+  if (url.pathname === "/ws") {
+    if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
+      return new Response("expected websocket", { status: 426 });
+    }
+    const { socket, response } = Deno.upgradeWebSocket(request);
+    socket.onopen = () => {
+      clients.add(socket);
+      if (state) socket.send(JSON.stringify(state));
+      // A Browser Source opened mid-battle otherwise starts with an empty
+      // victim list and chart until the next event.  Replay the accumulated
+      // battle history so a reload is visually identical to an uninterrupted
+      // source.
+      if (battleVictims.length || battleChart.length) {
+        socket.send(JSON.stringify({
+          type: "hydrate",
+          battle_id: state?.battle_id ?? 0,
+          victims: battleVictims,
+          chartPoints: battleChart,
+        }));
+      }
+    };
+    socket.onclose = () => clients.delete(socket);
+    socket.onerror = () => clients.delete(socket);
+    return response;
+  }
+  if (url.pathname === "/" || url.pathname === "/overlay.html") {
+    return new Response(overlayHtml, {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      },
+    });
+  }
+  if (url.pathname === "/healthz") {
+    return Response.json({
+      mode: args.file ? "file" : "live",
+      clients: clients.size,
+      state,
+    });
+  }
+  return new Response("not found", { status: 404 });
+}
+
+Deno.serve(
+  {
+    hostname: args.host,
+    port: args.port,
+    onListen: ({ hostname, port }) => {
+      console.log(`OBS overlay: http://${hostname}:${port}/`);
+      console.log(`WebSocket:   ws://${hostname}:${port}/ws`);
+      console.log(`source:      ${args.source ?? args.file}`);
+    },
+  },
+  handler,
+);
+
+async function consumePipeline(): Promise<void> {
+  for await (const update of pipeline.run()) {
+    state = update.state;
+    for (const event of update.events) {
+      if (event.type === "session_start") {
+        resetBattleHistory();
+        broadcast({ type: "reset" });
+        continue;
+      }
+      if (event.type !== "kill" && event.type !== "death") continue;
+      if (event.type === "kill") recordKill(event);
+      recordChartPoint(
+        Math.max(0, update.state.battle_t - (update.state.t - event.t)),
+        update.state.kills,
+        update.state.deaths,
+        update.state.team_kills,
+        update.state.team_deaths,
+      );
+      broadcast(withEvent(event, update.state));
+    }
+    if (update.state.t - lastStateAt >= 1 || update.events.length) {
+      lastStateAt = update.state.t;
+      if (update.state.active) {
+        recordChartPoint(
+          update.state.battle_t,
+          update.state.kills,
+          update.state.deaths,
+          update.state.team_kills,
+          update.state.team_deaths,
+        );
+      }
+      broadcast(update.state);
+    }
+  }
+}
+
+function reportFatal(error: unknown): void {
+  console.error(error instanceof Error ? error.stack ?? error.message : error);
+  state = { ...(state ?? pipeline.state), error: String(error) } as
+    & PipelineState
+    & {
+      error: string;
+    };
+  broadcast(state);
+}
+
+if (args.file) {
+  // File replay is finite: finish normally or exit on a real failure.
+  try {
+    await consumePipeline();
+    console.log("source finished");
+  } catch (error) {
+    reportFatal(error);
+    Deno.exit(1);
+  }
+} else {
+  // Live capture can lose OBS Virtual Camera on a scene switch or ffmpeg can
+  // restart; reconnect instead of killing the overlay for the rest of the
+  // stream.
+  let backoff = 1000;
+  while (true) {
+    const startedAt = performance.now();
+    // The live timeline restarts at 0 after a camera reconnect, so the old
+    // state-broadcast watermark would suppress ticks for the length of the
+    // previous run.
+    lastStateAt = -Infinity;
+    try {
+      await consumePipeline();
+      console.log("live source finished; reconnecting");
+    } catch (error) {
+      reportFatal(error);
+    }
+    // A stream that stayed healthy for 30 s was not a crash loop; retry at
+    // the fast cadence again.
+    if (performance.now() - startedAt >= 30_000) backoff = 1000;
+    console.log(`camera reconnect in ${backoff} ms`);
+    await new Promise((resolve) => setTimeout(resolve, backoff));
+    backoff = Math.min(backoff * 2, 10_000);
+  }
+}

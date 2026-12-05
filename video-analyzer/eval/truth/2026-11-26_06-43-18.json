@@ -1,0 +1,11 @@
+{
+  "match_id": "2026-11-26_06-43-18",
+  "source": "validate.ts TRUTH; SplatNet result plus reviewed kill-feed intervals",
+  "result": {
+    "personal_kills": 9,
+    "personal_deaths": 9,
+    "team_kills": 27,
+    "team_deaths": 35
+  },
+  "events": []
+}

@@ -1,0 +1,11 @@
+{
+  "match_id": "2026-11-27_05-36-09",
+  "source": "validate.ts TRUTH; read from the per-player result panel",
+  "result": {
+    "personal_kills": 10,
+    "personal_deaths": 7,
+    "team_kills": null,
+    "team_deaths": null
+  },
+  "events": []
+}

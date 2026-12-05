@@ -1,0 +1,491 @@
+/**
+ * Live frame source for the OCR/context/temporal path.
+ *
+ * One ffmpeg process reads the capture device (or a recording) at 10 Hz and
+ * emits every region the new pipeline needs, stacked into one rawvideo frame:
+ *
+ *   context  512x288  whole frame, the context classifier input
+ *   timer    170x70   battle timer plate
+ *   respawn  335x90   bottom-right respawn countdown
+ *   death    430x230  centre death banner
+ *   feed     599x128  bottom-centre kill feed (3 rows)
+ *   top      560x60   4v4 top HUD icon strip
+ *   map      480x270  whole frame for the X-map badges
+ *   enemies  460x330  enemy loadout panel on the map screen
+ *
+ * Crops stay at native 1920x1080 geometry for OCR; only the context and top
+ * crops are scaled.  The composite is BGR (ffmpeg rawvideo), matching OpenCV's
+ * BGR convention in the offline reference.  The top/map/enemy regions are
+ * converted to RGB here because their ONNX models were trained on RGB.
+ */
+
+import type { LayoutOffset } from "./layout.ts";
+import { Crop } from "./ocr.ts";
+
+export const CTX_W = 512;
+export const CTX_H = 288;
+export const TIMER_W = 170;
+export const TIMER_H = 70;
+export const RESPAWN_W = 335;
+export const RESPAWN_H = 90;
+export const DEATH_W = 430;
+export const DEATH_H = 230;
+export const FEED_W = 599;
+// Four feed cards.  Card pitch is ~60 px; a quad kill stacks four of them.
+// The old 92/128 px crops only held one/two cards and sliced the rest.
+export const FEED_H = 278;
+export const TOP_W = 560;
+export const TOP_H = 60;
+export const MAP_W = 480;
+export const MAP_H = 270;
+export const ENEMY_W = 460;
+export const ENEMY_H = 330;
+
+/** Composite row, in the order the vstack filter builds it. */
+const ROW_CTX = 0;
+const ROW_TIMER = ROW_CTX + CTX_H;
+const ROW_RESPAWN = ROW_TIMER + TIMER_H;
+const ROW_DEATH = ROW_RESPAWN + RESPAWN_H;
+const ROW_FEED = ROW_DEATH + DEATH_H;
+const ROW_TOP = ROW_FEED + FEED_H;
+const ROW_MAP = ROW_TOP + TOP_H;
+const ROW_ENEMY = ROW_MAP + MAP_H;
+export const FRAME_W = 620;
+/** Full (8-region) composite height. */
+export const FRAME_H = ROW_ENEMY + ENEMY_H;
+/** 5-region composite height when the team crops are skipped. */
+export const FRAME_H_NO_TEAM = ROW_TOP;
+
+export type CameraFrame = {
+  /** nominal seconds from the source start (video time in file mode) */
+  t: number;
+  /** 512x288 BGR, context classifier input */
+  context: Uint8Array;
+  timer: Crop;
+  respawn: Crop;
+  death: Crop;
+  feed: Crop;
+  /** 560x60 RGB top HUD: timer + 4v4 player icons */
+  top: Uint8Array;
+  /** 480x270 RGB whole frame: map/death screen */
+  map: Uint8Array;
+  /** 460x330 RGB enemy loadout panel on the map screen */
+  enemies: Uint8Array;
+  /** Live mode: monotonic capture time (`performance.now()`), ms. */
+  capturedAtMs?: number;
+  /** Live mailbox: raw frames overwritten before this one was consumed. */
+  dropped?: number;
+};
+
+export type CameraOptions = {
+  /** DirectShow device name, for example "OBS Virtual Camera". */
+  device?: string;
+  /** Debug source: read a recording instead of the camera. */
+  file?: string;
+  fps?: number;
+  /** Debug source seek/duration in seconds. */
+  start?: number;
+  duration?: number;
+  /** Debug source: loop the file. */
+  loop?: boolean;
+  /** Debug source: play at native speed (default true). */
+  realtime?: boolean;
+  /**
+   * Stack the three team-ledger crops (top/map/enemies) into the composite.
+   * Default true; `--no-team` turns it off and saves 3 crops per frame.
+   */
+  includeTeam?: boolean;
+  /**
+   * Live latest-frame mailbox: drop stale raw frames instead of decoding a
+   * backlog.  Defaults to live capture (`!file`); file mode stays lossless.
+   */
+  dropStale?: boolean;
+  /**
+   * Monotonic clock origin (`performance.now()` ms) for live mode.  Passing
+   * the same origin across camera reconnects keeps `frame.t` strictly
+   * increasing instead of jumping back to 0.
+   */
+  clockOriginMs?: number;
+  /** Top-HUD calibration offset in nominal 1920x1080 space. */
+  layoutOffset?: LayoutOffset;
+  log?: (line: string) => void;
+  signal?: AbortSignal;
+};
+
+export function cameraFilterGraph(
+  fps: number,
+  includeTeam = true,
+  offset?: LayoutOffset,
+): string {
+  const pad = (_w: number, h: number, label: string) =>
+    `pad=${FRAME_W}:${h}:0:0:black,format=bgr24[${label}1]`;
+  const dx = Math.round(offset?.dx ?? 0);
+  const dy = Math.round(offset?.dy ?? 0);
+  const crop = (
+    w: number,
+    h: number,
+    x: number,
+    y: number,
+  ): string => {
+    if (dx === 0 && dy === 0) return `crop=${w}:${h}:${x}:${y}`;
+    const sx = Math.min(1920 - w, Math.max(0, x + dx));
+    const sy = Math.min(1080 - h, Math.max(0, y + dy));
+    return `crop=${w}:${h}:${sx}:${sy}`;
+  };
+  if (!includeTeam) {
+    return [
+      `[0:v]fps=${fps},scale=1920:1080,` +
+      "split=5[ctx][ti][re][de][fe]",
+      `[ctx]scale=${CTX_W}:${CTX_H}:flags=area,` + pad(CTX_W, CTX_H, "ctx"),
+      `[ti]${crop(TIMER_W, TIMER_H, 878, 34)},` + pad(TIMER_W, TIMER_H, "ti"),
+      `[re]${crop(RESPAWN_W, RESPAWN_H, 1570, 952)},` +
+      pad(RESPAWN_W, RESPAWN_H, "re"),
+      `[de]${crop(DEATH_W, DEATH_H, 745, 285)},` +
+      pad(DEATH_W, DEATH_H, "de"),
+      `[fe]${crop(FEED_W, FEED_H, 686, 790)},` + pad(FEED_W, FEED_H, "fe"),
+      "[ctx1][ti1][re1][de1][fe1]vstack=inputs=5,format=bgr24[out]",
+    ].join(";");
+  }
+  return [
+    `[0:v]fps=${fps},scale=1920:1080,` +
+    "split=8[ctx][ti][re][de][fe][to][ma][en]",
+    `[ctx]scale=${CTX_W}:${CTX_H}:flags=area,` + pad(CTX_W, CTX_H, "ctx"),
+    `[ti]${crop(TIMER_W, TIMER_H, 878, 34)},` + pad(TIMER_W, TIMER_H, "ti"),
+    `[re]${crop(RESPAWN_W, RESPAWN_H, 1570, 952)},` +
+    pad(RESPAWN_W, RESPAWN_H, "re"),
+    `[de]${crop(DEATH_W, DEATH_H, 745, 285)},` +
+    pad(DEATH_W, DEATH_H, "de"),
+    `[fe]${crop(FEED_W, FEED_H, 686, 790)},` + pad(FEED_W, FEED_H, "fe"),
+    `[to]${crop(1120, 120, 400, 0)},scale=${TOP_W}:${TOP_H},` +
+    pad(TOP_W, TOP_H, "to"),
+    `[ma]scale=${MAP_W}:${MAP_H},` + pad(MAP_W, MAP_H, "ma"),
+    `[en]${crop(ENEMY_W, ENEMY_H, 1460, 0)},` + pad(ENEMY_W, ENEMY_H, "en"),
+    "[ctx1][ti1][re1][de1][fe1][to1][ma1][en1]vstack=inputs=8,format=bgr24[out]",
+  ].join(";");
+}
+
+function inputArgs(opts: CameraOptions): string[] {
+  if (opts.file) {
+    return [
+      ...(opts.realtime === false ? [] : ["-re"]),
+      ...(opts.loop ? ["-stream_loop", "-1"] : []),
+      ...(opts.start !== undefined ? ["-ss", String(opts.start)] : []),
+      ...(opts.duration !== undefined ? ["-t", String(opts.duration)] : []),
+      "-i",
+      opts.file,
+    ];
+  }
+
+  const device = (opts.device ?? "OBS Virtual Camera").replace(/^"|"$/g, "");
+  return [
+    "-f",
+    "dshow",
+    // A live overlay must show the newest frame, never a backlog.  ffmpeg's
+    // real-time queue only holds ~130 ms (the old 256M held a full second,
+    // which is the lag we saw); when the graph falls behind, dshow drops
+    // frames instead of replaying them late.
+    "-rtbufsize",
+    "32M",
+    "-i",
+    `video=${device}`,
+  ];
+}
+
+export function cameraArgs(opts: CameraOptions): string[] {
+  const fps = opts.fps ?? 10;
+  return [
+    "-hide_banner",
+    "-loglevel",
+    "warning",
+    ...inputArgs(opts),
+    "-filter_complex",
+    cameraFilterGraph(fps, opts.includeTeam !== false, opts.layoutOffset),
+    "-map",
+    "[out]",
+    "-f",
+    "rawvideo",
+    "-pix_fmt",
+    "bgr24",
+    "-",
+  ];
+}
+
+type StderrDrain = { lines: string[]; done: Promise<void> };
+
+function drainStderr(
+  stream: ReadableStream<Uint8Array>,
+  log?: (line: string) => void,
+): StderrDrain {
+  const lines: string[] = [];
+  const decoder = new TextDecoder();
+  let pending = "";
+  const done = (async () => {
+    const reader = stream.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        pending += decoder.decode(value, { stream: true });
+        let nl = pending.indexOf("\n");
+        while (nl >= 0) {
+          const line = pending.slice(0, nl).trimEnd();
+          pending = pending.slice(nl + 1);
+          if (line) {
+            lines.push(line);
+            if (lines.length > 20) lines.shift();
+            log?.(line);
+          }
+          nl = pending.indexOf("\n");
+        }
+      }
+      if (pending.trim()) {
+        const line = pending.trimEnd();
+        lines.push(line);
+        if (lines.length > 20) lines.shift();
+        log?.(line);
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  })();
+  return { lines, done };
+}
+
+async function* readExactly(
+  stream: ReadableStream<Uint8Array>,
+  size: number,
+): AsyncGenerator<Uint8Array> {
+  const reader = stream.getReader();
+  let buffer = new Uint8Array(size);
+  let offset = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      let pos = 0;
+      while (pos < value.length) {
+        const take = Math.min(size - offset, value.length - pos);
+        buffer.set(value.subarray(pos, pos + take), offset);
+        offset += take;
+        pos += take;
+        if (offset === size) {
+          yield buffer;
+          buffer = new Uint8Array(size);
+          offset = 0;
+        }
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+function region(
+  data: Uint8Array,
+  row: number,
+  width: number,
+  height: number,
+): Uint8Array {
+  const out = new Uint8Array(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    const src = (row + y) * FRAME_W * 3;
+    out.set(data.subarray(src, src + width * 3), y * width * 3);
+  }
+  return out;
+}
+
+function bgrToRgb(data: Uint8Array): Uint8Array {
+  const out = new Uint8Array(data.length);
+  for (let i = 0; i < data.length; i += 3) {
+    out[i] = data[i + 2];
+    out[i + 1] = data[i + 1];
+    out[i + 2] = data[i];
+  }
+  return out;
+}
+
+function decodeFrame(
+  data: Uint8Array,
+  includeTeam: boolean,
+): Omit<CameraFrame, "t"> {
+  const base = {
+    context: region(data, ROW_CTX, CTX_W, CTX_H),
+    timer: new Crop(
+      region(data, ROW_TIMER, TIMER_W, TIMER_H),
+      TIMER_W,
+      TIMER_H,
+    ),
+    respawn: new Crop(
+      region(data, ROW_RESPAWN, RESPAWN_W, RESPAWN_H),
+      RESPAWN_W,
+      RESPAWN_H,
+    ),
+    death: new Crop(
+      region(data, ROW_DEATH, DEATH_W, DEATH_H),
+      DEATH_W,
+      DEATH_H,
+    ),
+    feed: new Crop(region(data, ROW_FEED, FEED_W, FEED_H), FEED_W, FEED_H),
+  };
+  if (!includeTeam) {
+    const empty = new Uint8Array(0);
+    return { ...base, top: empty, map: empty, enemies: empty };
+  }
+  return {
+    ...base,
+    top: bgrToRgb(region(data, ROW_TOP, TOP_W, TOP_H)),
+    map: bgrToRgb(region(data, ROW_MAP, MAP_W, MAP_H)),
+    enemies: bgrToRgb(region(data, ROW_ENEMY, ENEMY_W, ENEMY_H)),
+  };
+}
+
+/**
+ * Latest-frame mailbox for a live capture.
+ *
+ * A background pump drains `source` as fast as ffmpeg produces frames and
+ * keeps only the newest raw frame.  A slow consumer therefore never decodes a
+ * backlog: every frame overwritten before it was consumed is counted in
+ * `dropped`, and only the frames actually yielded here ever reach decodeFrame.
+ *
+ * `capturedAtMs` is taken at the moment the raw frame arrives from the source,
+ * so consumers can build a wall-clock timeline that dshow/mailbox drops cannot
+ * drift.  Errors from `source` are re-thrown to the consumer; aborting the
+ * optional signal stops the pump promptly.
+ */
+export async function* latestFrameStream<T>(
+  source: AsyncIterable<T>,
+  signal?: AbortSignal,
+): AsyncGenerator<{ item: T; dropped: number; capturedAtMs: number }> {
+  let latest: { item: T; dropped: number; capturedAtMs: number } | null = null;
+  let dropped = 0;
+  let done = false;
+  let error: unknown = null;
+  let wake: (() => void) | null = null;
+
+  const notify = () => {
+    const resolve = wake;
+    wake = null;
+    resolve?.();
+  };
+  const onAbort = () => {
+    // Wake a waiting consumer immediately; the caller that owns the source
+    // (readCameraFrames) also kills ffmpeg so the pump itself can unwind.
+    done = true;
+    notify();
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+
+  const pump = (async () => {
+    try {
+      for await (const item of source) {
+        if (signal?.aborted) break;
+        if (latest !== null) dropped++;
+        latest = { item, dropped, capturedAtMs: performance.now() };
+        notify();
+      }
+    } catch (caught) {
+      error = caught;
+    } finally {
+      done = true;
+      notify();
+    }
+  })();
+
+  try {
+    while (true) {
+      if (latest !== null) {
+        const frame = latest;
+        latest = null;
+        yield frame;
+        continue;
+      }
+      if (done) {
+        if (error !== null) throw error;
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    // Dropping the consumer must not leave an unhandled rejection behind; the
+    // caller closes the underlying source (ffmpeg) which ends the pump.
+    void pump.catch(() => undefined);
+  }
+}
+
+/**
+ * Stream composite frames from OBS Virtual Camera (or a debug file).
+ *
+ * File mode is lossless: `t` is nominal video time (`start + index / fps`).
+ * Live mode runs a latest-frame mailbox, so `t` is real monotonic seconds
+ * since the first captured frame and stale frames never enter the decoders.
+ */
+export async function* readCameraFrames(
+  opts: CameraOptions,
+): AsyncGenerator<CameraFrame> {
+  const includeTeam = opts.includeTeam !== false;
+  const frameHeight = includeTeam ? FRAME_H : FRAME_H_NO_TEAM;
+  const frameBytes = FRAME_W * frameHeight * 3;
+  const dropStale = opts.dropStale ?? !opts.file;
+  const child = new Deno.Command("ffmpeg", {
+    args: cameraArgs(opts),
+    stdin: "null",
+    stdout: "piped",
+    stderr: "piped",
+  }).spawn();
+
+  const stderr = drainStderr(child.stderr, opts.log);
+  const onAbort = () => {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // already gone
+    }
+  };
+  opts.signal?.addEventListener("abort", onAbort, { once: true });
+
+  let index = 0;
+  let status: Deno.CommandStatus | null = null;
+  const fps = opts.fps ?? 10;
+  const raw = readExactly(child.stdout, frameBytes);
+  try {
+    if (dropStale) {
+      let firstCapturedAt: number | null = opts.clockOriginMs ?? null;
+      for await (
+        const { item, dropped, capturedAtMs } of latestFrameStream(
+          raw,
+          opts.signal,
+        )
+      ) {
+        if (firstCapturedAt === null) firstCapturedAt = capturedAtMs;
+        const t = Math.max(0, (capturedAtMs - firstCapturedAt) / 1000);
+        yield { t, ...decodeFrame(item, includeTeam), capturedAtMs, dropped };
+      }
+    } else {
+      for await (const data of raw) {
+        const t = (opts.start ?? 0) + index / fps;
+        index++;
+        yield { t, ...decodeFrame(data, includeTeam) };
+      }
+    }
+  } finally {
+    opts.signal?.removeEventListener("abort", onAbort);
+    if (!opts.signal?.aborted) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+    }
+    status = await child.status.catch(() => null);
+    await stderr.done.catch(() => undefined);
+  }
+
+  if (opts.signal?.aborted) return;
+  if (opts.file && status?.success) return;
+
+  const tail = stderr.lines.slice(-6).join("\n");
+  throw new Error(`ffmpeg frame source stopped${tail ? `:\n${tail}` : ""}`);
+}
