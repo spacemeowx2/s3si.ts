@@ -42,6 +42,7 @@ type Core struct {
 	runner  *Runner
 	logs    *LogStore
 	login   *LoginFlow
+	live    *LiveManager
 
 	stopCh   chan struct{}
 	stopOnce sync.Once
@@ -72,6 +73,7 @@ func NewCore() *Core {
 	c.runtime = NewRuntimeManager(c)
 	c.runner = NewRunner(c)
 	c.login = NewLoginFlow(c)
+	c.live = NewLiveManager(c)
 	return c
 }
 
@@ -485,6 +487,7 @@ func (c *Core) Start() {
 	c.startUpdateLoop()
 	c.broadcastProfiles()
 	c.broadcastRuntime()
+	c.live.Init()
 }
 
 func (c *Core) createWindow() {
@@ -645,6 +648,7 @@ func (c *Core) Stop() {
 		}
 		c.login.CancelAll()
 		c.runner.StopAll()
+		_ = c.live.Stop()
 		if c.tray != nil {
 			c.tray.Destroy()
 		}

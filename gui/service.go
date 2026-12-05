@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
+	"github.com/egoist/mygo/transfer"
 )
 
 // Service is bound to the frontend as `S3SI`.
@@ -149,4 +150,44 @@ func (s *Service) SetLoginMode(mode string) error {
 // SetLanguage stores the app-wide interface language.
 func (s *Service) SetLanguage(lang string) error {
 	return s.core.SetLanguage(lang)
+}
+
+// ---------------------------------------------------------------- live overlay
+
+func (s *Service) LiveSettings() LiveSettings { return s.core.live.Settings() }
+
+func (s *Service) SaveLiveSettings(in LiveSettings) (LiveSettings, error) {
+	return s.core.live.SaveSettings(in)
+}
+
+func (s *Service) LiveStatus() LiveStatus { return s.core.live.Status() }
+
+func (s *Service) LiveInfo() LiveInfo { return s.core.live.Info() }
+
+func (s *Service) LiveSources(force bool) ([]LiveSource, error) {
+	return s.core.live.Sources(force)
+}
+
+func (s *Service) PrepareLive(force bool) error { return s.core.live.Prepare(force) }
+
+func (s *Service) PrepareFFmpeg(force bool) error { return s.core.live.PrepareFFmpeg(force) }
+
+func (s *Service) PickFFmpegFile() (string, error) { return s.core.live.PickFFmpegFile() }
+
+func (s *Service) StartLive() error { return s.core.live.Start() }
+
+func (s *Service) StopLive() error { return s.core.live.Stop() }
+
+func (s *Service) LiveLogs(limit int) []LogEntry { return s.core.live.Logs(limit) }
+
+func (s *Service) ClearLiveLogs() error { return s.core.live.ClearLogs() }
+
+func (s *Service) OpenLiveLog() error { return s.core.live.OpenLog() }
+
+func (s *Service) OpenLiveURL() error { return s.core.live.OpenURL() }
+
+func (s *Service) PickLiveFile() (string, error) { return s.core.live.PickFile() }
+
+func (s *Service) CopyText(text string) error {
+	return mygo.Clipboard.Write(transfer.TextData(text))
 }
