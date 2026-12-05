@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 )
@@ -31,9 +33,6 @@ func (c *Core) OpenSplatnet(id string) error {
 	}
 
 	session := mygo.NewSession("splatnet-" + id)
-	if err := setSplatnetCookies(session, gtoken, bullet); err != nil {
-		return fmt.Errorf("写入 SplatNet cookie 失败: %w", err)
-	}
 
 	lang := jsonString(state, "userLang")
 	if lang == "" {
@@ -52,9 +51,16 @@ func (c *Core) OpenSplatnet(id string) error {
 		win.Focus()
 		return nil
 	}
+	// Create the window on about:blank first. Its WebView2 cookie manager
+	// must exist before the cookies are written: WebView2 does not make a
+	// cookie set through a hidden cookie view visible to another web view
+	// quickly enough for that view's first navigation. Once this window is
+	// ready, write the cookies through this page's manager and only then
+	// navigate to SplatNet.
 	win := mygo.NewWindow(mygo.WindowOptions{
 		Title:     title,
-		URL:       target,
+		URL:       "about:blank",
+		Hidden:    true,
 		Width:     460,
 		Height:    840,
 		MinWidth:  360,
@@ -79,6 +85,32 @@ func (c *Core) OpenSplatnet(id string) error {
 		}
 		c.splatMu.Unlock()
 	})
+
+	ready := make(chan struct{})
+	var readyOnce sync.Once
+	signalReady := func() { readyOnce.Do(func() { close(ready) }) }
+	win.OnReadyToShow(signalReady)
+	if page := win.Page(); page != nil {
+		page.OnDOMReady(signalReady)
+	}
+	go func() {
+		select {
+		case <-ready:
+		case <-time.After(5 * time.Second):
+		}
+		win.Show()
+		if err := setSplatnetCookies(session, gtoken, bullet); err != nil {
+			c.notify("error", fmt.Sprintf("写入 SplatNet cookie 失败: %v", err))
+			win.Destroy()
+			return
+		}
+		if page := win.Page(); page != nil {
+			if err := page.LoadURL(target); err != nil {
+				c.notify("error", fmt.Sprintf("打开鱿鱼圈失败: %v", err))
+			}
+		}
+		win.Focus()
+	}()
 	return nil
 }
 
@@ -129,34 +161,4 @@ const splatnetPreload = `(function () {
     style();
   }
 
-  // WebView2 can navigate the first window before a cookie written through
-  // the session cookie manager is visible to it. The page then shows
-  // SplatNet's generic "Loading failed." screen; reloading once after the
-  // cookie settles opens the real app. Only retry once per window.
-  function isErrorPage() {
-    var title = (document.title || '').toLowerCase();
-    var text = (document.body && document.body.innerText) || '';
-    return title === 'error' || title === 'エラー' || title === '错误' ||
-      text.indexOf('Loading failed.') !== -1 ||
-      text.indexOf('An error occurred.') !== -1 ||
-      text.indexOf('読み込みに失敗') !== -1 ||
-      text.indexOf('加载失败') !== -1 ||
-      text.indexOf('載入失敗') !== -1;
-  }
-  function retryOnce() {
-    if (!isErrorPage()) return;
-    try {
-      if (sessionStorage.getItem('s3si-splatnet-retried') === '1') return;
-      sessionStorage.setItem('s3si-splatnet-retried', '1');
-    } catch (e) {
-      return;
-    }
-    setTimeout(function () { location.reload(); }, 1200);
-  }
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', retryOnce);
-  } else {
-    retryOnce();
-  }
-  setInterval(retryOnce, 800);
 })();`
