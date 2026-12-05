@@ -165,21 +165,12 @@ a:hover {
 }
 
 .logo {
-  width: 22px;
-  height: 22px;
-  border-radius: 8px;
-  background: conic-gradient(from 210deg, #ff5c8d, #ff9d5c, #3d9bff, #a45cff, #ff5c8d);
-  position: relative;
-  box-shadow: 0 2px 8px rgba(255, 92, 141, 0.35);
-}
-
-.logo span {
-  position: absolute;
-  inset: 5px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.9);
-  border-right-color: transparent;
-  transform: rotate(-25deg);
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border-radius: 7px;
+  object-fit: cover;
+  box-shadow: 0 2px 8px rgba(18, 24, 40, 0.18);
 }
 
 .brand-name {
@@ -196,6 +187,11 @@ a:hover {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+body.platform-macos .titlebar {
+  background: color-mix(in srgb, var(--bg) 94%, transparent);
+  backdrop-filter: blur(24px) saturate(1.25);
 }
 
 .titlebar-actions {

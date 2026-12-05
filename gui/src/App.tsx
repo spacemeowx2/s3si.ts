@@ -19,6 +19,7 @@ import {
   type ShellUpdate,
   type UpdateInfo,
 } from "./mygo";
+import appIcon from "./assets/app-icon.png";
 import {
   getLanguage,
   isLanguage,
@@ -735,6 +736,12 @@ export default function App() {
     document.documentElement.lang = uiLocale(uiLanguage);
   }, [uiLanguage]);
 
+  useEffect(() => {
+    const macOS = appInfo?.platform === "darwin";
+    document.body.classList.toggle("platform-macos", macOS);
+    return () => document.body.classList.remove("platform-macos");
+  }, [appInfo?.platform]);
+
   const notify = useCallback((kind: Toast["kind"], message: string) => {
     const id = ++toastSeq.current;
     setToasts((list) => [...list.slice(-3), { id, kind, message }]);
@@ -1005,9 +1012,7 @@ export default function App() {
     <div className="app">
       <header className="titlebar">
         <div className="brand">
-          <span className="logo" aria-hidden="true">
-            <span />
-          </span>
+          <img className="logo" src={appIcon} alt="" aria-hidden="true" />
           <span className="brand-name">s3si</span>
           <span className="brand-sub">{t("app.brandSub")}</span>
         </div>

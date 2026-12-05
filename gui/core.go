@@ -488,17 +488,24 @@ func (c *Core) Start() {
 }
 
 func (c *Core) createWindow() {
+	// MyGo derives the macOS titlebar room from the traffic lights, so center
+	// them in the same 44px row the Windows/Linux titlebar uses.
+	var trafficLights *mygo.Point
+	if runtime.GOOS == "darwin" {
+		trafficLights = &mygo.Point{X: 20, Y: 16}
+	}
 	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:           "s3si",
-		Width:           1120,
-		Height:          760,
-		MinWidth:        880,
-		MinHeight:       600,
-		StateKey:        "main",
-		URL:             "/",
-		TitleBarStyle:   mygo.TitleBarHidden,
-		TitleBarHeight:  44,
-		BackgroundColor: "light-dark(#f4f5f8, #101216)",
+		Title:                "s3si",
+		Width:                1120,
+		Height:               760,
+		MinWidth:             880,
+		MinHeight:            600,
+		StateKey:             "main",
+		URL:                  "/",
+		TitleBarStyle:        mygo.TitleBarHidden,
+		TitleBarHeight:       44,
+		TrafficLightPosition: trafficLights,
+		BackgroundColor:      "light-dark(#f4f5f8, #101216)",
 	})
 	win.OnClose(func(e *mygo.CloseEvent) {
 		if !quitting.Load() {
@@ -513,7 +520,7 @@ func (c *Core) createTray() {
 	lang := c.Language()
 	tray, err := mygo.NewTray(mygo.TrayOptions{
 		Icon:           trayIcon,
-		IconIsTemplate: false,
+		IconIsTemplate: true,
 		ToolTip:        "s3si",
 		Menu: mygo.NewMenu([]*mygo.MenuItem{
 			{Label: uiText(lang, "tray.show"), Click: func(*mygo.MenuItem, *mygo.Window) { c.ShowMain() }},
