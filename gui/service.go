@@ -1,0 +1,148 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"regexp"
+	"runtime"
+	"strings"
+
+	"github.com/egoist/mygo"
+)
+
+// Service is bound to the frontend as `S3SI`.
+type Service struct {
+	core *Core
+}
+
+func (s *Service) AppInfo() AppInfo {
+	return AppInfo{Version: mygo.App.Version(), Platform: runtime.GOOS, DataDir: s.core.DataDir()}
+}
+
+func (s *Service) Profiles() []ProfileView { return s.core.Views() }
+
+func (s *Service) CreateProfile(name string) (ProfileView, error) {
+	return s.core.CreateProfile(name)
+}
+
+func (s *Service) ImportProfile() (ProfileView, error) { return s.core.ImportProfile() }
+
+func (s *Service) SaveProfile(in ProfileInput) (ProfileView, error) {
+	return s.core.SaveProfile(in)
+}
+
+func (s *Service) DeleteProfile(id string) error { return s.core.DeleteProfile(id) }
+
+func (s *Service) RunNow(id string) error { return s.core.RunNow(id) }
+
+func (s *Service) SetEnabled(id string, enabled bool) error {
+	return s.core.SetEnabled(id, enabled)
+}
+
+func (s *Service) RunAll() { s.core.RunAll() }
+
+func (s *Service) PauseAll() { s.core.SetAllEnabled(false) }
+
+func (s *Service) ResumeAll() { s.core.SetAllEnabled(true) }
+
+func (s *Service) AcceptNxapiConsent(id string) error {
+	return s.core.SetNxapiConsent(id)
+}
+
+func (s *Service) Login(id string) error { return s.core.login.Start(id) }
+
+func (s *Service) SubmitLoginURL(id, rawURL string) error {
+	return s.core.login.SubmitURL(id, rawURL)
+}
+
+func (s *Service) CancelLogin(id string) { s.core.login.Cancel(id) }
+
+func (s *Service) OpenSplatnet(id string) error { return s.core.OpenSplatnet(id) }
+
+func (s *Service) Logs(id string, limit int) []LogEntry {
+	p, ok := s.core.profile(id)
+	if !ok {
+		return []LogEntry{}
+	}
+	return s.core.logs.List(id, p.logPath(), limit)
+}
+
+func (s *Service) ClearLogs(id string) error {
+	p, ok := s.core.profile(id)
+	if !ok {
+		return errors.New("profile 不存在")
+	}
+	return s.core.logs.Clear(id, p.logPath())
+}
+
+func (s *Service) Runtime() RuntimeView { return s.core.runtime.Info() }
+
+func (s *Service) CheckS3siUpdate() (UpdateInfo, error) { return s.core.CheckS3siUpdate() }
+
+func (s *Service) InstallS3siUpdate() (UpdateInfo, error) { return s.core.InstallS3siUpdate() }
+
+func (s *Service) CheckShellUpdate() (ShellUpdate, error) { return s.core.CheckShellUpdate() }
+
+func (s *Service) OpenURL(raw string) error {
+	if !validHTTPURL(raw) {
+		return errors.New("只支持 http/https 链接")
+	}
+	return mygo.Shell.OpenExternal(raw)
+}
+
+func (s *Service) OpenDataDir() error {
+	return mygo.Shell.OpenPath(s.core.DataDir())
+}
+
+func (s *Service) OpenProfileDir(id string) error {
+	p, ok := s.core.profile(id)
+	if !ok {
+		return errors.New("profile 不存在")
+	}
+	return mygo.Shell.OpenPath(p.Dir)
+}
+
+func (s *Service) OpenLogFile(id string) error {
+	p, ok := s.core.profile(id)
+	if !ok {
+		return errors.New("profile 不存在")
+	}
+	path := p.logPath()
+	if _, err := os.Stat(path); err != nil {
+		return errors.New("还没有日志文件")
+	}
+	return mygo.Shell.OpenPath(path)
+}
+
+var repoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+
+func (s *Service) SetUpdateRepo(repo string) error {
+	repo = strings.TrimSpace(repo)
+	if !repoRe.MatchString(repo) {
+		return errors.New("仓库格式应为 owner/name")
+	}
+	s.core.settingsMu.Lock()
+	s.core.settings.S3siRepo = repo
+	s.core.settingsMu.Unlock()
+	s.core.saveSettings()
+	s.core.broadcastRuntime()
+	return nil
+}
+
+func (s *Service) SetAutoCheckUpdate(enabled bool) error {
+	s.core.settingsMu.Lock()
+	s.core.settings.AutoCheckUpdate = enabled
+	s.core.settingsMu.Unlock()
+	s.core.saveSettings()
+	return nil
+}
+
+// SetLoginMode stores the app-wide browser/web-view preference.
+func (s *Service) SetLoginMode(mode string) error {
+	return s.core.SetLoginMode(mode)
+}
+
+// SetLanguage stores the app-wide interface language.
+func (s *Service) SetLanguage(lang string) error {
+	return s.core.SetLanguage(lang)
+}

@@ -4,6 +4,9 @@
 
 Export your battles from SplatNet to stat.ink and Splashcat.
 
+A desktop GUI is in [`gui/`](gui/README.md): several Nintendo profiles signed in
+at once, per-profile upload intervals, close to tray and a bundled Deno runtime.
+
 If you have used s3s, please see [here](#migrate-from-s3s).
 
 ## Usage
