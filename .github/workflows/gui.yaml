@@ -122,6 +122,8 @@ jobs:
         working-directory: gui
         env:
           S3SI_SHELL_VERSION: ${{ startsWith(github.ref, 'refs/tags/shell-v') && github.ref_name || inputs.version }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run build
       - name: Upload the packages
         uses: actions/upload-artifact@v4
@@ -138,6 +140,8 @@ jobs:
             gui/build/${{ matrix.target }}/*.rpm
             gui/build/${{ matrix.target }}/*.AppImage
             gui/build/${{ matrix.target }}/*.tar.gz
+            gui/build/${{ matrix.target }}/update-*.json
+            gui/build/${{ matrix.target }}/*.delta
           if-no-files-found: error
 
   release:

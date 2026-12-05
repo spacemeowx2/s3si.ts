@@ -298,7 +298,7 @@
   "update.settingsSaved": "设置已保存",
   "update.shellAvailable": "GUI {{version}} 可用",
   "update.shellCheckHint": "检查 shell-v* 发布。",
-  "update.shellHint": "GUI 需要重新下载安装包，不会自动替换。",
+  "update.shellHint": "自动检查更新，下载后在应用内提示重启。",
   "update.shellLatestToast": "GUI 已是最新版本",
   "update.shellSection": "GUI 更新",
   "update.sourceBundle": "{{source}} bundle",

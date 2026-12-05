@@ -9,10 +9,12 @@ The shell and the uploader update independently:
 
 | Release tag     | Contents                                              | Updated by                  |
 | --------------- | ----------------------------------------------------- | --------------------------- |
-| `shell-v*`      | `s3si.exe` / `.dmg` / `.AppImage` / installer          | Download the new installer  |
+| `shell-v*`      | `s3si.exe` / `.dmg` / `.AppImage` / installer          | Signed in-app update        |
 | `s3si-bundle-*` | `s3si.js`, `login-daemon.js`, `manifest.json`          | The app, in place           |
 
-The installer ships one bundle so the first run works offline. The app looks
+The shell uses MyGo's signed in-app updater (`shell-v*` releases); the
+installer is still there for the first install. The installer ships one
+bundle so the first run works offline. The app looks
 for newer `s3si-bundle-*` releases in the repository configured under
 **设置与更新** (default `spacemeowx2/s3si.ts`) and verifies every download
 against the SHA-256 in `manifest.json`.

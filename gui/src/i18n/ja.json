@@ -224,7 +224,7 @@
   "update.s3siLatestToast": "s3si は最新です",
   "update.s3siUpdatedToast": "s3si を更新しました",
   "update.shellSection": "GUI の更新",
-  "update.shellHint": "GUI は新しいインストーラーのダウンロードが必要で、自動では置き換わりません。",
+  "update.shellHint": "更新は自動で確認され、ダウンロード後にアプリ内で再起動を促します。",
   "update.checkShell": "GUI の更新を確認",
   "update.shellAvailable": "GUI {{version}} が利用可能です",
   "update.openRelease": "リリースページを開く",

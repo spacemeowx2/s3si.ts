@@ -16,7 +16,6 @@ import {
   type ProfileInput,
   type ProfileView,
   type RuntimeView,
-  type ShellUpdate,
   type UpdateInfo,
 } from "./mygo";
 import appIcon from "./assets/app-icon.png";
@@ -1780,8 +1779,6 @@ function UpdateDialog({
   const [checking, setChecking] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [info, setInfo] = useState<UpdateInfo | null>(null);
-  const [shell, setShell] = useState<ShellUpdate | null>(null);
-  const [shellBusy, setShellBusy] = useState(false);
   const [repo, setRepo] = useState(runtime?.repo ?? "");
   const [auto, setAuto] = useState(runtime?.autoCheckUpdate ?? true);
   const [loginMode, setLoginMode] = useState(
@@ -1872,19 +1869,6 @@ function UpdateDialog({
       notify("error", errText(err));
     } finally {
       setInstalling(false);
-    }
-  };
-
-  const checkShell = async () => {
-    setShellBusy(true);
-    try {
-      const r = await S3SI.checkShellUpdate();
-      setShell(r);
-      if (!r.available) notify("success", t("update.shellLatestToast"));
-    } catch (err) {
-      notify("error", errText(err));
-    } finally {
-      setShellBusy(false);
     }
   };
 
@@ -2030,36 +2014,18 @@ function UpdateDialog({
               <h3>{t("update.shellSection")}</h3>
               <p className="card-hint">{t("update.shellHint")}</p>
             </div>
-            <button type="button" className="btn small" onClick={() => void checkShell()} disabled={shellBusy}>
-              {shellBusy ? <Spinner size={14} /> : <Icon name="refresh" size={15} />}
+            <button
+              type="button"
+              className="btn small"
+              onClick={() => {
+                S3SI.checkGUIUpdate();
+                onClose();
+              }}
+            >
+              <Icon name="refresh" size={15} />
               {t("update.checkShell")}
             </button>
           </div>
-          {shell ? (
-            shell.available ? (
-              <div className="update-available">
-                <div>
-                  <strong>{t("update.shellAvailable", { version: shell.latest })}</strong>
-                  <p>{t("update.currentVersion", { version: shell.current })}</p>
-                </div>
-                <button
-                  type="button"
-                  className="btn small"
-                  onClick={() => void S3SI.openURL(shell.url)}
-                >
-                  <Icon name="external" size={15} />
-                  {t("update.openRelease")}
-                </button>
-              </div>
-            ) : (
-              <p className="update-ok">
-                <Icon name="check" size={16} />
-                {t("update.shellLatestToast")}
-              </p>
-            )
-          ) : (
-            <p className="card-hint">{t("update.shellCheckHint")}</p>
-          )}
         </section>
 
         <section className="card update-section">

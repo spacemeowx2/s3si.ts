@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 )
 
 // Service is bound to the frontend as `S3SI`.
@@ -82,6 +83,9 @@ func (s *Service) CheckS3siUpdate() (UpdateInfo, error) { return s.core.CheckS3s
 func (s *Service) InstallS3siUpdate() (UpdateInfo, error) { return s.core.InstallS3siUpdate() }
 
 func (s *Service) CheckShellUpdate() (ShellUpdate, error) { return s.core.CheckShellUpdate() }
+
+// CheckGUIUpdate opens MyGo's signed auto-update window.
+func (s *Service) CheckGUIUpdate() { updater.CheckForUpdates() }
 
 func (s *Service) OpenURL(raw string) error {
 	if !validHTTPURL(raw) {

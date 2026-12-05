@@ -125,6 +125,8 @@ export const S3SI = {
   acceptNxapiConsent: bind<[string], void>("S3SI.AcceptNxapiConsent", (id: string) => [id]),
   appInfo: bind<[], AppInfo>("S3SI.AppInfo", () => []),
   cancelLogin: bind<[string], void>("S3SI.CancelLogin", (id: string) => [id]),
+  /** CheckGUIUpdate opens MyGo's signed auto-update window. */
+  checkGUIUpdate: bind<[], void>("S3SI.CheckGUIUpdate", () => []),
   checkS3siUpdate: bind<[], UpdateInfo>("S3SI.CheckS3siUpdate", () => []),
   checkShellUpdate: bind<[], ShellUpdate>("S3SI.CheckShellUpdate", () => []),
   clearLogs: bind<[string], void>("S3SI.ClearLogs", (id: string) => [id]),

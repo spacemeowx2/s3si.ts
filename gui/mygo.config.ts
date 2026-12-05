@@ -14,6 +14,13 @@ export default defineConfig({
   license: "GPL-3.0-only",
   publisher: "spacemeowx2",
 
+  updates: {
+    publicKey: "7Uba58nSgK9KXxwLQYUCztA7TOfCqWMGgA2nVzXrQv4=",
+    github: "spacemeowx2/s3si.ts",
+    tagPrefix: "shell-v",
+    changelog: "CHANGELOG.md",
+  },
+
   devUrl: "http://localhost:5173",
   devCommand: "npm run dev:web",
   buildCommand: "npm run build:web",

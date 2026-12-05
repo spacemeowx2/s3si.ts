@@ -224,7 +224,7 @@
   "update.s3siLatestToast": "s3si is up to date",
   "update.s3siUpdatedToast": "s3si updated",
   "update.shellSection": "GUI updates",
-  "update.shellHint": "The GUI needs a new installer download and is not replaced automatically.",
+  "update.shellHint": "Updates are checked automatically; once downloaded, the app prompts you to restart.",
   "update.checkShell": "Check GUI updates",
   "update.shellAvailable": "GUI {{version}} is available",
   "update.openRelease": "Open release page",

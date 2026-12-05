@@ -6,6 +6,7 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 )
 
 var quitting atomic.Bool
@@ -15,6 +16,7 @@ var trayIcon []byte
 
 func main() {
 	mygo.App.SetName("s3si")
+	mygo.Use(updater.Plugin)
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
