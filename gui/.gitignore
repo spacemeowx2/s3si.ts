@@ -9,4 +9,4 @@ mygo_windows_*.syso
 # Fetched by scripts/fetch-deno.ts and scripts/build-s3si.ts.
 /resources/*/bin/deno
 /resources/*/bin/deno.exe
-/resources/s3si/
+/resources/bundle/

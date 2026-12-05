@@ -1,8 +1,8 @@
 // Builds the two JavaScript bundles that the GUI runs:
 //
-//   resources/s3si/s3si.js         the uploader (s3si.ts)
-//   resources/s3si/login-daemon.js the JSON-RPC login service (src/daemon.ts)
-//   resources/s3si/manifest.json   version, commit and SHA-256 of both
+//   resources/bundle/s3si.js         the uploader (s3si.ts)
+//   resources/bundle/login-daemon.js the JSON-RPC login service (src/daemon.ts)
+//   resources/bundle/manifest.json   version, commit and SHA-256 of both
 //
 // The shell ships this copy, then downloads newer `s3si-bundle-*` releases
 // into the user data directory without touching the app itself.
@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 
 const guiDir = resolve(fileURLToPath(new URL("..", import.meta.url)));
 const repoDir = resolve(guiDir, "..");
-const outDir = join(guiDir, "resources", "s3si");
+const outDir = join(guiDir, "resources", "bundle");
 
 async function run(cmd: string, args: string[], cwd: string): Promise<string> {
   const out = await new Deno.Command(cmd, {

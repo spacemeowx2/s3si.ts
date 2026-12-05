@@ -74,9 +74,9 @@ jobs:
           name: s3si bundle ${{ github.ref_name }}
           generate_release_notes: true
           files: |
-            gui/resources/s3si/s3si.js
-            gui/resources/s3si/login-daemon.js
-            gui/resources/s3si/manifest.json
+            gui/resources/bundle/s3si.js
+            gui/resources/bundle/login-daemon.js
+            gui/resources/bundle/manifest.json
 
   build:
     if: startsWith(github.ref, 'refs/tags/shell-v') || github.event_name == 'workflow_dispatch'

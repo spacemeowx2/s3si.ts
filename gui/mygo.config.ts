@@ -23,7 +23,7 @@ export default defineConfig({
 
   // Everything under resources/ ships with the app: the Deno runtime in
   // resources/<goos>-<goarch>/bin/, and the initial s3si bundle in
-  // resources/s3si/. Both are produced by scripts/ before a build.
+  // resources/bundle/. Both are produced by scripts/ before a build.
   resources: [],
   resourcesExclude: ["**/*.md", "**/.gitkeep"],
 

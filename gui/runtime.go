@@ -216,7 +216,7 @@ func (r *RuntimeManager) installBundled() (*Bundle, error) {
 	if err != nil {
 		return nil, err
 	}
-	srcDir := filepath.Join(res, "s3si")
+	srcDir := filepath.Join(res, "bundle")
 	if fi, err := os.Stat(srcDir); err != nil || !fi.IsDir() {
 		return nil, fmt.Errorf("安装包缺少内置的 s3si bundle (%s)，请运行 npm run bundle:s3si 后重新构建", srcDir)
 	}

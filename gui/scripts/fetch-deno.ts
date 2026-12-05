@@ -72,13 +72,24 @@ async function run(cmd: string, args: string[]) {
 async function unzip(zip: string, dest: string) {
   await Deno.mkdir(dest, { recursive: true });
   if (Deno.build.os === "windows") {
-    await run("powershell", [
-      "-NoProfile",
-      "-NonInteractive",
-      "-Command",
-      `Expand-Archive -LiteralPath '${zip.replace(/'/g, "''")}' -DestinationPath '${dest.replace(/'/g, "''")}' -Force`,
-    ]);
-    return;
+    // Expand-Archive hits a .NET overload bug on some PowerShell 7 runners.
+    // Windows ships bsdtar, which extracts the Deno zip reliably.
+    try {
+      await run("tar", ["-xf", zip, "-C", dest]);
+      return;
+    } catch {
+      // Fall back to .NET's two-argument extraction, which avoids the
+      // three-argument overload Expand-Archive uses.
+      await Deno.remove(dest, { recursive: true }).catch(() => {});
+      const quote = (value: string) => value.replace(/'/g, "''");
+      await run("powershell", [
+        "-NoProfile",
+        "-NonInteractive",
+        "-Command",
+        `Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::ExtractToDirectory('${quote(zip)}', '${quote(dest)}')`,
+      ]);
+      return;
+    }
   }
   try {
     await run("unzip", ["-o", "-q", zip, "-d", dest]);

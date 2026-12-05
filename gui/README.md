@@ -54,7 +54,7 @@ Requirements: Go 1.27+, Node 20+ and Deno 2.x (only to build the bundles).
 ```sh
 npm install
 npm run fetch:deno     # downloads runtime for this machine into resources/
-npm run bundle:s3si    # bundles s3si.ts + src/daemon.ts into resources/s3si/
+npm run bundle:s3si    # bundles s3si.ts + src/daemon.ts into resources/bundle/
 npm run dev            # MyGo dev server + Vite at http://localhost:5173
 ```
 
