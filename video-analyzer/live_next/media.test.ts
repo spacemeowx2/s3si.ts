@@ -1,5 +1,40 @@
 import { assertEquals } from "../../dev_deps.ts";
-import { fileRangeResponse, parseByteRange } from "./media.ts";
+import {
+  browserCanPlayVideoCodec,
+  fileRangeResponse,
+  parseByteRange,
+  parseMediaProbe,
+} from "./media.ts";
+
+Deno.test("parseMediaProbe reads codecs and duration from ffmpeg stderr", () => {
+  const probe = parseMediaProbe(`
+Input #0, matroska,webm, from 'battle.mkv':
+  Duration: 00:04:12.34, start: 0.000000, bitrate: 8123 kb/s
+  Stream #0:0: Video: h264 (High), yuv420p(tv, bt709), 1920x1080, 60 fps
+  Stream #0:1: Audio: aac (LC), 48000 Hz, stereo, fltp, 160 kb/s
+`);
+  assertEquals(probe.videoCodec, "h264");
+  assertEquals(probe.audioCodec, "aac");
+  assertEquals(probe.durationSec, 252.34);
+  assertEquals(probe.browserPlayable, true);
+});
+
+Deno.test("parseMediaProbe marks HEVC as needing a transcode", () => {
+  const probe = parseMediaProbe(`
+  Duration: 00:00:10.00, start: 0.000000, bitrate: 1000 kb/s
+  Stream #0:0: Video: hevc (Main), yuv420p(tv), 1920x1080, 60 fps
+`);
+  assertEquals(probe.videoCodec, "hevc");
+  assertEquals(probe.browserPlayable, false);
+});
+
+Deno.test("browserCanPlayVideoCodec keeps unknown codecs on the remux path", () => {
+  assertEquals(browserCanPlayVideoCodec("H264"), true);
+  assertEquals(browserCanPlayVideoCodec("vp9"), true);
+  assertEquals(browserCanPlayVideoCodec("hevc"), false);
+  assertEquals(browserCanPlayVideoCodec("mpeg4"), false);
+  assertEquals(browserCanPlayVideoCodec(""), true);
+});
 
 Deno.test("parseByteRange reads start-end, open-ended and suffix ranges", () => {
   assertEquals(parseByteRange("bytes=0-99", 1000), { start: 0, end: 99 });

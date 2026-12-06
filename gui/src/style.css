@@ -2835,6 +2835,46 @@ input::placeholder {
   margin-top: 14px;
 }
 
+.live-obs-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
+  color: var(--text-2);
+}
+
+.live-obs-hint .icon,
+.live-obs-hint > svg {
+  flex: none;
+  margin-top: 1px;
+}
+
+.live-obs-hint.warn {
+  border-color: color-mix(in srgb, var(--warn) 34%, var(--border));
+  background: var(--warn-soft);
+}
+
+.live-obs-hint.idle {
+  border-color: var(--border);
+}
+
+.live-obs-hint strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 640;
+}
+
+.live-obs-hint p {
+  margin-top: 3px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
 .live-health-strip {
   display: flex;
   align-items: center;
@@ -2884,6 +2924,10 @@ input::placeholder {
 
 .live-health-obs.on {
   color: var(--ok);
+}
+
+.live-health-obs.warn {
+  color: var(--warn);
 }
 
 .live-health-uptime {
@@ -2993,6 +3037,63 @@ input::placeholder {
   background: var(--panel);
   color: var(--accent-text);
   box-shadow: var(--shadow);
+}
+
+.live-replay-icon.danger {
+  color: var(--danger, #d6455d);
+}
+
+.live-replay-play {
+  display: grid;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  margin-bottom: 2px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  transition: transform .15s ease, filter .15s ease;
+}
+
+.live-replay-play:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: scale(1.04);
+}
+
+.live-replay-play:disabled {
+  cursor: progress;
+  opacity: .7;
+}
+
+.live-replay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.live-replay-remux-hint {
+  margin-top: 4px;
+  color: var(--text-3);
+  font-size: 10.5px;
+  line-height: 1.5;
+}
+
+.live-replay-busy .live-replay-placeholder {
+  gap: 10px;
+}
+
+.live-replay-error {
+  border-color: color-mix(in srgb, var(--warn) 38%, var(--border));
+}
+
+.live-replay-error .live-replay-placeholder p {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
 }
 
 .live-advanced {

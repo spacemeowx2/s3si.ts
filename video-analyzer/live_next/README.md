@@ -87,11 +87,13 @@ File mode also serves the recording itself:
   play/pause, mute, overlay toggle and a sync badge (video time vs analyzer `t`
   and K/D). In file mode the video is nudged back when it drifts > 1 s.
 - `/media` – the recording. mp4/m4v/webm stream directly with byte ranges (206).
-  mkv/mov/ts/avi are transmuxed to fragmented MP4 by
-  `ffmpeg -c:v copy
-  -c:a aac`; the child process is killed when the client
-  disconnects.
-- `/healthz` – mode, client count, `replay_url` and the current state.
+  mkv/mov/ts/avi are probed once with `ffmpeg -i`: H.264/VP8/VP9/AV1 are remuxed
+  to fragmented MP4 with `-c:v copy -c:a aac`, while HEVC and other
+  browser-unsupported codecs are transcoded to H.264. `?video=h264` forces the
+  transcode path (the player retries with it on a media error). The child
+  process is killed when the client disconnects.
+- `/healthz` – mode, client count, `replay_url`, media codec/duration and the
+  current state.
 
 ## Model files
 

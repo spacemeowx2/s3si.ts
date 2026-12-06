@@ -804,6 +804,71 @@ export async function runGuiRuntimeVerification(
       });
     }
 
+    // Scenario 2b: OBS app running but its browser source never loaded the
+    // overlay (the reported "明明连着 OBS" case) must explain how to recover.
+    {
+      const t0 = performance.now();
+      await page.eval(`(() => {
+        window.__verifyBridge.setLiveStatus({
+          state: "running",
+          running: true,
+          message: "",
+          error: "",
+          port: 8765,
+          url: "http://127.0.0.1:8765/",
+          sourceKind: "live",
+          clients: 0,
+          obsRunning: true,
+          health: null,
+        });
+      })()`);
+      await new Promise((r) => setTimeout(r, 250));
+      const text = await page.eval<string>(`document.body.innerText`);
+      const hasWarning = await page.eval<boolean>(
+        `Boolean(document.querySelector(".live-obs-hint.warn"))`,
+      );
+      const shotPath = join(screenshotsDir, "02d-live-obs-not-attached.png");
+      await page.screenshot(shotPath);
+      screenshots.push({
+        name: "02d-live-obs-not-attached.png",
+        path: shotPath,
+        caption:
+          "Live Overlay workspace: OBS running but browser source not connected",
+      });
+      const assertions = [
+        {
+          name: "OBS running but source disconnected is labelled explicitly",
+          passed: hasWarning &&
+            text.includes("OBS 已运行 · 悬浮层未连接"),
+        },
+        {
+          name: "Refresh guidance is shown instead of a false connected state",
+          passed: text.includes("浏览器源还没连上") &&
+            text.includes("刷新"),
+        },
+        {
+          name: "Zero console/page errors",
+          passed: page.consoleErrors.length === 0 &&
+            page.pageErrors.length === 0,
+        },
+      ];
+      scenarios.push({
+        id: "gui-live-obs-attach-cdp",
+        name: "OBS Running vs Browser Source Connection States (CDP)",
+        featureId: "gui.live-workspace",
+        status: assertions.every((a) => a.passed) ? "pass" : "fail",
+        durationMs: Math.round(performance.now() - t0),
+        details:
+          "Simulated OBS running with clients=0 and verified the refresh guidance state.",
+        screenshots: [shotPath],
+        assertions,
+      });
+      await page.eval(
+        `window.__verifyBridge.setLiveStatus({ state: "stopped", running: false, clients: 0, obsRunning: false, health: null })`,
+      );
+      await new Promise((r) => setTimeout(r, 150));
+    }
+
     // Scenario 3: Mode switching (live -> file), port edit, debounced SaveLiveSettings
     {
       const t0 = performance.now();
@@ -888,6 +953,80 @@ export async function runGuiRuntimeVerification(
         details:
           "Toggled recording replay mode, changed port to 8799, and asserted debounced Go RPC persistence.",
         screenshots: [],
+        assertions,
+      });
+    }
+
+    // Scenario 3b: File replay is actionable. Picking a recording and pressing
+    // the play button must visibly enter the starting state instead of leaving
+    // a dead placeholder.
+    {
+      const t0 = performance.now();
+      await page.eval(`window.__verifyBridge.clearCalls()`);
+      const clickedPlay = await page.eval<boolean>(`(() => {
+        const button = document.querySelector(".live-replay-play");
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      await new Promise((r) => setTimeout(r, 300));
+      const pickedText = await page.eval<string>(`document.body.innerText`);
+      const pickCall = await page.eval<boolean>(
+        `window.__verifyBridge.getCalls().some((c) => c.method === "S3SI.PickLiveFile")`,
+      );
+      const clickedStart = await page.eval<boolean>(`(() => {
+        const button = document.querySelector(".live-replay-actions .btn.primary");
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      await new Promise((r) => setTimeout(r, 300));
+      const startCall = await page.eval<boolean>(
+        `window.__verifyBridge.getCalls().some((c) => c.method === "S3SI.StartLive")`,
+      );
+      const busy = await page.eval<boolean>(
+        `Boolean(document.querySelector(".live-replay-busy"))`,
+      );
+      const busyText = await page.eval<string>(`document.body.innerText`);
+      const shotPath = join(screenshotsDir, "03a-live-replay-starting.png");
+      await page.screenshot(shotPath);
+      screenshots.push({
+        name: "03a-live-replay-starting.png",
+        path: shotPath,
+        caption:
+          "Live Overlay workspace: recording selected and replay starting",
+      });
+      const assertions = [
+        {
+          name: "Empty replay card is a real play button that opens the picker",
+          passed: clickedPlay && pickCall,
+        },
+        {
+          name: "Selected recording name and Analyze & play action appear",
+          passed: pickedText.includes("sample-splatoon3-battle.mp4") &&
+            pickedText.includes("开始分析并播放"),
+        },
+        {
+          name:
+            "Starting the replay calls StartLive and shows progress feedback",
+          passed: clickedStart && startCall && busy &&
+            busyText.includes("正在启动识别服务"),
+        },
+        {
+          name: "Zero console/page errors",
+          passed: page.consoleErrors.length === 0 &&
+            page.pageErrors.length === 0,
+        },
+      ];
+      scenarios.push({
+        id: "gui-live-replay-action-cdp",
+        name: "Replay Empty State, File Picker & Start Feedback (CDP)",
+        featureId: "gui.live-workspace",
+        status: assertions.every((a) => a.passed) ? "pass" : "fail",
+        durationMs: Math.round(performance.now() - t0),
+        details:
+          "Clicked the replay play button, picked a recording, pressed Analyze & play, and verified immediate loading feedback.",
+        screenshots: [shotPath],
         assertions,
       });
     }

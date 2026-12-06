@@ -14,7 +14,11 @@ import { extname, join, resolve } from "node:path";
 import type { LayoutOffset } from "./layout.ts";
 import { ensureModels } from "./models.ts";
 import { ffmpegCommand } from "./camera.ts";
-import { fileRangeResponse } from "./media.ts";
+import {
+  fileRangeResponse,
+  type MediaProbe,
+  parseMediaProbe,
+} from "./media.ts";
 import {
   LivePipeline,
   type PipelineEvent,
@@ -338,19 +342,60 @@ const NATIVE_MEDIA: Record<string, string> = {
   ".webm": "video/webm",
 };
 
+type MediaMode = "copy" | "h264";
+
+let mediaProbeCache: { key: string; probe: MediaProbe } | null = null;
+
+/** Read the first stream header once per file version so `/media` can pick a
+ * remux (fast, lossless) or an H.264 transcode (HEVC/unsupported codecs). */
+async function probeMedia(path: string): Promise<MediaProbe> {
+  const stat = await Deno.stat(path);
+  const key = `${path}\u0000${stat.size}\u0000${stat.mtime?.getTime() ?? 0}`;
+  if (mediaProbeCache?.key === key) return mediaProbeCache.probe;
+  let probe: MediaProbe = {
+    videoCodec: "",
+    audioCodec: "",
+    durationSec: null,
+    browserPlayable: true,
+  };
+  try {
+    const child = new Deno.Command(ffmpegCommand(), {
+      args: ["-hide_banner", "-i", path],
+      stdin: "null",
+      stdout: "null",
+      stderr: "piped",
+    }).spawn();
+    const stderr = await new Response(child.stderr).text();
+    await child.status;
+    probe = parseMediaProbe(stderr);
+  } catch (error) {
+    // A missing/broken ffmpeg should not block the cheap remux path; the
+    // player retries with ?video=h264 and WebView2 shows the error instead.
+    console.log(`replay: ffmpeg probe failed: ${error}`);
+  }
+  mediaProbeCache = { key, probe };
+  return probe;
+}
+
 function transcodeResponse(
   path: string,
   startSec: number,
   method: "GET" | "HEAD",
+  mode: MediaMode,
 ): Response {
   const headers = {
     "content-type": "video/mp4",
     "accept-ranges": "none",
     "cache-control": "no-store",
+    "x-s3si-media-mode": mode,
   };
   if (method === "HEAD") {
     return new Response(null, { status: 200, headers });
   }
+  console.log(
+    `replay: ${mode === "h264" ? "transcoding" : "remuxing"} ${path}` +
+      (startSec > 0 ? ` from ${startSec}s` : ""),
+  );
   const child = new Deno.Command(ffmpegCommand(), {
     args: [
       "-hide_banner",
@@ -363,8 +408,20 @@ function transcodeResponse(
       "0:v:0",
       "-map",
       "0:a:0?",
-      "-c:v",
-      "copy",
+      "-sn",
+      "-dn",
+      ...(mode === "h264"
+        ? [
+          "-c:v",
+          "libx264",
+          "-preset",
+          "ultrafast",
+          "-crf",
+          "23",
+          "-pix_fmt",
+          "yuv420p",
+        ]
+        : ["-c:v", "copy"]),
       "-c:a",
       "aac",
       "-b:a",
@@ -407,12 +464,7 @@ function transcodeResponse(
       kill();
     },
   });
-  return new Response(body, {
-    headers: {
-      "content-type": "video/mp4",
-      "cache-control": "no-store",
-    },
-  });
+  return new Response(body, { headers });
 }
 
 await ensureModels();
@@ -517,7 +569,9 @@ async function handler(request: Request): Promise<Response> {
     const method = request.method === "HEAD" ? "HEAD" : "GET";
     const ext = extname(mediaPath).toLowerCase();
     const native = NATIVE_MEDIA[ext];
-    if (native) {
+    const requested = url.searchParams.get("video");
+    const forceH264 = requested === "h264";
+    if (native && !forceH264) {
       return await fileRangeResponse(
         mediaPath,
         native,
@@ -526,18 +580,38 @@ async function handler(request: Request): Promise<Response> {
       );
     }
     const startSec = Number(url.searchParams.get("start") ?? 0);
+    let mode: MediaMode = "copy";
+    if (forceH264) {
+      mode = "h264";
+    } else if (requested !== "copy") {
+      const probe = await probeMedia(mediaPath);
+      mode = probe.browserPlayable ? "copy" : "h264";
+    }
     return transcodeResponse(
       mediaPath,
       Number.isFinite(startSec) && startSec > 0 ? startSec : 0,
       method,
+      mode,
     );
   }
   if (url.pathname === "/healthz") {
+    let media: Record<string, unknown> | null = null;
+    if (mediaPath) {
+      const probe = await probeMedia(mediaPath);
+      media = {
+        codec: probe.videoCodec,
+        audio: probe.audioCodec,
+        duration: probe.durationSec,
+        playable: probe.browserPlayable,
+        mode: probe.browserPlayable ? "copy" : "h264",
+      };
+    }
     return Response.json({
       mode: args.file ? "file" : "live",
       clients: clients.size,
       replay_url: args.file ? `http://${args.host}:${args.port}/player` : null,
       start: args.start ?? 0,
+      media,
       state,
     });
   }

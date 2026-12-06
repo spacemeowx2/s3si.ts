@@ -152,7 +152,9 @@
         "All Live UI states (stopped, preparing, starting, running, reconnecting, error) render cleanly in zh-CN, en, and ja with zero leaked placeholders or console errors",
         "Property-based UI fuzzing across view switches, config edits, viewport resizes, and state storms maintains all DOM and layout invariants",
         "Live page renders exactly 4 plain-language primary stat cards plus a compact health strip; technical metrics and logs stay collapsed until opened",
-        "File replay mode embeds the /player view in a 16:9 frame and never shows the detached OBS Browser Source URL card",
+        "File replay mode embeds the /player view in a 16:9 frame, presents an actionable pick/start card before running, and never shows the detached OBS Browser Source URL card",
+        "MKV recordings are remuxed to fragmented MP4 by the bundled ffmpeg (with an H.264 transcode fallback) before the /player video element plays them",
+        "OBS running with zero browser-source clients is labelled as an unattached overlay and shows how to refresh the OBS Browser source",
         "The missing-ffmpeg banner with one-click download and pick actions sits directly below the hero",
         "Live mode shows a 3-step guide (environment, capture source, OBS address) with a combined environment status pill"
       ],
@@ -167,6 +169,9 @@
         "guidedStep": ".live-guide-step",
         "replayPlayer": ".live-replay-frame",
         "replayEmpty": ".live-replay-empty",
+        "replayPlay": ".live-replay-play",
+        "replayBusy": ".live-replay-busy",
+        "obsAttachHint": ".live-obs-hint",
         "advancedPanel": "details.live-advanced",
         "logsPanel": "details.live-logs-details"
       },
