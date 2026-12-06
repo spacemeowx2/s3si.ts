@@ -96,6 +96,19 @@ func TestFFmpegAssets(t *testing.T) {
 	}
 }
 
+func TestProcessListingHas(t *testing.T) {
+	listing := "\"obs64.exe\",\"1234\",\"Console\",\"1\",\"120,000 K\"\r\n"
+	if !processListingHas(listing, "obs64.exe") {
+		t.Fatal("expected obs64.exe to be detected")
+	}
+	if !processListingHas(listing, "OBS64.EXE") {
+		t.Fatal("process matching should be case-insensitive")
+	}
+	if processListingHas("INFO: No tasks are running which match the specified criteria.", "obs64.exe") {
+		t.Fatal("empty tasklist output must not count as OBS running")
+	}
+}
+
 func TestHealthGraceDuringStartup(t *testing.T) {
 	sess := &liveSession{done: make(chan struct{})}
 	m := &LiveManager{state: liveStarting, session: sess}

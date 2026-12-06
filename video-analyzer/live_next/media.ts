@@ -36,6 +36,53 @@ export function parseByteRange(
 }
 
 /**
+ * Result of `ffmpeg -i <file>`, which is enough to decide whether a recording
+ * can be remuxed (`-c:v copy`) or must be re-encoded for the browser.
+ */
+export type MediaProbe = {
+  videoCodec: string;
+  audioCodec: string;
+  durationSec: number | null;
+  browserPlayable: boolean;
+};
+
+// A remuxed fragmented MP4 is played by Chromium/WebView2. H.264 is the OBS
+// default; VP8/VP9/AV1 are also decodable there. HEVC and MPEG-4 Part 2 are
+// not, so those fall back to an H.264 transcode.
+const BROWSER_VIDEO_CODECS = new Set(["h264", "vp8", "vp9", "av1"]);
+
+/** An unknown codec still tries the cheap remux first; the player falls back. */
+export function browserCanPlayVideoCodec(codec: string): boolean {
+  const value = codec.trim().toLowerCase();
+  return value === "" || BROWSER_VIDEO_CODECS.has(value);
+}
+
+/** Parse the stream lines ffmpeg writes for `ffmpeg -i <file>`. */
+export function parseMediaProbe(stderr: string): MediaProbe {
+  const video =
+    /Stream #\d+:\d+(?:\[[^\]]*\])?(?:\([^)]*\))?: Video: ([a-zA-Z0-9_]+)/
+      .exec(stderr);
+  const audio =
+    /Stream #\d+:\d+(?:\[[^\]]*\])?(?:\([^)]*\))?: Audio: ([a-zA-Z0-9_]+)/
+      .exec(stderr);
+  const duration = /Duration: (\d+):(\d+):(\d+(?:\.\d+)?)/.exec(stderr);
+  const videoCodec = video?.[1]?.toLowerCase() ?? "";
+  let durationSec: number | null = null;
+  if (duration) {
+    durationSec = Number(duration[1]) * 3600 +
+      Number(duration[2]) * 60 +
+      Number(duration[3]);
+    if (!Number.isFinite(durationSec)) durationSec = null;
+  }
+  return {
+    videoCodec,
+    audioCodec: audio?.[1]?.toLowerCase() ?? "",
+    durationSec,
+    browserPlayable: browserCanPlayVideoCodec(videoCodec),
+  };
+}
+
+/**
  * Stream a file (or one byte range of it) with `Accept-Ranges: bytes`.
  *
  * A missing/unsatisfiable range header yields 200 for a missing header and

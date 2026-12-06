@@ -208,6 +208,18 @@ export function LivePage({
     }
   };
 
+  // Switching the input kind while a session runs used to leave the hero on
+  // "Stop" and hide the replay card, so clicking a recording appeared to do
+  // nothing. Stop first and let the start button reflect the new mode.
+  const switchKind = async (next: "live" | "file") => {
+    if (!settings || settings.sourceKind === next) return;
+    update("sourceKind", next);
+    if (status?.running) {
+      notify("info", t("live.mode.switchStops"));
+      await stop();
+    }
+  };
+
   const prepare = async (force: boolean) => {
     if (!settings) return;
     setBusy("prepare");
@@ -225,7 +237,10 @@ export function LivePage({
   const pickFile = async () => {
     try {
       const path = await S3SI.pickLiveFile();
-      if (path) update("file", path);
+      if (path) {
+        update("file", path);
+        notify("success", t("live.file.picked", { name: baseName(path) }));
+      }
     } catch (err) {
       const message = errText(err);
       if (!/取消|cancel/i.test(message)) notify("error", message);
@@ -285,6 +300,15 @@ export function LivePage({
   const port = status?.port ?? settings?.port ?? 8765;
   const url = status?.url || `http://127.0.0.1:${port}/`;
   const clients = status?.clients ?? 0;
+  const obsRunning = status?.obsRunning ?? false;
+  const obsAttached = clients > 0;
+  const obsReadyToAttach = state === "running";
+  const obsTone = obsAttached ? "ok" : obsReadyToAttach && obsRunning ? "warn" : "idle";
+  const obsLabel = obsAttached
+    ? t("live.health.obsConnected", { count: clients })
+    : obsReadyToAttach && obsRunning
+      ? t("live.health.obsRunning")
+      : t("live.health.obsIdle");
   const modelsReady = status?.modelsReady ?? info?.modelsReady ?? false;
   const modelsDone = status?.modelsBytes ?? info?.modelsBytes ?? 0;
   const modelsTotal = status?.modelsTotal ?? info?.modelsTotal ?? 0;
@@ -430,14 +454,14 @@ export function LivePage({
             <button
               type="button"
               className={cls("segment", kind === "live" && "active")}
-              onClick={() => update("sourceKind", "live")}
+              onClick={() => void switchKind("live")}
             >
               {t("live.mode.live")}
             </button>
             <button
               type="button"
               className={cls("segment", kind === "file" && "active")}
-              onClick={() => update("sourceKind", "file")}
+              onClick={() => void switchKind("file")}
             >
               {t("live.mode.file")}
             </button>
@@ -565,9 +589,16 @@ export function LivePage({
           {healthLabel}
         </span>
         <span className="live-health-sep" aria-hidden="true" />
-        <span className={cls("live-health-obs", clients > 0 && "on")}>
+        <span
+          className={cls("live-health-obs", obsAttached && "on", !obsAttached && obsRunning && "warn")}
+          title={obsAttached
+            ? t("live.health.obsConnected", { count: clients })
+            : obsRunning
+              ? t("live.obs.detectedHint")
+              : t("live.obs.missingHint")}
+        >
           <Icon name="broadcast" size={14} />
-          {clients > 0 ? t("live.health.obsConnected", { count: clients }) : t("live.health.obsIdle")}
+          {obsLabel}
         </span>
         {state === "running" && status ? (
           <span className="live-health-uptime">
@@ -659,11 +690,9 @@ export function LivePage({
               <div className="live-guide-body">
                 <div className="live-guide-head">
                   <strong>{t("live.guide.stepObs")}</strong>
-                  <span className={cls("live-guide-pill", clients > 0 ? "ok" : "idle")}>
-                    <StatusDot tone={clients > 0 ? "ok" : "idle"} />
-                    {clients > 0
-                      ? t("live.health.obsConnected", { count: clients })
-                      : t("live.health.obsIdle")}
+                  <span className={cls("live-guide-pill", obsTone === "ok" ? "ok" : obsTone === "warn" ? "warn" : "idle")}>
+                    <StatusDot tone={obsTone} />
+                    {obsLabel}
                   </span>
                 </div>
                 <code className="live-url">{url}</code>
@@ -683,6 +712,23 @@ export function LivePage({
                   </button>
                 </div>
                 <small>{t("live.guide.obsInstruction")}</small>
+                {state === "running" && !obsAttached ? (
+                  <div className={cls("live-obs-hint", obsRunning ? "warn" : "idle")}>
+                    <Icon name="broadcast" size={16} />
+                    <div>
+                      <strong>
+                        {obsRunning
+                          ? t("live.obs.detectedTitle")
+                          : t("live.obs.missingTitle")}
+                      </strong>
+                      <p>
+                        {obsRunning
+                          ? t("live.obs.detectedHint")
+                          : t("live.obs.missingHint")}
+                      </p>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             </div>
           </div>
@@ -726,6 +772,11 @@ export function LivePage({
               status={status}
               running={running}
               kind={effectiveKind}
+              file={settings.file}
+              busy={busy}
+              state={state}
+              onStart={() => void start()}
+              onPick={() => void pickFile()}
               notify={notify}
             />
           </div>

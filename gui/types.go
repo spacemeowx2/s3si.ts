@@ -223,6 +223,7 @@ type LiveStatus struct {
 	StartedAt     string        `json:"startedAt"`
 	UptimeSeconds int           `json:"uptimeSeconds"`
 	Clients       int           `json:"clients"`
+	OBSRunning    bool          `json:"obsRunning"`
 	Mode          string        `json:"mode"`
 	Health        *LiveHealth   `json:"health"`
 	Progress      *LiveProgress `json:"progress"`

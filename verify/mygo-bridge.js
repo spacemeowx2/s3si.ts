@@ -178,6 +178,7 @@
     startedAt: "",
     uptimeSeconds: 0,
     clients: 0,
+    obsRunning: false,
     mode: "",
     health: null,
     progress: null,

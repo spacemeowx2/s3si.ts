@@ -131,6 +131,67 @@
     #reveal:hover {
       opacity: 1;
     }
+
+    /* Remux/transcode feedback: a 1.5 GB MKV can take a moment before the
+       first frame, and a silent black stage looked like a dead click. */
+    #player-status {
+      position: absolute;
+      inset: 0;
+      z-index: 3;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      padding: 28px;
+      background: rgba(8, 7, 11, .72);
+      text-align: center;
+      transition: opacity .2s ease;
+    }
+    #player-status.hide {
+      opacity: 0;
+      pointer-events: none;
+    }
+    #player-status .spinner {
+      width: 30px;
+      height: 30px;
+      border: 3px solid rgba(244, 240, 230, .22);
+      border-top-color: var(--green);
+      border-radius: 50%;
+      animation: spin .9s linear infinite;
+    }
+    #player-status.error .spinner {
+      display: none;
+    }
+    #player-status strong {
+      font-size: 15px;
+      font-weight: 650;
+    }
+    #player-status small {
+      max-width: 520px;
+      color: #b9b3a6;
+      font-size: 12px;
+      line-height: 1.6;
+    }
+    #player-status button {
+      appearance: none;
+      margin-top: 6px;
+      border: 1px solid rgba(255, 255, 255, .18);
+      border-radius: 999px;
+      padding: 6px 14px;
+      background: rgba(255, 255, 255, .12);
+      color: var(--paper);
+      font: inherit;
+      cursor: pointer;
+    }
+    #player-status button:hover {
+      background: rgba(255, 255, 255, .22);
+    }
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
     </style>
   </head>
   <body>
@@ -149,6 +210,12 @@
         title="S3 overlay"
         allow="autoplay"
       ></iframe>
+      <div id="player-status">
+        <span class="spinner" aria-hidden="true"></span>
+        <strong id="player-status-title">正在准备录像…</strong>
+        <small id="player-status-detail">MKV 会先用 ffmpeg 转封装为 MP4</small>
+        <button id="player-retry" type="button" hidden>重新加载</button>
+      </div>
     </div>
     <div id="bar">
       <button id="play" type="button" title="播放 / 暂停">▶ Play</button>
@@ -229,10 +296,81 @@
       // `currentTime == 0` corresponds to: 0 for a directly streamed
       // mp4/webm (byte-range seeking), or the `?start=` value for a
       // transmuxed stream that restarts at the offset.
-      let fileMode = false;
+      let fileMode = location.pathname === "/player" ||
+        location.pathname === "/replay";
       let startOffset = 0;
       let mediaOffset = 0;
+      let streamStart = 0;
       let aligned = false;
+      let triedH264 = false;
+
+      const statusBox = document.getElementById("player-status");
+      const statusTitle = document.getElementById("player-status-title");
+      const statusDetail = document.getElementById("player-status-detail");
+      const retryBtn = document.getElementById("player-retry");
+
+      const showStatus = (title, detail, options = {}) => {
+        statusTitle.textContent = title;
+        statusDetail.textContent = detail || "";
+        statusBox.classList.remove("hide");
+        statusBox.classList.toggle("error", !!options.error);
+        retryBtn.hidden = !options.retry;
+      };
+      const hideStatus = () => statusBox.classList.add("hide");
+
+      const mediaURL = (mode, start) => {
+        const query = new URLSearchParams();
+        if (start > 0) query.set("start", String(start));
+        if (mode) query.set("video", mode);
+        return query.size ? `/media?${query}` : "/media";
+      };
+
+      const loadMedia = (src) => {
+        video.src = src;
+        video.load();
+        video.play().catch(() => undefined);
+      };
+
+      video.addEventListener("loadeddata", hideStatus);
+      video.addEventListener("canplay", hideStatus);
+      video.addEventListener("playing", hideStatus);
+      video.addEventListener("waiting", () => {
+        // Leave the initial remux/transcode message visible; only surface
+        // buffering after the first frame has been shown once.
+        if (!statusBox.classList.contains("hide")) return;
+        showStatus("正在缓冲视频…", "");
+      });
+      video.addEventListener("error", () => {
+        const message = video.error?.message || "";
+        if (!fileMode) {
+          showStatus("视频加载失败", message, { error: true, retry: true });
+          return;
+        }
+        if (!triedH264) {
+          triedH264 = true;
+          aligned = false;
+          streamStart = mediaOffset > 0 ? mediaOffset : streamStart;
+          showStatus(
+            "浏览器无法直接播放这个编码",
+            "正在用 ffmpeg 转码为 H.264（比转封装慢一些）…",
+          );
+          loadMedia(mediaURL("h264", streamStart));
+          return;
+        }
+        showStatus(
+          "无法播放这个录像",
+          message
+            ? `媒体错误：${message}`
+            : "请确认 ffmpeg 正常、录像文件没有损坏。",
+          { error: true, retry: true },
+        );
+      });
+      retryBtn.addEventListener("click", () => {
+        triedH264 = true;
+        aligned = false;
+        showStatus("正在重新加载…", "使用 H.264 转码重试");
+        loadMedia(mediaURL("h264", streamStart || startOffset));
+      });
 
       // `--start N` makes the analyzer read from N s while the <video> always
       // begins at 0. Jump a seekable file to N; a transcoded (non-seekable)
@@ -246,15 +384,30 @@
           return;
         }
         mediaOffset = startOffset;
-        video.src = `/media?start=${startOffset}`;
-        video.load();
-        video.play().catch(() => undefined);
+        streamStart = startOffset;
+        loadMedia(mediaURL("", streamStart));
       };
       video.addEventListener("loadedmetadata", alignStart);
 
       fetch("/healthz").then((res) => res.json()).then((health) => {
         fileMode = health.mode === "file";
         startOffset = Number(health.start ?? 0) || 0;
+        const info = health.media;
+        if (info) {
+          const codec = String(info.codec || "").toUpperCase();
+          if (info.mode === "h264") {
+            statusDetail.textContent = codec
+              ? `检测到 ${codec}，正在转码为 H.264…`
+              : "正在用 ffmpeg 转码为 H.264…";
+          } else {
+            statusDetail.textContent = codec
+              ? `${codec} · 正在转封装为 MP4…`
+              : "正在用 ffmpeg 转封装为 MP4…";
+          }
+          if (Number.isFinite(info.duration) && info.duration > 0) {
+            statusDetail.textContent += ` · 时长 ${Math.round(info.duration)} 秒`;
+          }
+        }
         alignStart();
         render();
       }).catch(() => undefined);

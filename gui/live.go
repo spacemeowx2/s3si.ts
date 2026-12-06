@@ -243,8 +243,14 @@ func (m *LiveManager) broadcast() {
 func (m *LiveManager) Status() LiveStatus {
 	s := m.Settings()
 	m.mu.Lock()
+	active := m.session != nil || m.preparing
+	m.mu.Unlock()
+	obs := active && detectOBS()
+	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.statusLocked(s)
+	st := m.statusLocked(s)
+	st.OBSRunning = obs
+	return st
 }
 
 func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
@@ -304,6 +310,73 @@ func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
 		st.UptimeSeconds = int(time.Since(startedAt).Seconds())
 	}
 	return st
+}
+
+// ------------------------------------------------------------- obs detection
+
+// The overlay is loaded by OBS's embedded browser. "OBS is running" and "the
+// browser source is connected" are different states: a Browser source created
+// while the live server was down shows No Video until OBS refreshes it, so
+// the UI reports both instead of a misleading "OBS not connected".
+const obsDetectTTL = 5 * time.Second
+
+var obsDetectCache struct {
+	mu      sync.Mutex
+	at      time.Time
+	running bool
+}
+
+func detectOBS() bool {
+	obsDetectCache.mu.Lock()
+	if !obsDetectCache.at.IsZero() && time.Since(obsDetectCache.at) < obsDetectTTL {
+		running := obsDetectCache.running
+		obsDetectCache.mu.Unlock()
+		return running
+	}
+	obsDetectCache.mu.Unlock()
+
+	running := detectOBSUncached()
+
+	obsDetectCache.mu.Lock()
+	obsDetectCache.at = time.Now()
+	obsDetectCache.running = running
+	obsDetectCache.mu.Unlock()
+	return running
+}
+
+func detectOBSUncached() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	switch runtime.GOOS {
+	case "windows":
+		for _, name := range []string{"obs64.exe", "obs32.exe"} {
+			if processOutputContains(ctx, name, "tasklist", "/FI", "IMAGENAME eq "+name, "/FO", "CSV", "/NH") {
+				return true
+			}
+		}
+		return false
+	case "darwin":
+		return processOutputContains(ctx, "", "pgrep", "-x", "OBS")
+	default:
+		return processOutputContains(ctx, "", "pgrep", "-x", "obs")
+	}
+}
+
+func processOutputContains(ctx context.Context, needle, name string, args ...string) bool {
+	cmd := exec.CommandContext(ctx, name, args...)
+	configureChildProcess(cmd)
+	out, err := cmd.Output()
+	if err != nil {
+		return false
+	}
+	if needle == "" {
+		return strings.TrimSpace(string(out)) != ""
+	}
+	return processListingHas(string(out), needle)
+}
+
+func processListingHas(out, name string) bool {
+	return strings.Contains(strings.ToLower(out), strings.ToLower(name))
 }
 
 func (m *LiveManager) setState(state, message string) {

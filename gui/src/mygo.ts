@@ -122,6 +122,7 @@ export interface LiveStatus {
   startedAt: string;
   uptimeSeconds: number;
   clients: number;
+  obsRunning: boolean;
   mode: string;
   health: LiveHealth | null;
   progress: LiveProgress | null;
