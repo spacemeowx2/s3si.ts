@@ -29,6 +29,7 @@ func NewRunner(c *Core) *Runner {
 }
 
 var exportedRe = regexp.MustCompile(`(\w+):\s*(\d+)`)
+var errUploadCanceled = errors.New("已取消上传")
 
 const (
 	// uploadIdleTimeout aborts a run whose stdout/stderr went silent: a stuck
@@ -224,7 +225,7 @@ func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 		case errors.Is(ctx.Err(), context.DeadlineExceeded):
 			err = errors.New("上传超时，已自动中止")
 		case ctx.Err() != nil:
-			err = errors.New("已取消上传")
+			err = errUploadCanceled
 		case errors.As(err, &ee):
 			exitCode = ee.ExitCode()
 			err = fmt.Errorf("上传失败 (退出码 %d)", exitCode)
@@ -263,7 +264,7 @@ func (r *Runner) finish(p *Profile, loginOnly bool, uploaded, exitCode int, line
 					m.LastUploaded = uploaded
 				}
 			}
-		} else {
+		} else if !errors.Is(runErr, errUploadCanceled) {
 			m.LastError = errorSummary(runErr, lines)
 		}
 		if m.Enabled {

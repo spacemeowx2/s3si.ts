@@ -66,6 +66,13 @@ func TestParseWinInetProxyPerSchemeSingleEntryMirrors(t *testing.T) {
 	}
 }
 
+func TestParseWinInetProxySocksOnlyNotMappedToHTTP(t *testing.T) {
+	cfg := parseWinInetProxy("socks=127.0.0.1:7897", "")
+	if cfg.HTTPProxy != "" || cfg.HTTPSProxy != "" {
+		t.Fatalf("socks-only WinINET entry must not become an HTTP proxy, got %+v", cfg)
+	}
+}
+
 func TestParseWinInetOverride(t *testing.T) {
 	noProxy := parseWinInetOverride("*.local;10.*;<local>;localhost")
 	entries := strings.Split(noProxy, ",")

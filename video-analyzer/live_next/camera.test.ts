@@ -146,3 +146,27 @@ Deno.test("bufferedFrameStream drops only the oldest frames past maxFrames", asy
   assertEquals(seen.map((frame) => frame.dropped), [0, 6, 6, 6, 6]);
   assertEquals(seen.map((frame) => frame.queueDepth), [0, 3, 2, 1, 0]);
 });
+
+Deno.test("bufferedFrameStream unwinds promptly when aborted", async () => {
+  const controller = new AbortController();
+  let nextItem!: (v: number) => void;
+  async function* source(): AsyncGenerator<number> {
+    yield 0;
+    while (true) {
+      yield await new Promise<number>((resolve) => {
+        nextItem = resolve;
+      });
+    }
+  }
+
+  const seen: number[] = [];
+  for await (
+    const frame of bufferedFrameStream(source(), 4, controller.signal)
+  ) {
+    seen.push(frame.item);
+    controller.abort();
+  }
+  assertEquals(seen, [0]);
+  // Release parked producer promise so no dangling resource leaks.
+  nextItem?.(1);
+});

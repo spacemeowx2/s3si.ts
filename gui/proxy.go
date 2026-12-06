@@ -65,19 +65,15 @@ func splitWinInetProxyServer(server string) (httpProxy, httpsProxy string) {
 			continue
 		}
 		key = strings.ToLower(strings.TrimSpace(key))
-		value = normalizeProxyURL(value)
 		switch key {
 		case "http":
-			httpProxy = value
+			httpProxy = normalizeProxyURL(value)
 		case "https":
-			httpsProxy = value
+			httpsProxy = normalizeProxyURL(value)
 		case "socks":
-			if httpProxy == "" {
-				httpProxy = value
-			}
-			if httpsProxy == "" {
-				httpsProxy = value
-			}
+			// Do NOT rewrite a WinINET `socks=host:port` entry as an http://
+			// proxy: sending HTTP CONNECT to a SOCKS-only port fails, and Deno
+			// fetch does not support SOCKS proxies.
 		}
 	}
 

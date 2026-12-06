@@ -119,3 +119,48 @@ func TestSaveProfileNotRunningDoesNotQueuePatch(t *testing.T) {
 		t.Fatalf("unexpected pending patch with %d fields", pending)
 	}
 }
+
+func TestBeginRunReleaseFlushesPendingPatch(t *testing.T) {
+	c, p := newTestCore(t)
+	release, ok := p.beginRun()
+	if !ok {
+		t.Fatal("beginRun failed")
+	}
+
+	if _, err := c.SaveProfile(profileInput(p.ID)); err != nil {
+		t.Fatalf("SaveProfile while running failed: %v", err)
+	}
+
+	// Simulate LoginFlow or Runner rewriting profile.json with new tokens.
+	if err := p.writeState(map[string]any{
+		"statInkApiKey": "old-key",
+		"loginState":    map[string]any{"sessionToken": "tok-2"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	release()
+
+	state, err := p.readState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := jsonString(state, "statInkApiKey"); got != "user-key" {
+		t.Fatalf("release() did not flush edited key: got %q", got)
+	}
+	if got := jsonString(loginStateMap(state), "sessionToken"); got != "tok-2" {
+		t.Fatalf("release() dropped loginState: got %q", got)
+	}
+}
+
+func TestRunnerFinishCanceledLeavesLastErrorEmpty(t *testing.T) {
+	c, p := newTestCore(t)
+	c.logs = NewLogStore()
+	r := NewRunner(c)
+
+	r.finish(p, false, 0, 0, nil, errUploadCanceled)
+
+	if got := p.snapshotMeta().LastError; got != "" {
+		t.Fatalf("deliberate cancel should not record LastError, got %q", got)
+	}
+}

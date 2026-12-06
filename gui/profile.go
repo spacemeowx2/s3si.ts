@@ -27,6 +27,10 @@ type Profile struct {
 	metaMu sync.RWMutex
 	meta   ProfileMeta
 
+	// applyMu serializes concurrent SaveProfile calls so state and metadata
+	// updates cannot interleave.
+	applyMu sync.Mutex
+
 	// stateMu serializes profile.json reads and writes. s3si.ts writes the
 	// same file during a run (loginState/rankState), so unsynchronized GUI
 	// writes could drop freshly refreshed tokens.
@@ -271,6 +275,9 @@ func (p *Profile) view() ProfileView {
 }
 
 func (p *Profile) apply(in ProfileInput) error {
+	p.applyMu.Lock()
+	defer p.applyMu.Unlock()
+
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
 		return errors.New("名称不能为空")
@@ -433,7 +440,11 @@ func (p *Profile) beginRun() (func(), bool) {
 	}
 	p.running.Store(true)
 	return func() {
+		// Clear running before flushing so any concurrent SaveProfile either
+		// queued a patch before Store(false) (flushed here) or observes
+		// running==false after runMu unlocks. Covers both Runner and LoginFlow.
 		p.running.Store(false)
+		p.flushPendingStatePatch()
 		p.runMu.Unlock()
 	}, true
 }

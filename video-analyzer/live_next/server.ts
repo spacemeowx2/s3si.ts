@@ -338,7 +338,19 @@ const NATIVE_MEDIA: Record<string, string> = {
   ".webm": "video/webm",
 };
 
-function transcodeResponse(path: string, startSec: number): Response {
+function transcodeResponse(
+  path: string,
+  startSec: number,
+  method: "GET" | "HEAD",
+): Response {
+  const headers = {
+    "content-type": "video/mp4",
+    "accept-ranges": "none",
+    "cache-control": "no-store",
+  };
+  if (method === "HEAD") {
+    return new Response(null, { status: 200, headers });
+  }
   const child = new Deno.Command(ffmpegCommand(), {
     args: [
       "-hide_banner",
@@ -517,6 +529,7 @@ async function handler(request: Request): Promise<Response> {
     return transcodeResponse(
       mediaPath,
       Number.isFinite(startSec) && startSec > 0 ? startSec : 0,
+      method,
     );
   }
   if (url.pathname === "/healthz") {
