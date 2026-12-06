@@ -1,6 +1,6 @@
 # s3si GUI
 
-## Unreleased
+## 0.2.0
 
 - Add the live recognition page: start/stop the OCR/context/temporal overlay,
   copy the OBS browser source, watch battle K/D and latency, and stream logs.
