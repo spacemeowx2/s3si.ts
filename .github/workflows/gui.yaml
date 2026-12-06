@@ -10,6 +10,12 @@ on:
       - "gui/**"
       - "s3si.ts"
       - "src/**"
+      - "video-analyzer/live_next/**"
+      - "video-analyzer/deno.json"
+      - "video-analyzer/recognition/gold/**"
+      - "video-analyzer/temporal/models/**"
+      - "video-analyzer/detect/models/*.json"
+      - "video-analyzer/models_b4/realtime.json"
       - ".github/workflows/gui.yaml"
   workflow_dispatch:
     inputs:
@@ -47,12 +53,18 @@ jobs:
       - name: Bundle s3si
         working-directory: gui
         run: npm run bundle:s3si
+      - name: Bundle live overlay
+        working-directory: gui
+        run: npm run bundle:live
       - name: Type-check frontend
         working-directory: gui
         run: npm run typecheck
       - name: Compile Go
         working-directory: gui
         run: go build ./...
+      - name: Test Go
+        working-directory: gui
+        run: go test ./...
 
   bundle:
     if: startsWith(github.ref, 'refs/tags/s3si-bundle-')
@@ -118,6 +130,9 @@ jobs:
       - name: Bundle s3si
         working-directory: gui
         run: npm run bundle:s3si
+      - name: Bundle live overlay
+        working-directory: gui
+        run: npm run bundle:live
       - name: Build the app
         working-directory: gui
         env:

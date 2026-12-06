@@ -2,6 +2,7 @@ import {
   type Dispatch,
   type RefObject,
   type SetStateAction,
+  useCallback,
   useEffect,
   useRef,
   useState,
@@ -148,4 +149,46 @@ export function useTimedCallback(
       window.clearTimeout(timer);
     };
   }, [active, delayMs]);
+}
+
+export interface DebouncedTask<T> {
+  /** Replaces any pending call and schedules `task(value)` after the delay. */
+  schedule: (value: T) => void;
+  /** Cancels a pending call; safe to call at any time. */
+  cancel: () => void;
+}
+
+/**
+ * Debounces work triggered by event handlers (never render), cleaning up the
+ * pending timer on unmount. Use this instead of a settings-sync useEffect.
+ */
+export function useDebouncedTask<T>(
+  delayMs: number,
+  task: (value: T) => void | Promise<void>,
+): DebouncedTask<T> {
+  const taskRef = useRef(task);
+  taskRef.current = task;
+  const timerRef = useRef<number | null>(null);
+
+  const cancel = useCallback(() => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => cancel, [cancel]);
+
+  const schedule = useCallback(
+    (value: T) => {
+      cancel();
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        void Promise.resolve(taskRef.current(value)).catch(() => undefined);
+      }, delayMs);
+    },
+    [cancel, delayMs],
+  );
+
+  return { schedule, cancel };
 }

@@ -3,15 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "mygo dev",
-    "build": "mygo build",
+    "dev": "npm run bundle:live && mygo dev",
+    "build": "npm run bundle:live && mygo build",
     "generate": "mygo generate",
     "dev:web": "vite",
     "build:web": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "prepare:runtime": "deno run -A ./scripts/fetch-deno.ts && deno run -A ./scripts/build-s3si.ts",
+    "prepare:runtime": "deno run -A ./scripts/fetch-deno.ts && deno run -A ./scripts/build-s3si.ts && deno run -A ./scripts/build-live.ts",
     "fetch:deno": "deno run -A ./scripts/fetch-deno.ts",
-    "bundle:s3si": "deno run -A ./scripts/build-s3si.ts"
+    "bundle:s3si": "deno run -A ./scripts/build-s3si.ts",
+    "bundle:live": "deno run -A ./scripts/build-live.ts"
   },
   "dependencies": {
     "mygo-runtime": "0.11.1",

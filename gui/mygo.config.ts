@@ -32,7 +32,18 @@ export default defineConfig({
   // resources/<goos>-<goarch>/bin/, and the initial s3si bundle in
   // resources/bundle/. Both are produced by scripts/ before a build.
   resources: [],
-  resourcesExclude: ["**/*.md", "**/.gitkeep"],
+  // Models are downloaded on demand; these patterns make sure a stray local
+  // install or lockfile can never be embedded in the installer.
+  resourcesExclude: [
+    "**/*.md",
+    "**/.gitkeep",
+    "**/node_modules/**",
+    "**/deno.lock",
+    "**/*.onnx",
+    "**/*.onnx.data",
+    "**/ffmpeg",
+    "**/ffmpeg.exe",
+  ],
 
   macos: {
     minimumSystemVersion: "12.0",

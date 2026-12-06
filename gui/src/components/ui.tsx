@@ -33,6 +33,26 @@ export function Spinner({ size = 16 }: { size?: number }) {
   return <span className="spinner" style={{ width: size, height: size }} aria-hidden="true" />;
 }
 
+export function StatCard({
+  label,
+  value,
+  hint,
+  tone,
+}: {
+  label: string;
+  value: string;
+  hint: string;
+  tone: "ok" | "info" | "idle";
+}) {
+  return (
+    <section className={cls("card stat-card", `stat-${tone}`)}>
+      <span className="stat-label">{label}</span>
+      <strong className="stat-value">{value}</strong>
+      <span className="stat-hint">{hint}</span>
+    </section>
+  );
+}
+
 export function Toggle({
   checked,
   onChange,

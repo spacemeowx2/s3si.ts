@@ -3,6 +3,7 @@ import {
   S3SI,
   events,
   type AppInfo,
+  type LiveStatus,
   type LogEntry,
   type LoginUpdate,
   type ProfileView,
@@ -31,6 +32,8 @@ import {
   DeleteProfileDialog,
   LoginDialog,
 } from "./profiles/ProfileDialogs";
+import { LivePage } from "./live/LivePage";
+import { fmtLiveDuration, liveStateLabel, liveTone } from "./live/model";
 import appIcon from "./assets/app-icon.png";
 
 const EMPTY_LOGS: LogEntry[] = [];
@@ -40,6 +43,8 @@ export default function App() {
   const [profiles, setProfiles] = useState<ProfileView[]>([]);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [runtime, setRuntime] = useState<RuntimeView | null>(null);
+  const [view, setView] = useState<"profiles" | "live">("profiles");
+  const [liveStatus, setLiveStatus] = useState<LiveStatus | null>(null);
   const [tab, setTab] = useState<Tab>("overview");
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [now, setNow] = useState(() => Date.now());
@@ -123,8 +128,15 @@ export default function App() {
   const selectProfile = (id: string) => {
     selectedIdRef.current = id;
     setSelectedId(id);
+    setView("profiles");
     setTab("overview");
     resetContentScroll();
+  };
+
+  const selectLive = () => {
+    setView("live");
+    resetContentScroll();
+    void S3SI.liveStatus().then(setLiveStatus).catch(() => undefined);
   };
 
   const selectTab = (nextTab: Tab) => {
@@ -140,6 +152,11 @@ export default function App() {
     }
     await refreshProfiles();
     await refreshRuntime();
+    try {
+      setLiveStatus(await S3SI.liveStatus());
+    } catch {
+      // The live page reports its own errors.
+    }
   });
 
   useMyGoEvent(events.profilesChanged, applyProfiles);
@@ -147,6 +164,7 @@ export default function App() {
     setRuntime(next);
     if (isLanguage(next.language)) setLanguage(next.language);
   });
+  useMyGoEvent(events.liveChanged, setLiveStatus);
   useMyGoEvent(events.notice, (notice) => {
     const kind = notice.kind === "success" || notice.kind === "error" ? notice.kind : "info";
     notify(kind, tb(notice.message));
@@ -188,6 +206,7 @@ export default function App() {
       await refreshProfiles();
       selectedIdRef.current = profile.id;
       setSelectedId(profile.id);
+      setView("profiles");
       setCreating(false);
       setNewName("");
       selectTab("settings");
@@ -205,6 +224,7 @@ export default function App() {
       await refreshProfiles();
       selectedIdRef.current = profile.id;
       setSelectedId(profile.id);
+      setView("profiles");
       selectTab("overview");
     } catch (err) {
       const message = errText(err);
@@ -296,6 +316,19 @@ export default function App() {
     ? profiles.find((p) => p.id === loginState.profileId) ?? null
     : null;
 
+  const liveNavSubtitle = liveStatus
+    ? liveStatus.health?.active
+      ? t("live.navSubtitleActive", {
+        kills: liveStatus.health.kills,
+        deaths: liveStatus.health.deaths,
+      })
+      : liveStatus.state === "preparing" || liveStatus.state === "starting"
+        ? liveStateLabel(liveStatus.state)
+        : liveStatus.running
+          ? t("live.navSubtitleRunning", { time: fmtLiveDuration(liveStatus.uptimeSeconds) })
+          : liveStateLabel(liveStatus.state)
+    : t("live.navSubtitleIdle");
+
   const updateKey = [
     runtime?.repo ?? "",
     runtime?.autoCheckUpdate ?? "",
@@ -351,6 +384,21 @@ export default function App() {
               </button>
             </div>
           </div>
+
+          <button
+            type="button"
+            className={cls("live-entry", view === "live" && "active")}
+            onClick={selectLive}
+          >
+            <span className="live-entry-icon">
+              <Icon name="broadcast" />
+            </span>
+            <span className="live-entry-text">
+              <strong>{t("live.navTitle")}</strong>
+              <small>{liveNavSubtitle}</small>
+            </span>
+            <StatusDot tone={liveTone(liveStatus?.state ?? "stopped")} />
+          </button>
 
           <div className="profile-list">
             {profiles.map((profile) => {
@@ -412,7 +460,9 @@ export default function App() {
         </aside>
 
         <main className="main">
-          {!selected ? (
+          {view === "live" ? (
+            <LivePage status={liveStatus} notify={notify} />
+          ) : !selected ? (
             <div className="empty-state">
               <div className="empty-illustration" aria-hidden="true">
                 <span />
