@@ -201,6 +201,8 @@ type LiveHealth struct {
 	Confidence    float64 `json:"confidence"`
 	LagMs         float64 `json:"lagMs"`
 	ProcessMs     float64 `json:"processMs"`
+	QueueDepth    int     `json:"queueDepth"`
+	QueueMs       float64 `json:"queueMs"`
 	DroppedFrames int     `json:"droppedFrames"`
 	LayoutX       int     `json:"layoutX"`
 	LayoutY       int     `json:"layoutY"`
@@ -214,6 +216,7 @@ type LiveStatus struct {
 	Error         string        `json:"error"`
 	Running       bool          `json:"running"`
 	URL           string        `json:"url"`
+	ReplayURL     string        `json:"replayUrl"`
 	Port          int           `json:"port"`
 	SourceKind    string        `json:"sourceKind"`
 	Source        string        `json:"source"`

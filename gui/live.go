@@ -250,6 +250,7 @@ func (m *LiveManager) Status() LiveStatus {
 func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
 	port := s.Port
 	url := ""
+	replayURL := ""
 	sourceKind, source := s.SourceKind, s.Source
 	if sourceKind == "file" {
 		source = s.File
@@ -263,6 +264,10 @@ func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
 	}
 	if port > 0 {
 		url = fmt.Sprintf("http://127.0.0.1:%d/", port)
+		if sourceKind == "file" {
+			// File replay also exposes a scrub-able player view.
+			replayURL = fmt.Sprintf("http://127.0.0.1:%d/player", port)
+		}
 	}
 	var health *LiveHealth
 	if m.health != nil {
@@ -280,6 +285,7 @@ func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
 		Error:       m.lastError,
 		Running:     m.session != nil || m.preparing,
 		URL:         url,
+		ReplayURL:   replayURL,
 		Port:        port,
 		SourceKind:  sourceKind,
 		Source:      source,
@@ -1080,7 +1086,7 @@ func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool) []string {
 	if modelsProgress {
 		env = append(env, "S3SI_MODELS_PROGRESS=1")
 	}
-	return env
+	return appendSystemProxyEnv(env)
 }
 
 func liveServerArgs(s LiveSettings, script string) []string {
@@ -1120,9 +1126,11 @@ func liveServerArgs(s LiveSettings, script string) []string {
 // ------------------------------------------------------------------ health
 
 type liveHealthzWire struct {
-	Mode    string `json:"mode"`
-	Clients int    `json:"clients"`
-	State   *struct {
+	Mode       string  `json:"mode"`
+	Clients    int     `json:"clients"`
+	QueueDepth int     `json:"queue_depth"`
+	QueueMs    float64 `json:"queue_ms"`
+	State      *struct {
 		Active        bool     `json:"active"`
 		Error         string   `json:"error"`
 		BattleID      int      `json:"battle_id"`
@@ -1142,6 +1150,8 @@ type liveHealthzWire struct {
 		Confidence    float64  `json:"confidence"`
 		LagMs         float64  `json:"lag_ms"`
 		ProcessMs     float64  `json:"process_ms"`
+		QueueDepth    int      `json:"queue_depth"`
+		QueueMs       float64  `json:"queue_ms"`
 		DroppedFrames int      `json:"dropped_frames"`
 		LayoutOffset  *struct {
 			Dx int `json:"dx"`
@@ -1200,7 +1210,10 @@ func (m *LiveManager) healthFailed(sess *liveSession) {
 }
 
 func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
-	h := &LiveHealth{}
+	h := &LiveHealth{
+		QueueDepth: wire.QueueDepth,
+		QueueMs:    wire.QueueMs,
+	}
 	if wire.State != nil {
 		s := wire.State
 		h.Active = s.Active
@@ -1225,6 +1238,12 @@ func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
 		h.Confidence = s.Confidence
 		h.LagMs = s.LagMs
 		h.ProcessMs = s.ProcessMs
+		if s.QueueDepth != 0 {
+			h.QueueDepth = s.QueueDepth
+		}
+		if s.QueueMs != 0 {
+			h.QueueMs = s.QueueMs
+		}
 		h.DroppedFrames = s.DroppedFrames
 		if s.LayoutOffset != nil {
 			h.LayoutX = s.LayoutOffset.Dx
@@ -1386,6 +1405,16 @@ func (m *LiveManager) OpenURL() error {
 		return errors.New("实时识别地址不可用")
 	}
 	return mygo.Shell.OpenExternal(st.URL)
+}
+
+// OpenReplayURL opens the file-replay player view. It is only available when
+// the live server is running a recorded file.
+func (m *LiveManager) OpenReplayURL() error {
+	st := m.Status()
+	if st.ReplayURL == "" {
+		return errors.New("实时识别地址不可用")
+	}
+	return mygo.Shell.OpenExternal(st.ReplayURL)
 }
 
 func (m *LiveManager) PickFile() (string, error) {

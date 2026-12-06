@@ -1,0 +1,336 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>S3 Replay Player</title>
+    <style>
+    :root {
+      color-scheme: dark;
+      --ink: #08070b;
+      --paper: #f4f0e6;
+      --orange: #ffb347;
+      --green: #b6ff3b;
+      --red: #ff5c7a;
+    }
+    * {
+      box-sizing: border-box;
+    }
+    html,
+    body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: var(--ink);
+      color: var(--paper);
+      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+    }
+    body {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    /* Full-bleed 16:9 stage: the video fills it and the 1920x1080 overlay is
+       scaled on top with a transform, so both stay pixel-aligned. */
+    #stage {
+      position: relative;
+      width: 100%;
+      max-width: calc(100vh * 16 / 9);
+      aspect-ratio: 16 / 9;
+      background: #000;
+      overflow: hidden;
+      box-shadow: 0 0 60px rgba(0, 0, 0, .8);
+    }
+    #replay-video {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      background: #000;
+    }
+    #replay-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 1920px;
+      height: 1080px;
+      border: 0;
+      pointer-events: none;
+      background: transparent;
+      transform-origin: top left;
+    }
+
+    #bar {
+      position: fixed;
+      top: 12px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 4;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 10px;
+      border-radius: 999px;
+      background: rgba(16, 14, 22, .82);
+      border: 1px solid rgba(255, 255, 255, .14);
+      box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
+      backdrop-filter: blur(6px);
+      font-size: 13px;
+      transition: opacity .2s ease, transform .2s ease;
+      max-width: calc(100vw - 24px);
+    }
+    #bar.collapsed {
+      opacity: 0;
+      transform: translateX(-50%) translateY(-160%);
+      pointer-events: none;
+    }
+    #bar button {
+      appearance: none;
+      border: 0;
+      border-radius: 999px;
+      padding: 5px 12px;
+      background: rgba(255, 255, 255, .1);
+      color: var(--paper);
+      font: inherit;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    #bar button:hover {
+      background: rgba(255, 255, 255, .2);
+    }
+    #sync {
+      padding: 0 8px;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      color: var(--orange);
+    }
+    #sync.good {
+      color: var(--green);
+    }
+    #sync.warn {
+      color: var(--red);
+    }
+    #reveal {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 4;
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 255, 255, .14);
+      background: rgba(16, 14, 22, .82);
+      color: var(--paper);
+      font: inherit;
+      cursor: pointer;
+      opacity: .45;
+      transition: opacity .2s ease;
+    }
+    #reveal:hover {
+      opacity: 1;
+    }
+    </style>
+  </head>
+  <body>
+    <div id="stage">
+      <video
+        id="replay-video"
+        src="/media"
+        controls
+        autoplay
+        muted
+        playsinline
+      ></video>
+      <iframe
+        id="replay-overlay"
+        src="/overlay.html"
+        title="S3 overlay"
+        allow="autoplay"
+      ></iframe>
+    </div>
+    <div id="bar">
+      <button id="play" type="button" title="播放 / 暂停">▶ Play</button>
+      <button id="mute" type="button" title="静音 / 取消静音">🔇 Muted</button>
+      <button id="overlay-toggle" type="button" title="显示 / 隐藏叠加层">
+        👁 Overlay
+      </button>
+      <span id="sync" title="视频时间 / 分析器时钟 / 战况">waiting…</span>
+    </div>
+    <button id="reveal" type="button" title="显示 / 隐藏控制栏">☰</button>
+    <script>
+    (() => {
+      const video = document.getElementById("replay-video");
+      const overlay = document.getElementById("replay-overlay");
+      const stage = document.getElementById("stage");
+      const bar = document.getElementById("bar");
+      const reveal = document.getElementById("reveal");
+      const playBtn = document.getElementById("play");
+      const muteBtn = document.getElementById("mute");
+      const overlayBtn = document.getElementById("overlay-toggle");
+      const syncBadge = document.getElementById("sync");
+
+      // The overlay document is a fixed 1920x1080 canvas; one transform keeps
+      // it aligned with the video at every window size.
+      const fitOverlay = () => {
+        const width = stage.clientWidth;
+        if (!width) return;
+        overlay.style.transform = `scale(${width / 1920})`;
+      };
+      new ResizeObserver(fitOverlay).observe(stage);
+      fitOverlay();
+
+      const labelPlay = () => {
+        playBtn.textContent = video.paused ? "▶ Play" : "⏸ Pause";
+      };
+      const labelMute = () => {
+        muteBtn.textContent = video.muted ? "🔇 Muted" : "🔊 Sound";
+      };
+      playBtn.addEventListener("click", () => {
+        if (video.paused) video.play().catch(() => undefined);
+        else video.pause();
+      });
+      muteBtn.addEventListener("click", () => {
+        video.muted = !video.muted;
+      });
+      overlayBtn.addEventListener("click", () => {
+        const hidden = overlay.style.display === "none";
+        overlay.style.display = hidden ? "" : "none";
+        overlayBtn.textContent = hidden ? "👁 Overlay" : "🚫 Overlay";
+      });
+      video.addEventListener("play", labelPlay);
+      video.addEventListener("pause", labelPlay);
+      video.addEventListener("volumechange", labelMute);
+      labelPlay();
+      labelMute();
+
+      // Floating bar: show on pointer activity, auto-collapse when idle.
+      let idleTimer = 0;
+      const showBar = () => {
+        bar.classList.remove("collapsed");
+        clearTimeout(idleTimer);
+        idleTimer = setTimeout(() => bar.classList.add("collapsed"), 3500);
+      };
+      window.addEventListener("pointermove", showBar, { passive: true });
+      window.addEventListener("pointerdown", showBar, { passive: true });
+      reveal.addEventListener("click", () => {
+        if (bar.classList.contains("collapsed")) {
+          showBar();
+        } else {
+          clearTimeout(idleTimer);
+          bar.classList.add("collapsed");
+        }
+      });
+      showBar();
+
+      // File mode: analyzer t is absolute video time (`--start` included).
+      // `mediaOffset` is the file time that the current media source's
+      // `currentTime == 0` corresponds to: 0 for a directly streamed
+      // mp4/webm (byte-range seeking), or the `?start=` value for a
+      // transmuxed stream that restarts at the offset.
+      let fileMode = false;
+      let startOffset = 0;
+      let mediaOffset = 0;
+      let aligned = false;
+
+      // `--start N` makes the analyzer read from N s while the <video> always
+      // begins at 0. Jump a seekable file to N; a transcoded (non-seekable)
+      // stream is restarted at N through the ffmpeg `?start=` parameter.
+      const alignStart = () => {
+        if (aligned || !fileMode || startOffset <= 0) return;
+        if (video.readyState < 1) return;
+        aligned = true;
+        if (video.seekable.length) {
+          video.currentTime = startOffset;
+          return;
+        }
+        mediaOffset = startOffset;
+        video.src = `/media?start=${startOffset}`;
+        video.load();
+        video.play().catch(() => undefined);
+      };
+      video.addEventListener("loadedmetadata", alignStart);
+
+      fetch("/healthz").then((res) => res.json()).then((health) => {
+        fileMode = health.mode === "file";
+        startOffset = Number(health.start ?? 0) || 0;
+        alignStart();
+        render();
+      }).catch(() => undefined);
+
+      let analyzer = null;
+      let seekingUntil = 0;
+      video.addEventListener("seeking", () => {
+        seekingUntil = performance.now() + 1500;
+      });
+
+      const clock = (value) =>
+        Number.isFinite(value) ? `${value.toFixed(1)}s` : "–";
+
+      const drift = () => {
+        if (!analyzer || !Number.isFinite(analyzer.t)) return 0;
+        return video.currentTime + mediaOffset - analyzer.t;
+      };
+
+      const render = () => {
+        if (!analyzer) {
+          syncBadge.textContent = "waiting…";
+          syncBadge.className = "";
+          return;
+        }
+        const kills = Number(analyzer.kills ?? 0);
+        const deaths = Number(analyzer.deaths ?? 0);
+        syncBadge.textContent = fileMode
+          ? `视频 ${clock(video.currentTime + mediaOffset)} · 分析 ${
+            clock(analyzer.t)
+          } · K/D ${kills}/${deaths}`
+          : `实时 · K/D ${kills}/${deaths}`;
+        if (!fileMode) {
+          syncBadge.className = "";
+          return;
+        }
+        const gap = Math.abs(drift());
+        syncBadge.className = gap <= 1 ? "good" : gap <= 3 ? "" : "warn";
+      };
+
+      const sync = (t) => {
+        if (!fileMode || !Number.isFinite(t)) return;
+        const target = t - mediaOffset;
+        if (target < 0) return;
+        // Never fight the user: a paused, buffering, seeking or non-seekable
+        // (transcoded) stream is left alone.
+        if (video.paused || video.readyState < 2) return;
+        if (performance.now() < seekingUntil) return;
+        if (!video.seekable.length) return;
+        if (Number.isFinite(video.duration) && target > video.duration - 0.2) {
+          return;
+        }
+        if (Math.abs(video.currentTime - target) > 1.0) {
+          video.currentTime = target;
+        }
+      };
+
+      const connect = () => {
+        const proto = location.protocol === "https:" ? "wss" : "ws";
+        const socket = new WebSocket(`${proto}://${location.host}/ws`);
+        socket.addEventListener("message", (event) => {
+          let message;
+          try {
+            message = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          if (message.type !== "state") return;
+          analyzer = message;
+          render();
+          sync(message.t);
+        });
+        socket.addEventListener("close", () => setTimeout(connect, 1500));
+      };
+      connect();
+      video.addEventListener("timeupdate", render);
+    })();
+    </script>
+  </body>
+</html>

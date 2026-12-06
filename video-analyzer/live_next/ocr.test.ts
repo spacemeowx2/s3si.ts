@@ -1,13 +1,51 @@
 import { assertEquals } from "../../dev_deps.ts";
 import {
   adaptivePad,
+  Crop,
   ctcLogProb,
+  hasKillfeedCandidate,
   marker,
   parseDeath,
   parseRespawn,
   parseTimer,
   victimFromText,
 } from "./ocr.ts";
+
+function feedCrop(
+  paint: (
+    x: number,
+    y: number,
+  ) => [number, number, number],
+): Crop {
+  const width = 599;
+  const height = 278;
+  const data = new Uint8Array(width * height * 3);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const [b, g, r] = paint(x, y);
+      const i = (y * width + x) * 3;
+      data[i] = b;
+      data[i + 1] = g;
+      data[i + 2] = r;
+    }
+  }
+  return new Crop(data, width, height);
+}
+
+Deno.test("hasKillfeedCandidate only accepts text bands in the row column", () => {
+  // Bright band inside the kill-feed text column (x >= 855-686) is a row.
+  const row = feedCrop((x, y) =>
+    x >= 180 && x < 380 && y >= 100 && y < 128 ? [255, 255, 255] : [0, 0, 0]
+  );
+  assertEquals(hasKillfeedCandidate(row), true);
+  // Bright ink inside the icon column only must not trigger PP-OCRv5.
+  const icon = feedCrop((x, y) =>
+    x >= 20 && x < 160 && y >= 100 && y < 128 ? [255, 255, 255] : [0, 0, 0]
+  );
+  assertEquals(hasKillfeedCandidate(icon), false);
+  // A dark feed has no row at all.
+  assertEquals(hasKillfeedCandidate(feedCrop(() => [0, 0, 0])), false);
+});
 
 Deno.test("adaptivePad picks the measured pad per text height", () => {
   // Death banner / kill-feed rows (~37-39 px) need 1 px.

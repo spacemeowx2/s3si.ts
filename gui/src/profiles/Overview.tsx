@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { LogEntry, ProfileView } from "../mygo";
 import { t, tb, tp } from "../i18n";
 import {
@@ -11,7 +12,23 @@ import {
 } from "../utils/format";
 import { Icon } from "../components/icons";
 import { Spinner, StatCard, StatusDot } from "../components/ui";
-import { EXPORTERS, profileStatus } from "./model";
+import { EXPORTERS, profileStatus, type Toast } from "./model";
+import { QuickSetupCard } from "./QuickSetupCard";
+
+const QUICK_SETUP_DISMISSED_KEY = "s3si.quickSetupDismissed";
+
+function readDismissedQuickSetup(): string[] {
+  try {
+    const raw = window.localStorage.getItem(QUICK_SETUP_DISMISSED_KEY);
+    if (!raw) return [];
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((item): item is string => typeof item === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 export function Overview({
   profile,
@@ -21,8 +38,10 @@ export function Overview({
   onSplatnet,
   onRun,
   onToggle,
+  onCancel,
   onOpenFolder,
   onLogs,
+  notify,
 }: {
   profile: ProfileView;
   now: number;
@@ -31,8 +50,10 @@ export function Overview({
   onSplatnet: () => void;
   onRun: () => void;
   onToggle: () => void;
+  onCancel: () => void;
   onOpenFolder: () => void;
   onLogs: () => void;
+  notify: (kind: Toast["kind"], message: string) => void;
 }) {
   const status = profileStatus(profile);
   const next = parseTime(profile.nextRunAt);
@@ -44,7 +65,23 @@ export function Overview({
         ? t("overview.nextStatusWait")
         : fmtDuration((next - now) / 1000);
 
+  const [dismissedIds, setDismissedIds] = useState<string[]>(readDismissedQuickSetup);
+  const dismissQuickSetup = (id: string) => {
+    setDismissedIds((prev) => {
+      if (prev.includes(id)) return prev;
+      const next = [...prev, id];
+      try {
+        window.localStorage.setItem(QUICK_SETUP_DISMISSED_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors in restricted webviews.
+      }
+      return next;
+    });
+  };
+
   const recent = logs.slice(-7);
+  const needsSetup = (!profile.hasGToken || !!profile.setupError) &&
+    !dismissedIds.includes(profile.id);
 
   return (
     <div className="overview">
@@ -56,22 +93,24 @@ export function Overview({
           </span>
           <h3>{status.detail}</h3>
           <div className="hero-actions">
-            <button
-              type="button"
-              className="btn small primary"
-              onClick={onRun}
-              disabled={profile.running || !!profile.setupError}
-              title={profile.setupError ? tb(profile.setupError) : undefined}
-            >
-              {profile.running ? <Spinner size={14} /> : <Icon name="upload" size={15} />}
-              {t("overview.uploadNow")}
-            </button>
-            <button
-              type="button"
-              className="btn small ghost"
-              onClick={onToggle}
-              disabled={profile.running}
-            >
+            {profile.running ? (
+              <button type="button" className="btn small danger" onClick={onCancel}>
+                <Icon name="x" size={15} />
+                {t("profile.cancelUpload")}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn small primary"
+                onClick={onRun}
+                disabled={!!profile.setupError}
+                title={profile.setupError ? tb(profile.setupError) : undefined}
+              >
+                <Icon name="upload" size={15} />
+                {t("overview.uploadNow")}
+              </button>
+            )}
+            <button type="button" className="btn small ghost" onClick={onToggle}>
               <Icon name={profile.enabled ? "pause" : "play"} size={15} />
               {profile.enabled ? t("overview.pauseAuto") : t("overview.resumeAuto")}
             </button>
@@ -83,6 +122,16 @@ export function Overview({
           {profile.running ? <span className="orbit-pulse" /> : null}
         </div>
       </section>
+
+      {needsSetup ? (
+        <QuickSetupCard
+          profile={profile}
+          notify={notify}
+          onLogin={onLogin}
+          onRun={onRun}
+          onSkip={() => dismissQuickSetup(profile.id)}
+        />
+      ) : null}
 
       <div className="stat-grid">
         <StatCard
@@ -139,7 +188,12 @@ export function Overview({
         <section className="card info-card">
           <div className="card-head">
             <h3>{t("overview.accountExport")}</h3>
-            <button type="button" className="text-btn" onClick={onLogin} disabled={profile.running}>
+            <button
+              type="button"
+              className="text-btn"
+              onClick={onLogin}
+              disabled={profile.running}
+            >
               {profile.hasGToken ? t("profile.relogin") : t("overview.goLogin")}
             </button>
           </div>
@@ -153,9 +207,6 @@ export function Overview({
               <span className={cls("chip", profile.hasGToken && "chip-ok")}>
                 {profile.hasGToken ? t("overview.splatnetOnline") : t("overview.missingSplatnetToken")}
               </span>
-              {profile.nxapiConsent
-                ? <span className="chip chip-muted">{t("overview.nxapiConsent")}</span>
-                : null}
             </span>
           </div>
 
@@ -185,16 +236,30 @@ export function Overview({
             </span>
           </div>
 
-          <div className="info-row">
-            <span className="info-label">{t("overview.dataDir")}</span>
-            <span className="info-value path-value">
-              {profile.profilePath}
-              <button type="button" className="mini-btn" onClick={onOpenFolder}>
-                <Icon name="folder" size={13} />
-                {t("overview.open")}
-              </button>
-            </span>
-          </div>
+          <details className="overview-tech-details">
+            <summary>
+              <span>{t("overview.techDetails")}</span>
+              <Icon name="chevron" size={14} />
+            </summary>
+            <div className="info-row">
+              <span className="info-label">{t("overview.nxapiConsentLabel")}</span>
+              <span className="info-value">
+                <span className={cls("chip", profile.nxapiConsent && "chip-muted")}>
+                  {profile.nxapiConsent ? t("overview.nxapiConsent") : t("overview.notFilled")}
+                </span>
+              </span>
+            </div>
+            <div className="info-row">
+              <span className="info-label">{t("overview.dataDir")}</span>
+              <span className="info-value path-value">
+                {profile.profilePath}
+                <button type="button" className="mini-btn" onClick={onOpenFolder}>
+                  <Icon name="folder" size={13} />
+                  {t("overview.open")}
+                </button>
+              </span>
+            </div>
+          </details>
 
           <div className="info-actions">
             <button type="button" className="btn small" onClick={onSplatnet} disabled={!profile.hasGToken}>

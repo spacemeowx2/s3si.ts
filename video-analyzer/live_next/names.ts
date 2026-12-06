@@ -27,16 +27,62 @@ export { nameSimilarity, normalizeName };
  * Merge threshold for one OCR reading against an identity.
  *
  * Short names need near-exact agreement; one glyph of noise in a four-glyph
- * name is still the same name.  Low-confidence readings get a looser bound
- * because the recognizer is the source of the variance, not the player.
+ * name is still the same name.  Longer names keep a tighter bound (0.72 from
+ * 9 glyphs up): on a real match `アヤセ*AyKr` and `カララ*AyKr` differ by one
+ * three-glyph clan/player tag and scored 0.667, which merged two players into
+ * one victim.  Low-confidence readings get a looser bound because the
+ * recognizer is the source of the variance, not the player.
  */
 function mergeThreshold(normalized: string, confidence: number): number {
   const length = [...normalized].length;
   if (length <= 2) return 1;
-  const base = length <= 4 ? 0.7 : length <= 8 ? 0.55 : 0.5;
+  const base = length <= 4 ? 0.7 : length <= 8 ? 0.65 : 0.72;
   // A very confident reading is slightly less likely to be a variant of a
   // different name; a barely-readable row is more likely one.
   return confidence >= 0.95 ? base + 0.03 : base;
+}
+
+/** Longest common prefix/suffix length shared by two normalized names. */
+function sharedAffix(left: string, right: string): {
+  prefix: number;
+  suffix: number;
+} {
+  const a = [...left];
+  const b = [...right];
+  const max = Math.min(a.length, b.length) - 1;
+  let prefix = 0;
+  while (prefix < max && a[prefix] === b[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < max &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) suffix++;
+  return { prefix, suffix };
+}
+
+/**
+ * Two names that share a clan tag or a player-set suffix (`*AyKr`, `[TAG]`)
+ * can look similar while naming different players.  When the shared affix is
+ * at least 3 glyphs and both leftover cores are at least 2 glyphs, the cores
+ * alone must still be similar; otherwise the merge is refused.
+ */
+function conflictsOnSharedAffix(alias: string, normalized: string): boolean {
+  if (alias === normalized) return false;
+  const a = [...alias];
+  const b = [...normalized];
+  const { prefix, suffix } = sharedAffix(alias, normalized);
+  const check = (coreA: string[], coreB: string[]) => {
+    if (coreA.length < 2 || coreB.length < 2) return false;
+    return nameSimilarity(coreA.join(""), coreB.join("")) < 0.55;
+  };
+  if (prefix >= 3 && check(a.slice(prefix), b.slice(prefix))) return true;
+  if (
+    suffix >= 3 &&
+    check(a.slice(0, a.length - suffix), b.slice(0, b.length - suffix))
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export type NameObservation = {
@@ -75,23 +121,31 @@ export class NameBook {
 
     let best: Identity | null = null;
     let bestScore = 0;
+    let bestAlias = "";
     for (const identity of this.#identities) {
       let score = 0;
-      for (const alias of identity.aliases) {
-        if (alias === normalized) {
-          score = 1;
-          break;
+      let alias = "";
+      for (const candidate of identity.aliases) {
+        const similarity = candidate === normalized
+          ? 1
+          : nameSimilarity(candidate, normalized);
+        if (similarity > score) {
+          score = similarity;
+          alias = candidate;
         }
-        score = Math.max(score, nameSimilarity(alias, normalized));
       }
       if (score > bestScore) {
         bestScore = score;
         best = identity;
+        bestAlias = alias;
       }
     }
 
     const threshold = mergeThreshold(normalized, confidence);
-    if (best && bestScore >= threshold) {
+    if (
+      best && bestScore >= threshold &&
+      !conflictsOnSharedAffix(bestAlias, normalized)
+    ) {
       best.aliases.add(normalized);
       if (confidence >= best.rawConfidence) {
         best.raw = raw;

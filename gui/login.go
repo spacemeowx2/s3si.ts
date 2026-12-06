@@ -424,12 +424,12 @@ type rpcClient struct {
 func startRPC(deno, daemon, dir, dataDir, profileID, logPath string, logs *LogStore) (*rpcClient, error) {
 	cmd := exec.Command(deno, "run", "-A", "--cached-only", daemon)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
+	cmd.Env = appendSystemProxyEnv(append(os.Environ(),
 		"DENO_DIR="+filepath.Join(dataDir, "deno-cache"),
 		"DENO_NO_UPDATE_CHECK=1",
 		"NO_COLOR=1",
-	)
-	hideWindow(cmd)
+	))
+	configureChildProcess(cmd)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

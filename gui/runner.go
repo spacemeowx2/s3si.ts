@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -28,6 +29,14 @@ func NewRunner(c *Core) *Runner {
 }
 
 var exportedRe = regexp.MustCompile(`(\w+):\s*(\d+)`)
+
+const (
+	// uploadIdleTimeout aborts a run whose stdout/stderr went silent: a stuck
+	// TLS handshake or half-open socket would otherwise hang forever.
+	uploadIdleTimeout = 3 * time.Minute
+	// uploadTotalTimeout caps a single upload run.
+	uploadTotalTimeout = 15 * time.Minute
+)
 
 func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 	p, ok := r.core.profile(id)
@@ -75,22 +84,27 @@ func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 		args = append(args, "-e", exporters, "--no-progress", "--list-method", "auto")
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithTimeout(context.Background(), uploadTotalTimeout)
 	p.setCancel(cancel)
 	defer func() {
 		cancel()
 		p.setCancel(nil)
 	}()
 
+	// Activity is refreshed for every stdout/stderr line; the watchdog uses it
+	// to tell a working upload from a silent, stuck one.
+	var lastActivity atomic.Int64
+	lastActivity.Store(time.Now().UnixNano())
+
 	cmd := exec.CommandContext(ctx, deno, args...)
 	cmd.Dir = p.Dir
-	cmd.Env = append(os.Environ(),
+	cmd.Env = appendSystemProxyEnv(append(os.Environ(),
 		"DENO_DIR="+filepath.Join(r.core.DataDir(), "deno-cache"),
 		"DENO_NO_UPDATE_CHECK=1",
 		"NO_COLOR=1",
 		"CLICOLOR=0",
-	)
-	hideWindow(cmd)
+	))
+	configureChildProcess(cmd)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -112,6 +126,45 @@ func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 	r.procs[p.ID] = cmd
 	r.mu.Unlock()
 
+	// The watchdog aborts a run that produces no output for too long. The
+	// context's own deadline covers the total run time.
+	stopWatch := make(chan struct{})
+	var stopWatchOnce sync.Once
+	stopWatchdog := func() { stopWatchOnce.Do(func() { close(stopWatch) }) }
+	defer stopWatchdog()
+	var idleTimedOut atomic.Bool
+	go func() {
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopWatch:
+				return
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				last := time.Unix(0, lastActivity.Load())
+				if time.Since(last) < uploadIdleTimeout {
+					continue
+				}
+				idleTimedOut.Store(true)
+				cancel()
+				return
+			}
+		}
+	}()
+
+	// Kill the whole process tree on user cancel, idle timeout or total
+	// timeout. Deno may have spawned helpers of its own.
+	killStop := make(chan struct{})
+	go func() {
+		select {
+		case <-ctx.Done():
+			killProcessTree(cmd)
+		case <-killStop:
+		}
+	}()
+
 	var linesMu sync.Mutex
 	var lines []string
 	uploaded := 0
@@ -122,6 +175,7 @@ func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 		sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 		for sc.Scan() {
 			line := sc.Text()
+			lastActivity.Store(time.Now().UnixNano())
 			r.core.logs.Append(p.ID, p.logPath(), stream, line)
 			linesMu.Lock()
 			lines = append(lines, line)
@@ -151,6 +205,12 @@ func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 
 	err = cmd.Wait()
 	wg.Wait()
+	// The profile may have been edited while this run was active. Merge those
+	// fields into the profile.json s3si.ts just wrote (preserving refreshed
+	// loginState/rankState) before reporting completion.
+	p.flushPendingStatePatch()
+	stopWatchdog()
+	close(killStop)
 	r.mu.Lock()
 	delete(r.procs, p.ID)
 	r.mu.Unlock()
@@ -158,12 +218,17 @@ func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 	exitCode := 0
 	if err != nil {
 		var ee *exec.ExitError
-		if errors.As(err, &ee) {
+		switch {
+		case idleTimedOut.Load():
+			err = errors.New("上传超时（超过 3 分钟无响应），已自动中止")
+		case errors.Is(ctx.Err(), context.DeadlineExceeded):
+			err = errors.New("上传超时，已自动中止")
+		case ctx.Err() != nil:
+			err = errors.New("已取消上传")
+		case errors.As(err, &ee):
 			exitCode = ee.ExitCode()
 			err = fmt.Errorf("上传失败 (退出码 %d)", exitCode)
-		} else if ctx.Err() != nil {
-			err = errors.New("已取消")
-		} else {
+		default:
 			err = fmt.Errorf("无法启动 Deno: %w", err)
 		}
 	}
@@ -287,8 +352,6 @@ func (r *Runner) StopAll() {
 	}
 	r.mu.Unlock()
 	for _, cmd := range procs {
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+		killProcessTree(cmd)
 	}
 }

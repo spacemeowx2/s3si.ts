@@ -72,7 +72,7 @@ export function ProfileSettings({
     try {
       const saved = await S3SI.saveProfile(form);
       onSaved(saved);
-      notify("success", t("settings.saved"));
+      notify("success", profile.running ? t("settings.savedNextRun") : t("settings.saved"));
     } catch (err) {
       onError(errText(err));
     } finally {
@@ -82,6 +82,13 @@ export function ProfileSettings({
 
   return (
     <form className="settings" onSubmit={submit}>
+      {profile.running ? (
+        <div className="settings-running-banner" role="status">
+          <Icon name="info" size={16} />
+          <p>{t("settings.runningBanner")}</p>
+        </div>
+      ) : null}
+
       <section className="card form-card">
         <h3>{t("settings.basic")}</h3>
         <div className="form-grid">

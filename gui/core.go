@@ -341,13 +341,9 @@ func (c *Core) SaveProfile(in ProfileInput) (ProfileView, error) {
 	if !ok {
 		return ProfileView{}, errors.New("profile 不存在")
 	}
-	if p.running.Load() {
-		return ProfileView{}, errBusy
-	}
-	if !p.runMu.TryLock() {
-		return ProfileView{}, errBusy
-	}
-	defer p.runMu.Unlock()
+	// Settings stay editable while a run is active (especially a stat.ink API
+	// key). Profile.apply merges the change into profile.json and remembers it
+	// so the run's own writes do not clobber it.
 	if err := p.apply(in); err != nil {
 		return ProfileView{}, err
 	}
@@ -416,6 +412,20 @@ func (c *Core) RunNow(id string) error {
 			c.notify("error", err.Error())
 		}
 	}()
+	return nil
+}
+
+// CancelRun stops the active upload for a profile. It is a no-op when nothing
+// is running so the UI can call it defensively.
+func (c *Core) CancelRun(id string) error {
+	p, ok := c.profile(id)
+	if !ok {
+		return errors.New("profile 不存在")
+	}
+	if !p.running.Load() {
+		return nil
+	}
+	p.cancelRun()
 	return nil
 }
 

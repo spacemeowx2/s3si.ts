@@ -27,6 +27,16 @@ type Profile struct {
 	metaMu sync.RWMutex
 	meta   ProfileMeta
 
+	// stateMu serializes profile.json reads and writes. s3si.ts writes the
+	// same file during a run (loginState/rankState), so unsynchronized GUI
+	// writes could drop freshly refreshed tokens.
+	stateMu sync.Mutex
+
+	// pendingStatePatch holds settings edited while a run was active. The run's
+	// own profile.json writes are merged on top of it when the run finishes.
+	pendingMu         sync.Mutex
+	pendingStatePatch map[string]any
+
 	runMu   sync.Mutex
 	running atomic.Bool
 
@@ -117,6 +127,13 @@ func (p *Profile) updateMeta(fn func(*ProfileMeta)) {
 
 // readState reads profile.json, preserving every field s3si.ts owns.
 func (p *Profile) readState() (map[string]any, error) {
+	p.stateMu.Lock()
+	defer p.stateMu.Unlock()
+	return p.readStateLocked()
+}
+
+// readStateLocked is readState for callers already holding stateMu.
+func (p *Profile) readStateLocked() (map[string]any, error) {
 	m, err := readJSONMap(p.profilePath())
 	created := false
 	if errors.Is(err, os.ErrNotExist) {
@@ -135,7 +152,7 @@ func (p *Profile) readState() (map[string]any, error) {
 		changed = true
 	}
 	if created || changed {
-		if err := p.writeState(m); err != nil {
+		if err := p.writeStateLocked(m); err != nil {
 			return nil, err
 		}
 	}
@@ -143,6 +160,13 @@ func (p *Profile) readState() (map[string]any, error) {
 }
 
 func (p *Profile) writeState(m map[string]any) error {
+	p.stateMu.Lock()
+	defer p.stateMu.Unlock()
+	return p.writeStateLocked(m)
+}
+
+// writeStateLocked is writeState for callers already holding stateMu.
+func (p *Profile) writeStateLocked(m map[string]any) error {
 	return writeJSONAtomic(p.profilePath(), m, 0o600)
 }
 
@@ -258,8 +282,10 @@ func (p *Profile) apply(in ProfileInput) error {
 	if len(exporters) == 0 {
 		return errors.New("至少选择一个导出目标")
 	}
-	state, err := p.readState()
+	p.stateMu.Lock()
+	state, err := p.readStateLocked()
 	if err != nil {
+		p.stateMu.Unlock()
 		return err
 	}
 	oldMeta := p.snapshotMeta()
@@ -268,16 +294,34 @@ func (p *Profile) apply(in ProfileInput) error {
 	if slices.Contains(exporters, "splashcat") {
 		lang = splashcatLang
 	}
-	setJSONString(state, "userLang", lang)
-	setJSONString(state, "nxapiClientId", strings.TrimSpace(in.NxapiClientId))
-	setJSONString(state, "statInkApiKey", strings.TrimSpace(in.StatInkApiKey))
-	setJSONString(state, "splashcatApiKey", strings.TrimSpace(in.SplashcatApiKey))
-	setJSONString(state, "tokenFile", strings.TrimSpace(in.TokenFile))
-	setJSONString(state, "fileExportPath", strings.TrimSpace(in.FileExportPath))
-	setJSONString(state, "cacheDir", strings.TrimSpace(in.CacheDir))
+	settings := map[string]string{
+		"userLang":        lang,
+		"nxapiClientId":   strings.TrimSpace(in.NxapiClientId),
+		"statInkApiKey":   strings.TrimSpace(in.StatInkApiKey),
+		"splashcatApiKey": strings.TrimSpace(in.SplashcatApiKey),
+		"tokenFile":       strings.TrimSpace(in.TokenFile),
+		"fileExportPath":  strings.TrimSpace(in.FileExportPath),
+		"cacheDir":        strings.TrimSpace(in.CacheDir),
+	}
+	for key, value := range settings {
+		setJSONString(state, key, value)
+	}
 	nowBlocked := setupError(state, ProfileMeta{Exporters: exporters}) != ""
-	if err := p.writeState(state); err != nil {
+	if err := p.writeStateLocked(state); err != nil {
+		p.stateMu.Unlock()
 		return err
+	}
+	p.stateMu.Unlock()
+
+	if p.running.Load() {
+		// The run may overwrite profile.json (loginState/rankState) before it
+		// ends; remember the settings so flushPendingStatePatch can re-apply
+		// them on top of the run's fresher file.
+		patch := make(map[string]any, len(settings))
+		for key, value := range settings {
+			patch[key] = value
+		}
+		p.mergePendingStatePatch(patch)
 	}
 
 	now := time.Now()
@@ -306,6 +350,68 @@ func (p *Profile) apply(in ProfileInput) error {
 	}
 	p.metaMu.Unlock()
 	return p.saveMeta()
+}
+
+func (p *Profile) mergePendingStatePatch(patch map[string]any) {
+	if len(patch) == 0 {
+		return
+	}
+	p.pendingMu.Lock()
+	defer p.pendingMu.Unlock()
+	if p.pendingStatePatch == nil {
+		p.pendingStatePatch = map[string]any{}
+	}
+	for key, value := range patch {
+		p.pendingStatePatch[key] = value
+	}
+}
+
+func (p *Profile) restorePendingStatePatch(patch map[string]any) {
+	if len(patch) == 0 {
+		return
+	}
+	p.pendingMu.Lock()
+	defer p.pendingMu.Unlock()
+	if p.pendingStatePatch == nil {
+		p.pendingStatePatch = map[string]any{}
+	}
+	for key, value := range patch {
+		if _, exists := p.pendingStatePatch[key]; !exists {
+			p.pendingStatePatch[key] = value
+		}
+	}
+}
+
+// flushPendingStatePatch merges settings edited during a run into the
+// profile.json s3si.ts wrote. Re-reading first preserves refreshed
+// loginState/rankState that the uploader saved while the run was active.
+func (p *Profile) flushPendingStatePatch() {
+	p.pendingMu.Lock()
+	if len(p.pendingStatePatch) == 0 {
+		p.pendingMu.Unlock()
+		return
+	}
+	patch := p.pendingStatePatch
+	p.pendingStatePatch = nil
+	p.pendingMu.Unlock()
+
+	p.stateMu.Lock()
+	defer p.stateMu.Unlock()
+	state, err := p.readStateLocked()
+	if err != nil {
+		p.restorePendingStatePatch(patch)
+		return
+	}
+	for key, value := range patch {
+		if text, ok := value.(string); ok && text == "" {
+			delete(state, key)
+			continue
+		}
+		state[key] = value
+	}
+	if err := p.writeStateLocked(state); err != nil {
+		p.restorePendingStatePatch(patch)
+	}
 }
 
 func sanitizeExporters(in []string) []string {

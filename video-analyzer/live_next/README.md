@@ -6,7 +6,7 @@ same modules are used by the file runner, the evaluator and the OBS server.
 
 ```text
 capture / recording
-  -> camera.ts          one ffmpeg process, stacked native crops + 512x288 context (live mailbox + monotonic clock)
+  -> camera.ts          one ffmpeg process, stacked native crops + 512x288 context (bounded FIFO buffer + monotonic clock)
   -> context.ts         MobileNetV3-Large screen context (hud/map/finish/result/menu)
   -> layout.ts          zero-cost HUD offset from the context model's `offset` head
   -> ocr.ts             timer, respawn, death banner, kill feed
@@ -16,18 +16,29 @@ capture / recording
   -> team.ts            8-slot top-HUD / X-map icon ledger (team K/D, alive)
   -> pipeline.ts        event-scheduled OCR, observations, events, state
   -> server.ts          OBS Browser Source at http://127.0.0.1:8765/ (auto-reconnect + hydrate)
+  -> replay.html        /player: video + the same overlay stacked on top, synced by `t`
 ```
 
 The temporal decoder owns screen state and battle sessions. OCR readers are
 triggered by content and by the decoded state instead of running every frame:
 
-| reader    | schedule             | trigger                              |
-| --------- | -------------------- | ------------------------------------ |
-| context   | 10 Hz                | every frame                          |
-| timer     | 2 Hz + HUD onset     | `hud` context or cached value stale  |
-| death     | every frame (layout) | large centre text block appears      |
-| respawn   | 2 Hz while dead      | HMM dead posterior or visible banner |
-| kill feed | 2.5 Hz               | text-column signature changed        |
+| reader    | schedule            | trigger                                                             |
+| --------- | ------------------- | ------------------------------------------------------------------- |
+| context   | 10 Hz               | every frame                                                         |
+| timer     | 2 Hz + HUD onset    | `hud` context or cached value stale                                 |
+| death     | onset + 2 Hz        | large centre text block, 4-px luma signature changed or 0.5 s stale |
+| respawn   | 2 Hz while dead     | HMM dead posterior or visible banner                                |
+| kill feed | text change + 0.4 s | `hasKillfeedCandidate` text band                                    |
+
+`hasKillfeedCandidate` is a sub-millisecond `findTextLines` pass over the feed's
+text column; frames with no bright text band skip PP-OCRv5 entirely. The feed
+signature and the death banner both hash only `luma >= 205` pixels, so bright
+gameplay ink behind the UI no longer re-triggers the recogniser every frame.
+
+Live capture buffers raw frames in a bounded FIFO (`--max-buffer-sec`, default 8
+s). A 150-500 ms CPU spike is replayed frame by frame instead of lost; only a
+sustained backlog drops frames, and then the oldest ones. `--max-buffer-sec 0`
+restores the old newest-frame-only mailbox.
 
 Every decoded feed row is passed to the tracker, oldest first. A double kill
 puts a second row under the first within one OCR interval; reading only the
@@ -64,7 +75,23 @@ deno run -A video-analyzer/live_next/server.ts --source "OBS Virtual Camera"
 # same overlay on a recording
 deno run -A video-analyzer/live_next/server.ts \
   --file "recordings/2026-11-29 07-04-37.mkv" --start 60 --no-realtime
+
+# same recording as video + overlay in one page (/player, or /replay)
+# http://127.0.0.1:8765/player
 ```
+
+File mode also serves the recording itself:
+
+- `/player` / `/replay` – `replay.html`: a 16:9 stage with the `<video>` under
+  the 1920x1080 overlay iframe, scaled with a `ResizeObserver` transform, plus
+  play/pause, mute, overlay toggle and a sync badge (video time vs analyzer `t`
+  and K/D). In file mode the video is nudged back when it drifts > 1 s.
+- `/media` – the recording. mp4/m4v/webm stream directly with byte ranges (206).
+  mkv/mov/ts/avi are transmuxed to fragmented MP4 by
+  `ffmpeg -c:v copy
+  -c:a aac`; the child process is killed when the client
+  disconnects.
+- `/healthz` – mode, client count, `replay_url` and the current state.
 
 ## Model files
 

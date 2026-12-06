@@ -352,7 +352,11 @@ export default function App() {
             title={t("app.runtimeTitle")}
           >
             <span className={cls("status-dot", runtime?.updateAvailable ? "tone-warn" : "tone-ok")} />
-            s3si {shortVersion(runtime?.s3siVersion ?? "")}
+            {appInfo?.version
+              ? `v${shortVersion(appInfo.version.replace(/^v/, ""))}`
+              : runtime?.shellVersion
+                ? `v${shortVersion(runtime.shellVersion.replace(/^v/, ""))}`
+                : "s3si"}
           </button>
           <button
             type="button"
@@ -526,12 +530,15 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    className="btn primary"
-                    onClick={() => void runAction(() => S3SI.runNow(selected.id))}
-                    disabled={selected.running}
+                    className={cls("btn", selected.running ? "danger" : "primary")}
+                    onClick={() =>
+                      void runAction(
+                        () => (selected.running ? S3SI.cancelRun(selected.id) : S3SI.runNow(selected.id)),
+                        selected.running ? t("profile.canceledToast") : undefined,
+                      )}
                   >
-                    {selected.running ? <Spinner /> : <Icon name="upload" />}
-                    {selected.running ? t("profile.uploading") : t("profile.uploadNow")}
+                    {selected.running ? <Icon name="x" /> : <Icon name="upload" />}
+                    {selected.running ? t("profile.cancelUpload") : t("profile.uploadNow")}
                   </button>
                   <button
                     type="button"
@@ -580,8 +587,14 @@ export default function App() {
                     onSplatnet={() => void runAction(() => S3SI.openSplatnet(selected.id))}
                     onRun={() => void runAction(() => S3SI.runNow(selected.id))}
                     onToggle={() => void toggleEnabled(selected)}
+                    onCancel={() =>
+                      void runAction(
+                        () => S3SI.cancelRun(selected.id),
+                        t("profile.canceledToast"),
+                      )}
                     onOpenFolder={() => void runAction(() => S3SI.openProfileDir(selected.id))}
                     onLogs={() => selectTab("logs")}
+                    notify={notify}
                   />
                 ) : null}
 
