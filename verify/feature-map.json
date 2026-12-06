@@ -1,0 +1,193 @@
+{
+  "version": 1,
+  "repo": "spacemeowx2/s3si.ts",
+  "features": [
+    {
+      "id": "cli.uploader",
+      "title": "Splatoon 3 Uploader CLI & nxapi Auth",
+      "userFacingName": "s3si CLI Uploader",
+      "area": "cli",
+      "ownerPaths": [
+        "s3si.ts",
+        "initRank.ts",
+        "deps.ts",
+        "src/",
+        "scripts/"
+      ],
+      "description": "Core Deno uploader, SplatNet 3 client, nxapi authentication, RankTracker, and stat.ink/Splashcat/file exporters.",
+      "invariants": [
+        "src/ must not import from gui/ or video-analyzer/",
+        "deno check, deno fmt, deno lint, and deno test pass cleanly",
+        "s3si.js bundle runs offline with --cached-only and empty DENO_DIR"
+      ],
+      "verifiers": [
+        "static:deno-fmt",
+        "static:deno-lint",
+        "static:deno-check",
+        "static:deno-test-core",
+        "static:gui-bundle-s3si",
+        "guardrail:ARCH-BOUNDARY"
+      ]
+    },
+    {
+      "id": "analyzer.live-server",
+      "title": "Real-time Live Overlay Server & Pipeline",
+      "userFacingName": "OBS Live Overlay Server",
+      "area": "analyzer",
+      "ownerPaths": [
+        "video-analyzer/"
+      ],
+      "description": "5-model ONNX + OCR + HMM Splatoon 3 live pipeline, on-demand model downloader with SHA-256 verification, ffmpeg frame reader, HTTP/WS server, and transparent 1920x1080 OBS overlay.html.",
+      "invariants": [
+        "video-analyzer/live_next/ must not import from gui/ or src/",
+        "ensureModels verifies exact byte length and SHA-256 before atomic rename and emits throttled JSON progress ticks",
+        "camera.ts honors S3SI_FFMPEG env override without breaking default PATH lookup",
+        "overlay.html renders K/D, team status, victims, and timeline chart from WS messages with zero console errors"
+      ],
+      "uiSelectors": {
+        "hud": "#hud",
+        "kills": "#kbox b",
+        "deaths": "#dbox b",
+        "aliveSelf": "#alive-self",
+        "aliveEnemy": "#alive-enemy",
+        "victimList": "#victim-list",
+        "chart": "#chart"
+      },
+      "verifiers": [
+        "static:deno-test-analyzer",
+        "guardrail:ARCH-BOUNDARY",
+        "runtime:models-mirror",
+        "runtime:camera-synthetic-ffmpeg",
+        "runtime:overlay-cdp"
+      ]
+    },
+    {
+      "id": "gui.profiles",
+      "title": "MyGo Desktop GUI — Profiles Workspace",
+      "userFacingName": "Profiles Sidebar & Upload Manager",
+      "area": "gui",
+      "ownerPaths": [
+        "gui/main.go",
+        "gui/core.go",
+        "gui/profile.go",
+        "gui/login.go",
+        "gui/logs.go",
+        "gui/runner.go",
+        "gui/runtime.go",
+        "gui/splatnet.go",
+        "gui/language.go",
+        "gui/service.go",
+        "gui/types.go",
+        "gui/src/",
+        "gui/scripts/build-s3si.ts",
+        "gui/mygo.config.ts",
+        ".github/workflows/gui.yaml"
+      ],
+      "description": "Multi-profile desktop shell built with MyGo + React, managing Nintendo sign-in, scheduled uploads, runtime updates, logs, and trilingual i18n (zh-CN/en/ja).",
+      "invariants": [
+        "gui/src/ renderer must never import Node/Deno/video-analyzer modules",
+        "Product code under gui/src/ must never call or import useEffect/useLayoutEffect (only gui/src/framework/ primitives may wrap effects with deterministic cleanup)",
+        "Every TSX file under gui/src/ stays <= 1200 lines (no monoliths)",
+        "Every Go Service method and mygo Event matches gui/src/mygo.ts bindings",
+        "zh-CN, en, and ja dictionaries have identical keys, placeholders, no BOM, and cover backend Go strings",
+        "No uncaught exceptions, console errors, horizontal overflow, clipped controls, or raw i18n keys in headless Chromium"
+      ],
+      "uiSelectors": {
+        "sidebar": "aside.sidebar",
+        "profileList": ".profile-list",
+        "main": "main.main",
+        "liveEntry": ".live-entry"
+      },
+      "verifiers": [
+        "static:gui-typecheck",
+        "static:gui-build-web",
+        "static:gui-go-vet",
+        "static:gui-go-test-race",
+        "static:gui-go-build",
+        "guardrail:CONTRACT-MYGO-RPC",
+        "guardrail:I18N-PARITY",
+        "guardrail:I18N-BACKEND-COVERAGE",
+        "runtime:gui-profiles-cdp"
+      ]
+    },
+    {
+      "id": "gui.live-workspace",
+      "title": "MyGo Desktop GUI — Live Overlay Workspace",
+      "userFacingName": "Live Overlay Sidebar Entry & Control Page",
+      "area": "gui",
+      "ownerPaths": [
+        "gui/live.go",
+        "gui/live_test.go",
+        "gui/ffmpeg.go",
+        "gui/i18n_test.go",
+        "gui/runner_unix.go",
+        "gui/runner_windows.go",
+        "gui/runner_other.go",
+        "gui/scripts/build-live.ts",
+        "gui/src/App.tsx",
+        "gui/src/mygo.ts",
+        "gui/src/style.css",
+        "gui/src/i18n/",
+        "gui/mygo.config.ts",
+        "gui/package.json",
+        ".github/workflows/gui.yaml"
+      ],
+      "description": "First-class Live Overlay workspace inside the MyGo GUI with preflight checks, on-demand ONNX model + ffmpeg downloads, DirectShow/file capture modes, live K/D/health metrics, OBS URL copy, logs, and cancellable crash-fused lifecycle management.",
+      "invariants": [
+        "gui/resources/live/ ships only lightweight runtime scripts/JSON (<= 512 KB) and NEVER contains ONNX models, node_modules, deno.lock, tests, or ffmpeg",
+        "LiveManager state machine enforces mutual exclusion, clean Stop() from every state, startup health grace, 3-failure reconnect threshold, and 5-short-crash fuse",
+        "All Live UI states (stopped, preparing, starting, running, reconnecting, error) render cleanly in zh-CN, en, and ja with zero leaked placeholders or console errors",
+        "Property-based UI fuzzing across view switches, config edits, viewport resizes, and state storms maintains all DOM and layout invariants"
+      ],
+      "uiSelectors": {
+        "liveEntry": ".live-entry",
+        "liveStatGrid": ".live-stat-grid",
+        "liveConfig": ".live-config",
+        "liveLogBox": ".live-log-box",
+        "liveSegment": ".live-segment button.segment",
+        "dependencyBanner": ".live-dependency-actions"
+      },
+      "states": [
+        "stopped",
+        "preparing",
+        "starting",
+        "running",
+        "reconnecting",
+        "error"
+      ],
+      "verifiers": [
+        "static:gui-bundle-live",
+        "guardrail:PACKAGING-LIVE-BUNDLE",
+        "guardrail:CONTRACT-MYGO-RPC",
+        "guardrail:I18N-PARITY",
+        "guardrail:I18N-BACKEND-COVERAGE",
+        "guardrail:ANTI-SLOP-REACT-EFFECT",
+        "model:live-manager-bfs",
+        "runtime:gui-live-cdp",
+        "runtime:gui-property-fuzz",
+        "runtime:overlay-cdp"
+      ]
+    },
+    {
+      "id": "infra.acceptance",
+      "title": "Automated PR Acceptance Harness",
+      "userFacingName": "Executable Verification & Acceptance Pipeline",
+      "area": "cli",
+      "ownerPaths": [
+        "verify/",
+        "AGENTS.md",
+        ".agents/skills/pr-acceptance/"
+      ],
+      "description": "Deterministic static guardrails, formal LiveManager state-machine checker, CDP runtime E2E, property-based UI fuzzer, and visual artifact generator.",
+      "invariants": [
+        "verify/ passes deno fmt, deno lint, deno check, and deno task verify:self",
+        "Every new bug class discovered in review is promoted into verify/"
+      ],
+      "verifiers": [
+        "static:deno-fmt",
+        "static:deno-lint",
+        "self:verify"
+      ]
+    }
+  ]
+}

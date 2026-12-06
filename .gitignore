@@ -27,3 +27,6 @@ video-analyzer/live_next/out_*
 video-analyzer/live_next/*.events.jsonl
 video-analyzer/live_next/*.obs.jsonl
 video-analyzer/live_next/*.log
+
+# Automated PR acceptance worktrees and run artifacts
+.accept/

@@ -1,0 +1,1171 @@
+import { join, relative, resolve } from "node:path";
+import type { CommandCheckResult, Finding, GuardrailReport } from "./types.ts";
+import { runCmd } from "./worktree.ts";
+
+const LIVE_BUNDLE_MAX_BYTES = 512 * 1024;
+const REACT_FILE_MAX_LINES = 1200;
+const REACT_FRAMEWORK_PREFIX = "gui/src/framework/";
+
+async function exists(path: string): Promise<boolean> {
+  try {
+    await Deno.stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function sha256Hex(path: string): Promise<string> {
+  const bytes = await Deno.readFile(path);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function walkFiles(
+  dir: string,
+  ignoreDirs = new Set(["node_modules", ".git", "dist", "build", ".accept"]),
+): Promise<string[]> {
+  const out: string[] = [];
+  if (!(await exists(dir))) return out;
+  for await (const entry of Deno.readDir(dir)) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory) {
+      if (ignoreDirs.has(entry.name)) continue;
+      out.push(...(await walkFiles(full, ignoreDirs)));
+    } else if (entry.isFile) {
+      out.push(full);
+    }
+  }
+  return out.sort();
+}
+
+function tailText(text: string, maxLines = 40): string {
+  const lines = text.trimEnd().split("\n");
+  if (lines.length <= maxLines) return text.trim();
+  return lines.slice(-maxLines).join("\n");
+}
+
+async function execCheck(
+  id: string,
+  name: string,
+  cmd: string,
+  args: string[],
+  cwd: string,
+): Promise<CommandCheckResult> {
+  const start = performance.now();
+  const res = await runCmd(cmd, args, cwd);
+  const durationMs = Math.round(performance.now() - start);
+  const combined = [res.stdout, res.stderr].filter(Boolean).join("\n").trim();
+  const status = res.ok ? "pass" : "fail";
+  const summary = res.ok
+    ? `${name} passed (${durationMs}ms)`
+    : `${name} failed with exit code ${res.code}`;
+  return {
+    id,
+    name,
+    command: `${cmd} ${args.join(" ")}`,
+    cwd,
+    status,
+    durationMs,
+    exitCode: res.code,
+    summary,
+    outputTail: res.ok ? undefined : tailText(combined, 45),
+  };
+}
+
+export async function runToolchainChecks(
+  targetDir: string,
+  opts: { skipBuild?: boolean } = {},
+): Promise<CommandCheckResult[]> {
+  const results: CommandCheckResult[] = [];
+  const root = resolve(targetDir);
+
+  results.push(
+    await execCheck("deno-fmt", "Deno fmt check", "deno", [
+      "fmt",
+      "--check",
+    ], root),
+  );
+  results.push(
+    await execCheck("deno-lint", "Deno lint", "deno", ["lint"], root),
+  );
+
+  // Check core TypeScript entrypoints (matches .github/workflows/ci.yaml).
+  const checkEntries = ["s3si.ts", "initRank.ts"];
+  const scriptsDir = join(root, "scripts");
+  if (await exists(scriptsDir)) {
+    for await (const entry of Deno.readDir(scriptsDir)) {
+      if (entry.isFile && entry.name.endsWith(".ts")) {
+        checkEntries.push(`scripts/${entry.name}`);
+      }
+    }
+  }
+  results.push(
+    await execCheck(
+      "deno-check",
+      "Deno typecheck entrypoints",
+      "deno",
+      ["check", ...checkEntries.sort()],
+      root,
+    ),
+  );
+
+  results.push(
+    await execCheck("deno-test-core", "Deno core unit tests", "deno", [
+      "test",
+    ], root),
+  );
+
+  const analyzerDir = join(root, "video-analyzer");
+  if (await exists(join(analyzerDir, "deno.json"))) {
+    results.push(
+      await execCheck(
+        "deno-test-analyzer",
+        "Video-analyzer live_next unit tests",
+        "deno",
+        ["task", "test"],
+        analyzerDir,
+      ),
+    );
+  }
+
+  const guiDir = join(root, "gui");
+  const guiPkgPath = join(guiDir, "package.json");
+  if (await exists(guiPkgPath)) {
+    const pkg = JSON.parse(await Deno.readTextFile(guiPkgPath)) as {
+      scripts?: Record<string, string>;
+    };
+    const scripts = pkg.scripts ?? {};
+
+    if (!(await exists(join(guiDir, "node_modules")))) {
+      results.push(
+        await execCheck(
+          "gui-npm-ci",
+          "GUI npm ci",
+          "npm",
+          ["ci", "--no-audit", "--no-fund"],
+          guiDir,
+        ),
+      );
+    }
+
+    if (scripts["bundle:s3si"]) {
+      results.push(
+        await execCheck(
+          "gui-bundle-s3si",
+          "GUI bundle s3si",
+          "npm",
+          ["run", "bundle:s3si"],
+          guiDir,
+        ),
+      );
+    }
+    if (scripts["bundle:live"]) {
+      results.push(
+        await execCheck(
+          "gui-bundle-live",
+          "GUI bundle live scripts",
+          "npm",
+          ["run", "bundle:live"],
+          guiDir,
+        ),
+      );
+    }
+    if (scripts["typecheck"]) {
+      results.push(
+        await execCheck(
+          "gui-typecheck",
+          "GUI TypeScript check",
+          "npm",
+          ["run", "typecheck"],
+          guiDir,
+        ),
+      );
+    }
+    if (!opts.skipBuild && scripts["build:web"]) {
+      results.push(
+        await execCheck(
+          "gui-build-web",
+          "GUI Vite production build",
+          "npm",
+          ["run", "build:web"],
+          guiDir,
+        ),
+      );
+    }
+
+    results.push(
+      await execCheck(
+        "gui-go-vet",
+        "GUI Go vet",
+        "go",
+        ["vet", "./..."],
+        guiDir,
+      ),
+    );
+    results.push(
+      await execCheck(
+        "gui-go-test-race",
+        "GUI Go tests (-race)",
+        "go",
+        ["test", "-race", "-v", "./..."],
+        guiDir,
+      ),
+    );
+    results.push(
+      await execCheck(
+        "gui-go-build",
+        "GUI Go build",
+        "go",
+        ["build", "-o", Deno.build.os === "windows" ? "NUL" : "/dev/null", "."],
+        guiDir,
+      ),
+    );
+  }
+
+  return results;
+}
+
+// ---------------------------------------------------------------------------
+// Custom Deterministic Guardrails (Lauren Tan Inverted Pyramid Layer 2)
+// Every diagnostic speaks directly to the agent: fix the root cause, never bypass.
+// ---------------------------------------------------------------------------
+
+export async function checkArchitectureBoundaries(
+  targetDir: string,
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const root = resolve(targetDir);
+  const importRe =
+    /(?:import|export)\s+(?:type\s+)?(?:[\s\S]*?\s+from\s+)?["']([^"']+)["']|import\(\s*["']([^"']+)["']\s*\)/g;
+
+  const layers: Array<{
+    dir: string;
+    name: string;
+    forbid: (spec: string, resolvedPosix: string) => string | null;
+  }> = [
+    {
+      dir: join(root, "src"),
+      name: "core-cli",
+      forbid: (_spec, resolvedPosix) => {
+        if (resolvedPosix.startsWith("gui/")) {
+          return "Core CLI (src/) must not import desktop GUI code (gui/).";
+        }
+        if (resolvedPosix.startsWith("video-analyzer/")) {
+          return "Core CLI (src/) must not import video-analyzer/ modules.";
+        }
+        return null;
+      },
+    },
+    {
+      dir: join(root, "video-analyzer", "live_next"),
+      name: "live-analyzer",
+      forbid: (_spec, resolvedPosix) => {
+        if (resolvedPosix.startsWith("gui/")) {
+          return "video-analyzer/live_next/ must stay decoupled from gui/.";
+        }
+        if (resolvedPosix.startsWith("src/")) {
+          return "video-analyzer/live_next/ must not import s3si uploader src/.";
+        }
+        return null;
+      },
+    },
+    {
+      dir: join(root, "gui", "src"),
+      name: "gui-renderer",
+      forbid: (spec, resolvedPosix) => {
+        if (
+          spec.startsWith("node:") ||
+          spec.startsWith("jsr:") ||
+          spec.startsWith("npm:")
+        ) {
+          return `Browser renderer (gui/src/) cannot import host runtime specifier "${spec}".`;
+        }
+        if (
+          spec.startsWith(".") &&
+          !resolvedPosix.startsWith("gui/src/")
+        ) {
+          return `Browser renderer (gui/src/) escaped boundary to "${resolvedPosix}".`;
+        }
+        return null;
+      },
+    },
+  ];
+
+  for (const layer of layers) {
+    const files = await walkFiles(layer.dir);
+    for (const file of files) {
+      if (!/\.(ts|tsx|js|jsx)$/.test(file)) continue;
+      const content = await Deno.readTextFile(file);
+      const relFile = relative(root, file).replaceAll("\\", "/");
+      for (const match of content.matchAll(importRe)) {
+        const spec = match[1] ?? match[2] ?? "";
+        if (!spec) continue;
+        const resolvedPosix = spec.startsWith(".")
+          ? relative(root, resolve(file, "..", spec)).replaceAll("\\", "/")
+          : spec;
+        const reason = layer.forbid(spec, resolvedPosix);
+        if (!reason) continue;
+        const line = content.slice(0, match.index ?? 0).split("\n").length;
+        findings.push({
+          ruleId: "ARCH-BOUNDARY",
+          severity: "error",
+          file: relFile,
+          line,
+          message: `Layer boundary violation (${layer.name}): ${reason}`,
+          why:
+            "Cross-layer imports couple independent runtimes (CLI, video analyzer, browser WebView) and break bundling/packaging invariants.",
+          fix:
+            "Keep host logic behind the Go MyGo Service boundary or shared pure JSON contracts. Fix the dependency direction instead of bypassing the rule.",
+        });
+      }
+    }
+  }
+
+  return findings;
+}
+
+export async function checkMyGoContractParity(
+  targetDir: string,
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const root = resolve(targetDir);
+  const serviceGoPath = join(root, "gui", "service.go");
+  const mygoTsPath = join(root, "gui", "src", "mygo.ts");
+  if (!(await exists(serviceGoPath)) || !(await exists(mygoTsPath))) {
+    return findings;
+  }
+
+  const serviceGo = await Deno.readTextFile(serviceGoPath);
+  const mygoTs = await Deno.readTextFile(mygoTsPath);
+
+  const goMethods = new Map<string, number>();
+  const goMethodRe =
+    /^func\s+\(\w+\s+\*Service\)\s+([A-Z][A-Za-z0-9_]*)\s*\(/gm;
+  for (const m of serviceGo.matchAll(goMethodRe)) {
+    const line = serviceGo.slice(0, m.index ?? 0).split("\n").length;
+    goMethods.set(m[1], line);
+  }
+
+  const tsMethods = new Map<string, number>();
+  const tsMethodRe = /bind<[^>]*>\(\s*"S3SI\.([A-Za-z0-9_]+)"/g;
+  for (const m of mygoTs.matchAll(tsMethodRe)) {
+    const line = mygoTs.slice(0, m.index ?? 0).split("\n").length;
+    tsMethods.set(m[1], line);
+  }
+
+  for (const [method, line] of goMethods) {
+    if (!tsMethods.has(method)) {
+      findings.push({
+        ruleId: "CONTRACT-MYGO-RPC",
+        severity: "error",
+        file: "gui/service.go",
+        line,
+        message:
+          `Go Service method S3SI.${method} is missing from gui/src/mygo.ts.`,
+        why:
+          "Stale or missing TypeScript bindings cause runtime RPC mismatches between the Go backend and React frontend.",
+        fix:
+          "Run `cd gui && npm run generate` (or update gui/src/mygo.ts) so Go Service methods and TS bindings stay 1:1.",
+      });
+    }
+  }
+
+  for (const [method, line] of tsMethods) {
+    if (!goMethods.has(method)) {
+      findings.push({
+        ruleId: "CONTRACT-MYGO-RPC",
+        severity: "error",
+        file: "gui/src/mygo.ts",
+        line,
+        message:
+          `TypeScript binding S3SI.${method} has no matching Go method in gui/service.go.`,
+        why:
+          "Calling an unimplemented MyGo RPC throws a runtime CallError when triggered in the desktop app.",
+        fix:
+          "Implement the method on `*Service` in gui/service.go or regenerate gui/src/mygo.ts to remove the dead binding.",
+      });
+    }
+  }
+
+  // Also check Go events (`mygo.NewEvent[T]("name")`, including slice types like `[]ProfileView`).
+  const goEvents = new Map<string, { file: string; line: number }>();
+  const guiFiles = await walkFiles(join(root, "gui"));
+  const goEventRe = /mygo\.NewEvent\[(?:\[\])?[^\]]+\]\(\s*"([^"]+)"\s*\)/g;
+  for (const file of guiFiles) {
+    if (!file.endsWith(".go") || file.endsWith("_test.go")) continue;
+    const text = await Deno.readTextFile(file);
+    const rel = relative(root, file).replaceAll("\\", "/");
+    for (const m of text.matchAll(goEventRe)) {
+      const line = text.slice(0, m.index ?? 0).split("\n").length;
+      goEvents.set(m[1], { file: rel, line });
+    }
+  }
+
+  const tsEvents = new Map<string, number>();
+  const tsEventRe = /event<[^>]+>\(\s*"([^"]+)"\s*\)/g;
+  for (const m of mygoTs.matchAll(tsEventRe)) {
+    const line = mygoTs.slice(0, m.index ?? 0).split("\n").length;
+    tsEvents.set(m[1], line);
+  }
+
+  for (const [ev, loc] of goEvents) {
+    if (!tsEvents.has(ev)) {
+      findings.push({
+        ruleId: "CONTRACT-MYGO-EVENT",
+        severity: "error",
+        file: loc.file,
+        line: loc.line,
+        message: `Go event "${ev}" is not declared in gui/src/mygo.ts.`,
+        why: "Frontend subscribers cannot receive undocumented backend events.",
+        fix:
+          "Regenerate gui/src/mygo.ts so every Go mygo.NewEvent has a typed frontend binding.",
+      });
+    }
+  }
+  for (const [ev, line] of tsEvents) {
+    if (!goEvents.has(ev)) {
+      findings.push({
+        ruleId: "CONTRACT-MYGO-EVENT",
+        severity: "error",
+        file: "gui/src/mygo.ts",
+        line,
+        message:
+          `TypeScript event "${ev}" has no matching mygo.NewEvent in gui/*.go.`,
+        why: "Subscribing to a nonexistent event channel silently never fires.",
+        fix:
+          "Remove the stale event binding or add the corresponding mygo.NewEvent in Go.",
+      });
+    }
+  }
+
+  return findings;
+}
+
+export function isSafeLivePath(rel: string): boolean {
+  const norm = rel.replaceAll("\\", "/");
+  if (!norm || norm.startsWith("/") || norm.includes(":")) return false;
+  for (const part of norm.split("/")) {
+    if (part === "" || part === "." || part === "..") return false;
+  }
+  return true;
+}
+
+export async function checkLivePackagingInvariants(
+  targetDir: string,
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const root = resolve(targetDir);
+  const buildLiveScript = join(root, "gui", "scripts", "build-live.ts");
+  if (!(await exists(buildLiveScript))) return findings;
+
+  // 1. Verify git does not track heavy/generated artifacts.
+  const tracked = await runCmd("git", ["ls-files"], root);
+  if (tracked.ok) {
+    for (const raw of tracked.stdout.split("\n")) {
+      const f = raw.trim();
+      if (!f) continue;
+      if (
+        f.startsWith("gui/resources/live/") ||
+        f.startsWith("gui/resources/bundle/") ||
+        /\.onnx(\.data)?$/i.test(f) ||
+        /ffmpeg.*\.(gz|exe)$/i.test(f)
+      ) {
+        findings.push({
+          ruleId: "PACKAGING-TRACKED-ARTIFACT",
+          severity: "error",
+          file: f,
+          message: `Generated or heavy binary asset is tracked in git: ${f}`,
+          why:
+            "Models, ffmpeg binaries, and generated live/s3si bundles must be built or downloaded on demand so the repo and installers stay lean.",
+          fix:
+            "Remove the file from git tracking (`git rm --cached`) and ensure .gitignore covers it.",
+        });
+      }
+    }
+  }
+
+  // 2. Verify gui/mygo.config.ts safeguard exclusions.
+  const mygoConfigPath = join(root, "gui", "mygo.config.ts");
+  if (await exists(mygoConfigPath)) {
+    const cfg = await Deno.readTextFile(mygoConfigPath);
+    for (const token of [".onnx", "node_modules", "deno.lock", "ffmpeg"]) {
+      if (!cfg.includes(token)) {
+        findings.push({
+          ruleId: "PACKAGING-MYGO-EXCLUDE",
+          severity: "error",
+          file: "gui/mygo.config.ts",
+          message:
+            `resourcesExclude in gui/mygo.config.ts does not guard against "${token}".`,
+          why:
+            "A local checkout with downloaded models or ffmpeg could leak tens of megabytes into desktop installers if mygo.config.ts lacks explicit exclusions.",
+          fix:
+            `Add an exclusion glob covering "${token}" to resourcesExclude in gui/mygo.config.ts.`,
+        });
+      }
+    }
+  }
+
+  // 3. Inspect generated gui/resources/live/ bundle.
+  const liveOutDir = join(root, "gui", "resources", "live");
+  const manifestPath = join(liveOutDir, "manifest.json");
+  if (!(await exists(manifestPath))) {
+    findings.push({
+      ruleId: "PACKAGING-LIVE-BUNDLE",
+      severity: "error",
+      file: "gui/resources/live/manifest.json",
+      message: "gui/resources/live/manifest.json was not generated.",
+      why:
+        "The Go desktop shell requires manifest.json to extract and verify live runtime scripts.",
+      fix:
+        "Run `cd gui && npm run bundle:live` and ensure build-live.ts writes manifest.json.",
+    });
+    return findings;
+  }
+
+  const forbiddenRe =
+    /(\.onnx(\.data)?$|(^|\/)node_modules(\/|$)|(^|\/)deno\.lock$|(^|\/)ffmpeg(\.exe)?$|\.test\.ts$|_check\.ts$|(^|\/)eval_lomo\.ts$|(^|\/)run_file\.ts$)/i;
+
+  const actualFiles = await walkFiles(liveOutDir, new Set());
+  let totalBytes = 0;
+  for (const full of actualFiles) {
+    const rel = relative(liveOutDir, full).replaceAll("\\", "/");
+    const stat = await Deno.stat(full);
+    totalBytes += stat.size;
+    if (forbiddenRe.test(rel)) {
+      findings.push({
+        ruleId: "PACKAGING-LIVE-BUNDLE",
+        severity: "error",
+        file: `gui/resources/live/${rel}`,
+        message: `Forbidden artifact bundled in gui/resources/live/: ${rel}`,
+        why:
+          "Shipping ONNX models, node_modules, ffmpeg, lockfiles, or dev tests bloats installers for non-live users and breaks packaging guarantees.",
+        fix:
+          "Tighten the file filter in gui/scripts/build-live.ts so only runtime scripts and small JSON assets are copied.",
+      });
+    }
+  }
+
+  if (totalBytes > LIVE_BUNDLE_MAX_BYTES) {
+    findings.push({
+      ruleId: "PACKAGING-LIVE-SIZE",
+      severity: "error",
+      file: "gui/resources/live/",
+      message:
+        `Live bundle size (${totalBytes} B) exceeds budget (${LIVE_BUNDLE_MAX_BYTES} B).`,
+      why:
+        "Non-live GUI installers ship gui/resources/live/; keeping it small guarantees negligible installer overhead.",
+      fix:
+        "Inspect gui/scripts/build-live.ts to ensure large assets are downloaded on demand rather than bundled.",
+    });
+  }
+
+  const manifest = JSON.parse(await Deno.readTextFile(manifestPath)) as {
+    version?: string;
+    files?: Record<string, string>;
+  };
+  if (!manifest.version || !manifest.files) {
+    findings.push({
+      ruleId: "PACKAGING-LIVE-MANIFEST",
+      severity: "error",
+      file: "gui/resources/live/manifest.json",
+      message: "manifest.json is missing required version or files map.",
+      why:
+        "gui/live.go rejects manifests without a non-empty version and file checksum map.",
+      fix:
+        "Fix gui/scripts/build-live.ts to emit both version and files SHA-256 digests.",
+    });
+  } else {
+    for (const [rel, expectedHash] of Object.entries(manifest.files)) {
+      if (!isSafeLivePath(rel)) {
+        findings.push({
+          ruleId: "PACKAGING-LIVE-MANIFEST",
+          severity: "error",
+          file: "gui/resources/live/manifest.json",
+          message: `Unsafe path in manifest.json: "${rel}"`,
+          why:
+            "safeLivePath() in gui/live.go rejects path traversal and absolute paths.",
+          fix:
+            "Normalize manifest paths to clean relative POSIX paths in build-live.ts.",
+        });
+        continue;
+      }
+      const diskPath = join(liveOutDir, ...rel.split("/"));
+      if (!(await exists(diskPath))) {
+        findings.push({
+          ruleId: "PACKAGING-LIVE-MANIFEST",
+          severity: "error",
+          file: `gui/resources/live/${rel}`,
+          message: `File listed in manifest.json is missing on disk: ${rel}`,
+          why:
+            "Go ensureScripts() will fail at runtime when extracting the live bundle.",
+          fix:
+            "Ensure build-live.ts writes every file referenced in manifest.json.",
+        });
+        continue;
+      }
+      const gotHash = await sha256Hex(diskPath);
+      if (gotHash.toLowerCase() !== expectedHash.toLowerCase()) {
+        findings.push({
+          ruleId: "PACKAGING-LIVE-MANIFEST",
+          severity: "error",
+          file: `gui/resources/live/${rel}`,
+          message: `SHA-256 mismatch for ${rel} in manifest.json`,
+          why:
+            "Corrupted or stale manifest hashes cause unnecessary re-writes or verification errors.",
+          fix: "Re-run build-live.ts after all file writes complete.",
+        });
+      }
+    }
+  }
+
+  // Verify models.json schema.
+  const modelsJsonPath = join(liveOutDir, "models.json");
+  if (await exists(modelsJsonPath)) {
+    const models = JSON.parse(await Deno.readTextFile(modelsJsonPath)) as Array<
+      {
+        relPath?: string;
+        asset?: string;
+        bytes?: number;
+        sha256?: string;
+      }
+    >;
+    if (!Array.isArray(models) || models.length === 0) {
+      findings.push({
+        ruleId: "PACKAGING-MODELS-MANIFEST",
+        severity: "error",
+        file: "gui/resources/live/models.json",
+        message: "models.json is empty or not an array.",
+        why:
+          "LiveManager needs MODEL_MANIFEST entries to compute download status and verify integrity.",
+        fix:
+          "Export MODEL_MANIFEST cleanly in video-analyzer/live_next/models.ts and serialize it in build-live.ts.",
+      });
+    } else {
+      for (const item of models) {
+        if (
+          !item.relPath ||
+          !item.asset ||
+          typeof item.bytes !== "number" ||
+          item.bytes <= 0 ||
+          !/^[0-9a-f]{64}$/i.test(item.sha256 ?? "")
+        ) {
+          findings.push({
+            ruleId: "PACKAGING-MODELS-MANIFEST",
+            severity: "error",
+            file: "gui/resources/live/models.json",
+            message: `Invalid model manifest entry: ${JSON.stringify(item)}`,
+            why:
+              "Every on-demand model must pin exact byte length and 64-hex SHA-256.",
+            fix: "Update MODEL_MANIFEST in video-analyzer/live_next/models.ts.",
+          });
+        }
+      }
+    }
+  }
+
+  return findings;
+}
+
+// ---------------------------------------------------------------------------
+// i18n Parity & Backend Go String Coverage
+// ---------------------------------------------------------------------------
+
+export interface BackendTranslator {
+  exact: Set<string>;
+  rules: Array<{ key: string; regex: RegExp }>;
+  matches(text: string): boolean;
+}
+
+export function buildBackendTranslator(
+  zhDict: Record<string, string>,
+): BackendTranslator {
+  const prefixes = ["backend.", "setup.", "validation.", "log."];
+  const exact = new Set<string>();
+  const rules: Array<{ key: string; regex: RegExp }> = [];
+
+  for (const [key, template] of Object.entries(zhDict)) {
+    if (!prefixes.some((p) => key.startsWith(p))) continue;
+    let pattern = "";
+    let last = 0;
+    let hasVar = false;
+    for (const m of template.matchAll(/\{\{\s*(\w+)\s*\}\}/g)) {
+      hasVar = true;
+      const idx = m.index ?? 0;
+      pattern += template.slice(last, idx).replace(
+        /[.*+?^${}()|[\]\\]/g,
+        "\\$&",
+      );
+      pattern += "(.+?)";
+      last = idx + m[0].length;
+    }
+    pattern += template.slice(last).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (!hasVar) {
+      exact.add(template);
+    } else {
+      rules.push({ key, regex: new RegExp(`^${pattern}$`) });
+    }
+  }
+  rules.sort((a, b) => b.regex.source.length - a.regex.source.length);
+
+  return {
+    exact,
+    rules,
+    matches(text: string): boolean {
+      const trimmed = text.trim();
+      if (!trimmed) return true;
+      if (exact.has(trimmed)) return true;
+      return rules.some((r) => r.regex.test(trimmed));
+    },
+  };
+}
+
+function extractPlaceholders(text: string): string[] {
+  return Array.from(text.matchAll(/\{\{\s*(\w+)\s*\}\}/g))
+    .map((m) => m[1])
+    .sort();
+}
+
+export async function checkI18nInvariants(
+  targetDir: string,
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const root = resolve(targetDir);
+  const i18nDir = join(root, "gui", "src", "i18n");
+  if (!(await exists(i18nDir))) return findings;
+
+  const langs = ["zh-CN", "en", "ja"];
+  const dicts: Record<string, Record<string, string>> = {};
+
+  for (const lang of langs) {
+    const filePath = join(i18nDir, `${lang}.json`);
+    const rel = `gui/src/i18n/${lang}.json`;
+    if (!(await exists(filePath))) {
+      findings.push({
+        ruleId: "I18N-PARITY",
+        severity: "error",
+        file: rel,
+        message: `Missing i18n dictionary: ${rel}`,
+        why:
+          "All three supported locales (zh-CN, en, ja) must stay in lockstep.",
+        fix: `Create ${rel} with every key from zh-CN.json.`,
+      });
+      continue;
+    }
+    const raw = await Deno.readFile(filePath);
+    if (
+      raw.length >= 3 && raw[0] === 0xef && raw[1] === 0xbb && raw[2] === 0xbf
+    ) {
+      findings.push({
+        ruleId: "I18N-PARITY",
+        severity: "error",
+        file: rel,
+        message: `${rel} contains a UTF-8 BOM.`,
+        why: "UTF-8 BOM breaks strict JSON parsers and triggers Go i18n tests.",
+        fix: "Re-save the JSON file as plain UTF-8 without BOM.",
+      });
+    }
+    try {
+      dicts[lang] = JSON.parse(new TextDecoder().decode(raw)) as Record<
+        string,
+        string
+      >;
+    } catch (err) {
+      findings.push({
+        ruleId: "I18N-PARITY",
+        severity: "error",
+        file: rel,
+        message: `${rel} is invalid JSON: ${String(err)}`,
+        why:
+          "Invalid JSON breaks frontend compilation and runtime localization.",
+        fix: "Fix the JSON syntax error in the dictionary.",
+      });
+    }
+  }
+
+  const base = dicts["zh-CN"];
+  if (!base) return findings;
+
+  for (const lang of langs) {
+    const dict = dicts[lang];
+    if (!dict) continue;
+    const rel = `gui/src/i18n/${lang}.json`;
+    for (const [key, val] of Object.entries(dict)) {
+      if (lang !== "en" && val.includes("?")) {
+        findings.push({
+          ruleId: "I18N-MOJIBAKE",
+          severity: "error",
+          file: rel,
+          message:
+            `Key "${key}" contains ASCII '?' (possible mojibake): ${val}`,
+          why:
+            "Non-English dictionaries use full-width punctuation; ASCII '?' usually indicates broken encoding.",
+          fix:
+            "Replace corrupted text or use proper full-width punctuation ('？').",
+        });
+      }
+      if (lang !== "zh-CN") {
+        if (!(key in base)) {
+          findings.push({
+            ruleId: "I18N-PARITY",
+            severity: "error",
+            file: rel,
+            message:
+              `Extra key "${key}" in ${lang}.json not present in zh-CN.json.`,
+            why: "Orphaned keys drift out of sync across languages.",
+            fix: "Add the key to all locales or remove the unused key.",
+          });
+        }
+      }
+    }
+    if (lang !== "zh-CN") {
+      for (const [key, zhVal] of Object.entries(base)) {
+        if (!(key in dict)) {
+          findings.push({
+            ruleId: "I18N-PARITY",
+            severity: "error",
+            file: rel,
+            message: `Missing key "${key}" in ${lang}.json.`,
+            why:
+              "Missing keys silently fall back to Chinese/English in localized UIs.",
+            fix: `Add "${key}" with matching placeholders to ${rel}.`,
+          });
+          continue;
+        }
+        const wantVars = extractPlaceholders(zhVal).join(",");
+        const gotVars = extractPlaceholders(dict[key]).join(",");
+        if (wantVars !== gotVars) {
+          findings.push({
+            ruleId: "I18N-PARITY",
+            severity: "error",
+            file: rel,
+            message:
+              `Placeholder mismatch for "${key}": expected [${wantVars}], got [${gotVars}].`,
+            why:
+              "Mismatched interpolation variables render literal {{var}} tokens to users.",
+            fix: `Align placeholders in ${rel} for "${key}" with zh-CN.json.`,
+          });
+        }
+      }
+    }
+  }
+
+  // Backend Go message -> zh-CN.json tb() coverage check.
+  const translator = buildBackendTranslator(base);
+  const guiFiles = await walkFiles(join(root, "gui"));
+  const goStringPatterns: Array<{ name: string; re: RegExp }> = [
+    {
+      name: "errors.New",
+      re: /errors\.New\(\s*"([^"\\]*(?:\\.[^"\\]*)*)"\s*\)/g,
+    },
+    { name: "fmt.Errorf", re: /fmt\.Errorf\(\s*"([^"\\]*(?:\\.[^"\\]*)*)"/g },
+    { name: "message", re: /\.message\s*=\s*"([^"\\]*(?:\\.[^"\\]*)*)"/g },
+    {
+      name: "resetToStopped",
+      re: /\.resetToStopped\(\s*"([^"\\]*(?:\\.[^"\\]*)*)"\s*\)/g,
+    },
+    {
+      name: "setState",
+      re: /\.setState\(\s*[^,]+,\s*"([^"\\]*(?:\\.[^"\\]*)*)"\s*\)/g,
+    },
+    {
+      name: "SupportedDetail",
+      re: /\.SupportedDetail\s*=\s*"([^"\\]*(?:\\.[^"\\]*)*)"/g,
+    },
+  ];
+  const hasCjkRe = /[\u4e00-\u9fff]/;
+
+  for (const file of guiFiles) {
+    if (!file.endsWith(".go") || file.endsWith("_test.go")) continue;
+    const text = await Deno.readTextFile(file);
+    const rel = relative(root, file).replaceAll("\\", "/");
+    for (const pat of goStringPatterns) {
+      for (const m of text.matchAll(pat.re)) {
+        const raw = m[1];
+        if (!hasCjkRe.test(raw)) continue;
+        // Substitute Go format verbs (%s, %d, %q, %w, %v) with sample text to test tb() regexes.
+        const sample = raw
+          .replaceAll(/%[#+\- 0-9.]*[svwdfq]/g, "SAMPLE")
+          .replaceAll('\\"', '"');
+        if (translator.matches(sample)) continue;
+        const line = text.slice(0, m.index ?? 0).split("\n").length;
+        findings.push({
+          ruleId: "I18N-BACKEND-COVERAGE",
+          severity: "warn",
+          file: rel,
+          line,
+          message:
+            `Go user-facing string (${pat.name}) has no matching backend.*/setup.*/log.* key in zh-CN.json: "${raw}"`,
+          why:
+            "gui/src/i18n/index.ts translates backend Go strings via tb() pattern lookup; unmatched strings leak untranslated Chinese into English and Japanese UIs.",
+          fix:
+            "Add a matching `backend.*` entry (with {{placeholders}} for format verbs) to zh-CN.json, en.json, and ja.json.",
+        });
+      }
+    }
+  }
+
+  return findings;
+}
+
+// ---------------------------------------------------------------------------
+// Anti-Slop Rules (Lauren Tan: prevent escape hatches, uncleaned effects, bloat)
+// ---------------------------------------------------------------------------
+
+export async function checkAntiSlopRules(
+  targetDir: string,
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const root = resolve(targetDir);
+
+  const scanDirs = [
+    join(root, "src"),
+    join(root, "video-analyzer", "live_next"),
+    join(root, "gui", "src"),
+    join(root, "gui", "scripts"),
+  ];
+
+  const tsIgnoreRe = /\/\/\s*@ts-(ignore|nocheck)\b/g;
+  const bareDenoIgnoreRe = /\/\/\s*deno-lint-ignore\s*$/gm;
+
+  for (const dir of scanDirs) {
+    const files = await walkFiles(dir);
+    for (const file of files) {
+      if (!/\.(ts|tsx)$/.test(file)) continue;
+      if (file.endsWith("mygo.ts")) continue; // generated
+      const text = await Deno.readTextFile(file);
+      const rel = relative(root, file).replaceAll("\\", "/");
+
+      for (const m of text.matchAll(tsIgnoreRe)) {
+        const line = text.slice(0, m.index ?? 0).split("\n").length;
+        findings.push({
+          ruleId: "ANTI-SLOP-SUPPRESSION",
+          severity: "error",
+          file: rel,
+          line,
+          message: `Forbidden TypeScript suppression "${m[0].trim()}".`,
+          why:
+            "Suppressing the type checker hides real contract bugs and teaches future agents to bypass compiler checks.",
+          fix: "Fix the underlying type error instead of suppressing it.",
+        });
+      }
+
+      for (const m of text.matchAll(bareDenoIgnoreRe)) {
+        const line = text.slice(0, m.index ?? 0).split("\n").length;
+        findings.push({
+          ruleId: "ANTI-SLOP-SUPPRESSION",
+          severity: "error",
+          file: rel,
+          line,
+          message: "Bare `// deno-lint-ignore` without specifying a rule ID.",
+          why: "Blanket lint ignores silence unrelated bugs added later.",
+          fix:
+            "Fix the lint issue at the root cause, or name the exact rule if strictly unavoidable.",
+        });
+      }
+
+      // Enforce strict React architecture in gui/src/:
+      // 1) Keep UI component files modular (no mega-files > REACT_FILE_MAX_LINES).
+      // 2) Forbid direct useEffect / useLayoutEffect in product code — only vetted
+      //    framework primitives under gui/src/framework/ may wrap React effects.
+      // 3) Inside gui/src/framework/, enforce cleanup on timers/listeners/events.
+      if (rel.startsWith("gui/src/")) {
+        if (rel.endsWith(".tsx")) {
+          const lines = text.split("\n");
+          if (lines.length > REACT_FILE_MAX_LINES) {
+            findings.push({
+              ruleId: "ANTI-SLOP-MONOLITH",
+              severity: "error",
+              file: rel,
+              line: 1,
+              message:
+                `${rel} has ${lines.length} lines (max allowed: ${REACT_FILE_MAX_LINES}).`,
+              why:
+                "Mega-files weaken architectural boundaries and cause agents to copy local ad-hoc patterns instead of reusable modules.",
+              fix:
+                "Split self-contained components and workspaces (e.g., gui/src/components/, gui/src/profiles/, gui/src/live/) so each TSX module stays concise.",
+            });
+          }
+        }
+        if (rel.startsWith(REACT_FRAMEWORK_PREFIX)) {
+          findings.push(...auditReactEffects(rel, text));
+        } else {
+          findings.push(...forbidProductUseEffect(rel, text));
+        }
+      }
+    }
+  }
+
+  // Flag static `.part` temporary download paths that can collide under concurrent restarts.
+  findings.push(...(await checkFixedPartTempFiles(root)));
+
+  return findings;
+}
+
+function stripJsComments(source: string): string {
+  // Replace comments with equal-length spaces/newlines so line numbers stay exact.
+  return source
+    .replaceAll(/\/\*[\s\S]*?\*\//g, (m) => m.replaceAll(/[^\n]/g, " "))
+    .replaceAll(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
+}
+
+export function forbidProductUseEffect(
+  relFile: string,
+  source: string,
+): Finding[] {
+  const findings: Finding[] = [];
+  const cleaned = stripJsComments(source);
+  const re =
+    /\b(?:React\.)?use(?:Layout)?Effect\s*\(|import\s+(?!type\b)[\s\S]*?\buse(?:Layout)?Effect\b[\s\S]*?from\s*["']react["']/g;
+
+  for (const m of cleaned.matchAll(re)) {
+    const line = cleaned.slice(0, m.index ?? 0).split("\n").length;
+    const isImport = m[0].startsWith("import");
+    findings.push({
+      ruleId: "NO-REACT-USE-EFFECT",
+      severity: "error",
+      file: relFile,
+      line,
+      message: isImport
+        ? "Direct import of useEffect / useLayoutEffect is forbidden in product code."
+        : "Direct call to useEffect / useLayoutEffect is forbidden in product code.",
+      why:
+        "Product-level useEffect chains create stale-state races, duplicated synchronization logic, and leaked timers/subscriptions. Only vetted framework primitives in gui/src/framework/ may wrap React effects.",
+      fix:
+        "Eliminate the effect (derive values during render, sync inside event handlers, or key-reset dialogs) or use/add a clean reusable primitive under gui/src/framework/. Do not alias or bypass this rule.",
+    });
+  }
+  return findings;
+}
+
+export async function checkFixedPartTempFiles(
+  targetDir: string,
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const root = resolve(targetDir);
+  const candidates = [
+    join(root, "video-analyzer", "live_next", "models.ts"),
+    join(root, "gui", "ffmpeg.go"),
+  ];
+  const fixedPartRe =
+    /(?:\+?\s*["'`]\.(?:gz\.)?part["'`]|\$\{[^}]+\}\.part[`'"])/g;
+  const uniqueTokenRe =
+    /\b(?:randomUUID|CreateTemp|MkdirTemp|os\.Getpid|Deno\.pid|Date\.now|UnixNano|rand\.)\b/;
+
+  for (const file of candidates) {
+    if (!(await exists(file))) continue;
+    const text = await Deno.readTextFile(file);
+    const rel = relative(root, file).replaceAll("\\", "/");
+    for (const m of text.matchAll(fixedPartRe)) {
+      const idx = m.index ?? 0;
+      const lineStart = text.lastIndexOf("\n", idx) + 1;
+      const lineEnd = text.indexOf("\n", idx);
+      const fullLine = text.slice(
+        lineStart,
+        lineEnd === -1 ? text.length : lineEnd,
+      );
+      if (uniqueTokenRe.test(fullLine)) continue;
+      const line = text.slice(0, idx).split("\n").length;
+      findings.push({
+        ruleId: "ANTI-SLOP-FIXED-PART-FILE",
+        severity: "error",
+        file: rel,
+        line,
+        message: `Fixed temporary download path "${
+          m[0].trim()
+        }" can collide across rapid Stop -> Start retries.`,
+        why:
+          "If a canceled download overlaps briefly with a restarted download, both writers corrupt the same .part file before atomic rename.",
+        fix:
+          "Include a unique suffix (e.g., crypto.randomUUID() in TS or os.CreateTemp / time.Now().UnixNano() in Go) in temporary download paths and clean it up in finally/defer.",
+      });
+    }
+  }
+  return findings;
+}
+
+export function auditReactEffects(relFile: string, source: string): Finding[] {
+  const findings: Finding[] = [];
+  const effectRe = /use(?:Layout)?Effect\(\s*\(\s*\)\s*=>\s*\{/g;
+
+  for (const m of source.matchAll(effectRe)) {
+    const startIdx = (m.index ?? 0) + m[0].length;
+    let depth = 1;
+    let i = startIdx;
+    while (i < source.length && depth > 0) {
+      const ch = source[i];
+      if (ch === "{") depth++;
+      else if (ch === "}") depth--;
+      i++;
+    }
+    const body = source.slice(startIdx, Math.max(startIdx, i - 1));
+    const hasImperativeSub =
+      /\b(?:setTimeout|setInterval|requestAnimationFrame|addEventListener)\s*\(/
+        .test(
+          body,
+        ) || /\bevents\.[a-zA-Z0-9_]+\.on\s*\(/.test(body);
+
+    if (!hasImperativeSub) continue;
+
+    // A cleanup return in the effect body (e.g. `return () => ...` or `return events.foo.on(...)`).
+    const hasCleanup = /\breturn\s+(?:\(\s*\)\s*=>|function\b|\w+\s*\()/.test(
+      body,
+    );
+    if (!hasCleanup) {
+      const line = source.slice(0, m.index ?? 0).split("\n").length;
+      findings.push({
+        ruleId: "ANTI-SLOP-REACT-EFFECT",
+        severity: "error",
+        file: relFile,
+        line,
+        message:
+          "useEffect registers a timer, event listener, or MyGo event subscription without returning a cleanup function.",
+        why:
+          "Uncleaned timers and listeners leak across mounts/view switches, causing duplicate callbacks, stale state updates, and CPU/GC spikes.",
+        fix:
+          "Return a cleanup function (`return () => { ... }`) that clears timers and unsubscribes listeners.",
+      });
+    }
+  }
+  return findings;
+}
+
+export async function runStaticGuardrails(
+  targetDir: string,
+  opts: { skipCommands?: boolean; skipBuild?: boolean } = {},
+): Promise<GuardrailReport> {
+  const start = performance.now();
+  const root = resolve(targetDir);
+
+  const commands = opts.skipCommands
+    ? []
+    : await runToolchainChecks(root, { skipBuild: opts.skipBuild });
+
+  const findings: Finding[] = [
+    ...(await checkArchitectureBoundaries(root)),
+    ...(await checkMyGoContractParity(root)),
+    ...(await checkLivePackagingInvariants(root)),
+    ...(await checkI18nInvariants(root)),
+    ...(await checkAntiSlopRules(root)),
+  ];
+
+  const hasCmdFail = commands.some((c) => c.status === "fail");
+  const hasErrorFinding = findings.some((f) => f.severity === "error");
+  const hasWarnFinding = findings.some((f) => f.severity === "warn");
+
+  const status = hasCmdFail || hasErrorFinding
+    ? "fail"
+    : hasWarnFinding
+    ? "warn"
+    : "pass";
+
+  return {
+    targetDir: root,
+    status,
+    durationMs: Math.round(performance.now() - start),
+    commands,
+    findings,
+  };
+}

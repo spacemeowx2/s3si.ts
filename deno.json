@@ -7,7 +7,12 @@
     "lint": "deno lint",
     "run": "deno run -A",
     "live": "deno task --cwd video-analyzer live",
-    "gen": "deno run -A ./scripts/update-constant.ts"
+    "gen": "deno run -A ./scripts/update-constant.ts",
+    "accept": "deno run -A ./verify/cli.ts",
+    "verify:static": "deno run -A ./verify/cli.ts static",
+    "verify:model": "deno run -A ./verify/cli.ts model-check",
+    "verify:runtime": "deno run -A ./verify/cli.ts runtime",
+    "verify:self": "deno test --allow-read --allow-write --allow-run --allow-net --allow-env verify/"
   },
   "test": {
     "include": [
@@ -16,6 +21,7 @@
   },
   "fmt": {
     "exclude": [
+      ".accept/",
       "export/",
       "cache/",
       ".vscode/",
@@ -33,6 +39,7 @@
   },
   "lint": {
     "exclude": [
+      ".accept/",
       "export/",
       "cache/",
       ".vscode/",
