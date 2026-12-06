@@ -583,7 +583,7 @@ async function handler(request: Request): Promise<Response> {
     let mode: MediaMode = "copy";
     if (forceH264) {
       mode = "h264";
-    } else if (requested !== "copy") {
+    } else if (method === "GET" && requested !== "copy") {
       const probe = await probeMedia(mediaPath);
       mode = probe.browserPlayable ? "copy" : "h264";
     }
