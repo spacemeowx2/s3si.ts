@@ -155,7 +155,7 @@ export async function ensureModels(
     }
 
     await Deno.mkdir(dirname(dest), { recursive: true });
-    const tmp = `${dest}.part`;
+    const tmp = `${dest}.${crypto.randomUUID()}.part`;
     try {
       await Deno.writeFile(tmp, bytes);
       await Deno.rename(tmp, dest);

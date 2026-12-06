@@ -57,13 +57,24 @@ function detectLanguage(): Language {
 let currentLanguage: Language = detectLanguage();
 const listeners = new Set<() => void>();
 
+function applyDocumentLanguage(language: Language) {
+  if (typeof document === "undefined") return;
+  document.documentElement.lang = localeByLanguage[language];
+}
+
+applyDocumentLanguage(currentLanguage);
+
 export function getLanguage(): Language {
   return currentLanguage;
 }
 
 export function setLanguage(language: Language) {
-  if (language === currentLanguage) return;
+  if (language === currentLanguage) {
+    applyDocumentLanguage(language);
+    return;
+  }
   currentLanguage = language;
+  applyDocumentLanguage(language);
   for (const listener of listeners) listener();
 }
 

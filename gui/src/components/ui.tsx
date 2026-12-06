@@ -1,0 +1,93 @@
+import type { ReactNode } from "react";
+import { useWindowKey } from "../framework/hooks";
+import { avatarLabel, cls, hashHue } from "../utils/format";
+import { t } from "../i18n";
+import { Icon } from "./icons";
+import type { Status } from "../profiles/model";
+
+export function Avatar({
+  id,
+  name,
+  size = "md",
+}: {
+  id: string;
+  name: string;
+  size?: "sm" | "md" | "lg";
+}) {
+  const hue = hashHue(id);
+  const style = {
+    background: `linear-gradient(145deg, hsl(${hue} 85% 68%), hsl(${(hue + 48) % 360} 85% 58%))`,
+  };
+  return (
+    <span className={cls("avatar", `avatar-${size}`)} style={style} aria-hidden="true">
+      {avatarLabel(name)}
+    </span>
+  );
+}
+
+export function StatusDot({ tone }: { tone: Status["tone"] }) {
+  return <span className={cls("status-dot", `tone-${tone}`)} aria-hidden="true" />;
+}
+
+export function Spinner({ size = 16 }: { size?: number }) {
+  return <span className="spinner" style={{ width: size, height: size }} aria-hidden="true" />;
+}
+
+export function Toggle({
+  checked,
+  onChange,
+  disabled,
+  label,
+}: {
+  checked: boolean;
+  onChange: (value: boolean) => void;
+  disabled?: boolean;
+  label: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={checked}
+      aria-label={label}
+      className={cls("toggle", checked && "on")}
+      disabled={disabled}
+      onClick={() => onChange(!checked)}
+    >
+      <span className="toggle-knob" />
+    </button>
+  );
+}
+
+export function Modal({
+  title,
+  subtitle,
+  children,
+  onClose,
+  wide,
+}: {
+  title: string;
+  subtitle?: string;
+  children: ReactNode;
+  onClose: () => void;
+  wide?: boolean;
+}) {
+  useWindowKey("Escape", onClose);
+
+  return (
+    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className={cls("modal", wide && "modal-wide")} role="dialog" aria-modal="true">
+        <header className="modal-head">
+          <div>
+            <h2>{title}</h2>
+            {subtitle ? <p>{subtitle}</p> : null}
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label={t("common.close")}>
+            <Icon name="x" />
+          </button>
+        </header>
+        <div className="modal-body">{children}</div>
+      </div>
+    </div>
+  );
+}
