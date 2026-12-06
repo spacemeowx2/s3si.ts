@@ -41,6 +41,14 @@ export type Env = {
   newFetcher: (opts?: { cookies?: CookieOptions[] }) => Fetcher;
 };
 
+/**
+ * Per-request timeout applied by the default fetcher.
+ *
+ * A half-open TCP socket (common behind flaky proxies) would otherwise let a
+ * single request hang forever and freeze the whole upload run.
+ */
+export const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
+
 export const DEFAULT_ENV: Env = {
   prompts: {
     promptLogin: async (url: string) => {
@@ -71,14 +79,14 @@ export const DEFAULT_ENV: Env = {
         return await fetch(url, {
           method: "GET",
           headers,
-          signal,
+          signal: signal ?? AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
         });
       },
       async post({ url, body, headers, signal }) {
         return await fetch(url, {
           method: "POST",
           headers,
-          signal,
+          signal: signal ?? AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
           body: body as BodyInit,
         });
       },

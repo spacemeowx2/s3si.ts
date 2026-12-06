@@ -70,6 +70,11 @@
         "gui/main.go",
         "gui/core.go",
         "gui/profile.go",
+        "gui/profile_test.go",
+        "gui/proxy.go",
+        "gui/proxy_other.go",
+        "gui/proxy_windows.go",
+        "gui/proxy_test.go",
         "gui/login.go",
         "gui/logs.go",
         "gui/runner.go",
@@ -83,20 +88,28 @@
         "gui/mygo.config.ts",
         ".github/workflows/gui.yaml"
       ],
-      "description": "Multi-profile desktop shell built with MyGo + React, managing Nintendo sign-in, scheduled uploads, runtime updates, logs, and trilingual i18n (zh-CN/en/ja).",
+      "description": "Multi-profile desktop shell built with MyGo + React, managing Nintendo sign-in, scheduled uploads, runtime updates, logs, a beginner 3-step quick setup card, cancellable uploads, and trilingual i18n (zh-CN/en/ja). Settings stay editable and savable while an upload runs.",
       "invariants": [
         "gui/src/ renderer must never import Node/Deno/video-analyzer modules",
         "Product code under gui/src/ must never call or import useEffect/useLayoutEffect (only gui/src/framework/ primitives may wrap effects with deterministic cleanup)",
         "Every TSX file under gui/src/ stays <= 1200 lines (no monoliths)",
         "Every Go Service method and mygo Event matches gui/src/mygo.ts bindings",
         "zh-CN, en, and ja dictionaries have identical keys, placeholders, no BOM, and cover backend Go strings",
-        "No uncaught exceptions, console errors, horizontal overflow, clipped controls, or raw i18n keys in headless Chromium"
+        "No uncaught exceptions, console errors, horizontal overflow, clipped controls, or raw i18n keys in headless Chromium",
+        "Unconfigured profiles surface the 3-step quick setup card until Nintendo login and the stat.ink key are complete",
+        "Profile Quick Setup saves the stat.ink key inline through S3SI.SaveProfile without leaving the Overview tab",
+        "Cancel Upload stays reachable in the profile header and Overview hero whenever profile.running is true",
+        "Profile settings inputs and Save stay enabled while an upload runs; saving toasts that changes apply next run"
       ],
       "uiSelectors": {
         "sidebar": "aside.sidebar",
         "profileList": ".profile-list",
         "main": "main.main",
-        "liveEntry": ".live-entry"
+        "liveEntry": ".live-entry",
+        "quickSetup": ".quick-setup-card",
+        "cancelUpload": ".status-hero .btn.danger",
+        "runningSettingsBanner": ".settings-running-banner",
+        "techDetails": ".overview-tech-details"
       },
       "verifiers": [
         "static:gui-typecheck",
@@ -132,12 +145,16 @@
         "gui/package.json",
         ".github/workflows/gui.yaml"
       ],
-      "description": "First-class Live Overlay workspace inside the MyGo GUI with preflight checks, on-demand ONNX model + ffmpeg downloads, DirectShow/file capture modes, live K/D/health metrics, OBS URL copy, logs, and cancellable crash-fused lifecycle management.",
+      "description": "First-class Live Overlay workspace inside the MyGo GUI with a beginner 3-step guided setup, plain-language K/D/health stats, an integrated 16:9 /player replay view, collapsible technical diagnostics and logs, on-demand ONNX model + ffmpeg downloads, DirectShow/file capture modes, and cancellable crash-fused lifecycle management.",
       "invariants": [
         "gui/resources/live/ ships only lightweight runtime scripts/JSON (<= 512 KB) and NEVER contains ONNX models, node_modules, deno.lock, tests, or ffmpeg",
         "LiveManager state machine enforces mutual exclusion, clean Stop() from every state, startup health grace, 3-failure reconnect threshold, and 5-short-crash fuse",
         "All Live UI states (stopped, preparing, starting, running, reconnecting, error) render cleanly in zh-CN, en, and ja with zero leaked placeholders or console errors",
-        "Property-based UI fuzzing across view switches, config edits, viewport resizes, and state storms maintains all DOM and layout invariants"
+        "Property-based UI fuzzing across view switches, config edits, viewport resizes, and state storms maintains all DOM and layout invariants",
+        "Live page renders exactly 4 plain-language primary stat cards plus a compact health strip; technical metrics and logs stay collapsed until opened",
+        "File replay mode embeds the /player view in a 16:9 frame and never shows the detached OBS Browser Source URL card",
+        "The missing-ffmpeg banner with one-click download and pick actions sits directly below the hero",
+        "Live mode shows a 3-step guide (environment, capture source, OBS address) with a combined environment status pill"
       ],
       "uiSelectors": {
         "liveEntry": ".live-entry",
@@ -145,7 +162,13 @@
         "liveConfig": ".live-config",
         "liveLogBox": ".live-log-box",
         "liveSegment": ".live-segment button.segment",
-        "dependencyBanner": ".live-dependency-actions"
+        "dependencyBanner": ".live-dependency-actions",
+        "healthStrip": ".live-health-strip",
+        "guidedStep": ".live-guide-step",
+        "replayPlayer": ".live-replay-frame",
+        "replayEmpty": ".live-replay-empty",
+        "advancedPanel": "details.live-advanced",
+        "logsPanel": "details.live-logs-details"
       },
       "states": [
         "stopped",

@@ -15,11 +15,13 @@ import {
   useMyGoEvent,
   useStickToBottom,
 } from "../framework/hooks";
-import { cls, errText, fmtClock } from "../utils/format";
+import { cls, errText } from "../utils/format";
 import { Icon } from "../components/icons";
 import { Spinner, StatCard, StatusDot, Toggle } from "../components/ui";
 import type { Toast } from "../profiles/model";
 import { baseName, fmtBytes, fmtLiveDuration, liveStateLabel, liveTone } from "./model";
+import { LiveAdvancedPanel, LiveLogsPanel, type AdvancedCheck } from "./LiveAdvancedPanel";
+import { ReplayPlayerCard } from "./ReplayPlayerCard";
 
 const MODELS_PROGRESS_LABELS = new Set(["ffmpeg", "ffmpeg-extract", "运行时组件"]);
 
@@ -262,12 +264,27 @@ export function LivePage({
     }
   };
 
+  const copyUrl = async () => {
+    try {
+      await S3SI.copyText(url);
+      notify("success", t("live.copied"));
+    } catch (err) {
+      try {
+        await navigator.clipboard.writeText(url);
+        notify("success", t("live.copied"));
+      } catch {
+        notify("error", t("live.copyFailed", { error: errText(err) }));
+      }
+    }
+  };
+
   const state = status?.state ?? "stopped";
   const h = status?.health ?? null;
   const tone = h?.error ? "warn" : liveTone(state);
   const running = status?.running ?? false;
   const port = status?.port ?? settings?.port ?? 8765;
   const url = status?.url || `http://127.0.0.1:${port}/`;
+  const clients = status?.clients ?? 0;
   const modelsReady = status?.modelsReady ?? info?.modelsReady ?? false;
   const modelsDone = status?.modelsBytes ?? info?.modelsBytes ?? 0;
   const modelsTotal = status?.modelsTotal ?? info?.modelsTotal ?? 0;
@@ -291,7 +308,7 @@ export function LivePage({
         ? t("live.progress.ffmpeg-extract")
         : progress?.label || t("live.progress.preparing");
   const kind = settings?.sourceKind ?? "live";
-  const effectiveKind = running && status ? status.sourceKind : kind;
+  const effectiveKind = running && status ? status.sourceKind || kind : kind;
   const sourceValue = running && status?.source
     ? effectiveKind === "file" ? baseName(status.source) : status.source
     : kind === "live"
@@ -302,7 +319,64 @@ export function LivePage({
     : !!sourceValue;
   const visibleLogs = logs.filter((entry) => !entry.text.startsWith("[models] progress "));
 
-  const checks = [
+  const envMissing: string[] = [];
+  if (!info || !info.denoPath || !!info.denoError) envMissing.push(t("live.guide.envDeno"));
+  if (!info?.ffmpegPath) envMissing.push(t("live.guide.envFfmpeg"));
+  if (!modelsReady) envMissing.push(t("live.guide.envModels"));
+  if (!info?.scriptVersion || !!info?.scriptError) envMissing.push(t("live.guide.envScript"));
+  const envReady = envMissing.length === 0;
+  const envAction = !info?.ffmpegPath && info?.ffmpegDownloadable
+    ? () => downloadFFmpeg(false)
+    : !modelsReady
+      ? () => prepare(false)
+      : null;
+
+  const headline = h?.error
+    ? tb(h.error)
+    : status?.error
+      ? tb(status.error)
+      : state === "running"
+        ? h?.active
+          ? t("live.headline.active", { kills: h.kills, deaths: h.deaths })
+          : effectiveKind === "file"
+            ? t("live.headline.fileIdle")
+            : t("live.headline.liveIdle")
+        : state === "preparing"
+          ? t("live.headline.preparing")
+          : state === "starting"
+            ? t("live.headline.starting")
+            : state === "reconnecting"
+              ? t("live.headline.reconnecting")
+              : state === "error"
+                ? t("live.headline.error")
+                : effectiveKind === "file"
+                  ? t("live.headline.fileIdle")
+                  : t("live.headline.liveIdle");
+
+  const healthTone = !running
+    ? "idle"
+    : h?.error
+      ? "warn"
+      : !h
+        ? state === "reconnecting" ? "warn" : "run"
+        : h.queueMs > 300
+          ? "warn"
+          : h.droppedFrames > 0
+            ? "warn"
+            : "ok";
+  const healthLabel = !running
+    ? t("live.health.idle")
+    : h?.error
+      ? tb(h.error)
+      : !h
+        ? liveStateLabel(state)
+        : h.queueMs > 300
+          ? t("live.health.buffering", { seconds: (h.queueMs / 1000).toFixed(1) })
+          : h.droppedFrames > 0
+            ? t("live.health.dropped", { count: h.droppedFrames })
+            : t("live.health.smooth");
+
+  const checks: AdvancedCheck[] = [
     {
       key: "deno",
       ok: !!info?.denoPath && !info.denoError,
@@ -352,31 +426,31 @@ export function LivePage({
     <div className="live-page">
       <section className={cls("live-hero", `tone-${tone}`)}>
         <div className="live-hero-text">
+          <div className="live-segment live-mode-segment" role="group" aria-label={t("live.config.sourceKind")}>
+            <button
+              type="button"
+              className={cls("segment", kind === "live" && "active")}
+              onClick={() => update("sourceKind", "live")}
+            >
+              {t("live.mode.live")}
+            </button>
+            <button
+              type="button"
+              className={cls("segment", kind === "file" && "active")}
+              onClick={() => update("sourceKind", "file")}
+            >
+              {t("live.mode.file")}
+            </button>
+          </div>
           <span className="eyebrow">
             <StatusDot tone={tone} />
             {liveStateLabel(state)}
           </span>
-          <h2>
-            {h?.error
-              ? tb(h.error)
-              : state === "running" && h?.active
-                ? t("live.stat.battleHint", { context: h.context || "—", hmm: h.hmm || "—" })
-                : status?.error
-                ? tb(status.error)
-                : status?.message
-                  ? tb(status.message)
-                  : t("live.title")}
-          </h2>
+          <h2>{headline}</h2>
           <p className="live-hero-sub">
             {effectiveKind === "live" ? t("live.mode.live") : t("live.mode.file")}
             <span className="dot-sep">·</span>
             {t("live.sourceLine", { source: sourceValue || "—", port })}
-            {running && status ? (
-              <>
-                <span className="dot-sep">·</span>
-                {t("live.uptime", { time: fmtLiveDuration(status.uptimeSeconds) })}
-              </>
-            ) : null}
           </p>
         </div>
         <div className="live-hero-actions">
@@ -402,75 +476,6 @@ export function LivePage({
             {t("live.refresh")}
           </button>
         </div>
-      </section>
-
-      {progress ? (
-        <section className="card live-progress-card">
-          <div className="live-progress-head">
-            <span>
-              {progressLabel}
-              {progress.total > 0 ? ` · ${t("live.progress.bytes", {
-                done: fmtBytes(progress.done),
-                total: fmtBytes(progress.total),
-              })}` : ""}
-            </span>
-            <strong>{progressPct !== null ? `${progressPct}%` : ""}</strong>
-          </div>
-          <div className={cls("live-progress-bar", progressPct === null && "indeterminate")}>
-            <span style={progressPct !== null ? { width: `${progressPct}%` } : undefined} />
-          </div>
-        </section>
-      ) : null}
-
-      <section className="card live-url-card">
-        <div className="live-url-main">
-          <span className="live-url-label">{t("live.urlLabel")}</span>
-          <code className="live-url">{url}</code>
-          <small>{t("live.urlHint")}</small>
-        </div>
-        <div className="live-url-actions">
-          <button
-            type="button"
-            className="btn small"
-            onClick={() => void (async () => {
-              try {
-                await S3SI.copyText(url);
-                notify("success", t("live.copied"));
-              } catch (err) {
-                try {
-                  await navigator.clipboard.writeText(url);
-                  notify("success", t("live.copied"));
-                } catch {
-                  notify("error", t("live.copyFailed", { error: errText(err) }));
-                }
-              }
-            })()}
-          >
-            <Icon name="copy" size={15} />
-            {t("live.copyUrl")}
-          </button>
-          <button
-            type="button"
-            className="btn small"
-            onClick={() => void act(() => S3SI.openLiveURL())}
-            disabled={!running}
-          >
-            <Icon name="external" size={15} />
-            {t("live.openPreview")}
-          </button>
-        </div>
-      </section>
-
-      <section className="live-checks">
-        {checks.map((check) => (
-          <div key={check.key} className={cls("live-check", check.ok ? "ok" : "warn")}>
-            <StatusDot tone={check.ok ? "ok" : "warn"} />
-            <div>
-              <span>{check.label}</span>
-              <strong title={check.value}>{check.value}</strong>
-            </div>
-          </div>
-        ))}
       </section>
 
       {info && !info.ffmpegPath ? (
@@ -499,15 +504,28 @@ export function LivePage({
                 {t("live.ffmpeg.download")}
               </button>
             ) : null}
-            <button
-              type="button"
-              className="btn small ghost"
-              onClick={() => void pickFFmpeg()}
-              disabled={busy !== null || running}
-            >
+            <button type="button" className="btn small ghost" onClick={() => void pickFFmpeg()}>
               <Icon name="folder" size={15} />
               {t("live.ffmpeg.pick")}
             </button>
+          </div>
+        </section>
+      ) : null}
+
+      {progress ? (
+        <section className="card live-progress-card">
+          <div className="live-progress-head">
+            <span>
+              {progressLabel}
+              {progress.total > 0 ? ` · ${t("live.progress.bytes", {
+                done: fmtBytes(progress.done),
+                total: fmtBytes(progress.total),
+              })}` : ""}
+            </span>
+            <strong>{progressPct !== null ? `${progressPct}%` : ""}</strong>
+          </div>
+          <div className={cls("live-progress-bar", progressPct === null && "indeterminate")}>
+            <span style={progressPct !== null ? { width: `${progressPct}%` } : undefined} />
           </div>
         </section>
       ) : null}
@@ -539,428 +557,214 @@ export function LivePage({
             : ""}
           tone="info"
         />
-        <StatCard
-          label={t("live.stat.lag")}
-          value={h ? `${Math.round(h.lagMs)} ms` : t("live.stat.none")}
-          hint={h ? t("live.stat.lagHint", { ms: Math.round(h.lagMs) }) : ""}
-          tone={h && h.lagMs > 500 ? "idle" : "ok"}
-        />
-        <StatCard
-          label={t("live.stat.process")}
-          value={h ? `${Math.round(h.processMs)} ms` : t("live.stat.none")}
-          hint={t("live.stat.processHint")}
-          tone={h && h.processMs > 100 ? "idle" : "info"}
-        />
-        <StatCard
-          label={t("live.stat.dropped")}
-          value={h ? String(h.droppedFrames) : t("live.stat.none")}
-          hint={t("live.stat.droppedHint")}
-          tone="idle"
-        />
-        <StatCard
-          label={t("live.stat.clients")}
-          value={String(status?.clients ?? 0)}
-          hint={t("live.stat.clientsHint", { count: status?.clients ?? 0 })}
-          tone={(status?.clients ?? 0) > 0 ? "ok" : "idle"}
-        />
       </div>
 
-      <div className="live-grid">
-        <section className="card form-card live-config">
-          <div className="card-head">
-            <div>
-              <h3>{t("live.config.title")}</h3>
-              <p className="card-hint">{t("live.config.saveHint")}</p>
-            </div>
+      <div className="live-health-strip">
+        <span className={cls("live-health-pill", `tone-${healthTone}`)}>
+          <StatusDot tone={healthTone} />
+          {healthLabel}
+        </span>
+        <span className="live-health-sep" aria-hidden="true" />
+        <span className={cls("live-health-obs", clients > 0 && "on")}>
+          <Icon name="broadcast" size={14} />
+          {clients > 0 ? t("live.health.obsConnected", { count: clients }) : t("live.health.obsIdle")}
+        </span>
+        {state === "running" && status ? (
+          <span className="live-health-uptime">
+            {t("live.uptime", { time: fmtLiveDuration(status.uptimeSeconds) })}
+          </span>
+        ) : null}
+      </div>
+
+      <section className="card form-card live-config">
+        <div className="card-head">
+          <div>
+            <h3>{kind === "live" ? t("live.guide.liveTitle") : t("live.guide.fileTitle")}</h3>
+            <p className="card-hint">
+              {kind === "live" ? t("live.guide.liveHint") : t("live.guide.fileHint")}
+            </p>
           </div>
+        </div>
 
-          {settings ? (
-            <>
-              <div className="form-grid">
-                <div className="field">
-                  <span>{t("live.config.sourceKind")}</span>
-                  <div className="live-segment">
+        {!settings ? (
+          <div className="live-loading"><Spinner /></div>
+        ) : kind === "live" ? (
+          <div className="live-guide">
+            <div className={cls("live-guide-step", envReady && "done")}>
+              <span className="live-guide-index" aria-hidden="true">1</span>
+              <div className="live-guide-body">
+                <div className="live-guide-head">
+                  <strong>{t("live.guide.stepEnv")}</strong>
+                  <span className={cls("live-guide-pill", envReady ? "ok" : "warn")}>
+                    <StatusDot tone={envReady ? "ok" : "warn"} />
+                    {envReady
+                      ? t("live.guide.envReady")
+                      : t("live.guide.envMissing", {
+                        items: envMissing.join(t("live.guide.listSeparator")),
+                      })}
+                  </span>
+                </div>
+                {!envReady && envAction ? (
+                  <div className="live-guide-actions">
                     <button
                       type="button"
-                      className={cls("segment", kind === "live" && "active")}
-                      onClick={() => update("sourceKind", "live")}
+                      className="btn small primary"
+                      onClick={envAction}
+                      disabled={busy !== null || running}
                     >
-                      {t("live.mode.live")}
-                    </button>
-                    <button
-                      type="button"
-                      className={cls("segment", kind === "file" && "active")}
-                      onClick={() => update("sourceKind", "file")}
-                    >
-                      {t("live.mode.file")}
+                      {busy === "ffmpeg" || busy === "prepare" ? <Spinner size={14} /> : <Icon name="download" size={15} />}
+                      {t("live.guide.prepare")}
                     </button>
                   </div>
-                </div>
-                <label className="field">
-                  <span>{t("live.config.port")}</span>
+                ) : null}
+              </div>
+            </div>
+
+            <div className={cls("live-guide-step", sourceOk && "done")}>
+              <span className="live-guide-index" aria-hidden="true">2</span>
+              <div className="live-guide-body">
+                <strong>{t("live.guide.stepSource")}</strong>
+                <div className="live-input-row">
                   <input
-                    type="text"
-                    inputMode="numeric"
-                    value={portDraft}
-                    onChange={(e) => {
-                      const value = e.target.value;
-                      setPortDraft(value);
-                      const port = Number(value);
-                      if (Number.isFinite(port) && port >= 1024 && port <= 65535) {
-                        update("port", Math.round(port));
-                      }
-                    }}
-                    onBlur={commitPort}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") e.currentTarget.blur();
-                    }}
+                    list="live-capture-sources"
+                    value={settings.source}
+                    onChange={(e) => update("source", e.target.value)}
+                    placeholder={t("live.config.sourcePlaceholder")}
+                    aria-label={t("live.config.source")}
                   />
-                </label>
-              </div>
-
-              {kind === "live" ? (
-                <div className="form-grid">
-                  <label className="field">
-                    <span>{t("live.config.source")}</span>
-                    <div className="live-input-row">
-                      <input
-                        list="live-capture-sources"
-                        value={settings.source}
-                        onChange={(e) => update("source", e.target.value)}
-                        placeholder={t("live.config.sourcePlaceholder")}
-                      />
-                      <datalist id="live-capture-sources">
-                        {sources.map((source) => (
-                          <option key={source.name} value={source.name} />
-                        ))}
-                      </datalist>
-                      <button
-                        type="button"
-                        className="btn small"
-                        onClick={() => void loadSources(true)}
-                        disabled={sourcesBusy || !info?.supported}
-                      >
-                        {sourcesBusy ? <Spinner size={14} /> : <Icon name="refresh" size={15} />}
-                        {t("live.config.refreshSources")}
-                      </button>
-                    </div>
-                    {info && !info.supported ? <small>{t("live.config.unsupported")}</small> : null}
-                  </label>
-                </div>
-              ) : (
-                <>
-                  <div className="form-grid">
-                    <label className="field">
-                      <span>{t("live.config.file")}</span>
-                      <div className="live-input-row">
-                        <input
-                          type="text"
-                          value={settings.file}
-                          onChange={(e) => update("file", e.target.value)}
-                          placeholder="C:\\recordings\\battle.mkv"
-                          spellCheck={false}
-                        />
-                        <button type="button" className="btn small" onClick={() => void pickFile()}>
-                          <Icon name="folder" size={15} />
-                          {t("live.config.pickFile")}
-                        </button>
-                      </div>
-                    </label>
-                  </div>
-                  <div className="live-toggle-grid">
-                    <div className="field">
-                      <span>{t("live.config.loop")}</span>
-                      <div className="switch-row">
-                        <Toggle checked={settings.loop} onChange={(v) => update("loop", v)} label={t("live.config.loop")} />
-                      </div>
-                    </div>
-                    <div className="field">
-                      <span>{t("live.config.realtime")}</span>
-                      <div className="switch-row">
-                        <Toggle checked={settings.realtime} onChange={(v) => update("realtime", v)} label={t("live.config.realtime")} />
-                      </div>
-                    </div>
-                  </div>
-                </>
-              )}
-
-              <div className="form-grid">
-                <label className="field">
-                  <span>{t("live.config.fps")}</span>
-                  <select value={settings.fps} onChange={(e) => update("fps", Number(e.target.value) || 10)}>
-                    {[5, 10, 15, 20].map((fps) => (
-                      <option key={fps} value={fps}>{fps} fps</option>
+                  <datalist id="live-capture-sources">
+                    {sources.map((source) => (
+                      <option key={source.name} value={source.name} />
                     ))}
-                  </select>
-                </label>
-              </div>
-
-              <div className="live-toggle-grid">
-                <div className="field">
-                  <span>{t("live.config.autoLayout")}</span>
-                  <div className="switch-row">
-                    <Toggle
-                      checked={settings.autoLayout}
-                      onChange={(v) => update("autoLayout", v)}
-                      label={t("live.config.autoLayout")}
-                    />
-                    <small>{t("live.config.autoLayoutHint")}</small>
-                  </div>
-                </div>
-                <div className="field">
-                  <span>{t("live.config.team")}</span>
-                  <div className="switch-row">
-                    <Toggle checked={settings.team} onChange={(v) => update("team", v)} label={t("live.config.team")} />
-                    <small>{t("live.config.teamHint")}</small>
-                  </div>
-                </div>
-                <div className="field">
-                  <span>{t("live.config.llm")}</span>
-                  <div className="switch-row">
-                    <Toggle checked={settings.llm} onChange={(v) => update("llm", v)} label={t("live.config.llm")} />
-                    <small>{t("live.config.llmHint")}</small>
-                  </div>
-                </div>
-              </div>
-
-              {settings.llm ? (
-                <div className="form-grid">
-                  <label className="field">
-                    <span>{t("live.config.llmUrl")}</span>
-                    <input
-                      type="text"
-                      value={settings.llmUrl}
-                      onChange={(e) => update("llmUrl", e.target.value)}
-                      spellCheck={false}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>{t("live.config.llmModel")}</span>
-                    <input
-                      type="text"
-                      value={settings.llmModel}
-                      onChange={(e) => update("llmModel", e.target.value)}
-                      spellCheck={false}
-                    />
-                  </label>
-                </div>
-              ) : null}
-
-              {!settings.autoLayout ? (
-                <div className="form-grid">
-                  <label className="field">
-                    <span>{t("live.config.offset")} dx</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={offsetXDraft}
-                      onChange={(e) => {
-                        const value = e.target.value;
-                        setOffsetXDraft(value);
-                        const n = Number(value);
-                        if (value.trim() !== "" && value.trim() !== "-" && Number.isFinite(n)) {
-                          update("offsetX", Math.max(-400, Math.min(400, Math.round(n))));
-                        }
-                      }}
-                      onBlur={() => commitOffset("offsetX", offsetXDraft, setOffsetXDraft)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") e.currentTarget.blur();
-                      }}
-                    />
-                  </label>
-                  <label className="field">
-                    <span>{t("live.config.offset")} dy</span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={offsetYDraft}
-                      onChange={(e) => {
-                        const value = e.target.value;
-                        setOffsetYDraft(value);
-                        const n = Number(value);
-                        if (value.trim() !== "" && value.trim() !== "-" && Number.isFinite(n)) {
-                          update("offsetY", Math.max(-400, Math.min(400, Math.round(n))));
-                        }
-                      }}
-                      onBlur={() => commitOffset("offsetY", offsetYDraft, setOffsetYDraft)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") e.currentTarget.blur();
-                      }}
-                    />
-                  </label>
-                </div>
-              ) : null}
-
-              <details className="details-card live-advanced">
-                <summary>
-                  <span>{t("live.config.advanced")}</span>
-                  <Icon name="chevron" size={16} />
-                </summary>
-                <div className="form-grid">
-                  <label className="field">
-                    <span>{t("live.config.modelsBaseUrl")}</span>
-                    <input
-                      type="text"
-                      value={settings.modelsBaseUrl}
-                      onChange={(e) => update("modelsBaseUrl", e.target.value)}
-                      placeholder="https://github.com/…"
-                      spellCheck={false}
-                    />
-                    <small>{t("live.config.modelsBaseUrlHint")}</small>
-                  </label>
-                  <label className="field">
-                    <span>{t("live.config.ffmpegBaseUrl")}</span>
-                    <input
-                      type="text"
-                      value={settings.ffmpegBaseUrl}
-                      onChange={(e) => update("ffmpegBaseUrl", e.target.value)}
-                      placeholder="https://github.com/…"
-                      spellCheck={false}
-                    />
-                    <small>{t("live.config.ffmpegBaseUrlHint")}</small>
-                  </label>
-                  <label className="field">
-                    <span>{t("live.config.ffmpegPath")}</span>
-                    <input
-                      type="text"
-                      value={settings.ffmpegPath}
-                      onChange={(e) => update("ffmpegPath", e.target.value)}
-                      placeholder="ffmpeg"
-                      spellCheck={false}
-                    />
-                    <small>{t("live.config.ffmpegPathHint")}</small>
-                  </label>
-                  <div className="field">
-                    <span>{t("live.config.startOnLaunch")}</span>
-                    <div className="switch-row">
-                      <Toggle
-                        checked={settings.startOnLaunch}
-                        onChange={(v) => update("startOnLaunch", v)}
-                        label={t("live.config.startOnLaunch")}
-                      />
-                    </div>
-                  </div>
-                  <div className="field">
-                    <span>{t("live.config.autoRestart")}</span>
-                    <div className="switch-row">
-                      <Toggle
-                        checked={settings.autoRestart}
-                        onChange={(v) => update("autoRestart", v)}
-                        label={t("live.config.autoRestart")}
-                      />
-                    </div>
-                  </div>
-                </div>
-                <div className="live-runtime">
-                  <div>
-                    <span>{t("live.config.runtimeRoot")}</span>
-                    <code>{info?.runtimeRoot || "—"}</code>
-                  </div>
-                  <div>
-                    <span>{t("live.config.scriptVersion")}</span>
-                    <code>{info?.scriptVersion || "—"}</code>
-                  </div>
-                  <div>
-                    <span>{t("live.config.logPath")}</span>
-                    <code>{status?.logPath || info?.logPath || "—"}</code>
-                  </div>
-                </div>
-                <div className="live-actions">
+                  </datalist>
                   <button
                     type="button"
                     className="btn small"
-                    onClick={() => void prepare(false)}
-                    disabled={busy !== null || running}
+                    onClick={() => void loadSources(true)}
+                    disabled={sourcesBusy || !info?.supported}
                   >
-                    {busy === "prepare" ? <Spinner size={14} /> : <Icon name="download" size={15} />}
-                    {t("live.config.prepare")}
+                    {sourcesBusy ? <Spinner size={14} /> : <Icon name="refresh" size={15} />}
+                    {t("live.config.refreshSources")}
+                  </button>
+                </div>
+                <small>
+                  {info && !info.supported ? t("live.config.unsupported") : t("live.guide.sourceTip")}
+                </small>
+                <small>{t("live.guide.startHint")}</small>
+              </div>
+            </div>
+
+            <div className="live-guide-step">
+              <span className="live-guide-index" aria-hidden="true">3</span>
+              <div className="live-guide-body">
+                <div className="live-guide-head">
+                  <strong>{t("live.guide.stepObs")}</strong>
+                  <span className={cls("live-guide-pill", clients > 0 ? "ok" : "idle")}>
+                    <StatusDot tone={clients > 0 ? "ok" : "idle"} />
+                    {clients > 0
+                      ? t("live.health.obsConnected", { count: clients })
+                      : t("live.health.obsIdle")}
+                  </span>
+                </div>
+                <code className="live-url">{url}</code>
+                <div className="live-url-actions">
+                  <button type="button" className="btn small" onClick={() => void copyUrl()}>
+                    <Icon name="copy" size={15} />
+                    {t("live.copyUrl")}
                   </button>
                   <button
                     type="button"
-                    className="btn small ghost"
-                    onClick={() => void prepare(true)}
-                    disabled={busy !== null || running}
+                    className="btn small"
+                    onClick={() => void act(() => S3SI.openLiveURL())}
+                    disabled={!running}
                   >
-                    <Icon name="refresh" size={15} />
-                    {t("live.config.prepareForce")}
+                    <Icon name="external" size={15} />
+                    {t("live.openPreview")}
                   </button>
-                  {info?.ffmpegDownloadable ? (
-                    <button
-                      type="button"
-                      className="btn small ghost"
-                      onClick={() => void downloadFFmpeg(true)}
-                      disabled={busy !== null || running}
-                    >
-                      <Icon name="download" size={15} />
-                      {t("live.ffmpeg.redownload")}
-                    </button>
-                  ) : null}
                 </div>
-              </details>
-
-              <details className="live-obs-help">
-                <summary>{t("live.obs.title")}</summary>
-                <ol>
-                  <li>{t("live.obs.step1")}</li>
-                  <li>{t("live.obs.step2")}</li>
-                  <li>{t("live.obs.step3")}</li>
-                </ol>
-                <p>{t("live.obs.note")}</p>
-              </details>
-            </>
-          ) : (
-            <div className="live-loading"><Spinner /></div>
-          )}
-        </section>
-
-        <section className="card logs-card live-logs">
-          <div className="logs-toolbar">
-            <div>
-              <h3>{t("live.logs.title")}</h3>
-              <p className="card-hint">{t("live.logs.hint")}</p>
-            </div>
-            <div className="logs-actions">
-              <button type="button" className="btn small ghost" onClick={() => setStick((v) => !v)}>
-                {stick ? t("live.logs.pause") : t("live.logs.resume")}
-              </button>
-              <button type="button" className="btn small ghost" onClick={() => void act(() => S3SI.openLiveLog())}>
-                <Icon name="external" size={15} />
-                {t("live.logs.open")}
-              </button>
-              <button
-                type="button"
-                className="btn small ghost"
-                onClick={() => void act(async () => {
-                  await S3SI.clearLiveLogs();
-                  setLogs([]);
-                }, t("live.logs.cleared"))}
-              >
-                <Icon name="trash" size={15} />
-                {t("live.logs.clear")}
-              </button>
+                <small>{t("live.guide.obsInstruction")}</small>
+              </div>
             </div>
           </div>
-          <div
-            className="log-box live-log-box"
-            ref={logRef}
-            onScroll={(e) => {
-              const el = e.currentTarget;
-              setStick(el.scrollHeight - el.scrollTop - el.clientHeight < 60);
-            }}
-          >
-            {visibleLogs.length === 0 ? (
-              <div className="log-empty">{t("live.logs.empty")}</div>
-            ) : (
-              visibleLogs.map((entry, i) => (
-                <div key={`${entry.at}-${i}`} className={cls("log-line", `stream-${entry.stream}`)}>
-                  <span className="log-time">{fmtClock(entry.at)}</span>
-                  <span className="log-text">{tb(entry.text)}</span>
+        ) : (
+          <div className="live-file-guide">
+            <div className="live-guide-step">
+              <span className="live-guide-index" aria-hidden="true">1</span>
+              <div className="live-guide-body">
+                <strong>{t("live.config.file")}</strong>
+                <div className="live-input-row">
+                  <input
+                    type="text"
+                    value={settings.file}
+                    onChange={(e) => update("file", e.target.value)}
+                    placeholder="C:\\recordings\\battle.mkv"
+                    aria-label={t("live.config.file")}
+                    spellCheck={false}
+                  />
+                  <button type="button" className="btn small" onClick={() => void pickFile()}>
+                    <Icon name="folder" size={15} />
+                    {t("live.config.pickFile")}
+                  </button>
                 </div>
-              ))
-            )}
+              </div>
+            </div>
+            <div className="live-toggle-grid">
+              <div className="field">
+                <span>{t("live.config.loop")}</span>
+                <div className="switch-row">
+                  <Toggle checked={settings.loop} onChange={(v) => update("loop", v)} label={t("live.config.loop")} />
+                </div>
+              </div>
+              <div className="field">
+                <span>{t("live.config.realtime")}</span>
+                <div className="switch-row">
+                  <Toggle checked={settings.realtime} onChange={(v) => update("realtime", v)} label={t("live.config.realtime")} />
+                </div>
+              </div>
+            </div>
+            <ReplayPlayerCard
+              status={status}
+              running={running}
+              kind={effectiveKind}
+              notify={notify}
+            />
           </div>
-        </section>
-      </div>
+        )}
+      </section>
+
+      <LiveAdvancedPanel
+        info={info}
+        settings={settings}
+        status={status}
+        checks={checks}
+        portDraft={portDraft}
+        offsetXDraft={offsetXDraft}
+        offsetYDraft={offsetYDraft}
+        onPortDraft={setPortDraft}
+        onOffsetXDraft={setOffsetXDraft}
+        onOffsetYDraft={setOffsetYDraft}
+        onCommitPort={commitPort}
+        onCommitOffset={commitOffset}
+        onUpdate={update}
+        busy={busy}
+        running={running}
+        onPrepare={(force) => void prepare(force)}
+        onDownloadFFmpeg={(force) => void downloadFFmpeg(force)}
+      />
+
+      <LiveLogsPanel
+        logs={visibleLogs}
+        stick={stick}
+        logRef={logRef}
+        onToggleStick={() => setStick((v) => !v)}
+        onScroll={setStick}
+        onOpen={() => void act(() => S3SI.openLiveLog())}
+        onClear={() =>
+          void act(async () => {
+            await S3SI.clearLiveLogs();
+            setLogs([]);
+          }, t("live.logs.cleared"))}
+      />
     </div>
   );
 }

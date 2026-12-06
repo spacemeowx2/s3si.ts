@@ -7,6 +7,7 @@
 
 import * as ort from "onnxruntime-node";
 import type { LayoutOffset } from "./layout.ts";
+import { ortThreads } from "./ocr.ts";
 
 export const CLASSES = [
   "hud",
@@ -108,9 +109,10 @@ export class ContextClassifier {
     // One inference per frame at 10 Hz does not pay for ORT's default thread
     // pool (16 spinning threads on this box cost more than the model itself).
     // S3SI_CONTEXT_EP=dml moves this session to DirectML; default stays CPU.
+    // S3SI_ORT_THREADS can still raise the intra-op pool for experiments.
     const ep = Deno.env.get("S3SI_CONTEXT_EP")?.trim().toLowerCase();
     const session = await ort.InferenceSession.create(modelPath, {
-      intraOpNumThreads: 1,
+      intraOpNumThreads: ortThreads(1),
       interOpNumThreads: 1,
       ...(ep && ep !== "cpu" ? { executionProviders: [ep, "cpu"] } : {}),
     });

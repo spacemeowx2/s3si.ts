@@ -37,6 +37,8 @@ func (s *Service) DeleteProfile(id string) error { return s.core.DeleteProfile(i
 
 func (s *Service) RunNow(id string) error { return s.core.RunNow(id) }
 
+func (s *Service) CancelRun(id string) error { return s.core.CancelRun(id) }
+
 func (s *Service) SetEnabled(id string, enabled bool) error {
 	return s.core.SetEnabled(id, enabled)
 }
@@ -185,6 +187,8 @@ func (s *Service) ClearLiveLogs() error { return s.core.live.ClearLogs() }
 func (s *Service) OpenLiveLog() error { return s.core.live.OpenLog() }
 
 func (s *Service) OpenLiveURL() error { return s.core.live.OpenURL() }
+
+func (s *Service) OpenReplayURL() error { return s.core.live.OpenReplayURL() }
 
 func (s *Service) PickLiveFile() (string, error) { return s.core.live.PickFile() }
 

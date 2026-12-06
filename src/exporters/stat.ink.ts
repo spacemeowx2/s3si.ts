@@ -35,6 +35,7 @@ import {
   b64Number,
   gameId,
   nonNullable,
+  retryTransient,
   s3sCoopGameId,
   s3siGameId,
   urlSimplify,
@@ -80,26 +81,28 @@ class StatInkAPI {
   }
 
   async uuidList(type: Game["type"]): Promise<string[]> {
-    const fetch = this.env.newFetcher();
-    const response = await fetch.get({
-      url: type === "VsInfo"
-        ? `${this.statInk}/api/v3/s3s/uuid-list`
-        : `${this.statInk}/api/v3/salmon/uuid-list`,
-      headers: this.requestHeaders(),
-    });
-    await checkResponse(response);
-
-    const uuidResult: StatInkUuidList = await response.json();
-
-    if (!Array.isArray(uuidResult)) {
-      throw new APIError({
-        response,
-        json: uuidResult,
-        message: uuidResult.message,
+    return await retryTransient(async () => {
+      const fetch = this.env.newFetcher();
+      const response = await fetch.get({
+        url: type === "VsInfo"
+          ? `${this.statInk}/api/v3/s3s/uuid-list`
+          : `${this.statInk}/api/v3/salmon/uuid-list`,
+        headers: this.requestHeaders(),
       });
-    }
+      await checkResponse(response);
 
-    return uuidResult;
+      const uuidResult: StatInkUuidList = await response.json();
+
+      if (!Array.isArray(uuidResult)) {
+        throw new APIError({
+          response,
+          json: uuidResult,
+          message: uuidResult.message,
+        });
+      }
+
+      return uuidResult;
+    });
   }
 
   async postBattle(body: StatInkPostBody) {
@@ -261,32 +264,34 @@ export class StatInkExporter implements GameExporter {
     return vsMode.mode === "FEST" && b64Number(vsMode.id) === 8;
   }
   async exportGame(game: Game): Promise<ExportResult> {
-    switch (game.type) {
-      case "VsInfo": {
-        const body = await this.mapBattle(game);
-        const { url } = await this.api.postBattle(body);
+    return await retryTransient(async (): Promise<ExportResult> => {
+      switch (game.type) {
+        case "VsInfo": {
+          const body = await this.mapBattle(game);
+          const { url } = await this.api.postBattle(body);
 
-        return {
-          status: "success",
-          url,
-        };
-      }
-      case "CoopInfo": {
-        const body = await this.mapCoop(game);
-        const { url } = await this.api.postCoop(body);
+          return {
+            status: "success",
+            url,
+          };
+        }
+        case "CoopInfo": {
+          const body = await this.mapCoop(game);
+          const { url } = await this.api.postCoop(body);
 
-        return {
-          status: "success",
-          url,
-        };
+          return {
+            status: "success",
+            url,
+          };
+        }
+        case "SideOrderInfo": {
+          return {
+            status: "skip",
+            reason: "stat.ink does not support Side Order",
+          };
+        }
       }
-      case "SideOrderInfo": {
-        return {
-          status: "skip",
-          reason: "stat.ink does not support Side Order",
-        };
-      }
-    }
+    });
   }
   async notExported(
     { type, list }: { list: string[]; type: Game["type"] },

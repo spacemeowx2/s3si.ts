@@ -10,9 +10,11 @@
  *     --start 60 --duration 360 --no-realtime
  */
 
-import { join } from "node:path";
+import { extname, join, resolve } from "node:path";
 import type { LayoutOffset } from "./layout.ts";
 import { ensureModels } from "./models.ts";
+import { ffmpegCommand } from "./camera.ts";
+import { fileRangeResponse } from "./media.ts";
 import {
   LivePipeline,
   type PipelineEvent,
@@ -21,6 +23,7 @@ import {
 
 const HERE = import.meta.dirname ?? ".";
 const OVERLAY_PATH = join(HERE, "overlay.html");
+const REPLAY_PATH = join(HERE, "replay.html");
 
 type Args = {
   host: string;
@@ -32,6 +35,7 @@ type Args = {
   loop: boolean;
   realtime: boolean;
   fps: number;
+  maxBufferSec: number;
   match?: string;
   team: boolean;
   noLlm: boolean;
@@ -56,6 +60,7 @@ function parseArgs(argv: string[]): Args {
     loop: false,
     realtime: true,
     fps: 10,
+    maxBufferSec: 8,
     team: true,
     noLlm: false,
     llmUrl: "http://127.0.0.1:3425/v1/chat/completions",
@@ -100,6 +105,10 @@ function parseArgs(argv: string[]): Args {
         args.fps = Number(value);
         i++;
         break;
+      case "--max-buffer-sec":
+        args.maxBufferSec = Math.max(0, Number(value));
+        i++;
+        break;
       case "--match":
         args.match = value;
         i++;
@@ -131,7 +140,7 @@ function parseArgs(argv: string[]): Args {
           "deno run -A video-analyzer/live_next/server.ts " +
             '[--source "OBS Virtual Camera"] [--file path --start s --duration s --loop] ' +
             "[--port 8765] [--match m1129] [--no-team] [--no-llm] " +
-            "[--offset dx,dy] [--auto-layout] " +
+            "[--offset dx,dy] [--auto-layout] [--max-buffer-sec 8] " +
             "[--llm-url url] [--llm-model model]",
         );
         Deno.exit(0);
@@ -167,6 +176,7 @@ if (args.match) {
 }
 
 const overlayHtml = await Deno.readTextFile(OVERLAY_PATH);
+const replayHtml = await Deno.readTextFile(REPLAY_PATH);
 const clients = new Set<WebSocket>();
 let state: PipelineState | null = null;
 let lastStateAt = -Infinity;
@@ -313,6 +323,98 @@ function withEvent(
   };
 }
 
+/**
+ * `/media` serving.
+ *
+ * mp4/webm/m4v need no work: the browser plays them directly, so the file is
+ * streamed with byte-range support (206) and seeking stays native.  Everything
+ * else (mkv/mov/ts/avi/...) is transmuxed to fragmented MP4 by ffmpeg on the
+ * fly; killing the child when the client disconnects keeps a closed tab from
+ * leaving a decoder running.
+ */
+const NATIVE_MEDIA: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".webm": "video/webm",
+};
+
+function transcodeResponse(
+  path: string,
+  startSec: number,
+  method: "GET" | "HEAD",
+): Response {
+  const headers = {
+    "content-type": "video/mp4",
+    "accept-ranges": "none",
+    "cache-control": "no-store",
+  };
+  if (method === "HEAD") {
+    return new Response(null, { status: 200, headers });
+  }
+  const child = new Deno.Command(ffmpegCommand(), {
+    args: [
+      "-hide_banner",
+      "-loglevel",
+      "error",
+      ...(startSec > 0 ? ["-ss", String(startSec)] : []),
+      "-i",
+      path,
+      "-map",
+      "0:v:0",
+      "-map",
+      "0:a:0?",
+      "-c:v",
+      "copy",
+      "-c:a",
+      "aac",
+      "-b:a",
+      "128k",
+      "-movflags",
+      "frag_keyframe+empty_moov+default_base_moof",
+      "-f",
+      "mp4",
+      "pipe:1",
+    ],
+    stdin: "null",
+    stdout: "piped",
+    stderr: "null",
+  }).spawn();
+  const kill = () => {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+      // already gone
+    }
+  };
+  void child.status.catch(() => undefined);
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      void (async () => {
+        try {
+          for await (const chunk of child.stdout) controller.enqueue(chunk);
+        } catch {
+          // Client disconnected or ffmpeg died; cancel() already handled it.
+        } finally {
+          try {
+            controller.close();
+          } catch {
+            // Stream was cancelled; the controller is already closed.
+          }
+        }
+      })();
+    },
+    cancel() {
+      kill();
+    },
+  });
+  return new Response(body, {
+    headers: {
+      "content-type": "video/mp4",
+      "cache-control": "no-store",
+    },
+  });
+}
+
 await ensureModels();
 const pipeline = await LivePipeline.create({
   device: args.source,
@@ -322,6 +424,7 @@ const pipeline = await LivePipeline.create({
   loop: args.loop,
   realtime: args.realtime,
   fps: args.fps,
+  maxBufferSeconds: args.maxBufferSec,
   models: join(HERE, "..", "models_b4"),
   recognitionModels: join(HERE, "..", "recognition", "models"),
   contextModel: join(
@@ -359,7 +462,9 @@ const pipeline = await LivePipeline.create({
 
 state = pipeline.state;
 
-function handler(request: Request): Response {
+const mediaPath = args.file ? resolve(args.file) : null;
+
+async function handler(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/ws") {
     if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
@@ -394,10 +499,45 @@ function handler(request: Request): Response {
       },
     });
   }
+  if (url.pathname === "/player" || url.pathname === "/replay") {
+    return new Response(replayHtml, {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+      },
+    });
+  }
+  if (url.pathname === "/media") {
+    if (!mediaPath) return new Response("not found", { status: 404 });
+    try {
+      await Deno.stat(mediaPath);
+    } catch {
+      return new Response("not found", { status: 404 });
+    }
+    const method = request.method === "HEAD" ? "HEAD" : "GET";
+    const ext = extname(mediaPath).toLowerCase();
+    const native = NATIVE_MEDIA[ext];
+    if (native) {
+      return await fileRangeResponse(
+        mediaPath,
+        native,
+        method,
+        request.headers.get("range"),
+      );
+    }
+    const startSec = Number(url.searchParams.get("start") ?? 0);
+    return transcodeResponse(
+      mediaPath,
+      Number.isFinite(startSec) && startSec > 0 ? startSec : 0,
+      method,
+    );
+  }
   if (url.pathname === "/healthz") {
     return Response.json({
       mode: args.file ? "file" : "live",
       clients: clients.size,
+      replay_url: args.file ? `http://${args.host}:${args.port}/player` : null,
+      start: args.start ?? 0,
       state,
     });
   }
@@ -412,6 +552,9 @@ Deno.serve(
       console.log(`OBS overlay: http://${hostname}:${port}/`);
       console.log(`WebSocket:   ws://${hostname}:${port}/ws`);
       console.log(`source:      ${args.source ?? args.file}`);
+      if (args.file) {
+        console.log(`replay:      http://${hostname}:${port}/player`);
+      }
     },
   },
   handler,

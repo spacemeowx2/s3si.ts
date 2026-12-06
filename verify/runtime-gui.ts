@@ -372,6 +372,261 @@ export async function runGuiRuntimeVerification(
       });
     }
 
+    // Scenario 1C: Beginner Quick Setup, Cancel Upload & non-blocking Settings
+    {
+      const t0 = performance.now();
+      await page.eval(`window.__verifyBridge.clearCalls()`);
+
+      // Pick the unconfigured profile: quick setup must appear automatically.
+      const pickedFresh = await page.eval<boolean>(`(() => {
+        const items = Array.from(document.querySelectorAll(".profile-list .profile-item"));
+        const target = items.find((el) => (el.textContent || "").includes("Fresh Squid"));
+        if (!target) return false;
+        target.click();
+        return true;
+      })()`);
+      await new Promise((r) => setTimeout(r, 250));
+
+      const quickSetup = await page.eval<{
+        card: boolean;
+        steps: number;
+        loginAction: boolean;
+        keyInput: boolean;
+      }>(`(() => {
+        const card = document.querySelector(".quick-setup-card");
+        return {
+          card: Boolean(card),
+          steps: card ? card.querySelectorAll(".quick-setup-step").length : 0,
+          loginAction: Boolean(card && card.querySelector(".quick-setup-actions .btn.primary")),
+          keyInput: Boolean(card && card.querySelector(".quick-setup-key input")),
+        };
+      })()`);
+
+      const quickShot = join(screenshotsDir, "01c-quick-setup-zh.png");
+      await page.screenshot(quickShot);
+      screenshots.push({
+        name: "01c-quick-setup-zh.png",
+        path: quickShot,
+        caption:
+          "Profiles workspace: 3-step quick setup card for an unconfigured profile",
+      });
+
+      // Save the stat.ink key inline, without switching to the Settings tab.
+      await page.eval(`(() => {
+        const input = document.querySelector(".quick-setup-key input");
+        if (!input) return;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+        setter.call(input, "inline-verify-key");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      await new Promise((r) => setTimeout(r, 120));
+      const inlineSubmitted = await page.eval<boolean>(`(() => {
+        const button = document.querySelector('.quick-setup-key button[type="submit"]');
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      await new Promise((r) => setTimeout(r, 300));
+
+      const inlineSaveCall = await page.eval<
+        { id?: string; statInkApiKey?: string } | null
+      >(`(() => {
+        const calls = window.__verifyBridge.getCalls().filter((c) => c.method === "S3SI.SaveProfile");
+        return calls.length ? calls[calls.length - 1].args[0] : null;
+      })()`);
+      const quickStepDone = await page.eval<boolean>(
+        `Boolean(document.querySelectorAll(".quick-setup-step")[1]?.classList.contains("done"))`,
+      );
+      const pillText = await page.eval<string>(
+        `(document.querySelector(".runtime-pill")?.textContent || "").trim()`,
+      );
+      const skippedQuickSetup = await page.eval<boolean>(`(() => {
+        const btn = document.querySelector(".quick-setup-skip");
+        if (!btn) return false;
+        btn.click();
+        return true;
+      })()`);
+      await new Promise((r) => setTimeout(r, 120));
+      const quickSetupHiddenAfterSkip = await page.eval<boolean>(
+        `!document.querySelector(".quick-setup-card")`,
+      );
+
+      // Return to the healthy profile and simulate an active upload.
+      const pickedMain = await page.eval<boolean>(`(() => {
+        const items = Array.from(document.querySelectorAll(".profile-list .profile-item"));
+        const target = items.find((el) => (el.textContent || "").includes("Main Inkling"));
+        if (!target) return false;
+        target.click();
+        return true;
+      })()`);
+      await page.eval(
+        `window.__verifyBridge.setProfileRunning("prof-main", true)`,
+      );
+      await new Promise((r) => setTimeout(r, 250));
+
+      const cancelVisible = await page.eval<boolean>(`(() => {
+        const header = Array.from(document.querySelectorAll(".profile-actions .btn"))
+          .some((el) => (el.textContent || "").includes("取消上传"));
+        const hero = Array.from(document.querySelectorAll(".status-hero .btn"))
+          .some((el) => (el.textContent || "").includes("取消上传"));
+        return header && hero;
+      })()`);
+
+      // Settings must stay editable and savable while the upload runs.
+      await page.eval(`(() => {
+        const tabs = Array.from(document.querySelectorAll("nav.tabs button.tab"));
+        if (tabs[1]) tabs[1].click();
+      })()`);
+      await new Promise((r) => setTimeout(r, 250));
+
+      const settingsState = await page.eval<{
+        banner: boolean;
+        inputEnabled: boolean;
+        saveEnabled: boolean;
+      }>(`(() => {
+        const input = document.querySelector("#statInkApiKey");
+        const save = document.querySelector('.settings button[type="submit"]');
+        return {
+          banner: Boolean(document.querySelector(".settings-running-banner")),
+          inputEnabled: Boolean(input && !input.disabled),
+          saveEnabled: Boolean(save && !save.disabled),
+        };
+      })()`);
+
+      await page.eval(`(() => {
+        const input = document.querySelector("#statInkApiKey");
+        if (!input) return;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+        setter.call(input, "updated-while-running");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      await new Promise((r) => setTimeout(r, 120));
+      await page.eval(
+        `document.querySelector('.settings button[type="submit"]')?.click()`,
+      );
+      await new Promise((r) => setTimeout(r, 350));
+
+      const settingsSaveCall = await page.eval<
+        { id?: string; statInkApiKey?: string } | null
+      >(`(() => {
+        const calls = window.__verifyBridge.getCalls().filter((c) => c.method === "S3SI.SaveProfile");
+        return calls.length ? calls[calls.length - 1].args[0] : null;
+      })()`);
+      const savedToast = await page.eval<boolean>(
+        `document.body.innerText.includes("设置已保存，将在下次上传时生效")`,
+      );
+
+      // Back on Overview, the hero cancel button stops the upload.
+      await page.eval(`(() => {
+        const tabs = Array.from(document.querySelectorAll("nav.tabs button.tab"));
+        if (tabs[0]) tabs[0].click();
+      })()`);
+      await new Promise((r) => setTimeout(r, 200));
+      await page.eval(`window.__verifyBridge.clearCalls()`);
+      const cancelClicked = await page.eval<boolean>(`(() => {
+        const button = Array.from(document.querySelectorAll(".status-hero .btn"))
+          .find((el) => (el.textContent || "").includes("取消上传"));
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      await new Promise((r) => setTimeout(r, 300));
+
+      const cancelCall = await page.eval<string | null>(`(() => {
+        const calls = window.__verifyBridge.getCalls().filter((c) => c.method === "S3SI.CancelRun");
+        return calls.length ? calls[calls.length - 1].args[0] : null;
+      })()`);
+      const runningAfterCancel = await page.eval<boolean>(`(() => {
+        const profile = window.__verifyBridge.getProfiles().find((p) => p.id === "prof-main");
+        return Boolean(profile && profile.running);
+      })()`);
+      const cancelGone = await page.eval<boolean>(
+        `!Array.from(document.querySelectorAll(".status-hero .btn"))
+          .some((el) => (el.textContent || "").includes("取消上传"))`,
+      );
+
+      const assertions = [
+        {
+          name:
+            "Quick setup card renders automatically for an unconfigured profile",
+          passed: pickedFresh && quickSetup.card && quickSetup.steps === 3,
+          detail: JSON.stringify(quickSetup),
+        },
+        {
+          name:
+            "Step 1 offers Nintendo login and step 2 offers an inline key form",
+          passed: quickSetup.loginAction && quickSetup.keyInput,
+        },
+        {
+          name:
+            "Inline stat.ink key save calls S3SI.SaveProfile without leaving Overview",
+          passed: inlineSubmitted && inlineSaveCall?.id === "prof-second" &&
+            inlineSaveCall?.statInkApiKey === "inline-verify-key",
+          detail: JSON.stringify(inlineSaveCall),
+        },
+        {
+          name: "Quick setup step 2 marks done after saving the key",
+          passed: quickStepDone,
+        },
+        {
+          name:
+            "Titlebar version pill shows GUI version instead of core s3si.ts version",
+          passed: pillText.includes("0.1.4") && !pillText.includes("0.6.1"),
+          detail: pillText,
+        },
+        {
+          name: "Quick setup card can be skipped via Skip guide button",
+          passed: skippedQuickSetup && quickSetupHiddenAfterSkip,
+        },
+        {
+          name: "Cancel Upload is visible in header and Overview while running",
+          passed: pickedMain && cancelVisible,
+        },
+        {
+          name: "Settings inputs and Save stay enabled while uploading",
+          passed: settingsState.banner && settingsState.inputEnabled &&
+            settingsState.saveEnabled,
+          detail: JSON.stringify(settingsState),
+        },
+        {
+          name:
+            "Saving stat.ink key while uploading persists and toasts next-run",
+          passed: settingsSaveCall?.statInkApiKey === "updated-while-running" &&
+            savedToast,
+          detail: JSON.stringify(settingsSaveCall),
+        },
+        {
+          name: "Cancel Upload invokes S3SI.CancelRun and clears running state",
+          passed: cancelClicked && cancelCall === "prof-main" &&
+            !runningAfterCancel && cancelGone,
+          detail: JSON.stringify({
+            clicked: cancelClicked,
+            call: cancelCall,
+            runningAfterCancel,
+            cancelGone,
+          }),
+        },
+        {
+          name: "Zero console/page errors",
+          passed: page.consoleErrors.length === 0 &&
+            page.pageErrors.length === 0,
+          detail: [...page.pageErrors, ...page.consoleErrors.map((e) => e.text)]
+            .join("; "),
+        },
+      ];
+      scenarios.push({
+        id: "gui-profiles-quick-setup-cdp",
+        name: "GUI Quick Setup, Cancel Upload & Non-blocking Settings (CDP)",
+        featureId: "gui.profiles",
+        status: assertions.every((a) => a.passed) ? "pass" : "fail",
+        durationMs: Math.round(performance.now() - t0),
+        details:
+          "Verified the 3-step quick setup card, inline stat.ink key save, Upload Cancel RPC, and settings edits while a run is active.",
+        screenshots: [quickShot],
+        assertions,
+      });
+    }
+
     // Check if Live Overlay workspace exists on this branch (e.g., PR #122).
     const hasLiveEntry = await page.eval<boolean>(
       `Boolean(document.querySelector(".live-entry"))`,
@@ -399,6 +654,43 @@ export async function runGuiRuntimeVerification(
       const statCardsCount = await page.eval<number>(
         `document.querySelectorAll(".live-stat-grid .stat-card").length`,
       );
+      const guidedSteps = await page.eval<number>(
+        `document.querySelectorAll(".live-config .live-guide-step").length`,
+      );
+      const hasHealthStrip = await page.eval<boolean>(
+        `Boolean(document.querySelector(".live-health-strip"))`,
+      );
+
+      // Narrow 880px viewport must not overflow or clip controls.
+      await page.setViewport(880, 720);
+      await new Promise((r) => setTimeout(r, 250));
+      const narrowInv = await checkDomInvariants(page);
+      const narrowShot = join(screenshotsDir, "02b-live-narrow-880.png");
+      await page.screenshot(narrowShot);
+      screenshots.push({
+        name: "02b-live-narrow-880.png",
+        path: narrowShot,
+        caption: "Live Overlay workspace: 880px narrow viewport",
+      });
+      await page.setViewport(1280, 860);
+
+      // Dark mode must keep the same clean layout.
+      await page.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-color-scheme", value: "dark" }],
+      });
+      await new Promise((r) => setTimeout(r, 250));
+      const darkInv = await checkDomInvariants(page);
+      const darkShot = join(screenshotsDir, "02c-live-dark.png");
+      await page.screenshot(darkShot);
+      screenshots.push({
+        name: "02c-live-dark.png",
+        path: darkShot,
+        caption: "Live Overlay workspace: dark mode",
+      });
+      await page.send("Emulation.setEmulatedMedia", {
+        features: [{ name: "prefers-color-scheme", value: "light" }],
+      });
+      await new Promise((r) => setTimeout(r, 200));
       const heroGeom = await page.eval<{
         clientHeight: number;
         scrollHeight: number;
@@ -439,9 +731,38 @@ export async function runGuiRuntimeVerification(
           detail: JSON.stringify(heroGeom),
         },
         {
-          name: "8 live stat cards rendered",
-          passed: statCardsCount === 8,
+          name: "4 primary live stat cards rendered",
+          passed: statCardsCount === 4,
           detail: `count=${statCardsCount}`,
+        },
+        {
+          name: "3-step guided live setup rendered",
+          passed: guidedSteps === 3,
+          detail: `steps=${guidedSteps}`,
+        },
+        {
+          name: "Plain-language health strip visible",
+          passed: hasHealthStrip,
+        },
+        {
+          name: "Zero overflow or clipped controls at 880px narrow viewport",
+          passed: narrowInv.horizontalOverflowPx <= 2 &&
+            narrowInv.clippedControls.length === 0 &&
+            narrowInv.leakedPlaceholders.length === 0 &&
+            narrowInv.leakedRawKeys.length === 0,
+          detail: `overflow=${narrowInv.horizontalOverflowPx}px; ${
+            narrowInv.clippedControls.join("; ")
+          }`,
+        },
+        {
+          name: "Zero overflow or clipped controls in dark mode",
+          passed: darkInv.horizontalOverflowPx <= 2 &&
+            darkInv.clippedControls.length === 0 &&
+            darkInv.leakedPlaceholders.length === 0 &&
+            darkInv.leakedRawKeys.length === 0,
+          detail: `overflow=${darkInv.horizontalOverflowPx}px; ${
+            darkInv.clippedControls.join("; ")
+          }`,
         },
         {
           name: "Missing-ffmpeg one-click download banner visible",
@@ -478,7 +799,7 @@ export async function runGuiRuntimeVerification(
         durationMs: Math.round(performance.now() - t0),
         details:
           "Clicked sidebar live entry and verified preflight diagnostics and missing-ffmpeg banner.",
-        screenshots: [shotPath],
+        screenshots: [shotPath, narrowShot, darkShot],
         assertions,
       });
     }
@@ -499,6 +820,18 @@ export async function runGuiRuntimeVerification(
       const hasFileInput = await page.eval<boolean>(
         `Boolean(document.querySelector('input[placeholder*="battle.mkv"]'))`,
       );
+      const hasReplayEmpty = await page.eval<boolean>(
+        `Boolean(document.querySelector(".live-replay-empty"))`,
+      );
+
+      // Technical controls (including the port input) live inside the
+      // collapsed advanced diagnostics card; open it like a power user would.
+      const advancedOpened = await page.eval<boolean>(`(() => {
+        const details = document.querySelector("details.live-advanced");
+        if (!details) return false;
+        details.open = true;
+        return details.open;
+      })()`);
 
       // Update port draft input from 8765 -> 8799.
       await page.eval(`(() => {
@@ -525,6 +858,14 @@ export async function runGuiRuntimeVerification(
         {
           name: "Switched sourceKind segment to file mode",
           passed: clickedFile && hasFileInput,
+        },
+        {
+          name: "File mode shows replay placeholder and no OBS URL card",
+          passed: hasReplayEmpty,
+        },
+        {
+          name: "Advanced diagnostics card opens for technical controls",
+          passed: advancedOpened,
         },
         {
           name:
@@ -583,6 +924,12 @@ export async function runGuiRuntimeVerification(
       const hasPrepText = await page.eval<boolean>(
         `document.body.innerText.includes("context_mnv3s_512.onnx")`,
       );
+      const advancedOpen = await page.eval<boolean>(`(() => {
+        const details = document.querySelector("details.live-advanced");
+        if (!details) return false;
+        details.open = true;
+        return details.open;
+      })()`);
       const modelsCardNotStaleZero = await page.eval<boolean>(`(() => {
         const checks = Array.from(document.querySelectorAll(".live-checks .live-check, .live-checks > *"));
         const text = checks.map((el) => el.innerText).join(" | ");
@@ -603,6 +950,8 @@ export async function runGuiRuntimeVerification(
           error: "",
           port: 8799,
           url: "http://127.0.0.1:8799/",
+          replayUrl: "http://127.0.0.1:8799/player",
+          sourceKind: "file",
           uptimeSeconds: 185,
           clients: 1,
           mode: "file",
@@ -631,6 +980,8 @@ export async function runGuiRuntimeVerification(
             confidence: 0.96,
             lagMs: 38,
             processMs: 24,
+            queueDepth: 0,
+            queueMs: 0,
             droppedFrames: 0,
             layoutX: 0,
             layoutY: 0,
@@ -657,6 +1008,12 @@ export async function runGuiRuntimeVerification(
       const hasAlive = bodyText.includes("3 / 2");
       const hasLag = bodyText.includes("38 ms");
       const hasUrl = bodyText.includes("http://127.0.0.1:8799/");
+      const hasHealth = bodyText.includes("运行流畅") &&
+        bodyText.includes("OBS 已连接 (1)");
+      const replayFrameSrc = await page.eval<string>(`(() => {
+        const frame = document.querySelector(".live-replay-frame");
+        return frame ? frame.getAttribute("src") || "" : "";
+      })()`);
 
       const inv = await checkDomInvariants(page);
 
@@ -670,11 +1027,23 @@ export async function runGuiRuntimeVerification(
             "Models preflight card reflects active download progress (not stale 0 B)",
           passed: modelsCardNotStaleZero,
         },
+        {
+          name: "Advanced diagnostics card opens and reports metrics",
+          passed: advancedOpen && hasLag,
+        },
         { name: "Running battle K/D (7/2) rendered", passed: hasKd },
         { name: "Team K/D (14/9) rendered", passed: hasTeamKd },
         { name: "Alive counter (3 / 2) rendered", passed: hasAlive },
-        { name: "Lag stat (38 ms) rendered", passed: hasLag },
-        { name: "OBS Browser Source URL displayed", passed: hasUrl },
+        { name: "Replay player URL displayed", passed: hasUrl },
+        {
+          name: "Plain-language health strip shows smooth + OBS connected",
+          passed: hasHealth,
+        },
+        {
+          name: "Embedded replay player frame renders the /player view",
+          passed: replayFrameSrc.includes("/player"),
+          detail: replayFrameSrc,
+        },
         {
           name: "Zero horizontal overflow & no raw i18n keys",
           passed: inv.horizontalOverflowPx <= 2 &&
@@ -899,6 +1268,8 @@ async function runPropertyFuzzing(
           confidence: 0.9,
           lagMs: Math.floor(rng() * 400),
           processMs: Math.floor(rng() * 80),
+          queueDepth: Math.floor(rng() * 4),
+          queueMs: Math.floor(rng() * 600),
           droppedFrames: Math.floor(rng() * 3),
           layoutX: 0,
           layoutY: 0,
@@ -946,9 +1317,9 @@ async function runPropertyFuzzing(
         `window.__verifyBridge.setLanguage(${JSON.stringify(loc)})`,
       );
     } else {
-      // Viewport resize stress (desktop <-> compact) + log burst.
+      // Viewport resize stress (desktop <-> 880px compact) + log burst.
       const compact = rng() > 0.5;
-      await page.setViewport(compact ? 980 : 1280, compact ? 720 : 860);
+      await page.setViewport(compact ? 880 : 1280, compact ? 720 : 860);
       await page.eval(
         `window.__verifyBridge.pushLiveLog("out", ${
           JSON.stringify(`[fuzz step ${step}] heartbeat`)

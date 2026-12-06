@@ -73,8 +73,10 @@ export type CameraFrame = {
   enemies: Uint8Array;
   /** Live mode: monotonic capture time (`performance.now()`), ms. */
   capturedAtMs?: number;
-  /** Live mailbox: raw frames overwritten before this one was consumed. */
+  /** Live mailbox: raw frames dropped (oldest) before this one was consumed. */
   dropped?: number;
+  /** Live buffer: raw frames still queued behind this one. */
+  queueDepth?: number;
 };
 
 export type CameraOptions = {
@@ -100,6 +102,13 @@ export type CameraOptions = {
    * backlog.  Defaults to live capture (`!file`); file mode stays lossless.
    */
   dropStale?: boolean;
+  /**
+   * Live mode: how many seconds of raw frames the FIFO buffer may hold before
+   * it starts dropping the oldest one.  The default 8 s absorbs 150-500 ms CPU
+   * spikes without losing frames; `0` restores the old latest-frame mailbox
+   * (always keep only the newest raw frame).
+   */
+  maxBufferSeconds?: number;
   /**
    * Monotonic clock origin (`performance.now()` ms) for live mode.  Passing
    * the same origin across camera reconnects keeps `frame.t` strictly
@@ -180,12 +189,15 @@ function inputArgs(opts: CameraOptions): string[] {
   return [
     "-f",
     "dshow",
-    // A live overlay must show the newest frame, never a backlog.  ffmpeg's
-    // real-time queue only holds ~130 ms (the old 256M held a full second,
-    // which is the lag we saw); when the graph falls behind, dshow drops
-    // frames instead of replaying them late.
+    // dshow must hold enough raw 1080p60 video to ride out a transient
+    // 150-500 ms CPU spike in the ONNX stack.  The old 256M held about a
+    // second at 60 fps and replayed it late (the lag we chased); 32M only
+    // held ~130 ms and dropped frames on the first hitch.  The bounded FIFO
+    // in readCameraFrames (default 8 s at the analyzer fps) is what prevents
+    // a backlog from ever reaching the decoders, so the capture queue can
+    // safely absorb multi-second spikes here.
     "-rtbufsize",
-    "32M",
+    "256M",
     "-i",
     `video=${device}`,
   ];
@@ -212,6 +224,15 @@ export function cameraArgs(opts: CameraOptions): string[] {
 
 type StderrDrain = { lines: string[]; done: Promise<void> };
 
+/**
+ * dshow reports a full real-time buffer exactly once per dropped frame.  At
+ * 60 fps that is up to 3600 lines per minute, which floods `live.log` and
+ * hides the diagnostics that matter.  Keep the first line and then at most
+ * one per 5 s, appending how many identical lines were suppressed.
+ */
+const DSHOW_DROP = /real-time buffer .*frame dropped!/i;
+const DSHOW_DROP_LOG_INTERVAL_MS = 5000;
+
 function drainStderr(
   stream: ReadableStream<Uint8Array>,
   log?: (line: string) => void,
@@ -219,6 +240,28 @@ function drainStderr(
   const lines: string[] = [];
   const decoder = new TextDecoder();
   let pending = "";
+  let lastDropLogAt = -Infinity;
+  let suppressedDrops = 0;
+  const record = (line: string) => {
+    lines.push(line);
+    if (lines.length > 20) lines.shift();
+    if (!log) return;
+    if (DSHOW_DROP.test(line)) {
+      const now = performance.now();
+      if (now - lastDropLogAt < DSHOW_DROP_LOG_INTERVAL_MS) {
+        suppressedDrops++;
+        return;
+      }
+      const note = suppressedDrops
+        ? ` (${suppressedDrops} similar lines suppressed)`
+        : "";
+      suppressedDrops = 0;
+      lastDropLogAt = now;
+      log(`${line}${note}`);
+      return;
+    }
+    log(line);
+  };
   const done = (async () => {
     const reader = stream.getReader();
     try {
@@ -230,20 +273,11 @@ function drainStderr(
         while (nl >= 0) {
           const line = pending.slice(0, nl).trimEnd();
           pending = pending.slice(nl + 1);
-          if (line) {
-            lines.push(line);
-            if (lines.length > 20) lines.shift();
-            log?.(line);
-          }
+          if (line) record(line);
           nl = pending.indexOf("\n");
         }
       }
-      if (pending.trim()) {
-        const line = pending.trimEnd();
-        lines.push(line);
-        if (lines.length > 20) lines.shift();
-        log?.(line);
-      }
+      if (pending.trim()) record(pending.trimEnd());
     } finally {
       reader.releaseLock();
     }
@@ -416,17 +450,105 @@ export async function* latestFrameStream<T>(
 }
 
 /**
+ * Bounded FIFO frame buffer for a live capture.
+ *
+ * A slow consumer must not lose frames on a short CPU spike (the ONNX stack
+ * can stall for 150-500 ms), but it must also never decode an unbounded
+ * backlog.  The pump queues every raw frame; while `queue.length < maxFrames`
+ * nothing is dropped, so a burst is replayed frame by frame.  Once the queue
+ * is full the OLDEST queued frame is discarded and counted in `dropped`, so
+ * the consumer always works on the newest contiguous `maxFrames` window.
+ *
+ * `capturedAtMs` is recorded when the frame arrives from the source (not when
+ * it is consumed), so `frame.t` still tracks real capture time; `queueDepth`
+ * is how many frames are still queued behind this one.
+ */
+export async function* bufferedFrameStream<T>(
+  source: AsyncIterable<T>,
+  maxFrames: number,
+  signal?: AbortSignal,
+): AsyncGenerator<{
+  item: T;
+  dropped: number;
+  capturedAtMs: number;
+  queueDepth: number;
+}> {
+  const limit = Math.max(1, Math.floor(maxFrames));
+  const queue: Array<{ item: T; capturedAtMs: number }> = [];
+  let dropped = 0;
+  let done = false;
+  let error: unknown = null;
+  let wake: (() => void) | null = null;
+
+  const notify = () => {
+    const resolve = wake;
+    wake = null;
+    resolve?.();
+  };
+  const onAbort = () => {
+    done = true;
+    notify();
+  };
+  signal?.addEventListener("abort", onAbort, { once: true });
+
+  const pump = (async () => {
+    try {
+      for await (const item of source) {
+        if (signal?.aborted) break;
+        if (queue.length >= limit) {
+          queue.shift();
+          dropped++;
+        }
+        queue.push({ item, capturedAtMs: performance.now() });
+        notify();
+      }
+    } catch (caught) {
+      error = caught;
+    } finally {
+      done = true;
+      notify();
+    }
+  })();
+
+  try {
+    while (true) {
+      const next = queue.shift();
+      if (next) {
+        yield {
+          item: next.item,
+          dropped,
+          capturedAtMs: next.capturedAtMs,
+          queueDepth: queue.length,
+        };
+        continue;
+      }
+      if (done) {
+        if (error !== null) throw error;
+        return;
+      }
+      await new Promise<void>((resolve) => {
+        wake = resolve;
+      });
+    }
+  } finally {
+    signal?.removeEventListener("abort", onAbort);
+    void pump.catch(() => undefined);
+  }
+}
+
+/**
  * Stream composite frames from OBS Virtual Camera (or a debug file).
  *
  * File mode is lossless: `t` is nominal video time (`start + index / fps`).
- * Live mode runs a latest-frame mailbox, so `t` is real monotonic seconds
- * since the first captured frame and stale frames never enter the decoders.
+ * Live mode buffers up to `maxBufferSeconds` of raw frames in a bounded FIFO
+ * (default 8 s), so a short CPU spike is replayed instead of lost; only a
+ * sustained consumer backlog drops the oldest frames.
  */
 /**
  * The GUI may manage a portable ffmpeg instead of relying on PATH. An explicit
  * `S3SI_FFMPEG` wins; otherwise ffmpeg is resolved from PATH as before.
  */
-function ffmpegCommand(): string {
+export function ffmpegCommand(): string {
   try {
     return Deno.env.get("S3SI_FFMPEG")?.trim() || "ffmpeg";
   } catch {
@@ -463,18 +585,33 @@ export async function* readCameraFrames(
   let status: Deno.CommandStatus | null = null;
   const fps = opts.fps ?? 10;
   const raw = readExactly(child.stdout, frameBytes);
+  const maxBufferSeconds = Math.max(0, opts.maxBufferSeconds ?? 8);
   try {
     if (dropStale) {
       let firstCapturedAt: number | null = opts.clockOriginMs ?? null;
-      for await (
-        const { item, dropped, capturedAtMs } of latestFrameStream(
+      // `maxBufferSeconds: 0` opts back into the old latest-frame mailbox
+      // (only the newest raw frame ever reaches the decoders).
+      const frames = maxBufferSeconds === 0
+        ? (async function* () {
+          for await (const frame of latestFrameStream(raw, opts.signal)) {
+            yield { ...frame, queueDepth: undefined as number | undefined };
+          }
+        })()
+        : bufferedFrameStream(
           raw,
+          Math.max(1, Math.round(fps * maxBufferSeconds)),
           opts.signal,
-        )
-      ) {
+        );
+      for await (const { item, dropped, capturedAtMs, queueDepth } of frames) {
         if (firstCapturedAt === null) firstCapturedAt = capturedAtMs;
         const t = Math.max(0, (capturedAtMs - firstCapturedAt) / 1000);
-        yield { t, ...decodeFrame(item, includeTeam), capturedAtMs, dropped };
+        yield {
+          t,
+          ...decodeFrame(item, includeTeam),
+          capturedAtMs,
+          dropped,
+          ...(queueDepth !== undefined ? { queueDepth } : {}),
+        };
       }
     } else {
       for await (const data of raw) {

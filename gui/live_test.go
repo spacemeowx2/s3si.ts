@@ -152,6 +152,42 @@ func TestStopCancelsAutoRestartTimer(t *testing.T) {
 	}
 }
 
+func TestLiveStatusReplayURL(t *testing.T) {
+	s := defaultLiveSettings()
+	s.SourceKind = "file"
+	s.File = "/tmp/clip.mkv"
+
+	m := &LiveManager{state: liveStopped}
+	st := m.statusLocked(s)
+	want := "http://127.0.0.1:8765/player"
+	if st.ReplayURL != want {
+		t.Fatalf("file replay URL = %q, want %q", st.ReplayURL, want)
+	}
+
+	s.SourceKind = "live"
+	st = m.statusLocked(s)
+	if st.ReplayURL != "" {
+		t.Fatalf("live capture should not expose a replay URL: %q", st.ReplayURL)
+	}
+}
+
+func TestLiveHealthQueueFields(t *testing.T) {
+	sess := &liveSession{}
+	m := &LiveManager{state: liveRunning, session: sess}
+
+	m.healthOK(sess, liveHealthzWire{QueueDepth: 3, QueueMs: 42.5})
+
+	m.mu.Lock()
+	health := m.health
+	m.mu.Unlock()
+	if health == nil {
+		t.Fatal("health was not stored")
+	}
+	if health.QueueDepth != 3 || health.QueueMs != 42.5 {
+		t.Fatalf("queue fields = (%d, %v)", health.QueueDepth, health.QueueMs)
+	}
+}
+
 func TestGunzipFile(t *testing.T) {
 	dir := t.TempDir()
 	src := filepath.Join(dir, "in.gz")

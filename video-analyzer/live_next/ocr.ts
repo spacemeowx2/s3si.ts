@@ -303,6 +303,32 @@ export type TextResult = {
   chars: Array<[string, number]>;
 };
 
+/**
+ * ORT intra-op thread count for a recogniser session.
+ *
+ * `S3SI_ORT_THREADS=<n>` (positive integer) overrides everything; otherwise
+ * the caller supplies a hardware-derived default.  Reading the env is
+ * best-effort so a file-runner command without `--allow-env` still works.
+ */
+export function ortThreads(fallback: number): number {
+  try {
+    const raw = Deno.env.get("S3SI_ORT_THREADS")?.trim();
+    if (raw) {
+      const value = Number(raw);
+      if (Number.isFinite(value) && value >= 1) return Math.floor(value);
+    }
+  } catch {
+    // No env permission: keep the computed default.
+  }
+  return Math.max(1, Math.floor(fallback));
+}
+
+/** Default CTC threads: 2 on 8+ logical cores, 1 on small machines. */
+function defaultCtcThreads(): number {
+  const cores = navigator.hardwareConcurrency || 4;
+  return Math.min(2, Math.max(1, Math.floor(cores / 4)));
+}
+
 export class CtcRecognizer {
   #session: ort.InferenceSession;
   #inputName: string;
@@ -326,11 +352,13 @@ export class CtcRecognizer {
     modelPath: string,
     dictPath: string,
   ): Promise<CtcRecognizer> {
-    // The offline reference pins each CTC head to one intra-op thread.  These
-    // heads are small; letting every inference fan out across all cores just
-    // starves the context model and the frame reader without reducing latency.
+    // The offline reference pins each CTC head to one intra-op thread; these
+    // heads are small and letting every inference fan out across all cores
+    // starves the context model.  On a multi-core box two intra-op threads
+    // measurably cut PP-OCRv5 latency (death/feed reads) without starving the
+    // frame loop; small machines stay at 1.  `S3SI_ORT_THREADS` overrides.
     const session = await ort.InferenceSession.create(modelPath, {
-      intraOpNumThreads: 1,
+      intraOpNumThreads: ortThreads(defaultCtcThreads()),
       interOpNumThreads: 1,
       graphOptimizationLevel: "all",
     });
@@ -683,6 +711,29 @@ export function hasDeathText(crop: Crop): boolean {
   return deathLines(crop).length > 0;
 }
 
+/**
+ * Cheap kill-feed pre-check: is there any bright horizontal text band inside
+ * the feed's text column?  Bright gameplay ink and HUD splashes sit left of
+ * the text column (icons) or are too short to be a row, so this rejects most
+ * frames in a couple of milliseconds and lets the caller skip PP-OCRv5.
+ */
+export function hasKillfeedCandidate(crop: Crop): boolean {
+  const tx1 = KILLFEED_TEXT.x1 - KILLFEED.x1;
+  const tx2 = KILLFEED_TEXT.x2 - KILLFEED.x1;
+  for (
+    const line of findTextLines(crop, {
+      threshold: 200,
+      minHeight: 18,
+      maxLines: 5,
+    })
+  ) {
+    const x1 = Math.max(line.x1, tx1);
+    const x2 = Math.min(line.x2, tx2);
+    if (x2 - x1 >= 40) return true;
+  }
+  return false;
+}
+
 /** Grammar-constrained respawn strings, `00`..`30` seconds. */
 export const RESPAWN_CANDIDATES = Array.from(
   { length: 31 },
@@ -972,39 +1023,43 @@ export class SplatoonOCR {
       a,
       b,
     ) => (b.x2 - b.x1) * (b.y2 - b.y1) - (a.x2 - a.x1) * (a.y2 - a.y1));
-    let best: TimerReading | null = null;
+    if (!lines.length) {
+      return { seconds: null, text: "", confidence: 0, rejected: true };
+    }
+    // Fast path: the game-font digit classifier on the candidate lines.  It is
+    // far cheaper and far more accurate than PP-OCRv5 on this plate.
     for (const line of lines.slice(0, 3)) {
       const lineCrop = crop.sub(line.x1, line.y1, line.x2, line.y2);
-      const gray = lineCrop.gray();
       const digits = await this.#digits.readGray(
-        gray,
+        lineCrop.gray(),
         lineCrop.width,
         lineCrop.height,
         3,
       );
-      if (digits) {
-        const minutes = Number(digits.text[0]);
-        const seconds = Number(digits.text.slice(1));
-        if (
-          minutes >= 0 && minutes <= 5 && seconds >= 0 && seconds < 60 &&
-          digits.confidence >= 0.75
-        ) {
-          return {
-            seconds: minutes * 60 + seconds,
-            text: digits.text,
-            confidence: digits.confidence,
-            rejected: false,
-          };
-        }
+      if (!digits) continue;
+      const minutes = Number(digits.text[0]);
+      const seconds = Number(digits.text.slice(1));
+      if (
+        minutes >= 0 && minutes <= 5 && seconds >= 0 && seconds < 60 &&
+        digits.confidence >= 0.75
+      ) {
+        return {
+          seconds: minutes * 60 + seconds,
+          text: digits.text,
+          confidence: digits.confidence,
+          rejected: false,
+        };
       }
-      const result = await this.#rec.recognize(lineCrop, {
-        pad: adaptivePad(lineCrop.height),
-      });
-      const reading = parseTimer(result.text, result.confidence);
-      if (!reading.rejected) return reading;
-      if (!best || result.confidence > best.confidence) best = reading;
     }
-    return best ?? { seconds: null, text: "", confidence: 0, rejected: true };
+    // Slow fallback: one PP-OCRv5 read of the largest candidate line only.
+    // At 2 Hz a three-line sweep costs ~100 ms per bright-HUD frame and buys
+    // almost nothing over the widest line.
+    const largest = lines[0];
+    const lineCrop = crop.sub(largest.x1, largest.y1, largest.x2, largest.y2);
+    const result = await this.#rec.recognize(lineCrop, {
+      pad: adaptivePad(lineCrop.height),
+    });
+    return parseTimer(result.text, result.confidence);
   }
 
   respawn(
@@ -1075,6 +1130,15 @@ export class SplatoonOCR {
         texts.push(result.text.trim());
         confidences.push(result.confidence);
       }
+      // The banner wraps one sentence across two or three lines ("因" / "墨水"
+      // / "而阵亡"), so parse what is accumulated after every read and stop as
+      // soon as it is a classifiable cause/player sentence.  Reading the
+      // remaining 1-2 lines would double the p90 cost for no extra information.
+      const confidence = confidences.length
+        ? confidences.reduce((a, b) => a + b, 0) / confidences.length
+        : 0;
+      const reading = parseDeath(texts, confidence);
+      if (reading.kind === "cause" || reading.kind === "player") return reading;
     }
     const confidence = confidences.length
       ? confidences.reduce((a, b) => a + b, 0) / confidences.length

@@ -70,7 +70,53 @@
       logPath: "/tmp/s3si-verify-data/profiles/prof-main/s3si.log",
       profileSizeLabel: "12 KB",
     },
+    {
+      id: "prof-second",
+      name: "Fresh Squid",
+      dir: "/tmp/s3si-verify-data/profiles/prof-second",
+      profilePath: "/tmp/s3si-verify-data/profiles/prof-second/profile.json",
+      enabled: true,
+      intervalMinutes: 30,
+      exporters: ["stat.ink"],
+      userLang: "zh-CN",
+      nxapiClientId: "",
+      statInkApiKey: "",
+      splashcatApiKey: "",
+      tokenFile: "",
+      fileExportPath: "./export",
+      cacheDir: "./cache",
+      hasSessionToken: false,
+      hasGToken: false,
+      nxapiConsent: false,
+      lastRunAt: "",
+      lastSuccessAt: "",
+      nextRunAt: "",
+      lastError: "",
+      setupError: "请先在设置中填写 stat.ink API key",
+      lastUploaded: 0,
+      running: false,
+      logPath: "/tmp/s3si-verify-data/profiles/prof-second/s3si.log",
+      profileSizeLabel: "2 KB",
+    },
   ];
+
+  // Mirrors gui/profile.go setupError: exporter presence first, then the API
+  // keys each selected exporter needs.
+  const computeSetupError = (p) => {
+    if (!p.exporters || p.exporters.length === 0) return "请选择一个导出目标";
+    for (const name of p.exporters) {
+      if (name === "stat.ink" && !p.statInkApiKey) {
+        return "请先在设置中填写 stat.ink API key";
+      }
+      if (name === "splashcat" && !p.splashcatApiKey) {
+        return "请先在设置中填写 Splashcat API key";
+      }
+    }
+    return "";
+  };
+
+  const cloneProfiles = () => profiles.map((p) => ({ ...p }));
+  const broadcastProfiles = () => emit("profiles:changed", cloneProfiles());
 
   let liveSettings = {
     sourceKind: "live",
@@ -125,6 +171,7 @@
     error: "",
     running: false,
     url: "http://127.0.0.1:8765/",
+    replayUrl: "",
     port: 8765,
     sourceKind: "live",
     source: "OBS Virtual Camera",
@@ -144,11 +191,74 @@
   let liveLogs = [];
   const copiedTexts = [];
 
+  // Shape of /healthz as consumed by the live page; patches may set only the
+  // fields they care about, the rest stays at these safe defaults.
+  const liveHealthDefaults = {
+    active: false,
+    error: "",
+    battleId: 0,
+    kills: 0,
+    deaths: 0,
+    assists: 0,
+    aliveSelf: 0,
+    aliveEnemy: 0,
+    teamKills: 0,
+    teamDeaths: 0,
+    battleT: 0,
+    timer: 0,
+    hasTimer: false,
+    fps: 0,
+    scene: "",
+    context: "",
+    hmm: "",
+    confidence: 0,
+    lagMs: 0,
+    processMs: 0,
+    queueDepth: 0,
+    queueMs: 0,
+    droppedFrames: 0,
+    layoutX: 0,
+    layoutY: 0,
+    hasLayout: false,
+  };
+
   const handlers = {
     "S3SI.AppInfo": () => ({ ...appInfo }),
-    "S3SI.Profiles": () => profiles.map((p) => ({ ...p })),
+    "S3SI.Profiles": () => cloneProfiles(),
     "S3SI.Runtime": () => ({ ...runtimeView }),
     "S3SI.Logs": () => [],
+    "S3SI.SaveProfile": (input) => {
+      const index = profiles.findIndex((p) => p.id === input.id);
+      if (index < 0) throw new Error("profile 不存在");
+      // Settings stay editable while a run is active; the backend merges the
+      // change into profile.json so the running upload keeps its own writes.
+      const next = {
+        ...profiles[index],
+        name: input.name,
+        enabled: input.enabled,
+        intervalMinutes: input.intervalMinutes,
+        exporters: input.exporters
+          ? input.exporters.slice()
+          : profiles[index].exporters,
+        userLang: input.userLang,
+        nxapiClientId: input.nxapiClientId,
+        statInkApiKey: input.statInkApiKey,
+        splashcatApiKey: input.splashcatApiKey,
+        tokenFile: input.tokenFile,
+        fileExportPath: input.fileExportPath,
+        cacheDir: input.cacheDir,
+      };
+      next.setupError = computeSetupError(next);
+      profiles[index] = next;
+      broadcastProfiles();
+      return { ...next };
+    },
+    "S3SI.CancelRun": (id) => {
+      const profile = profiles.find((p) => p.id === id);
+      if (!profile) return;
+      profile.running = false;
+      broadcastProfiles();
+    },
     "S3SI.SetLanguage": (lang) => {
       runtimeView = {
         ...runtimeView,
@@ -166,6 +276,9 @@
         ...liveStatus,
         port: liveSettings.port,
         url: `http://127.0.0.1:${liveSettings.port}/`,
+        replayUrl: liveStatus.running && liveSettings.sourceKind === "file"
+          ? `http://127.0.0.1:${liveSettings.port}/player`
+          : "",
         sourceKind: liveSettings.sourceKind,
         source: liveSettings.sourceKind === "file"
           ? liveSettings.file
@@ -209,12 +322,17 @@
       emit("live:changed", { ...liveStatus });
     },
     "S3SI.StartLive": () => {
+      const replayUrl = liveSettings.sourceKind === "file"
+        ? `http://127.0.0.1:${liveSettings.port}/player`
+        : "";
       liveStatus = {
         ...liveStatus,
         state: "starting",
         running: true,
         message: "正在启动实时识别",
         error: "",
+        sourceKind: liveSettings.sourceKind,
+        replayUrl,
       };
       emit("live:changed", { ...liveStatus });
     },
@@ -228,6 +346,7 @@
         health: null,
         progress: null,
         clients: 0,
+        replayUrl: "",
       };
       emit("live:changed", { ...liveStatus });
     },
@@ -235,6 +354,7 @@
       copiedTexts.push(String(text));
     },
     "S3SI.OpenLiveURL": () => {},
+    "S3SI.OpenReplayURL": () => {},
     "S3SI.OpenLiveLog": () => {},
     "S3SI.PickLiveFile": () => "/tmp/sample-splatoon3-battle.mp4",
     "S3SI.PickFFmpegFile": () => "/opt/homebrew/bin/ffmpeg",
@@ -303,11 +423,22 @@
     },
     getCopiedTexts: () => copiedTexts.slice(),
     getLiveSettings: () => ({ ...liveSettings }),
+    getProfiles: () => cloneProfiles(),
+    setProfileRunning: (id, running) => {
+      const profile = profiles.find((p) => p.id === id);
+      if (!profile) return false;
+      profile.running = running;
+      broadcastProfiles();
+      return true;
+    },
     setLiveInfo: (patch) => {
       liveInfo = { ...liveInfo, ...patch };
     },
     setLiveStatus: (patch) => {
       liveStatus = { ...liveStatus, ...patch };
+      if (patch && patch.health) {
+        liveStatus.health = { ...liveHealthDefaults, ...patch.health };
+      }
       emit("live:changed", { ...liveStatus });
     },
     pushLiveLog: (stream, text) => {

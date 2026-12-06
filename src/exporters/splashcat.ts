@@ -13,6 +13,7 @@ import {
 import { base64, msgpack, Mutex } from "../../deps.ts";
 import { APIError } from "../APIError.ts";
 import { Env } from "../env.ts";
+import { retryTransient } from "../utils.ts";
 import {
   Gear,
   Player,
@@ -52,24 +53,26 @@ class SplashcatAPI {
   }
 
   async uuidList(): Promise<string[]> {
-    const fetch = this.env.newFetcher();
-    const response = await fetch.get({
-      url: `${this.splashcat}/battles/api/recent/`,
-      headers: this.requestHeaders(),
-    });
-    await checkResponse(response);
-
-    const recentBattlesData: SplashcatRecentBattleIds = await response.json();
-    const recentBattleIds = recentBattlesData.battle_ids;
-
-    if (!Array.isArray(recentBattleIds)) {
-      throw new APIError({
-        response,
-        json: recentBattlesData,
+    return await retryTransient(async () => {
+      const fetch = this.env.newFetcher();
+      const response = await fetch.get({
+        url: `${this.splashcat}/battles/api/recent/`,
+        headers: this.requestHeaders(),
       });
-    }
+      await checkResponse(response);
 
-    return recentBattleIds;
+      const recentBattlesData: SplashcatRecentBattleIds = await response.json();
+      const recentBattleIds = recentBattlesData.battle_ids;
+
+      if (!Array.isArray(recentBattleIds)) {
+        throw new APIError({
+          response,
+          json: recentBattlesData,
+        });
+      }
+
+      return recentBattleIds;
+    });
   }
 
   async postBattle(body: SplashcatUpload) {
@@ -141,31 +144,33 @@ export class SplashcatExporter implements GameExporter {
     this.uploadMode = uploadMode;
   }
   async exportGame(game: Game): Promise<ExportResult> {
-    if (game.type === "VsInfo") {
-      const battle = await this.mapBattle(game);
-      const body: SplashcatUpload = {
-        battle,
-        data_type: "splashcat",
-        uploader_agent: {
-          name: AGENT_NAME,
-          version: S3SI_VERSION,
-          extra: `Upload Mode: ${this.uploadMode}`,
-        },
-      };
-      const resp = await this.api.postBattle(body);
+    return await retryTransient(async (): Promise<ExportResult> => {
+      if (game.type === "VsInfo") {
+        const battle = await this.mapBattle(game);
+        const body: SplashcatUpload = {
+          battle,
+          data_type: "splashcat",
+          uploader_agent: {
+            name: AGENT_NAME,
+            version: S3SI_VERSION,
+            extra: `Upload Mode: ${this.uploadMode}`,
+          },
+        };
+        const resp = await this.api.postBattle(body);
 
-      return {
-        status: "success",
-        url: resp.battle_id
-          ? `https://splashcat.ink/battles/${resp.battle_id}/`
-          : undefined,
-      };
-    } else {
-      return {
-        status: "skip",
-        reason: "Splashcat does not support Salmon Run or Side Order",
-      };
-    }
+        return {
+          status: "success",
+          url: resp.battle_id
+            ? `https://splashcat.ink/battles/${resp.battle_id}/`
+            : undefined,
+        };
+      } else {
+        return {
+          status: "skip",
+          reason: "Splashcat does not support Salmon Run or Side Order",
+        };
+      }
+    });
   }
 
   static getGameId(id: string) {

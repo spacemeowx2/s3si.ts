@@ -5,9 +5,10 @@
  * expensive OCR readers are event-scheduled instead of run on every frame:
  *
  *   timer    2 Hz, always (cheap; proves the battle HUD is up)
- *   death    2 Hz while a battle is open
+ *   death    immediately on a banner onset, then 2 Hz (4-px bright signature)
  *   respawn  2 Hz while a battle is open and the HMM believes the player is dead
- *   feed     2.5 Hz while a battle is open
+ *   feed     immediately on a text-column change, then 0.4 s, and never at all
+ *            when the fast `hasKillfeedCandidate` pre-check sees no text band
  *
  * Recognition never gates a state for a fixed time.  The HMM owns the screen
  * state; the scheduler only decides when to spend an inference.
@@ -26,7 +27,12 @@ import {
   OnlineFusion,
   type StepEvent,
 } from "./temporal.ts";
-import { Crop, hasDeathText, SplatoonOCR } from "./ocr.ts";
+import {
+  Crop,
+  hasDeathText,
+  hasKillfeedCandidate,
+  SplatoonOCR,
+} from "./ocr.ts";
 import { NameBook } from "./names.ts";
 import { type LlmNameOptions, recognizeName } from "./llm-name.ts";
 import { bgrToPngDataUrl } from "./png.ts";
@@ -148,6 +154,10 @@ export type PipelineState = {
   process_ms?: number;
   /** Live mailbox: raw frames dropped before they reached the decoders. */
   dropped_frames?: number;
+  /** Live buffer: raw frames still queued behind the last decoded frame. */
+  queue_depth?: number;
+  /** Live buffer: queued backlog expressed as video time, in ms. */
+  queue_ms?: number;
   /** Measured or explicit top-HUD offset in nominal 1920x1080 space. */
   layout_offset?: LayoutOffset;
 };
@@ -188,6 +198,10 @@ const MIN_TIMER_CONFIDENCE = 0.8;
  * Coarse white-text signature of the kill-feed text column.  The feed is a
  * static stack of rows; only a new row changes the signature, so unchanged
  * frames skip both OCR heads.  This is a content trigger, not a hold timer.
+ *
+ * The 205 luma threshold matches `findTextLines` / `hasKillfeedCandidate`:
+ * with 170 every bright ink splash and map bloom behind the feed counted as a
+ * signature change and re-ran PP-OCRv5 several times per second.
  */
 function feedSignature(crop: Crop): number {
   let hash = 2166136261;
@@ -196,8 +210,29 @@ function feedSignature(crop: Crop): number {
     for (let x = x0; x < crop.width; x += 2) {
       const i = (y * crop.width + x) * 3;
       const luma = (crop.data[i] + crop.data[i + 1] + crop.data[i + 2]) / 3;
-      if (luma >= 170) {
+      if (luma >= 205) {
         hash ^= ((x << 9) | y) >>> 0;
+        hash = Math.imul(hash, 16777619) >>> 0;
+      }
+    }
+  }
+  return hash;
+}
+
+/**
+ * Quantized bright-pixel hash of the death banner.  Sampling every 4th pixel
+ * keeps this ~6k luma reads (well under a millisecond) while the 4-px cell
+ * quantization ignores glyph antialiasing, so a static banner keeps one
+ * signature and a new banner (different cause/player text) changes it.
+ */
+function deathSignature(crop: Crop): number {
+  let hash = 2166136261;
+  for (let y = 0; y < crop.height; y += 4) {
+    for (let x = 0; x < crop.width; x += 4) {
+      const i = (y * crop.width + x) * 3;
+      const luma = (crop.data[i] + crop.data[i + 1] + crop.data[i + 2]) / 3;
+      if (luma >= 205) {
+        hash ^= (((x >> 2) << 9) | (y >> 2)) >>> 0;
         hash = Math.imul(hash, 16777619) >>> 0;
       }
     }
@@ -221,6 +256,8 @@ export class LivePipeline {
   #frames = 0;
   #feedSig = -1;
   #lastFeedOcrT = -Infinity;
+  /** Bright-text signature of the last checked death banner. */
+  #deathSig = -1;
   #names = new NameBook();
   #llmQueue: Array<() => Promise<void>> = [];
   #llmInFlight = 0;
@@ -247,6 +284,8 @@ export class LivePipeline {
   #lastCapturedAtMs: number | undefined;
   #droppedBase = 0;
   #droppedInRun = 0;
+  /** Live buffer: raw frames still queued behind the last decoded frame. */
+  #queueDepth: number | undefined;
   /** Wall time the last process() call took, in ms. */
   #processMs = 0;
   #log: (line: string) => void;
@@ -331,6 +370,7 @@ export class LivePipeline {
       this.#lastCapturedAtMs = frame.capturedAtMs;
     }
     if (frame.dropped !== undefined) this.#droppedInRun = frame.dropped;
+    if (frame.queueDepth !== undefined) this.#queueDepth = frame.queueDepth;
     if (this.#cache.feed && frame.t - this.#cache.feed.t > 0.6) {
       this.#cache.feed = null;
     }
@@ -428,35 +468,45 @@ export class LivePipeline {
     // The feed is also visible on the death cam and the X-map.  Only the
     // result/menu screens replace it.
     const feedVisible = signals.result_screen !== true && signals.menu !== true;
-    if (active && signals.hud === true) {
+    // Death screens on real recordings often classify as `map_open` with no
+    // readable timer (the HUD is hidden behind the death card).  Requiring a
+    // `hud` signal skipped `deathCrop` there and missed 2 of 6 deaths, so the
+    // map without a live timer is a death-banner candidate too.
+    if (
+      active &&
+      (signals.hud === true || (signals.map_open === true && !liveTimerNow))
+    ) {
       // Layout trigger first: the banner is a large centre text block.  That
       // tells us a death may have started on this frame without paying for the
-      // recogniser on every ordinary frame.  The stride keeps a slow refresh
-      // when the trigger is quiet (a dim or partially covered banner).
-      const candidate = hasDeathText(frame.death);
-      if (!candidate) {
-        if (signals.hud === true) {
-          this.#cache.death = {
-            t: frame.t,
-            visible: false,
-            kind: null,
-            confidence: 0,
-          };
-        }
-      } else if (!this.#cache.death.visible || this.#frames % 2 === 0) {
-        // Re-read the text while any large centre line is present.  The
-        // respawn prompt and other centre panels also satisfy the layout
-        // trigger, so a cached "death visible" must not live forever.
-        const reading = await this.#ocr.deathCrop(frame.death);
+      // recogniser on every ordinary frame.
+      if (!hasDeathText(frame.death)) {
         this.#cache.death = {
           t: frame.t,
-          visible: reading.kind === "cause" || reading.kind === "player",
-          kind: reading.kind,
-          confidence: reading.confidence,
+          visible: false,
+          kind: null,
+          confidence: 0,
         };
-        if (this.#opts.trace) this.#log(`  death ${this.#cache.death.kind}`);
+        this.#deathSig = -1;
       } else {
-        this.#cache.death.t = frame.t;
+        const signature = deathSignature(frame.death);
+        const changed = signature !== this.#deathSig;
+        const fresh = frame.t - this.#cache.death.t < 0.5;
+        if (!changed && fresh) {
+          // Same banner inside the hold window: no new inference.  Keep the
+          // timestamp alive while it is visible so the HMM sees continuity.
+          if (this.#cache.death.visible) this.#cache.death.t = frame.t;
+        } else if (
+          changed && !this.#cache.death.visible &&
+          frame.t - this.#cache.death.t >= 0.2
+        ) {
+          // First onset: read immediately instead of waiting for the stride.
+          await this.#readDeath(frame.death, frame.t, signature);
+        } else if (this.#frames % DEATH_STRIDE === 0) {
+          // Changed or stale while the same banner is up: refresh at 2 Hz.
+          // The respawn prompt and other centre panels also satisfy the
+          // layout trigger, so a cached "death visible" must not live forever.
+          await this.#readDeath(frame.death, frame.t, signature);
+        }
       }
     }
 
@@ -494,8 +544,18 @@ export class LivePipeline {
     if (active && feedVisible) {
       const signature = feedSignature(frame.feed);
       const changed = signature !== this.#feedSig;
-      const due = this.#frames % FEED_STRIDE === 0;
-      if ((changed || due) && frame.t - this.#lastFeedOcrT >= 0.1) {
+      // A new row is fully visible only until the next row pushes it up, so it
+      // must be read as soon as the text column changes; unchanged frames only
+      // need a 0.4 s refresh.  The 0.1 s floor caps an animated feed.
+      const due = frame.t - this.#lastFeedOcrT >= 0.4;
+      if (!hasKillfeedCandidate(frame.feed)) {
+        // No bright text band in the feed column at all (<0.5 ms): no row can
+        // exist, so skip PP-OCRv5 entirely.  Bright ink splashes behind the
+        // feed used to trigger a full recogniser sweep several times a second.
+        this.#cache.feed = null;
+        this.#feedSig = signature;
+        this.#lastFeedOcrT = frame.t;
+      } else if ((changed || due) && frame.t - this.#lastFeedOcrT >= 0.1) {
         this.#feedSig = signature;
         this.#lastFeedOcrT = frame.t;
         const rows = await this.#ocr.killfeedCrop(
@@ -538,6 +598,10 @@ export class LivePipeline {
             }`,
           );
         }
+      } else if (this.#cache.feed) {
+        // Unchanged row inside the refresh window: keep the tracker timeline
+        // continuous without paying for another PP-OCRv5 sweep.
+        this.#cache.feed.t = frame.t;
       }
     } else if (!active) {
       this.#cache.feed = null;
@@ -637,6 +701,19 @@ export class LivePipeline {
 
   finish(): PipelineEvent[] {
     return this.#mapEvents(this.#fusion.finalize(), this.#lastT);
+  }
+
+  /** One death-banner OCR read, remembering the signature it was read at. */
+  async #readDeath(crop: Crop, t: number, signature: number): Promise<void> {
+    this.#deathSig = signature;
+    const reading = await this.#ocr.deathCrop(crop);
+    this.#cache.death = {
+      t,
+      visible: reading.kind === "cause" || reading.kind === "player",
+      kind: reading.kind,
+      confidence: reading.confidence,
+    };
+    if (this.#opts.trace) this.#log(`  death ${this.#cache.death.kind}`);
   }
 
   #deadPosterior(): number {
@@ -779,7 +856,10 @@ export class LivePipeline {
     }
 
     let deathBanner: boolean | null = null;
-    if (active && hud !== false) {
+    // The death card is also drawn over the X-map (and its frames often
+    // classify as `map_open` with `hud === false`), so the map is a valid
+    // banner surface: unknown until the banner text is read, not "absent".
+    if (active && (hud !== false || map === true)) {
       if (deathFresh && death.visible) deathBanner = true;
       else if (map === true) deathBanner = null;
       else deathBanner = false;
@@ -857,6 +937,7 @@ export class LivePipeline {
           kind: null,
           confidence: 0,
         };
+        this.#deathSig = -1;
         this.#cache.respawn = { t: -Infinity, seconds: null, confidence: 0 };
         return {
           type: "session_start",
@@ -1085,6 +1166,14 @@ export class LivePipeline {
       ...(this.#layoutOffset ? { layout_offset: this.#layoutOffset } : {}),
       ...(!this.#opts.file || this.#droppedBase + this.#droppedInRun > 0
         ? { dropped_frames: this.#droppedBase + this.#droppedInRun }
+        : {}),
+      ...(this.#queueDepth !== undefined
+        ? {
+          queue_depth: this.#queueDepth,
+          queue_ms: Math.round(
+            this.#queueDepth * 1000 / (this.#opts.fps ?? 10),
+          ),
+        }
         : {}),
     };
   }

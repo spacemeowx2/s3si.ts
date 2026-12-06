@@ -63,3 +63,26 @@ Deno.test("LLM apply merges dakuten variants and exposes knownNames", () => {
   assertEquals(merged?.name, "おあげ");
   assertEquals(merged?.merged, [b.id]);
 });
+
+Deno.test("shared clan suffix does not merge different players", () => {
+  // Real m1129 row: two opponents sharing the `*AyKr` suffix scored 0.667.
+  const book = new NameBook();
+  const ayase = book.observe("アヤセ*AyKr", 0.9, 10);
+  const karara = book.observe("カララ*AyKr", 0.9, 12);
+  assertEquals(karara.id === ayase.id, false);
+});
+
+Deno.test("shared bracket prefix does not merge different players", () => {
+  const book = new NameBook();
+  const alice = book.observe("[CLAN]alice", 0.9, 10);
+  const bob = book.observe("[CLAN]bob", 0.9, 12);
+  assertEquals(bob.id === alice.id, false);
+});
+
+Deno.test("a one-glyph kana typo still merges under the shared suffix", () => {
+  const book = new NameBook();
+  const first = book.observe("アヤセ*AyKr", 0.9, 10);
+  const typo = book.observe("アヤせ*AyKr", 0.9, 12);
+  assertEquals(typo.id, first.id);
+  assertEquals(typo.isNew, false);
+});

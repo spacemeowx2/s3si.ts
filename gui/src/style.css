@@ -2352,10 +2352,13 @@ input::placeholder {
 
 .live-segment .segment {
   flex: 1;
+  min-width: 0;
+  padding: 0 8px;
   border-radius: 8px;
   color: var(--text-2);
   font-size: 12px;
   font-weight: 560;
+  white-space: nowrap;
   transition: background 0.15s, color 0.15s;
 }
 
@@ -2546,4 +2549,558 @@ input::placeholder {
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+
+/* ----------------------------------------------------- quick setup & tech */
+
+.quick-setup-card {
+  padding: 18px 20px;
+  border-color: color-mix(in srgb, var(--accent) 22%, var(--border));
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent-soft) 55%, transparent), transparent 62%),
+    var(--panel);
+}
+
+.quick-setup-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.quick-setup-skip {
+  flex: none;
+}
+
+.quick-setup-head h3 {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.quick-setup-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.quick-setup-step {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+
+.quick-setup-step.done {
+  border-color: color-mix(in srgb, var(--ok) 30%, var(--border));
+  background: color-mix(in srgb, var(--ok-soft) 45%, var(--panel-2));
+}
+
+.quick-setup-index {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--panel-3);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.quick-setup-step.done .quick-setup-index {
+  background: var(--ok);
+  color: #fff;
+}
+
+.quick-setup-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.quick-setup-body strong {
+  font-size: 12.5px;
+  font-weight: 620;
+}
+
+.quick-setup-body small {
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.quick-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.quick-setup-key {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.quick-setup-key input {
+  flex: 1 1 220px;
+  min-width: 0;
+}
+
+.quick-setup-key .btn,
+.quick-setup-key .field-link {
+  flex: none;
+}
+
+.settings-running-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 11px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent-2) 32%, var(--border));
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--info-soft) 60%, var(--panel));
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.settings-running-banner .icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--accent-2);
+}
+
+.settings-running-banner p {
+  min-width: 0;
+}
+
+.overview-tech-details {
+  margin-top: 4px;
+  border-top: 1px solid var(--border);
+}
+
+.overview-tech-details summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 0 2px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+}
+
+.overview-tech-details summary::-webkit-details-marker {
+  display: none;
+}
+
+.overview-tech-details summary .icon {
+  transition: transform 0.18s;
+}
+
+.overview-tech-details[open] summary .icon {
+  transform: rotate(90deg);
+}
+
+.overview-tech-details .info-row:first-of-type {
+  padding-top: 10px;
+}
+
+/* ------------------------------------------------- live guided workspace */
+
+.live-mode-segment {
+  max-width: 420px;
+  margin-bottom: 12px;
+}
+
+.live-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.live-guide-step {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-2);
+}
+
+.live-guide-step.done {
+  border-color: color-mix(in srgb, var(--ok) 28%, var(--border));
+  background: color-mix(in srgb, var(--ok-soft) 40%, var(--panel-2));
+}
+
+.live-guide-index {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.live-guide-step.done .live-guide-index {
+  background: var(--ok);
+  color: #fff;
+}
+
+.live-guide-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.live-guide-body > strong,
+.live-guide-head > strong {
+  font-size: 12.5px;
+  font-weight: 640;
+}
+
+.live-guide-body small {
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.live-guide-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.live-guide-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.live-guide-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--panel-3);
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.live-guide-pill.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.live-guide-pill.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.live-guide-pill.idle {
+  background: var(--panel-3);
+  color: var(--text-3);
+}
+
+.live-file-guide {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 14px;
+}
+
+.live-health-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.live-health-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text);
+  font-weight: 620;
+}
+
+.live-health-pill.tone-ok {
+  color: var(--ok);
+}
+
+.live-health-pill.tone-warn {
+  color: var(--warn);
+}
+
+.live-health-pill.tone-idle {
+  color: var(--text-3);
+}
+
+.live-health-sep {
+  width: 1px;
+  height: 14px;
+  background: var(--border-strong);
+}
+
+.live-health-obs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+}
+
+.live-health-obs.on {
+  color: var(--ok);
+}
+
+.live-health-uptime {
+  margin-left: auto;
+  color: var(--text-3);
+  font-family: var(--mono);
+}
+
+.live-replay-card {
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel-2);
+}
+
+.live-replay-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+}
+
+.live-replay-title {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.live-replay-title strong {
+  font-size: 12.5px;
+  font-weight: 640;
+}
+
+.live-replay-title small {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.live-replay-title code {
+  color: var(--accent-text);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  overflow-wrap: anywhere;
+}
+
+.live-replay-frame-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  overflow: hidden;
+  border-radius: 10px;
+  background: #000;
+}
+
+.live-replay-frame {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.live-replay-empty {
+  display: grid;
+  place-items: center;
+  min-height: 180px;
+  border-style: dashed;
+  border-color: var(--border-strong);
+  text-align: center;
+}
+
+.live-replay-placeholder {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  max-width: 430px;
+  padding: 10px;
+}
+
+.live-replay-placeholder strong {
+  font-size: 13px;
+  font-weight: 640;
+}
+
+.live-replay-placeholder p {
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+.live-replay-icon {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  margin-bottom: 2px;
+  border-radius: 50%;
+  background: var(--panel);
+  color: var(--accent-text);
+  box-shadow: var(--shadow);
+}
+
+.live-advanced {
+  margin-top: 2px;
+}
+
+.live-advanced-hint {
+  padding: 0 20px;
+  margin-top: -2px;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.live-metrics {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 8px;
+  padding: 14px 20px 0;
+}
+
+.live-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+
+.live-metric span {
+  color: var(--text-3);
+  font-size: 10.5px;
+}
+
+.live-metric strong {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 640;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.live-advanced-section {
+  padding: 16px 20px 0;
+}
+
+.live-advanced-section h4 {
+  margin: 0 0 10px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.live-advanced-section .form-grid {
+  margin-top: 12px;
+}
+
+.live-advanced-section .live-toggle-grid {
+  margin-top: 14px;
+}
+
+.live-advanced .live-checks {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.live-advanced .live-runtime {
+  padding: 16px 0 0;
+}
+
+.live-advanced .live-actions {
+  padding: 14px 0 18px;
+}
+
+.live-logs-body {
+  padding: 0 20px 18px;
+}
+
+.live-logs-body h4 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 640;
+}
+
+.live-logs-body .log-box {
+  margin-top: 12px;
+}
+
+@media (max-width: 1100px) {
+  .live-metrics {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 860px) {
+  .live-mode-segment {
+    max-width: none;
+  }
+
+  .live-metrics,
+  .live-advanced .live-checks {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .live-health-uptime {
+    margin-left: 0;
+  }
 }

@@ -75,6 +75,52 @@ export async function retry<F extends () => Promise<unknown>>(
   throw lastError;
 }
 
+const TRANSIENT_HTTP_STATUS = new Set([429, 502, 503, 504]);
+
+/**
+ * Reports whether an error is worth retrying: a broken/half-open connection,
+ * a timeout, or a temporary server-side failure. Client errors (400/401/403/
+ * 404) and invalid data are never transient and must not be retried.
+ */
+export function isTransientNetworkError(err: unknown): boolean {
+  if (err instanceof APIError) {
+    return TRANSIENT_HTTP_STATUS.has(err.response?.status);
+  }
+  if (err instanceof TypeError) {
+    return true;
+  }
+  if (typeof err === "object" && err !== null) {
+    const name = (err as { name?: unknown }).name;
+    if (name === "AbortError" || name === "TimeoutError") {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Retries only transient network errors, with exponential backoff.
+ * `retries` is the number of extra attempts (2 retries = 3 attempts total).
+ */
+export async function retryTransient<F extends () => Promise<unknown>>(
+  f: F,
+  { retries = 2, baseDelayMs = 1000 }: {
+    retries?: number;
+    baseDelayMs?: number;
+  } = {},
+): Promise<PromiseReturnType<F>> {
+  for (let attempt = 0;; attempt++) {
+    try {
+      return await f() as PromiseReturnType<F>;
+    } catch (err) {
+      if (attempt >= retries || !isTransientNetworkError(err)) {
+        throw err;
+      }
+      await delay(baseDelayMs * 2 ** attempt);
+    }
+  }
+}
+
 const GLOBAL_CACHE: Record<string, { ts: number; value: unknown }> = {};
 export function cache<F extends () => Promise<unknown>>(
   f: F,

@@ -33,6 +33,8 @@ export interface LiveHealth {
   confidence: number;
   lagMs: number;
   processMs: number;
+  queueDepth: number;
+  queueMs: number;
   droppedFrames: number;
   layoutX: number;
   layoutY: number;
@@ -113,6 +115,7 @@ export interface LiveStatus {
   error: string;
   running: boolean;
   url: string;
+  replayUrl: string;
   port: number;
   sourceKind: string;
   source: string;
@@ -243,6 +246,7 @@ export const S3SI = {
   acceptNxapiConsent: bind<[string], void>("S3SI.AcceptNxapiConsent", (id: string) => [id]),
   appInfo: bind<[], AppInfo>("S3SI.AppInfo", () => []),
   cancelLogin: bind<[string], void>("S3SI.CancelLogin", (id: string) => [id]),
+  cancelRun: bind<[string], void>("S3SI.CancelRun", (id: string) => [id]),
   /** CheckGUIUpdate opens MyGo's signed auto-update window. */
   checkGUIUpdate: bind<[], void>("S3SI.CheckGUIUpdate", () => []),
   checkS3siUpdate: bind<[], UpdateInfo>("S3SI.CheckS3siUpdate", () => []),
@@ -266,6 +270,7 @@ export const S3SI = {
   openLiveURL: bind<[], void>("S3SI.OpenLiveURL", () => []),
   openLogFile: bind<[string], void>("S3SI.OpenLogFile", (id: string) => [id]),
   openProfileDir: bind<[string], void>("S3SI.OpenProfileDir", (id: string) => [id]),
+  openReplayURL: bind<[], void>("S3SI.OpenReplayURL", () => []),
   openSplatnet: bind<[string], void>("S3SI.OpenSplatnet", (id: string) => [id]),
   openURL: bind<[string], void>("S3SI.OpenURL", (raw: string) => [raw]),
   pauseAll: bind<[], void>("S3SI.PauseAll", () => []),
