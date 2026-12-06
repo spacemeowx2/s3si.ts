@@ -1,5 +1,19 @@
 # s3si GUI
 
+## 0.2.1
+
+- Improve live overlay pipeline buffering, OCR latency, death-screen detection,
+  and player name matching so transient CPU spikes no longer drop kills/deaths
+  or merge teammates sharing a clan tag.
+- Add an integrated video + overlay replay player (`/player` and `/media`)
+  embedded directly in the GUI's recording replay mode.
+- Fix hung uploads by adding 30s request timeouts, transient retries, Windows
+  WinINET system proxy pass-through, upload watchdogs, and a Cancel Upload
+  action; allow editing and saving profile settings while an upload is running.
+- Streamline onboarding with a 3-step Profile Quick Setup card, a simplified
+  Live Workspace with collapsible diagnostics/logs, and updated zh-CN/en/ja
+  translations.
+
 ## 0.2.0
 
 - Add the live recognition page: start/stop the OCR/context/temporal overlay,
