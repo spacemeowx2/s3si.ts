@@ -1,6 +1,6 @@
 # s3si GUI
 
-## 0.3.0-beta.1
+## 0.3.0
 
 - Upgrade the desktop shell to MyGo 1.0 (`v1.0.0-beta.2`). The framework's
   native-UI rewrite does not change the GUI's web frontend, its Go bindings
