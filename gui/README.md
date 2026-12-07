@@ -61,7 +61,13 @@ against the SHA-256 in `manifest.json`.
 
 ## Development
 
-Requirements: Go 1.27+, Node 20+ and Deno 2.x (only to build the bundles).
+Requirements: Go 1.27.3+, Node 22.6+ (or Bun) and Deno 2.x (only to build
+the bundles).
+
+On Linux the app needs GTK 4.14 or later and WebKitGTK 6.0 at run time
+(Ubuntu 24.04+, Debian 13+, Fedora 40+). MyGo 1.0 replaced the GTK 3 and
+WebKitGTK 4.1 backend with GTK 4 and WebKitGTK 6.0; the Debian, RPM and
+PKGBUILD packages declare the new dependencies.
 
 ```sh
 npm install
@@ -85,6 +91,11 @@ npm run bundle:s3si
 npm run bundle:live
 npm run build                 # mygo build for the current platform
 ```
+
+`npm run build` first checks that `resources/<goos>-<goarch>/bin/deno`
+exists. MyGo 1.0 signs that helper with `deno.entitlements` and fails the
+macOS build when it is missing, so run `npm run fetch:deno` after a fresh
+clone or whenever the check names it.
 
 Outputs are under `build/<goos>-<goarch>/`. MyGo produces a Windows installer
 (NSIS), a macOS `.app`/`.dmg` and Linux packages. On macOS the bundled Deno is

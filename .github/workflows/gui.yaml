@@ -65,6 +65,9 @@ jobs:
       - name: Test Go
         working-directory: gui
         run: go test ./...
+      - name: Vet Go and native UI
+        working-directory: gui
+        run: npx mygo vet
 
   bundle:
     if: startsWith(github.ref, 'refs/tags/s3si-bundle-')
@@ -102,7 +105,7 @@ jobs:
             target: darwin-arm64
           - os: macos-15-intel
             target: darwin-amd64
-          - os: ubuntu-22.04
+          - os: ubuntu-24.04
             target: linux-amd64
     runs-on: ${{ matrix.os }}
     steps:

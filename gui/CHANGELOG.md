@@ -1,5 +1,19 @@
 # s3si GUI
 
+## Unreleased (0.3.0-beta.1)
+
+- Upgrade the desktop shell to MyGo 1.0 (`v1.0.0-beta.2`). The framework's
+  native-UI rewrite does not change the GUI's web frontend, its Go bindings
+  or its signed update manifests, so installed apps update in place.
+- Linux now requires GTK 4.14 or later and WebKitGTK 6.0 (Ubuntu 24.04+,
+  Debian 13+, Fedora 40+). MyGo 1.0 replaced the GTK 3 and WebKitGTK 4.1
+  backend; the Debian, RPM and PKGBUILD packages declare the new
+  dependencies.
+- The Linux tray icon now uses D-Bus StatusNotifierItem instead of
+  AppIndicator.
+- `npm run build` checks for the bundled Deno runtime first and names the
+  `fetch:deno` command when it is missing.
+
 ## 0.2.2
 
 - Detect OBS processes separately from overlay WebSocket clients and distinguish
