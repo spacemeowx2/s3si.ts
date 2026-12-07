@@ -1,5 +1,17 @@
 # s3si GUI
 
+## 0.2.2
+
+- Detect OBS processes separately from overlay WebSocket clients and distinguish
+  "OBS running, overlay not attached" from "OBS not detected" with clear
+  refresh guidance.
+- Fix switching to recording replay mode while a live session is running, and
+  make the replay card an interactive picker/player with progress and error
+  states.
+- Probe video codecs once in `/media`, remux H.264/VP8/VP9/AV1 MKV files to
+  fragmented MP4, transcode HEVC/unsupported codecs to H.264 with automatic
+  loading/retry UI, and answer `HEAD` requests without spawning ffmpeg.
+
 ## 0.2.1
 
 - Improve live overlay pipeline buffering, OCR latency, death-screen detection,
