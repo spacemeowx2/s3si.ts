@@ -31,6 +31,27 @@ function stringOrNull(value: unknown): string | null {
   return typeof value === "string" && value.trim() !== "" ? value : null;
 }
 
+/**
+ * Nintendo wraps ids as base64 of `VsStage-21` / `Weapon-47`.
+ *
+ * The GraphQL types say `string`, so the wrapper survives until here; a plain
+ * value (`"21"`, a stat.ink number) is returned untouched. Without this the
+ * diff compares a decoded local id against base64 and reports a false
+ * mismatch on every real SplatNet battle.
+ */
+export function nintendoId(value: unknown): string | null {
+  const text = stringOrNull(value);
+  if (!text) return null;
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(text)) return text;
+  try {
+    const match = /^[A-Za-z]+-(.+)$/.exec(atob(text));
+    if (match) return match[1];
+  } catch {
+    // Not base64 after all; the raw value is still the best id we have.
+  }
+  return text;
+}
+
 /** Narrow localized stat.ink labels (`{zh_CN, en_US, ...}`) to a string. */
 function localized(value: unknown, prefer: string[]): string | null {
   const direct = stringOrNull(value);
@@ -105,7 +126,7 @@ function splatnetPlayer(
     team,
     is_self: player.isMyself === true,
     weapon: stringOrNull(player.weapon?.name),
-    weapon_id: stringOrNull(player.weapon?.id),
+    weapon_id: nintendoId(player.weapon?.id),
     abilities: [
       stringOrNull(player.headGear?.primaryGearPower?.name),
       ...(player.headGear?.additionalGearPowers ?? []).map((power) =>
@@ -159,7 +180,7 @@ export function truthFromSplatnet(
     mode: modeId(detail.vsMode?.mode),
     rule: ruleId(detail.vsRule?.rule),
     stage: stringOrNull(detail.vsStage?.name),
-    stage_id: stringOrNull(detail.vsStage?.id),
+    stage_id: nintendoId(detail.vsStage?.id),
     weapon: self?.weapon ?? null,
     weapon_id: self?.weapon_id ?? null,
     outcome: outcomeOf(detail.judgement),

@@ -147,6 +147,46 @@ Deno.test("a field neither side carries is truth_missing, not fillable", () => {
   assertEquals(mode.truth, null);
 });
 
+Deno.test("equal stage names agree even when the ids come from two namespaces", () => {
+  const diff = diffMatch(
+    local({ stage: "Undertow Spillway", stage_id: "3" }),
+    truth({ stage: "Undertow Spillway", stage_id: "4" }),
+    ALIGNED,
+  );
+  const stage = field(diff, "stage");
+  assertEquals(stage.status, "match");
+  assertEquals(stage.local, "Undertow Spillway");
+  assertEquals(stage.truth, "Undertow Spillway");
+});
+
+Deno.test("different stage names stay a mismatch", () => {
+  const diff = diffMatch(
+    local({ stage: "Undertow Spillway", stage_id: "3" }),
+    truth({ stage: "Robo ROM-en", stage_id: "4" }),
+    ALIGNED,
+  );
+  assertEquals(field(diff, "stage").status, "mismatch");
+});
+
+Deno.test("metadata agreement alone is not a confirmed pairing", () => {
+  const diff = diffMatch(
+    local({
+      self: {
+        kills: null,
+        deaths: null,
+        assists: null,
+        ka: null,
+        specials: null,
+        paint: null,
+      },
+    }),
+    truth(),
+    ALIGNED,
+  );
+  assertEquals(field(diff, "rule").status, "match");
+  assertEquals(diff.verdict, "needs_review");
+});
+
 Deno.test("event times are matched one-to-one inside the tolerance", () => {
   const result = matchTimes([130.3, 157.0], [130.0, 157.95, 208.0], 3);
   assertEquals(result.pairs.length, 2);

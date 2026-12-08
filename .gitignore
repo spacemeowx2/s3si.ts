@@ -30,3 +30,7 @@ video-analyzer/live_next/*.log
 
 # Automated PR acceptance worktrees and run artifacts
 .accept/
+
+# Synced SplatNet truth carries other players' names; keep it on this machine.
+# Re-create it with `deno run -A src/ground_truth/cli.ts sync`.
+data/ground-truth/truth/

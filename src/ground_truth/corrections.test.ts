@@ -99,6 +99,20 @@ Deno.test("a missing truth value cannot become a fill sample", () => {
   assertEquals(samples, []);
 });
 
+Deno.test("an unverified pairing never auto-fills or confirms", () => {
+  const samples = correctionsFromDiff(
+    diff([
+      field("rule", "AREA", "AREA", "match"),
+      field("self.paint", null, 1400, "local_missing"),
+    ]),
+    new Date("2026-12-01T00:00:00.000Z"),
+  );
+  assertEquals(samples.length, 1);
+  assertEquals(samples[0].field, "self.paint");
+  assertEquals(samples[0].action, "fill");
+  assertEquals(samples[0].confidence, "needs_review");
+});
+
 Deno.test("JSONL output is sorted by match then field", () => {
   const samples = [
     ...correctionsFromDiff(

@@ -1,24 +1,24 @@
 {
   "match_id": "2026-11-29_07-04-37@live_next",
-  "truth_battle_id": "2026-11-29_07-04-37",
-  "truth_source": "eval-truth",
-  "verdict": "confirmed",
+  "truth_battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMTI4VDIzMDUyMF9jYzBhMGMxZC1mMGUwLTRkNTUtOWU5My05MDkzMWZkNGU3NWM=",
+  "truth_source": "splatnet3",
+  "verdict": "needs_review",
   "alignment": {
     "status": "matched",
-    "battle_id": "2026-11-29_07-04-37",
-    "score": 99,
-    "seconds": null,
+    "battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMTI4VDIzMDUyMF9jYzBhMGMxZC1mMGUwLTRkNTUtOWU5My05MDkzMWZkNGU3NWM=",
+    "score": 4,
+    "seconds": 43,
     "reasons": [
-      "explicit match id"
+      "start within 43s"
     ],
     "candidates": [
       {
-        "battle_id": "2026-11-29_07-04-37",
-        "score": 99,
+        "battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMTI4VDIzMDUyMF9jYzBhMGMxZC1mMGUwLTRkNTUtOWU5My05MDkzMWZkNGU3NWM=",
+        "score": 4,
         "reasons": [
-          "explicit match id"
+          "start within 43s"
         ],
-        "seconds": null
+        "seconds": 43
       }
     ]
   },
@@ -34,47 +34,47 @@
     {
       "field": "mode",
       "local": null,
-      "truth": null,
+      "truth": "BANKARA",
       "delta": null,
-      "status": "truth_missing",
+      "status": "local_missing",
       "tolerance": null
     },
     {
       "field": "rule",
       "local": null,
-      "truth": null,
+      "truth": "CLAM",
       "delta": null,
-      "status": "truth_missing",
+      "status": "local_missing",
       "tolerance": null
     },
     {
       "field": "stage",
       "local": null,
-      "truth": null,
+      "truth": "Robo ROM-en",
       "delta": null,
-      "status": "truth_missing",
+      "status": "local_missing",
       "tolerance": null
     },
     {
       "field": "weapon",
       "local": null,
-      "truth": null,
+      "truth": "Order Shot Replica",
       "delta": null,
-      "status": "truth_missing",
+      "status": "local_missing",
       "tolerance": null
     },
     {
       "field": "self.kills",
       "local": 12,
-      "truth": 12,
-      "delta": 0,
-      "status": "match",
+      "truth": 16,
+      "delta": -4,
+      "status": "mismatch",
       "tolerance": 0
     },
     {
       "field": "self.kills_plus_assists",
       "local": null,
-      "truth": 16,
+      "truth": 19,
       "delta": null,
       "status": "local_missing",
       "tolerance": 0
@@ -90,7 +90,7 @@
     {
       "field": "self.assists",
       "local": null,
-      "truth": 4,
+      "truth": 3,
       "delta": null,
       "status": "local_missing",
       "tolerance": 0
@@ -124,26 +124,29 @@
       "precision": 1,
       "recall": 1,
       "f1": 1,
-      "mean_abs_delta_s": 0.2642857142857216,
-      "mean_signed_delta_s": 0.2071428571428677,
-      "max_abs_delta_s": 0.45000000000001705
+      "mean_abs_delta_s": null,
+      "mean_signed_delta_s": null,
+      "max_abs_delta_s": null
     },
     {
       "kind": "kill",
       "tolerance_s": 3,
       "local_count": 12,
-      "truth_count": 12,
+      "truth_count": 16,
       "matched": 12,
-      "missed": 0,
+      "missed": 4,
       "extra": 0,
       "precision": 1,
-      "recall": 1,
-      "f1": 1,
+      "recall": 0.75,
+      "f1": 0.8571428571428571,
       "mean_abs_delta_s": null,
       "mean_signed_delta_s": null,
       "max_abs_delta_s": null
     }
   ],
-  "notes": [],
-  "generated_at": "2026-12-08T12:08:37.758Z"
+  "notes": [
+    "truth has no per-death timestamps; only counts are compared",
+    "local weapon is unknown; a localized weapon name cannot be compared across SplatNet languages"
+  ],
+  "generated_at": "2026-12-08T13:31:09.560Z"
 }

@@ -1,22 +1,144 @@
 {
   "match_id": "2026-12-01_08-07-44",
-  "truth_battle_id": null,
-  "truth_source": null,
-  "verdict": "unaligned",
+  "truth_battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMjAxVDAwMDcyNF81ZmQ1MDQwNy03NTZjLTQ2MWItYTZiZi0zNTJlMjY3NTNhMGI=",
+  "truth_source": "splatnet3",
+  "verdict": "needs_review",
   "alignment": {
-    "status": "unmatched",
-    "battle_id": null,
-    "score": 0,
-    "seconds": null,
+    "status": "matched",
+    "battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMjAxVDAwMDcyNF81ZmQ1MDQwNy03NTZjLTQ2MWItYTZiZi0zNTJlMjY3NTNhMGI=",
+    "score": 7,
+    "seconds": 20,
     "reasons": [
-      "no battle matched"
+      "start within 20s",
+      "rule loft",
+      "weapon 47"
     ],
-    "candidates": []
+    "candidates": [
+      {
+        "battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMjAxVDAwMDcyNF81ZmQ1MDQwNy03NTZjLTQ2MWItYTZiZi0zNTJlMjY3NTNhMGI=",
+        "score": 7,
+        "reasons": [
+          "start within 20s",
+          "rule loft",
+          "weapon 47"
+        ],
+        "seconds": 20
+      },
+      {
+        "battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMjAxVDAwMTQ0OF82ODk3MTFlZi02ODU0LTQyZTgtYjhhYy03ZGJlNWVkOWZiYWQ=",
+        "score": 6,
+        "reasons": [
+          "start within 424s",
+          "rule loft",
+          "weapon 47"
+        ],
+        "seconds": 424
+      },
+      {
+        "battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMjAxVDAwMjE1N19jZDgzY2VmMC1hOGRhLTRkMWEtYjVkYS03ZTc1ODkxOTFiNTU=",
+        "score": 6,
+        "reasons": [
+          "start within 853s",
+          "rule loft",
+          "weapon 47"
+        ],
+        "seconds": 853
+      }
+    ]
   },
-  "fields": [],
+  "fields": [
+    {
+      "field": "outcome",
+      "local": null,
+      "truth": "LOSE",
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": null
+    },
+    {
+      "field": "mode",
+      "local": null,
+      "truth": "BANKARA",
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": null
+    },
+    {
+      "field": "rule",
+      "local": "LOFT",
+      "truth": "LOFT",
+      "delta": null,
+      "status": "match",
+      "tolerance": null
+    },
+    {
+      "field": "stage",
+      "local": null,
+      "truth": "Hagglefish Market",
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": null
+    },
+    {
+      "field": "weapon",
+      "local": "47",
+      "truth": "Order Shot Replica",
+      "delta": null,
+      "status": "match",
+      "tolerance": null
+    },
+    {
+      "field": "self.kills",
+      "local": null,
+      "truth": 6,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 0
+    },
+    {
+      "field": "self.kills_plus_assists",
+      "local": null,
+      "truth": 8,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 0
+    },
+    {
+      "field": "self.deaths",
+      "local": null,
+      "truth": 8,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 0
+    },
+    {
+      "field": "self.assists",
+      "local": null,
+      "truth": 2,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 0
+    },
+    {
+      "field": "self.specials",
+      "local": null,
+      "truth": 5,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 0
+    },
+    {
+      "field": "self.paint",
+      "local": null,
+      "truth": 1400,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 10
+    }
+  ],
   "events": [],
   "notes": [
-    "no truth record for this recording"
+    "truth has no per-death timestamps; only counts are compared"
   ],
-  "generated_at": "2026-12-08T12:08:37.758Z"
+  "generated_at": "2026-12-08T13:31:09.560Z"
 }

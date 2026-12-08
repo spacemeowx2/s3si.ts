@@ -2,6 +2,7 @@ import { assert, assertEquals } from "../../dev_deps.ts";
 import type { VsHistoryDetail } from "../types.ts";
 import { evalTruth, splatnetDetail, statinkBattle } from "./fixtures.ts";
 import {
+  nintendoId,
   truthFromEvalTruth,
   truthFromSplatnet,
   truthFromStatInk,
@@ -39,6 +40,14 @@ Deno.test("SplatNet detail reduces to a normalized truth battle", () => {
     truth.teams[0].abilities.includes("Ink Resistance Up"),
     truth.teams[0].abilities.join(","),
   );
+});
+
+Deno.test("Nintendo's base64 ids are decoded, plain ids are kept", () => {
+  assertEquals(nintendoId("VnNTdGFnZS0yMQ=="), "21");
+  assertEquals(nintendoId("V2VhcG9uLTQ3"), "47");
+  assertEquals(nintendoId("21"), "21");
+  assertEquals(nintendoId("self"), "self");
+  assertEquals(nintendoId(null), null);
 });
 
 Deno.test("a null knockout is reported as unknown, not as false", () => {

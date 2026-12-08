@@ -206,6 +206,15 @@ export async function loadLocals(
   return out;
 }
 
+async function splatnetFromProfile(path: string): Promise<Splatnet3> {
+  // The GUI's profile/<n>.json is the same state shape the uploader uses, so
+  // it can be handed straight to Profile; readState() must run before the
+  // first request, otherwise the client has no tokens to send.
+  const profile = new Profile({ stateBackend: new FileStateBackend(path) });
+  await profile.readState();
+  return new Splatnet3({ profile });
+}
+
 async function commandSync(args: Args): Promise<void> {
   const source = flag(args, "source", "splatnet3");
   const limit = numberFlag(args, "limit", 5);
@@ -219,13 +228,7 @@ async function commandSync(args: Args): Promise<void> {
     })
     : await fetchSplatnetTruths(
       splatnetPort(
-        new Splatnet3({
-          profile: new Profile({
-            stateBackend: new FileStateBackend(
-              flag(args, "profile", "./profile.json"),
-            ),
-          }),
-        }),
+        await splatnetFromProfile(flag(args, "profile", "./profile.json")),
       ),
       { limit, now },
     );
@@ -357,13 +360,7 @@ async function commandLive(args: Args): Promise<void> {
       })
       : await fetchSplatnetTruths(
         splatnetPort(
-          new Splatnet3({
-            profile: new Profile({
-              stateBackend: new FileStateBackend(
-                flag(args, "profile", "./profile.json"),
-              ),
-            }),
-          }),
+          await splatnetFromProfile(flag(args, "profile", "./profile.json")),
         ),
         { limit, now: now() },
       );

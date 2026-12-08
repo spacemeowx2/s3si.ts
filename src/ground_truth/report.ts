@@ -118,6 +118,15 @@ function cell(value: unknown): string {
   return String(value).replaceAll("|", "\\|");
 }
 
+/**
+ * SplatNet ids are ~100 chars of base64. The tail is enough to find the
+ * stored truth file, and the full id stays in the JSONL diff.
+ */
+function truthCell(id: string | null): string {
+  if (!id) return "—";
+  return id.length <= 24 ? cell(id) : `…${cell(id.slice(-12))}`;
+}
+
 function fieldValue(diff: MatchDiff, name: string): FieldDiff | undefined {
   return diff.fields.find((field) => field.field === name);
 }
@@ -191,7 +200,7 @@ export function renderReport(input: ReportInput): string {
   for (const diff of input.diffs) {
     lines.push(
       `| ${cell(diff.match_id)} | ${diff.verdict} | ${
-        cell(diff.truth_battle_id)
+        truthCell(diff.truth_battle_id)
       } | ` +
         `${show(diff, "rule")} | ${show(diff, "stage")} | ${
           show(diff, "outcome")

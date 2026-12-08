@@ -1,24 +1,28 @@
 {
   "match_id": "2026-11-29_07-04-37@scanner-labels",
-  "truth_battle_id": "2026-11-29_07-04-37",
-  "truth_source": "eval-truth",
+  "truth_battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMTI4VDIzMDUyMF9jYzBhMGMxZC1mMGUwLTRkNTUtOWU5My05MDkzMWZkNGU3NWM=",
+  "truth_source": "splatnet3",
   "verdict": "needs_review",
   "alignment": {
     "status": "matched",
-    "battle_id": "2026-11-29_07-04-37",
-    "score": 99,
-    "seconds": null,
+    "battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMTI4VDIzMDUyMF9jYzBhMGMxZC1mMGUwLTRkNTUtOWU5My05MDkzMWZkNGU3NWM=",
+    "score": 7,
+    "seconds": 43,
     "reasons": [
-      "explicit match id"
+      "start within 43s",
+      "stage Robo ROM-en",
+      "weapon 47"
     ],
     "candidates": [
       {
-        "battle_id": "2026-11-29_07-04-37",
-        "score": 99,
+        "battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMTI4VDIzMDUyMF9jYzBhMGMxZC1mMGUwLTRkNTUtOWU5My05MDkzMWZkNGU3NWM=",
+        "score": 7,
         "reasons": [
-          "explicit match id"
+          "start within 43s",
+          "stage Robo ROM-en",
+          "weapon 47"
         ],
-        "seconds": null
+        "seconds": 43
       }
     ]
   },
@@ -34,39 +38,39 @@
     {
       "field": "mode",
       "local": null,
-      "truth": null,
+      "truth": "BANKARA",
       "delta": null,
-      "status": "truth_missing",
+      "status": "local_missing",
       "tolerance": null
     },
     {
       "field": "rule",
       "local": null,
-      "truth": null,
+      "truth": "CLAM",
       "delta": null,
-      "status": "truth_missing",
+      "status": "local_missing",
       "tolerance": null
     },
     {
       "field": "stage",
       "local": "Robo ROM-en",
-      "truth": null,
+      "truth": "Robo ROM-en",
       "delta": null,
-      "status": "truth_missing",
+      "status": "match",
       "tolerance": null
     },
     {
       "field": "weapon",
       "local": "47",
-      "truth": null,
+      "truth": "Order Shot Replica",
       "delta": null,
-      "status": "truth_missing",
+      "status": "match",
       "tolerance": null
     },
     {
       "field": "self.kills",
       "local": null,
-      "truth": 12,
+      "truth": 16,
       "delta": null,
       "status": "local_missing",
       "tolerance": 0
@@ -74,7 +78,7 @@
     {
       "field": "self.kills_plus_assists",
       "local": null,
-      "truth": 16,
+      "truth": 19,
       "delta": null,
       "status": "local_missing",
       "tolerance": 0
@@ -90,7 +94,7 @@
     {
       "field": "self.assists",
       "local": null,
-      "truth": 4,
+      "truth": 3,
       "delta": null,
       "status": "local_missing",
       "tolerance": 0
@@ -114,7 +118,7 @@
   ],
   "events": [],
   "notes": [
-    "no field could be compared: this local producer has no value the truth is able to check (missing self identity or results table)"
+    "truth has no per-death timestamps; only counts are compared"
   ],
-  "generated_at": "2026-12-08T12:08:37.758Z"
+  "generated_at": "2026-12-08T13:31:09.560Z"
 }

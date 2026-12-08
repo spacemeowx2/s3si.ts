@@ -2,7 +2,7 @@
   "id": "VsHistoryDetail-abcdefgh:20261129T070437_11111111-2222-3333-4444-555555555555",
   "vsRule": { "name": "Splat Zones", "id": "VnRule-1", "rule": "AREA" },
   "vsMode": { "id": "VnMode-1", "mode": "REGULAR" },
-  "vsStage": { "id": "21", "name": "Robo ROM-en", "image": {} },
+  "vsStage": { "id": "VnNTdGFnZS0yMQ==", "name": "Robo ROM-en", "image": {} },
   "xMatch": null,
   "playedTime": "2026-11-28T23:04:37Z",
   "bankaraMatch": null,
@@ -25,7 +25,7 @@
         "byname": "",
         "species": "INKLING",
         "weapon": {
-          "id": "47",
+          "id": "V2VhcG9uLTQ3",
           "name": "Custom Splattershot Jr.",
           "image": {},
           "subWeapon": { "id": "1", "name": "Splat Bomb", "image": {} }

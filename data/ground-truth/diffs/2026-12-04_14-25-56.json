@@ -1,22 +1,147 @@
 {
   "match_id": "2026-12-04_14-25-56",
-  "truth_battle_id": null,
-  "truth_source": null,
-  "verdict": "unaligned",
+  "truth_battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMjA0VDA2MjY0NF81ZmEzZGQ2My1mZTZmLTQzM2ItYWZjNS1jMWUyNzQ2NjFjNGM=",
+  "truth_source": "splatnet3",
+  "verdict": "confirmed",
   "alignment": {
-    "status": "unmatched",
-    "battle_id": null,
-    "score": 0,
-    "seconds": null,
+    "status": "matched",
+    "battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMjA0VDA2MjY0NF81ZmEzZGQ2My1mZTZmLTQzM2ItYWZjNS1jMWUyNzQ2NjFjNGM=",
+    "score": 5,
+    "seconds": 48,
     "reasons": [
-      "no battle matched"
+      "start within 48s",
+      "weapon 47"
     ],
-    "candidates": []
+    "candidates": [
+      {
+        "battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMjA0VDA2MjY0NF81ZmEzZGQ2My1mZTZmLTQzM2ItYWZjNS1jMWUyNzQ2NjFjNGM=",
+        "score": 5,
+        "reasons": [
+          "start within 48s",
+          "weapon 47"
+        ],
+        "seconds": 48
+      },
+      {
+        "battle_id": "VnNIaXN0b3J5RGV0YWlsLXUtcXVvZXVqN3Joa25qcTNqa2FubW06UkVDRU5UOjIwMjYxMjA0VDA2MzcyMl9mNjBjZGZlMi1mMTMzLTRjZjMtYTdjOC1mZjYzMDkyMzJjNjI=",
+        "score": 4,
+        "reasons": [
+          "start within 686s",
+          "weapon 47"
+        ],
+        "seconds": 686
+      }
+    ]
   },
-  "fields": [],
-  "events": [],
-  "notes": [
-    "no truth record for this recording"
+  "fields": [
+    {
+      "field": "outcome",
+      "local": "LOSE",
+      "truth": "LOSE",
+      "delta": null,
+      "status": "match",
+      "tolerance": null
+    },
+    {
+      "field": "mode",
+      "local": null,
+      "truth": "BANKARA",
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": null
+    },
+    {
+      "field": "rule",
+      "local": null,
+      "truth": "CLAM",
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": null
+    },
+    {
+      "field": "stage",
+      "local": "Undertow Spillway",
+      "truth": "Undertow Spillway",
+      "delta": null,
+      "status": "match",
+      "tolerance": null
+    },
+    {
+      "field": "weapon",
+      "local": "47",
+      "truth": "Order Shot Replica",
+      "delta": null,
+      "status": "match",
+      "tolerance": null
+    },
+    {
+      "field": "self.kills",
+      "local": null,
+      "truth": 3,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 0
+    },
+    {
+      "field": "self.kills_plus_assists",
+      "local": 3,
+      "truth": 4,
+      "delta": -1,
+      "status": "mismatch",
+      "tolerance": 0
+    },
+    {
+      "field": "self.deaths",
+      "local": 5,
+      "truth": 5,
+      "delta": 0,
+      "status": "match",
+      "tolerance": 0
+    },
+    {
+      "field": "self.assists",
+      "local": null,
+      "truth": 1,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 0
+    },
+    {
+      "field": "self.specials",
+      "local": 3,
+      "truth": 3,
+      "delta": 0,
+      "status": "match",
+      "tolerance": 0
+    },
+    {
+      "field": "self.paint",
+      "local": 861,
+      "truth": 861,
+      "delta": 0,
+      "status": "match",
+      "tolerance": 10
+    }
   ],
-  "generated_at": "2026-12-08T12:08:37.758Z"
+  "events": [
+    {
+      "kind": "death",
+      "tolerance_s": 3,
+      "local_count": 5,
+      "truth_count": 5,
+      "matched": 5,
+      "missed": 0,
+      "extra": 0,
+      "precision": 1,
+      "recall": 1,
+      "f1": 1,
+      "mean_abs_delta_s": null,
+      "mean_signed_delta_s": null,
+      "max_abs_delta_s": null
+    }
+  ],
+  "notes": [
+    "truth has no per-death timestamps; only counts are compared"
+  ],
+  "generated_at": "2026-12-08T13:31:09.560Z"
 }

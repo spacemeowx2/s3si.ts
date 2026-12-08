@@ -42,6 +42,12 @@ type FieldSpec = {
     local: (local: LocalObservation) => Value;
     truth: (truth: TruthBattle) => Value;
   };
+  /**
+   * A second way to agree. Stage and weapon ids come from different
+   * namespaces (sendou.ink numbers vs Nintendo's), so equal ids are not the
+   * only proof that both sides saw the same map or weapon.
+   */
+  equivalent?: (local: LocalObservation, truth: TruthBattle) => boolean;
   tolerance?: number;
 };
 
@@ -73,6 +79,7 @@ const FIELDS: FieldSpec[] = [
       local: (local) => local.stage,
       truth: (truth) => truth.stage,
     },
+    equivalent: (local, truth) => sameName(local.stage, truth.stage),
   },
   {
     field: "weapon",
@@ -83,6 +90,7 @@ const FIELDS: FieldSpec[] = [
       local: (local) => local.weapon ?? local.weapon_id,
       truth: (truth) => truth.weapon ?? truth.weapon_id,
     },
+    equivalent: (local, truth) => sameName(local.weapon, truth.weapon),
   },
   {
     field: "self.kills",
@@ -134,6 +142,11 @@ function normalizeText(value: Value): Value {
   if (typeof value !== "string") return value;
   const trimmed = value.trim().replace(/\s+/g, " ").toLowerCase();
   return trimmed === "" ? null : trimmed;
+}
+
+function sameName(left: string | null, right: string | null): boolean {
+  const a = normalizeText(left);
+  return a != null && a === normalizeText(right);
 }
 
 function compareField(
@@ -204,7 +217,7 @@ function compareField(
     local: left,
     truth: right,
     delta: null,
-    status: same ? "match" : "mismatch",
+    status: same || spec.equivalent?.(local, truth) ? "match" : "mismatch",
     tolerance: null,
   };
 }
@@ -335,6 +348,15 @@ function decideVerdict(
     field.status === "match" || field.status === "mismatch"
   );
   if (compared.length === 0) return "needs_review";
+
+  // Rule, map and outcome alone do not prove the pairing: two different
+  // battles of the same mode can share them. A count the producer actually
+  // measured is the cheapest proof that both sides are the same match.
+  const countsCompared = fields.some((field) =>
+    field.field.startsWith("self.") &&
+    (field.status === "match" || field.status === "mismatch")
+  );
+  if (!countsCompared) return "needs_review";
 
   const identity = fields.filter((field) =>
     ["rule", "stage", "outcome"].includes(field.field)

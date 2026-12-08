@@ -28,8 +28,14 @@ export function correctionsFromDiff(
 ): CorrectionSample[] {
   const created = now.toISOString();
   const samples: CorrectionSample[] = [];
+  // A pairing that only matched metadata (rule, map) was never checked against
+  // a measured count, so its fills are review material, not auto data.
+  const verified = diff.fields.some((field) =>
+    field.field.startsWith("self.") &&
+    (field.status === "match" || field.status === "mismatch")
+  );
   const unaligned = diff.verdict === "ambiguous" ||
-    diff.verdict === "unaligned";
+    diff.verdict === "unaligned" || !verified;
 
   for (const field of diff.fields) {
     if (field.status === "truth_missing") continue;
