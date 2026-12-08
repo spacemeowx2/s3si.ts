@@ -1,5 +1,13 @@
 # s3si GUI
 
+## 0.4.0
+
+- Add a live overlay layout editor. Drag, wheel-scale, hide or reset the K/D,
+  team, victims, timeline and multi-kill panels from the Live workspace; a
+  compact preset hides the timeline and shrinks the remaining panels. Layouts
+  persist in `overlay-layout.json` and reach an attached OBS browser source
+  without refreshing it.
+
 ## 0.3.0
 
 - Upgrade the desktop shell to MyGo 1.0 (`v1.0.0-beta.2`). The framework's
