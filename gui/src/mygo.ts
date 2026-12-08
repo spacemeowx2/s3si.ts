@@ -221,6 +221,40 @@ export interface RuntimeView {
   dataDir: string;
 }
 
+/** ShareResult reports one submit or flush. */
+export interface ShareResult {
+  queued: number;
+  sent: number;
+  failed: number;
+  note: string;
+}
+
+/**
+ * Sharing is opt-in and off by default. `Asked` only records that the user
+ * has seen the explanation, so the first-run dialog does not reappear; it is
+ * never a proxy for consent.
+ */
+export interface ShareSettings {
+  asked: boolean;
+  consent: boolean;
+  rawVideo: boolean;
+  endpoint: string;
+}
+
+/** ShareStatus is the settings plus the local queue state shown in the UI. */
+export interface ShareStatus {
+  asked: boolean;
+  consent: boolean;
+  rawVideo: boolean;
+  endpoint: string;
+  active: boolean;
+  outboxCount: number;
+  outboxPath: string;
+  lastQueuedAt: string;
+  lastSentAt: string;
+  lastError: string;
+}
+
 /** ShellUpdate reports an available GUI release. */
 export interface ShellUpdate {
   current: string;
@@ -257,6 +291,7 @@ export const S3SI = {
   copyText: bind<[string], void>("S3SI.CopyText", (text: string) => [text]),
   createProfile: bind<[string], ProfileView>("S3SI.CreateProfile", (name: string) => [name]),
   deleteProfile: bind<[string], void>("S3SI.DeleteProfile", (id: string) => [id]),
+  flushShareOutbox: bind<[], ShareResult>("S3SI.FlushShareOutbox", () => []),
   importProfile: bind<[], ProfileView>("S3SI.ImportProfile", () => []),
   installS3siUpdate: bind<[], UpdateInfo>("S3SI.InstallS3siUpdate", () => []),
   liveInfo: bind<[], LiveInfo>("S3SI.LiveInfo", () => []),
@@ -272,6 +307,7 @@ export const S3SI = {
   openLogFile: bind<[string], void>("S3SI.OpenLogFile", (id: string) => [id]),
   openProfileDir: bind<[string], void>("S3SI.OpenProfileDir", (id: string) => [id]),
   openReplayURL: bind<[], void>("S3SI.OpenReplayURL", () => []),
+  openShareOutbox: bind<[], void>("S3SI.OpenShareOutbox", () => []),
   openSplatnet: bind<[string], void>("S3SI.OpenSplatnet", (id: string) => [id]),
   openURL: bind<[string], void>("S3SI.OpenURL", (raw: string) => [raw]),
   pauseAll: bind<[], void>("S3SI.PauseAll", () => []),
@@ -286,6 +322,7 @@ export const S3SI = {
   runtime: bind<[], RuntimeView>("S3SI.Runtime", () => []),
   saveLiveSettings: bind<[LiveSettings], LiveSettings>("S3SI.SaveLiveSettings", (in_: LiveSettings) => [in_]),
   saveProfile: bind<[ProfileInput], ProfileView>("S3SI.SaveProfile", (in_: ProfileInput) => [in_]),
+  saveShareSettings: bind<[ShareSettings], ShareStatus>("S3SI.SaveShareSettings", (in_: ShareSettings) => [in_]),
   setAutoCheckUpdate: bind<[boolean], void>("S3SI.SetAutoCheckUpdate", (enabled: boolean) => [enabled]),
   setEnabled: bind<[string, boolean], void>("S3SI.SetEnabled", (id: string, enabled: boolean) => [id, enabled]),
   /** SetLanguage stores the app-wide interface language. */
@@ -293,9 +330,15 @@ export const S3SI = {
   /** SetLoginMode stores the app-wide browser/web-view preference. */
   setLoginMode: bind<[string], void>("S3SI.SetLoginMode", (mode: string) => [mode]),
   setUpdateRepo: bind<[string], void>("S3SI.SetUpdateRepo", (repo: string) => [repo]),
+  shareStatus: bind<[], ShareStatus>("S3SI.ShareStatus", () => []),
   startLive: bind<[], void>("S3SI.StartLive", () => []),
   stopLive: bind<[], void>("S3SI.StopLive", () => []),
   submitLoginURL: bind<[string, string], void>("S3SI.SubmitLoginURL", (id: string, rawURL: string) => [id, rawURL]),
+  /**
+   * SubmitShareSample is called by a producer with one battle/diff document.
+   * Without consent the manager returns an error and writes nothing.
+   */
+  submitShareSample: bind<[string], ShareResult>("S3SI.SubmitShareSample", (raw: string) => [raw]),
 } as const;
 
 // ---- Events ----

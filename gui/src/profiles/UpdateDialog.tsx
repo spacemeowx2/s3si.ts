@@ -1,5 +1,5 @@
 import { useState, type RefObject } from "react";
-import { S3SI, type AppInfo, type RuntimeView, type UpdateInfo } from "../mygo";
+import { S3SI, type AppInfo, type RuntimeView, type ShareStatus, type UpdateInfo } from "../mygo";
 import {
   getLanguage,
   isLanguagePreference,
@@ -13,6 +13,7 @@ import {
 import { cls, errText } from "../utils/format";
 import { Icon } from "../components/icons";
 import { Modal, Spinner, Toggle } from "../components/ui";
+import { ShareSettingsCard } from "./ShareConsent";
 import type { Toast } from "./model";
 
 const LOGIN_MODES: Array<{ value: string; labelKey: TKey; hintKey: TKey }> = [
@@ -23,6 +24,8 @@ const LOGIN_MODES: Array<{ value: string; labelKey: TKey; hintKey: TKey }> = [
 export function UpdateDialog({
   runtime,
   appInfo,
+  shareStatus,
+  onShareSaved,
   onClose,
   notify,
   refreshRuntime,
@@ -30,6 +33,8 @@ export function UpdateDialog({
 }: {
   runtime: RuntimeView | null;
   appInfo: AppInfo | null;
+  shareStatus: ShareStatus | null;
+  onShareSaved: (status: ShareStatus) => void;
   onClose: () => void;
   notify: (kind: Toast["kind"], message: string) => void;
   refreshRuntime: () => Promise<void>;
@@ -222,6 +227,10 @@ export function UpdateDialog({
             </label>
           </div>
         </section>
+
+        {shareStatus ? (
+          <ShareSettingsCard status={shareStatus} onSaved={onShareSaved} notify={notify} />
+        ) : null}
 
         <section className="card update-section">
           <div className="card-head">

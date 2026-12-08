@@ -3205,3 +3205,123 @@ input::placeholder {
     margin-left: 0;
   }
 }
+
+/* ---------------------------------------------------------- data sharing */
+
+.share-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.share-lead {
+  margin: 0;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+
+.share-points {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.share-points li {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  line-height: 1.55;
+}
+
+.share-points svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--text-3);
+}
+
+.share-check {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--panel-2);
+  cursor: pointer;
+}
+
+.share-check.is-muted {
+  opacity: 0.55;
+}
+
+.share-check input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+}
+
+.share-check span {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.share-check small {
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+.share-checks {
+  display: grid;
+  gap: 14px;
+  margin: 14px 0;
+}
+
+.share-checks .switch-row {
+  align-items: flex-start;
+}
+
+.share-checks .switch-row strong {
+  display: block;
+  margin-bottom: 2px;
+}
+
+.share-checks .switch-row.is-muted {
+  opacity: 0.55;
+}
+
+.share-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--panel-3);
+}
+
+.share-status.is-on {
+  color: var(--ok);
+  background: var(--ok-soft);
+}
+
+.share-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.share-error {
+  margin: 8px 0 0;
+  font-size: 12px;
+  color: var(--err);
+}

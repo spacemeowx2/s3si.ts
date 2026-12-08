@@ -8,6 +8,7 @@ import {
   type LoginUpdate,
   type ProfileView,
   type RuntimeView,
+  type ShareStatus,
 } from "./mygo";
 import { isLanguage, setLanguage, t, tb, tp, useI18n } from "./i18n";
 import {
@@ -26,6 +27,7 @@ import { EXPORTERS, profileStatus, type Tab, type Toast } from "./profiles/model
 import { Overview } from "./profiles/Overview";
 import { ProfileSettings } from "./profiles/ProfileSettings";
 import { UpdateDialog } from "./profiles/UpdateDialog";
+import { ShareConsentDialog } from "./profiles/ShareConsent";
 import {
   ConsentDialog,
   CreateProfileDialog,
@@ -62,6 +64,9 @@ export default function App() {
   const [deleteBusy, setDeleteBusy] = useState(false);
 
   const [updateOpen, setUpdateOpen] = useState(false);
+  const [shareStatus, setShareStatus] = useState<ShareStatus | null>(null);
+  const [sharePrompt, setSharePrompt] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
   const updateRef = useRef<HTMLDivElement | null>(null);
 
   const logBoxRef = useRef<HTMLDivElement | null>(null);
@@ -156,6 +161,13 @@ export default function App() {
       setLiveStatus(await S3SI.liveStatus());
     } catch {
       // The live page reports its own errors.
+    }
+    try {
+      const status = await S3SI.shareStatus();
+      setShareStatus(status);
+      if (!status.asked) setSharePrompt(true);
+    } catch {
+      // Sharing stays off when its state cannot be read.
     }
   });
 
@@ -273,6 +285,26 @@ export default function App() {
       beginLogin(profile);
     } catch (err) {
       notify("error", errText(err));
+    }
+  };
+
+  const decideShare = async (consent: boolean, rawVideo: boolean) => {
+    if (shareBusy) return;
+    setShareBusy(true);
+    try {
+      const next = await S3SI.saveShareSettings({
+        asked: true,
+        consent,
+        rawVideo,
+        endpoint: shareStatus?.endpoint ?? "",
+      });
+      setShareStatus(next);
+      setSharePrompt(false);
+      if (consent) notify("success", t("share.saved"));
+    } catch (err) {
+      notify("error", errText(err));
+    } finally {
+      setShareBusy(false);
     }
   };
 
@@ -451,6 +483,15 @@ export default function App() {
           </button>
 
           <div className="sidebar-foot">
+            <button
+              type="button"
+              className="foot-link"
+              onClick={() => setUpdateOpen(true)}
+              title={t("share.openSettings")}
+            >
+              <Icon name={shareStatus?.consent ? "shield" : "info"} size={14} />
+              {shareStatus?.consent ? t("share.shared") : t("share.statusOff")}
+            </button>
             <button
               type="button"
               className="foot-link"
@@ -736,11 +777,17 @@ export default function App() {
           key={updateKey}
           runtime={runtime}
           appInfo={appInfo}
+          shareStatus={shareStatus}
+          onShareSaved={setShareStatus}
           onClose={() => setUpdateOpen(false)}
           notify={notify}
           refreshRuntime={refreshRuntime}
           innerRef={updateRef}
         />
+      ) : null}
+
+      {sharePrompt ? (
+        <ShareConsentDialog busy={shareBusy} onDecide={(consent, rawVideo) => void decideShare(consent, rawVideo)} />
       ) : null}
 
       <div className="toasts" aria-live="polite">

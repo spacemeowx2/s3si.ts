@@ -43,6 +43,7 @@ type Core struct {
 	logs    *LogStore
 	login   *LoginFlow
 	live    *LiveManager
+	share   *ShareManager
 
 	stopCh   chan struct{}
 	stopOnce sync.Once
@@ -74,6 +75,7 @@ func NewCore() *Core {
 	c.runner = NewRunner(c)
 	c.login = NewLoginFlow(c)
 	c.live = NewLiveManager(c)
+	c.share = NewShareManager(dataDir, time.Now)
 	return c
 }
 

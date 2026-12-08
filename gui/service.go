@@ -162,6 +162,32 @@ func (s *Service) SaveLiveSettings(in LiveSettings) (LiveSettings, error) {
 	return s.core.live.SaveSettings(in)
 }
 
+// ---------------------------------------------------------------- data sharing
+
+func (s *Service) ShareStatus() ShareStatus { return s.core.share.Status() }
+
+func (s *Service) SaveShareSettings(in ShareSettings) (ShareStatus, error) {
+	return s.core.share.Save(in)
+}
+
+// SubmitShareSample is called by a producer with one battle/diff document.
+// Without consent the manager returns an error and writes nothing.
+func (s *Service) SubmitShareSample(raw string) (ShareResult, error) {
+	return s.core.share.Submit([]byte(raw))
+}
+
+func (s *Service) FlushShareOutbox() (ShareResult, error) {
+	return s.core.share.Flush()
+}
+
+func (s *Service) OpenShareOutbox() error {
+	dir := s.core.share.outboxDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	return mygo.Shell.OpenPath(dir)
+}
+
 func (s *Service) LiveStatus() LiveStatus { return s.core.live.Status() }
 
 func (s *Service) LiveInfo() LiveInfo { return s.core.live.Info() }
