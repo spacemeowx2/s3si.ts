@@ -1,0 +1,9724 @@
+{
+  "startsAt": 64,
+  "endsAt": 370,
+  "playedAt": null,
+  "lobby": null,
+  "mode": null,
+  "stage": 21,
+  "matchScores": null,
+  "replayCode": null,
+  "cast": false,
+  "objective": {
+    "mode": null,
+    "samples": [
+      {
+        "t": 64,
+        "time": 300,
+        "score": [
+          100,
+          100
+        ],
+        "penalty": [
+          null,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 75,
+        "time": 292,
+        "score": [
+          100,
+          100
+        ],
+        "penalty": [
+          null,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 86,
+        "time": 281,
+        "score": [
+          100,
+          100
+        ],
+        "penalty": [
+          null,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 103,
+        "time": 264,
+        "score": [
+          100,
+          100
+        ],
+        "penalty": [
+          null,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 114,
+        "time": 253,
+        "score": [
+          100,
+          100
+        ],
+        "penalty": [
+          null,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 119,
+        "time": 248,
+        "score": [
+          100,
+          100
+        ],
+        "penalty": [
+          null,
+          null
+        ],
+        "control": 0
+      },
+      {
+        "t": 120,
+        "time": 247,
+        "score": [
+          80,
+          100
+        ],
+        "penalty": [
+          null,
+          null
+        ],
+        "control": 0
+      },
+      {
+        "t": 132,
+        "time": 235,
+        "score": [
+          80,
+          100
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 143,
+        "time": 224,
+        "score": [
+          80,
+          100
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 154,
+        "time": 213,
+        "score": [
+          80,
+          100
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 165,
+        "time": 202,
+        "score": [
+          80,
+          100
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 176,
+        "time": 191,
+        "score": [
+          80,
+          100
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 187,
+        "time": 180,
+        "score": [
+          80,
+          100
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 206,
+        "time": 161,
+        "score": [
+          80,
+          100
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 217,
+        "time": 150,
+        "score": [
+          80,
+          100
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 228,
+        "time": 139,
+        "score": [
+          80,
+          100
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 239,
+        "time": 128,
+        "score": [
+          80,
+          100
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 250,
+        "time": 117,
+        "score": [
+          80,
+          100
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": null
+      },
+      {
+        "t": 258,
+        "time": 109,
+        "score": [
+          80,
+          80
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": 1
+      },
+      {
+        "t": 260,
+        "time": 107,
+        "score": [
+          80,
+          77
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": 1
+      },
+      {
+        "t": 261,
+        "time": 106,
+        "score": [
+          80,
+          71
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": 1
+      },
+      {
+        "t": 262,
+        "time": 105,
+        "score": [
+          80,
+          65
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": 1
+      },
+      {
+        "t": 263,
+        "time": 104,
+        "score": [
+          80,
+          62
+        ],
+        "penalty": [
+          10,
+          null
+        ],
+        "control": 1
+      },
+      {
+        "t": 275,
+        "time": 92,
+        "score": [
+          80,
+          62
+        ],
+        "penalty": [
+          10,
+          19
+        ],
+        "control": null
+      },
+      {
+        "t": 286,
+        "time": 81,
+        "score": [
+          80,
+          62
+        ],
+        "penalty": [
+          10,
+          19
+        ],
+        "control": null
+      },
+      {
+        "t": 297,
+        "time": 70,
+        "score": [
+          80,
+          62
+        ],
+        "penalty": [
+          10,
+          19
+        ],
+        "control": null
+      },
+      {
+        "t": 309,
+        "time": 58,
+        "score": [
+          70,
+          62
+        ],
+        "penalty": [
+          null,
+          19
+        ],
+        "control": 0
+      },
+      {
+        "t": 321,
+        "time": 46,
+        "score": [
+          70,
+          62
+        ],
+        "penalty": [
+          10,
+          19
+        ],
+        "control": null
+      },
+      {
+        "t": 332,
+        "time": 35,
+        "score": [
+          70,
+          62
+        ],
+        "penalty": [
+          10,
+          19
+        ],
+        "control": null
+      },
+      {
+        "t": 343,
+        "time": 24,
+        "score": [
+          70,
+          62
+        ],
+        "penalty": [
+          10,
+          19
+        ],
+        "control": null
+      },
+      {
+        "t": 354,
+        "time": 13,
+        "score": [
+          70,
+          62
+        ],
+        "penalty": [
+          10,
+          19
+        ],
+        "control": null
+      },
+      {
+        "t": 365,
+        "time": 2,
+        "score": [
+          70,
+          62
+        ],
+        "penalty": [
+          10,
+          19
+        ],
+        "control": null
+      }
+    ]
+  },
+  "playerStatus": {
+    "samples": [
+      {
+        "t": 64,
+        "time": 300,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 65,
+        "time": 300,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 66,
+        "time": 300,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 67,
+        "time": 300,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 68,
+        "time": null,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 68,
+        "time": 299,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 69,
+        "time": 298,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 70,
+        "time": 297,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 71,
+        "time": 296,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 72,
+        "time": 295,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 73,
+        "time": 294,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 74,
+        "time": 293,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 75,
+        "time": 292,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 76,
+        "time": 291,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 77,
+        "time": 290,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 78,
+        "time": 289,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 79,
+        "time": 288,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 80,
+        "time": 287,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 81,
+        "time": 286,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 82,
+        "time": 285,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 83,
+        "time": 284,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 84,
+        "time": 283,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 85,
+        "time": 282,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 86,
+        "time": 281,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 87,
+        "time": 280,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 88,
+        "time": 279,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 89,
+        "time": 278,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 90,
+        "time": 277,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 91,
+        "time": 276,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 92,
+        "time": 275,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 93,
+        "time": 274,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 94,
+        "time": 273,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 95,
+        "time": 272,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 96,
+        "time": 271,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 97,
+        "time": 270,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 98,
+        "time": 269,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 99,
+        "time": 268,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            true
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 100,
+        "time": 267,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            true
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 101,
+        "time": 266,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 102,
+        "time": 265,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 103,
+        "time": 264,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 104,
+        "time": 263,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 105,
+        "time": 262,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 106,
+        "time": 261,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 107,
+        "time": 260,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 108,
+        "time": 259,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 109,
+        "time": 258,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 110,
+        "time": 257,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 111,
+        "time": 256,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 112,
+        "time": 255,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 113,
+        "time": 254,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 114,
+        "time": 253,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 115,
+        "time": 252,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 116,
+        "time": 251,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 117,
+        "time": 250,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 118,
+        "time": 249,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 119,
+        "time": 248,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 120,
+        "time": 247,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 121,
+        "time": 246,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 122,
+        "time": 245,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 123,
+        "time": 244,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 124,
+        "time": 243,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 125,
+        "time": 242,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 126,
+        "time": 241,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 127,
+        "time": 240,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 128,
+        "time": 239,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 129,
+        "time": 238,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 130,
+        "time": 237,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 132,
+        "time": 235,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 133,
+        "time": 234,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 134,
+        "time": 233,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 135,
+        "time": 232,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 136,
+        "time": 231,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 137,
+        "time": 230,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 138,
+        "time": 229,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            true
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 139,
+        "time": 228,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 140,
+        "time": 227,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 141,
+        "time": 226,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 142,
+        "time": 225,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 143,
+        "time": 224,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 144,
+        "time": 223,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 145,
+        "time": 222,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 146,
+        "time": 221,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 147,
+        "time": 220,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 148,
+        "time": 219,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 149,
+        "time": 218,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 150,
+        "time": 217,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 151,
+        "time": 216,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 152,
+        "time": 215,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 153,
+        "time": 214,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 154,
+        "time": 213,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 155,
+        "time": 212,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 156,
+        "time": 211,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 158,
+        "time": 209,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 159,
+        "time": 208,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 160,
+        "time": 207,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 161,
+        "time": 206,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 162,
+        "time": 205,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 163,
+        "time": 204,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 164,
+        "time": 203,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 165,
+        "time": 202,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 166,
+        "time": 201,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 168,
+        "time": 199,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 169,
+        "time": 198,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 170,
+        "time": 197,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 171,
+        "time": 196,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 172,
+        "time": 195,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 173,
+        "time": 194,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 174,
+        "time": 193,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            true,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 175,
+        "time": 192,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 176,
+        "time": 191,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 177,
+        "time": 190,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 178,
+        "time": 189,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 179,
+        "time": 188,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 180,
+        "time": 187,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 181,
+        "time": 186,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 182,
+        "time": 185,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 183,
+        "time": 184,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 184,
+        "time": 183,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 185,
+        "time": 182,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 186,
+        "time": 181,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 187,
+        "time": 180,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 188,
+        "time": 179,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 189,
+        "time": 178,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 190,
+        "time": 177,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 191,
+        "time": 176,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 192,
+        "time": 175,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 193,
+        "time": 174,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 194,
+        "time": 173,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 195,
+        "time": 172,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 196,
+        "time": 171,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 197,
+        "time": 170,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 198,
+        "time": 169,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 199,
+        "time": 168,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 200,
+        "time": 167,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 201,
+        "time": 166,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 202,
+        "time": 165,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 203,
+        "time": 164,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 204,
+        "time": 163,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 205,
+        "time": 162,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 206,
+        "time": 161,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 206,
+        "time": 161,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 207,
+        "time": 160,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            true,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 208,
+        "time": 159,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            true,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 210,
+        "time": 157,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 212,
+        "time": 155,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 213,
+        "time": 154,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 214,
+        "time": 153,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 215,
+        "time": 152,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 216,
+        "time": 151,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 217,
+        "time": 150,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 218,
+        "time": 149,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 219,
+        "time": 148,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 220,
+        "time": 147,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 221,
+        "time": 146,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 222,
+        "time": 145,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 223,
+        "time": 144,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 224,
+        "time": 143,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 225,
+        "time": 142,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 226,
+        "time": 141,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 227,
+        "time": 140,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 228,
+        "time": 139,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 229,
+        "time": 138,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 231,
+        "time": 136,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 232,
+        "time": 135,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 233,
+        "time": 134,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 234,
+        "time": 133,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 235,
+        "time": 132,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            true,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 236,
+        "time": 131,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            true,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 237,
+        "time": 130,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 238,
+        "time": 129,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 239,
+        "time": 128,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 240,
+        "time": 127,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            true,
+            true,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 241,
+        "time": 126,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 242,
+        "time": 125,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 243,
+        "time": 124,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 244,
+        "time": 123,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 245,
+        "time": 122,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 246,
+        "time": 121,
+        "special": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 247,
+        "time": 120,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 248,
+        "time": 119,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 249,
+        "time": 118,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 250,
+        "time": 117,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 251,
+        "time": 116,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 252,
+        "time": 115,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 253,
+        "time": 114,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 254,
+        "time": 113,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 255,
+        "time": 112,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 256,
+        "time": 111,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 257,
+        "time": 110,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 258,
+        "time": 109,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 259,
+        "time": 108,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 260,
+        "time": 107,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 261,
+        "time": 106,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 262,
+        "time": 105,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 263,
+        "time": 104,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 264,
+        "time": 103,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 265,
+        "time": 102,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 266,
+        "time": 101,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 267,
+        "time": 100,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 272,
+        "time": 95,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 275,
+        "time": 92,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 276,
+        "time": 91,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 277,
+        "time": 90,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 278,
+        "time": 89,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 279,
+        "time": 88,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 280,
+        "time": 87,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 281,
+        "time": 86,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 282,
+        "time": 85,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 283,
+        "time": 84,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 284,
+        "time": 83,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 285,
+        "time": 82,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 286,
+        "time": 81,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 287,
+        "time": 80,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 288,
+        "time": 79,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 289,
+        "time": 78,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 290,
+        "time": 77,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 291,
+        "time": 76,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 292,
+        "time": 75,
+        "special": [
+          [
+            false,
+            true,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 293,
+        "time": 74,
+        "special": [
+          [
+            false,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 294,
+        "time": 73,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 295,
+        "time": 72,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 296,
+        "time": 71,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 297,
+        "time": 70,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 298,
+        "time": 69,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 299,
+        "time": 68,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 300,
+        "time": 67,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 301,
+        "time": 66,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 302,
+        "time": 65,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 303,
+        "time": 64,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 304,
+        "time": 63,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 305,
+        "time": 62,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 306,
+        "time": 61,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            true,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 307,
+        "time": 60,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 308,
+        "time": 59,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 309,
+        "time": 58,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 309,
+        "time": 58,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            true,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 310,
+        "time": 57,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 311,
+        "time": 56,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 312,
+        "time": 55,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 313,
+        "time": 54,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 314,
+        "time": 53,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            true,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 321,
+        "time": 46,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 322,
+        "time": 45,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 323,
+        "time": 44,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 324,
+        "time": 43,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 325,
+        "time": 42,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 326,
+        "time": 41,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 327,
+        "time": 40,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 328,
+        "time": 39,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 329,
+        "time": 38,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            true,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 330,
+        "time": 37,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 331,
+        "time": 36,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 332,
+        "time": 35,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 333,
+        "time": 34,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 334,
+        "time": 33,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 335,
+        "time": 32,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 336,
+        "time": 31,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 337,
+        "time": 30,
+        "special": [
+          [
+            true,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 338,
+        "time": 29,
+        "special": [
+          [
+            true,
+            false,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 339,
+        "time": 28,
+        "special": [
+          [
+            true,
+            true,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 340,
+        "time": 27,
+        "special": [
+          [
+            true,
+            true,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 341,
+        "time": 26,
+        "special": [
+          [
+            true,
+            true,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 342,
+        "time": 25,
+        "special": [
+          [
+            true,
+            true,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 343,
+        "time": 24,
+        "special": [
+          [
+            true,
+            true,
+            true,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 344,
+        "time": 23,
+        "special": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 345,
+        "time": 22,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 346,
+        "time": 21,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 347,
+        "time": 20,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            true,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            true
+          ]
+        ]
+      },
+      {
+        "t": 348,
+        "time": 19,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 349,
+        "time": 18,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 353,
+        "time": 14,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 354,
+        "time": 13,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 355,
+        "time": 12,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 356,
+        "time": 11,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 357,
+        "time": 10,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 358,
+        "time": 9,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 359,
+        "time": 8,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 360,
+        "time": 7,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 362,
+        "time": 5,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 363,
+        "time": 4,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 365,
+        "time": 2,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 366,
+        "time": 1,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            true
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 367,
+        "time": null,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            true,
+            true,
+            false,
+            true
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 369,
+        "time": null,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      },
+      {
+        "t": 370,
+        "time": null,
+        "special": [
+          [
+            false,
+            false,
+            false,
+            false
+          ],
+          [
+            false,
+            false,
+            false,
+            false
+          ]
+        ],
+        "dead": [
+          [
+            false,
+            false,
+            false,
+            true
+          ],
+          [
+            false,
+            true,
+            false,
+            false
+          ]
+        ]
+      }
+    ]
+  },
+  "kills": null,
+  "teams": [
+    {
+      "players": [
+        {
+          "name": ". lイさιr",
+          "weaponId": 5001,
+          "paint": null,
+          "ka": null,
+          "d": null,
+          "s": null
+        },
+        {
+          "name": "o SATCHMO",
+          "weaponId": 205,
+          "paint": null,
+          "ka": null,
+          "d": null,
+          "s": null,
+          "abilities": [
+            [
+              "CB"
+            ],
+            [
+              "UNKNOWN"
+            ],
+            [
+              "UNKNOWN"
+            ]
+          ]
+        },
+        {
+          "name": "にたま ご",
+          "weaponId": 1030,
+          "paint": null,
+          "ka": null,
+          "d": null,
+          "s": null,
+          "abilities": [
+            [
+              "CB"
+            ],
+            [
+              "SSU"
+            ],
+            [
+              "SJ"
+            ]
+          ]
+        },
+        {
+          "name": "Space",
+          "weaponId": 47,
+          "paint": null,
+          "ka": null,
+          "d": null,
+          "s": null,
+          "abilities": [
+            [
+              "ISS"
+            ],
+            [
+              "NS"
+            ],
+            [
+              "SJ"
+            ]
+          ]
+        }
+      ]
+    },
+    {
+      "players": [
+        {
+          "name": null,
+          "weaponId": 5001,
+          "paint": null,
+          "ka": null,
+          "d": null,
+          "s": null,
+          "abilities": [
+            [
+              "CB"
+            ],
+            [
+              "NS"
+            ],
+            [
+              "SJ"
+            ]
+          ]
+        },
+        {
+          "name": null,
+          "weaponId": 1010,
+          "paint": null,
+          "ka": null,
+          "d": null,
+          "s": null,
+          "abilities": [
+            [
+              "SSU"
+            ],
+            [
+              "NS"
+            ],
+            [
+              "ISM"
+            ]
+          ]
+        },
+        {
+          "name": null,
+          "weaponId": 70,
+          "paint": null,
+          "ka": null,
+          "d": null,
+          "s": null,
+          "abilities": [
+            [
+              "CB"
+            ],
+            [
+              "SSU"
+            ],
+            [
+              "SJ"
+            ]
+          ]
+        }
+      ]
+    }
+  ],
+  "winner": null,
+  "pov": null,
+  "clips": []
+}

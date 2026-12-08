@@ -1,0 +1,160 @@
+{
+  "match_id": "2026-12-01_08-07-44",
+  "video": "2026-12-01 08-07-44.mkv",
+  "ui_lang": "zh-Hans",
+  "starts_at": 0,
+  "ends_at": 344,
+  "duration_s": 344,
+  "stage_id": null,
+  "stage_name": null,
+  "mode": null,
+  "lobby": null,
+  "self_team": 1,
+  "self_slot": 3,
+  "self_name": "Space",
+  "self_weapon_id": 47,
+  "self_source": "pov",
+  "self_reliable": true,
+  "scoreboard": true,
+  "has_scoreboard": true,
+  "has_objective": true,
+  "has_player_status": true,
+  "objective_mode": "TC",
+  "status_deaths": [
+    [
+      6,
+      7,
+      10,
+      10
+    ],
+    [
+      10,
+      14,
+      13,
+      8
+    ]
+  ],
+  "status_specials": [
+    [
+      4,
+      4,
+      4,
+      1
+    ],
+    [
+      3,
+      2,
+      3,
+      5
+    ]
+  ],
+  "scoreboard_deaths": [
+    [
+      6,
+      7,
+      10,
+      10
+    ],
+    [
+      10,
+      14,
+      13,
+      8
+    ]
+  ],
+  "result": {
+    "winner": 0,
+    "match_scores": [
+      60,
+      59
+    ],
+    "replay_code": null,
+    "teams": [
+      {
+        "players": [
+          {
+            "name": "Player",
+            "weaponId": 4030,
+            "paint": 1077,
+            "ka": 20,
+            "d": 6,
+            "s": 4
+          },
+          {
+            "name": "はやゆう",
+            "weaponId": 201,
+            "paint": 923,
+            "ka": 16,
+            "d": 7,
+            "s": 3
+          },
+          {
+            "name": "ぼそぽそ",
+            "weaponId": 47,
+            "paint": 1203,
+            "ka": 16,
+            "d": 10,
+            "s": 4
+          },
+          {
+            "name": "tm",
+            "weaponId": 3011,
+            "paint": 1048,
+            "ka": 13,
+            "d": 10,
+            "s": 3
+          }
+        ]
+      },
+      {
+        "players": [
+          {
+            "name": "いちごたると .～*",
+            "weaponId": 4020,
+            "paint": 921,
+            "ka": 11,
+            "d": 10,
+            "s": 3
+          },
+          {
+            "name": "XP2500めざすぞ",
+            "weaponId": 201,
+            "paint": 892,
+            "ka": 14,
+            "d": 14,
+            "s": 2
+          },
+          {
+            "name": "ISSA",
+            "weaponId": 210,
+            "paint": 708,
+            "ka": 9,
+            "d": 13,
+            "s": 1
+          },
+          {
+            "name": "Space",
+            "weaponId": 47,
+            "paint": 1400,
+            "ka": 6,
+            "d": 8,
+            "s": 5
+          }
+        ]
+      }
+    ]
+  },
+  "counts": {
+    "match_start": 1,
+    "objective": 213,
+    "player_status": 286,
+    "roster": 1,
+    "weapon_seen": 8,
+    "player_dead": 78,
+    "player_alive": 76,
+    "special_ready": 26,
+    "special_used": 26,
+    "match_end": 1,
+    "result": 1
+  }
+}

@@ -1,0 +1,214 @@
+{
+  "match_id": "2026-11-29_07-04-37",
+  "video": "2026-11-29 07-04-37.mkv",
+  "ui_lang": "zh-Hans",
+  "starts_at": 64,
+  "ends_at": 370,
+  "duration_s": 306,
+  "stage_id": 21,
+  "stage_name": "Robo ROM-en",
+  "mode": null,
+  "lobby": null,
+  "self_team": null,
+  "self_slot": null,
+  "self_name": "Space",
+  "self_weapon_id": 47,
+  "self_source": "none",
+  "self_reliable": false,
+  "scoreboard": false,
+  "has_scoreboard": false,
+  "has_objective": true,
+  "has_player_status": true,
+  "objective_mode": null,
+  "status_deaths": [
+    [
+      11,
+      7,
+      6,
+      10
+    ],
+    [
+      8,
+      11,
+      6,
+      12
+    ]
+  ],
+  "status_specials": [
+    [
+      4,
+      5,
+      4,
+      4
+    ],
+    [
+      3,
+      4,
+      6,
+      3
+    ]
+  ],
+  "scoreboard_deaths": [
+    [
+      null,
+      null,
+      null,
+      null
+    ],
+    [
+      null,
+      null,
+      null
+    ]
+  ],
+  "result": {
+    "winner": null,
+    "match_scores": null,
+    "replay_code": null,
+    "teams": [
+      {
+        "players": [
+          {
+            "name": ". lイさιr",
+            "weaponId": 5001,
+            "paint": null,
+            "ka": null,
+            "d": null,
+            "s": null
+          },
+          {
+            "name": "o SATCHMO",
+            "weaponId": 205,
+            "paint": null,
+            "ka": null,
+            "d": null,
+            "s": null,
+            "abilities": [
+              [
+                "CB"
+              ],
+              [
+                "UNKNOWN"
+              ],
+              [
+                "UNKNOWN"
+              ]
+            ]
+          },
+          {
+            "name": "にたま ご",
+            "weaponId": 1030,
+            "paint": null,
+            "ka": null,
+            "d": null,
+            "s": null,
+            "abilities": [
+              [
+                "CB"
+              ],
+              [
+                "SSU"
+              ],
+              [
+                "SJ"
+              ]
+            ]
+          },
+          {
+            "name": "Space",
+            "weaponId": 47,
+            "paint": null,
+            "ka": null,
+            "d": null,
+            "s": null,
+            "abilities": [
+              [
+                "ISS"
+              ],
+              [
+                "NS"
+              ],
+              [
+                "SJ"
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "players": [
+          {
+            "name": null,
+            "weaponId": 5001,
+            "paint": null,
+            "ka": null,
+            "d": null,
+            "s": null,
+            "abilities": [
+              [
+                "CB"
+              ],
+              [
+                "NS"
+              ],
+              [
+                "SJ"
+              ]
+            ]
+          },
+          {
+            "name": null,
+            "weaponId": 1010,
+            "paint": null,
+            "ka": null,
+            "d": null,
+            "s": null,
+            "abilities": [
+              [
+                "SSU"
+              ],
+              [
+                "NS"
+              ],
+              [
+                "ISM"
+              ]
+            ]
+          },
+          {
+            "name": null,
+            "weaponId": 70,
+            "paint": null,
+            "ka": null,
+            "d": null,
+            "s": null,
+            "abilities": [
+              [
+                "CB"
+              ],
+              [
+                "SSU"
+              ],
+              [
+                "SJ"
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "counts": {
+    "match_start": 1,
+    "objective": 32,
+    "player_status": 286,
+    "roster": 1,
+    "weapon_seen": 8,
+    "minimap_roster": 1,
+    "player_dead": 71,
+    "player_alive": 69,
+    "special_ready": 33,
+    "special_used": 33,
+    "match_end": 1
+  }
+}

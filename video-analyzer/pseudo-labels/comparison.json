@@ -1,0 +1,674 @@
+{
+  "generated_at": "2026-12-08T10:46:30.981Z",
+  "tolerance_s": {
+    "death": 3,
+    "kill_feed": 3
+  },
+  "totals": {
+    "matches": 3,
+    "with_truth": 1,
+    "with_s3si": 1,
+    "scoreboard_slots_checked": 16,
+    "scoreboard_slots_exact": 16,
+    "self_deaths_scanner": 20,
+    "self_deaths_truth": 7,
+    "self_deaths_s3si": 7,
+    "special_used_scanner": 72,
+    "objective_samples": 278,
+    "matches_with_results_table": 2,
+    "matches_with_mode": 1,
+    "matches_with_stage": 2
+  },
+  "matches": [
+    {
+      "match_id": "2026-11-29_07-04-37",
+      "video": "2026-11-29 07-04-37.mkv",
+      "ui_lang": "zh-Hans",
+      "scanner": {
+        "stage_id": 21,
+        "stage_name": "Robo ROM-en",
+        "mode": null,
+        "objective_mode": null,
+        "lobby": null,
+        "starts_at": 64,
+        "ends_at": 370,
+        "has_scoreboard": false,
+        "has_objective": true,
+        "self_team": null,
+        "self_slot": null,
+        "self_reliable": false,
+        "self_name": "Space",
+        "self_weapon_id": 47,
+        "self_stats": null,
+        "replay_code": null,
+        "winner": null,
+        "match_scores": null,
+        "counts": {
+          "match_start": 1,
+          "objective": 32,
+          "player_status": 286,
+          "roster": 1,
+          "weapon_seen": 8,
+          "minimap_roster": 1,
+          "player_dead": 71,
+          "player_alive": 69,
+          "special_ready": 33,
+          "special_used": 33,
+          "match_end": 1
+        },
+        "objective_samples": 32,
+        "player_status_samples": 286,
+        "objective_points": 256
+      },
+      "scoreboard_check": {
+        "comparable": false,
+        "slots": 0,
+        "exact": 0,
+        "mismatches": []
+      },
+      "slot_scores": [
+        {
+          "team": 0,
+          "slot": 0,
+          "table_deaths": null,
+          "predicted": 11,
+          "tp": 3,
+          "fp": 8,
+          "fn": 4,
+          "f1": 0.33333333333333326,
+          "mean_abs_delta_s": 1.95,
+          "mean_delta_s": -1.95
+        },
+        {
+          "team": 0,
+          "slot": 1,
+          "table_deaths": null,
+          "predicted": 7,
+          "tp": 7,
+          "fp": 0,
+          "fn": 0,
+          "f1": 1,
+          "mean_abs_delta_s": 2.321,
+          "mean_delta_s": -2.321
+        },
+        {
+          "team": 0,
+          "slot": 2,
+          "table_deaths": null,
+          "predicted": 6,
+          "tp": 1,
+          "fp": 5,
+          "fn": 6,
+          "f1": 0.15384615384615383,
+          "mean_abs_delta_s": 1,
+          "mean_delta_s": -1
+        },
+        {
+          "team": 0,
+          "slot": 3,
+          "table_deaths": null,
+          "predicted": 10,
+          "tp": 0,
+          "fp": 10,
+          "fn": 7,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 1,
+          "slot": 0,
+          "table_deaths": null,
+          "predicted": 8,
+          "tp": 1,
+          "fp": 7,
+          "fn": 6,
+          "f1": 0.13333333333333333,
+          "mean_abs_delta_s": 2.95,
+          "mean_delta_s": -2.95
+        },
+        {
+          "team": 1,
+          "slot": 1,
+          "table_deaths": null,
+          "predicted": 11,
+          "tp": 1,
+          "fp": 10,
+          "fn": 6,
+          "f1": 0.1111111111111111,
+          "mean_abs_delta_s": 3,
+          "mean_delta_s": -3
+        },
+        {
+          "team": 1,
+          "slot": 2,
+          "table_deaths": null,
+          "predicted": 6,
+          "tp": 0,
+          "fp": 6,
+          "fn": 7,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 1,
+          "slot": 3,
+          "table_deaths": null,
+          "predicted": 12,
+          "tp": 2,
+          "fp": 10,
+          "fn": 5,
+          "f1": 0.2105263157894737,
+          "mean_abs_delta_s": 2.7,
+          "mean_delta_s": -2.7
+        }
+      ],
+      "truth": {
+        "available": true,
+        "deaths": 7,
+        "kills": 12,
+        "result": {
+          "outcome": "LOSE",
+          "turf_p": 1360,
+          "splats_and_assists": 16,
+          "deaths": 7,
+          "specials": 4
+        },
+        "slot_resolution": "resolved-by-truth",
+        "resolved_team": 0,
+        "resolved_slot": 1,
+        "self_deaths": 7,
+        "death_metrics": {
+          "tp": 7,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "mean_abs_delta_s": 2.321,
+          "max_abs_delta_s": 3,
+          "mean_delta_s": -2.321
+        },
+        "self_special_used": 5,
+        "specials_expected": 4,
+        "specials_slots": [
+          "t0s0",
+          "t0s2",
+          "t0s3",
+          "t1s1"
+        ],
+        "slot_agrees_with_specials": false
+      },
+      "s3si": {
+        "available": true,
+        "events": 28,
+        "deaths": 7,
+        "kills": 12,
+        "sessions": [
+          {
+            "event": "session_start",
+            "t": 63.9
+          },
+          {
+            "event": "session_end",
+            "t": 378
+          }
+        ],
+        "vs_truth_death": {
+          "tp": 7,
+          "fp": 0,
+          "fn": 0,
+          "precision": 1,
+          "recall": 1,
+          "f1": 1,
+          "mean_abs_delta_s": 0.264,
+          "max_abs_delta_s": 0.45,
+          "mean_delta_s": 0.207
+        },
+        "vs_truth_kill": {
+          "tp": 11,
+          "fp": 1,
+          "fn": 1,
+          "precision": 0.9166666666666666,
+          "recall": 0.9166666666666666,
+          "f1": 0.9166666666666666,
+          "mean_abs_delta_s": 1.127,
+          "max_abs_delta_s": 2.38,
+          "mean_delta_s": -1.018
+        },
+        "vs_scanner_death": {
+          "tp": 6,
+          "fp": 1,
+          "fn": 1,
+          "precision": 0.8571428571428571,
+          "recall": 0.8571428571428571,
+          "f1": 0.8571428571428571,
+          "mean_abs_delta_s": 2.417,
+          "max_abs_delta_s": 3,
+          "mean_delta_s": 2.417
+        }
+      },
+      "gap": {
+        "special_ready": 33,
+        "special_used": 33,
+        "player_dead": 71,
+        "player_alive": 69,
+        "objective": 32,
+        "weapon_seen": 8,
+        "roster": 1,
+        "minimap_roster": 1,
+        "result": 0,
+        "replay_code": 0,
+        "kill": 0
+      }
+    },
+    {
+      "match_id": "2026-12-01_08-07-44",
+      "video": "2026-12-01 08-07-44.mkv",
+      "ui_lang": "zh-Hans",
+      "scanner": {
+        "stage_id": null,
+        "stage_name": null,
+        "mode": null,
+        "objective_mode": "TC",
+        "lobby": null,
+        "starts_at": 0,
+        "ends_at": 344,
+        "has_scoreboard": true,
+        "has_objective": true,
+        "self_team": 1,
+        "self_slot": 3,
+        "self_reliable": true,
+        "self_name": "Space",
+        "self_weapon_id": 47,
+        "self_stats": {
+          "name": "Space",
+          "weapon_id": 47,
+          "ka": 6,
+          "d": 8,
+          "s": 5,
+          "paint": 1400
+        },
+        "replay_code": null,
+        "winner": 0,
+        "match_scores": [
+          60,
+          59
+        ],
+        "counts": {
+          "match_start": 1,
+          "objective": 213,
+          "player_status": 286,
+          "roster": 1,
+          "weapon_seen": 8,
+          "player_dead": 78,
+          "player_alive": 76,
+          "special_ready": 26,
+          "special_used": 26,
+          "match_end": 1,
+          "result": 1
+        },
+        "objective_samples": 213,
+        "player_status_samples": 286,
+        "objective_points": 1704
+      },
+      "scoreboard_check": {
+        "comparable": true,
+        "slots": 8,
+        "exact": 8,
+        "mismatches": []
+      },
+      "slot_scores": [
+        {
+          "team": 0,
+          "slot": 0,
+          "table_deaths": 6,
+          "predicted": 6,
+          "tp": 0,
+          "fp": 6,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 0,
+          "slot": 1,
+          "table_deaths": 7,
+          "predicted": 7,
+          "tp": 0,
+          "fp": 7,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 0,
+          "slot": 2,
+          "table_deaths": 10,
+          "predicted": 10,
+          "tp": 0,
+          "fp": 10,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 0,
+          "slot": 3,
+          "table_deaths": 10,
+          "predicted": 10,
+          "tp": 0,
+          "fp": 10,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 1,
+          "slot": 0,
+          "table_deaths": 10,
+          "predicted": 10,
+          "tp": 0,
+          "fp": 10,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 1,
+          "slot": 1,
+          "table_deaths": 14,
+          "predicted": 14,
+          "tp": 0,
+          "fp": 14,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 1,
+          "slot": 2,
+          "table_deaths": 13,
+          "predicted": 13,
+          "tp": 0,
+          "fp": 13,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 1,
+          "slot": 3,
+          "table_deaths": 8,
+          "predicted": 8,
+          "tp": 0,
+          "fp": 8,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        }
+      ],
+      "truth": {
+        "available": false,
+        "deaths": 0,
+        "kills": 0,
+        "result": null,
+        "slot_resolution": "scoreboard",
+        "resolved_team": 1,
+        "resolved_slot": 3,
+        "self_deaths": 8,
+        "death_metrics": null,
+        "self_special_used": 5,
+        "specials_expected": null,
+        "specials_slots": [],
+        "slot_agrees_with_specials": null
+      },
+      "s3si": {
+        "available": false,
+        "events": 0,
+        "deaths": 0,
+        "kills": 0,
+        "sessions": [],
+        "vs_truth_death": null,
+        "vs_truth_kill": null,
+        "vs_scanner_death": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 8,
+          "precision": null,
+          "recall": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "max_abs_delta_s": null,
+          "mean_delta_s": null
+        }
+      },
+      "gap": {
+        "special_ready": 26,
+        "special_used": 26,
+        "player_dead": 78,
+        "player_alive": 76,
+        "objective": 213,
+        "weapon_seen": 8,
+        "roster": 1,
+        "minimap_roster": 0,
+        "result": 1,
+        "replay_code": 0,
+        "kill": 0
+      }
+    },
+    {
+      "match_id": "2026-12-04_14-25-56",
+      "video": "2026-12-04 14-25-56.mkv",
+      "ui_lang": "zh-Hans",
+      "scanner": {
+        "stage_id": 3,
+        "stage_name": "Undertow Spillway",
+        "mode": null,
+        "objective_mode": null,
+        "lobby": null,
+        "starts_at": 72,
+        "ends_at": 304,
+        "has_scoreboard": true,
+        "has_objective": true,
+        "self_team": 1,
+        "self_slot": 2,
+        "self_reliable": true,
+        "self_name": "Space",
+        "self_weapon_id": 47,
+        "self_stats": {
+          "name": "Space",
+          "weapon_id": 47,
+          "ka": 3,
+          "d": 5,
+          "s": 3,
+          "paint": 861
+        },
+        "replay_code": null,
+        "winner": 0,
+        "match_scores": [
+          100,
+          0
+        ],
+        "counts": {
+          "match_start": 1,
+          "objective": 33,
+          "player_status": 198,
+          "roster": 1,
+          "weapon_seen": 8,
+          "minimap_roster": 1,
+          "player_dead": 43,
+          "special_ready": 14,
+          "player_alive": 40,
+          "special_used": 13,
+          "match_end": 1,
+          "result": 1
+        },
+        "objective_samples": 33,
+        "player_status_samples": 198,
+        "objective_points": 264
+      },
+      "scoreboard_check": {
+        "comparable": true,
+        "slots": 8,
+        "exact": 8,
+        "mismatches": []
+      },
+      "slot_scores": [
+        {
+          "team": 0,
+          "slot": 0,
+          "table_deaths": 3,
+          "predicted": 3,
+          "tp": 0,
+          "fp": 3,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 0,
+          "slot": 1,
+          "table_deaths": 6,
+          "predicted": 6,
+          "tp": 0,
+          "fp": 6,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 0,
+          "slot": 2,
+          "table_deaths": 4,
+          "predicted": 4,
+          "tp": 0,
+          "fp": 4,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 0,
+          "slot": 3,
+          "table_deaths": 5,
+          "predicted": 5,
+          "tp": 0,
+          "fp": 5,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 1,
+          "slot": 0,
+          "table_deaths": 7,
+          "predicted": 7,
+          "tp": 0,
+          "fp": 7,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 1,
+          "slot": 1,
+          "table_deaths": 8,
+          "predicted": 8,
+          "tp": 0,
+          "fp": 8,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 1,
+          "slot": 2,
+          "table_deaths": 5,
+          "predicted": 5,
+          "tp": 0,
+          "fp": 5,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        },
+        {
+          "team": 1,
+          "slot": 3,
+          "table_deaths": 5,
+          "predicted": 5,
+          "tp": 0,
+          "fp": 5,
+          "fn": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "mean_delta_s": null
+        }
+      ],
+      "truth": {
+        "available": false,
+        "deaths": 0,
+        "kills": 0,
+        "result": null,
+        "slot_resolution": "scoreboard",
+        "resolved_team": 1,
+        "resolved_slot": 2,
+        "self_deaths": 5,
+        "death_metrics": null,
+        "self_special_used": 2,
+        "specials_expected": null,
+        "specials_slots": [],
+        "slot_agrees_with_specials": null
+      },
+      "s3si": {
+        "available": false,
+        "events": 0,
+        "deaths": 0,
+        "kills": 0,
+        "sessions": [],
+        "vs_truth_death": null,
+        "vs_truth_kill": null,
+        "vs_scanner_death": {
+          "tp": 0,
+          "fp": 0,
+          "fn": 5,
+          "precision": null,
+          "recall": 0,
+          "f1": null,
+          "mean_abs_delta_s": null,
+          "max_abs_delta_s": null,
+          "mean_delta_s": null
+        }
+      },
+      "gap": {
+        "special_ready": 14,
+        "special_used": 13,
+        "player_dead": 43,
+        "player_alive": 40,
+        "objective": 33,
+        "weapon_seen": 8,
+        "roster": 1,
+        "minimap_roster": 1,
+        "result": 1,
+        "replay_code": 0,
+        "kill": 0
+      }
+    }
+  ]
+}

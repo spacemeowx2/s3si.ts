@@ -1,0 +1,646 @@
+{
+  "version": 1,
+  "source": "sendou-scanner",
+  "scanner_build": null,
+  "generated_at": "2026-12-08T10:41:47.653Z",
+  "ui_lang": "zh-Hans",
+  "matches": [
+    {
+      "match_id": "2026-11-29_07-04-37",
+      "video": "2026-11-29 07-04-37.mkv",
+      "ui_lang": "zh-Hans",
+      "starts_at": 64,
+      "ends_at": 370,
+      "duration_s": 306,
+      "stage_id": 21,
+      "stage_name": "Robo ROM-en",
+      "mode": null,
+      "lobby": null,
+      "self_team": null,
+      "self_slot": null,
+      "self_name": "Space",
+      "self_weapon_id": 47,
+      "self_source": "none",
+      "self_reliable": false,
+      "scoreboard": false,
+      "has_scoreboard": false,
+      "has_objective": true,
+      "has_player_status": true,
+      "objective_mode": null,
+      "status_deaths": [
+        [
+          11,
+          7,
+          6,
+          10
+        ],
+        [
+          8,
+          11,
+          6,
+          12
+        ]
+      ],
+      "status_specials": [
+        [
+          4,
+          5,
+          4,
+          4
+        ],
+        [
+          3,
+          4,
+          6,
+          3
+        ]
+      ],
+      "scoreboard_deaths": [
+        [
+          null,
+          null,
+          null,
+          null
+        ],
+        [
+          null,
+          null,
+          null
+        ]
+      ],
+      "result": {
+        "winner": null,
+        "match_scores": null,
+        "replay_code": null,
+        "teams": [
+          {
+            "players": [
+              {
+                "name": ". lイさιr",
+                "weaponId": 5001,
+                "paint": null,
+                "ka": null,
+                "d": null,
+                "s": null
+              },
+              {
+                "name": "o SATCHMO",
+                "weaponId": 205,
+                "paint": null,
+                "ka": null,
+                "d": null,
+                "s": null,
+                "abilities": [
+                  [
+                    "CB"
+                  ],
+                  [
+                    "UNKNOWN"
+                  ],
+                  [
+                    "UNKNOWN"
+                  ]
+                ]
+              },
+              {
+                "name": "にたま ご",
+                "weaponId": 1030,
+                "paint": null,
+                "ka": null,
+                "d": null,
+                "s": null,
+                "abilities": [
+                  [
+                    "CB"
+                  ],
+                  [
+                    "SSU"
+                  ],
+                  [
+                    "SJ"
+                  ]
+                ]
+              },
+              {
+                "name": "Space",
+                "weaponId": 47,
+                "paint": null,
+                "ka": null,
+                "d": null,
+                "s": null,
+                "abilities": [
+                  [
+                    "ISS"
+                  ],
+                  [
+                    "NS"
+                  ],
+                  [
+                    "SJ"
+                  ]
+                ]
+              }
+            ]
+          },
+          {
+            "players": [
+              {
+                "name": null,
+                "weaponId": 5001,
+                "paint": null,
+                "ka": null,
+                "d": null,
+                "s": null,
+                "abilities": [
+                  [
+                    "CB"
+                  ],
+                  [
+                    "NS"
+                  ],
+                  [
+                    "SJ"
+                  ]
+                ]
+              },
+              {
+                "name": null,
+                "weaponId": 1010,
+                "paint": null,
+                "ka": null,
+                "d": null,
+                "s": null,
+                "abilities": [
+                  [
+                    "SSU"
+                  ],
+                  [
+                    "NS"
+                  ],
+                  [
+                    "ISM"
+                  ]
+                ]
+              },
+              {
+                "name": null,
+                "weaponId": 70,
+                "paint": null,
+                "ka": null,
+                "d": null,
+                "s": null,
+                "abilities": [
+                  [
+                    "CB"
+                  ],
+                  [
+                    "SSU"
+                  ],
+                  [
+                    "SJ"
+                  ]
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "counts": {
+        "match_start": 1,
+        "objective": 32,
+        "player_status": 286,
+        "roster": 1,
+        "weapon_seen": 8,
+        "minimap_roster": 1,
+        "player_dead": 71,
+        "player_alive": 69,
+        "special_ready": 33,
+        "special_used": 33,
+        "match_end": 1
+      }
+    },
+    {
+      "match_id": "2026-12-01_08-07-44",
+      "video": "2026-12-01 08-07-44.mkv",
+      "ui_lang": "zh-Hans",
+      "starts_at": 0,
+      "ends_at": 344,
+      "duration_s": 344,
+      "stage_id": null,
+      "stage_name": null,
+      "mode": null,
+      "lobby": null,
+      "self_team": 1,
+      "self_slot": 3,
+      "self_name": "Space",
+      "self_weapon_id": 47,
+      "self_source": "pov",
+      "self_reliable": true,
+      "scoreboard": true,
+      "has_scoreboard": true,
+      "has_objective": true,
+      "has_player_status": true,
+      "objective_mode": "TC",
+      "status_deaths": [
+        [
+          6,
+          7,
+          10,
+          10
+        ],
+        [
+          10,
+          14,
+          13,
+          8
+        ]
+      ],
+      "status_specials": [
+        [
+          4,
+          4,
+          4,
+          1
+        ],
+        [
+          3,
+          2,
+          3,
+          5
+        ]
+      ],
+      "scoreboard_deaths": [
+        [
+          6,
+          7,
+          10,
+          10
+        ],
+        [
+          10,
+          14,
+          13,
+          8
+        ]
+      ],
+      "result": {
+        "winner": 0,
+        "match_scores": [
+          60,
+          59
+        ],
+        "replay_code": null,
+        "teams": [
+          {
+            "players": [
+              {
+                "name": "Player",
+                "weaponId": 4030,
+                "paint": 1077,
+                "ka": 20,
+                "d": 6,
+                "s": 4
+              },
+              {
+                "name": "はやゆう",
+                "weaponId": 201,
+                "paint": 923,
+                "ka": 16,
+                "d": 7,
+                "s": 3
+              },
+              {
+                "name": "ぼそぽそ",
+                "weaponId": 47,
+                "paint": 1203,
+                "ka": 16,
+                "d": 10,
+                "s": 4
+              },
+              {
+                "name": "tm",
+                "weaponId": 3011,
+                "paint": 1048,
+                "ka": 13,
+                "d": 10,
+                "s": 3
+              }
+            ]
+          },
+          {
+            "players": [
+              {
+                "name": "いちごたると .～*",
+                "weaponId": 4020,
+                "paint": 921,
+                "ka": 11,
+                "d": 10,
+                "s": 3
+              },
+              {
+                "name": "XP2500めざすぞ",
+                "weaponId": 201,
+                "paint": 892,
+                "ka": 14,
+                "d": 14,
+                "s": 2
+              },
+              {
+                "name": "ISSA",
+                "weaponId": 210,
+                "paint": 708,
+                "ka": 9,
+                "d": 13,
+                "s": 1
+              },
+              {
+                "name": "Space",
+                "weaponId": 47,
+                "paint": 1400,
+                "ka": 6,
+                "d": 8,
+                "s": 5
+              }
+            ]
+          }
+        ]
+      },
+      "counts": {
+        "match_start": 1,
+        "objective": 213,
+        "player_status": 286,
+        "roster": 1,
+        "weapon_seen": 8,
+        "player_dead": 78,
+        "player_alive": 76,
+        "special_ready": 26,
+        "special_used": 26,
+        "match_end": 1,
+        "result": 1
+      }
+    },
+    {
+      "match_id": "2026-12-04_14-25-56",
+      "video": "2026-12-04 14-25-56.mkv",
+      "ui_lang": "zh-Hans",
+      "starts_at": 72,
+      "ends_at": 304,
+      "duration_s": 232,
+      "stage_id": 3,
+      "stage_name": "Undertow Spillway",
+      "mode": null,
+      "lobby": null,
+      "self_team": 1,
+      "self_slot": 2,
+      "self_name": "Space",
+      "self_weapon_id": 47,
+      "self_source": "pov",
+      "self_reliable": true,
+      "scoreboard": true,
+      "has_scoreboard": true,
+      "has_objective": true,
+      "has_player_status": true,
+      "objective_mode": null,
+      "status_deaths": [
+        [
+          3,
+          6,
+          4,
+          5
+        ],
+        [
+          7,
+          8,
+          5,
+          5
+        ]
+      ],
+      "status_specials": [
+        [
+          3,
+          1,
+          2,
+          1
+        ],
+        [
+          1,
+          1,
+          2,
+          2
+        ]
+      ],
+      "scoreboard_deaths": [
+        [
+          3,
+          6,
+          4,
+          5
+        ],
+        [
+          7,
+          8,
+          5,
+          5
+        ]
+      ],
+      "result": {
+        "winner": 0,
+        "match_scores": [
+          100,
+          0
+        ],
+        "replay_code": null,
+        "teams": [
+          {
+            "players": [
+              {
+                "name": "くん",
+                "weaponId": 40,
+                "paint": 944,
+                "ka": 12,
+                "d": 3,
+                "s": 3,
+                "abilities": [
+                  [
+                    "CB"
+                  ],
+                  [
+                    "SCU"
+                  ],
+                  [
+                    "SSU"
+                  ]
+                ]
+              },
+              {
+                "name": "Arrow",
+                "weaponId": 4041,
+                "paint": 694,
+                "ka": 11,
+                "d": 6,
+                "s": 1,
+                "abilities": [
+                  [
+                    "CB"
+                  ],
+                  [
+                    "RSU"
+                  ],
+                  [
+                    "SJ"
+                  ]
+                ]
+              },
+              {
+                "name": "スンスン",
+                "weaponId": 1111,
+                "paint": 597,
+                "ka": 9,
+                "d": 4,
+                "s": 2,
+                "abilities": [
+                  [
+                    "SSU"
+                  ],
+                  [
+                    "NS"
+                  ],
+                  [
+                    "SJ"
+                  ]
+                ]
+              },
+              {
+                "name": "たおる!",
+                "weaponId": 50,
+                "paint": 634,
+                "ka": 1,
+                "d": 5,
+                "s": 2,
+                "abilities": [
+                  [
+                    "SRU"
+                  ],
+                  [
+                    "ISM"
+                  ],
+                  [
+                    "SSU"
+                  ]
+                ]
+              }
+            ]
+          },
+          {
+            "players": [
+              {
+                "name": "らて",
+                "weaponId": 1010,
+                "paint": 620,
+                "ka": 9,
+                "d": 7,
+                "s": 1,
+                "abilities": [
+                  [
+                    "ISS"
+                  ],
+                  [
+                    "SSU"
+                  ],
+                  [
+                    "SSU"
+                  ]
+                ]
+              },
+              {
+                "name": "Re*_ゆi",
+                "weaponId": 4041,
+                "paint": 627,
+                "ka": 6,
+                "d": 8,
+                "s": 0,
+                "abilities": [
+                  [
+                    "IA"
+                  ],
+                  [
+                    "SSU"
+                  ],
+                  [
+                    "SJ"
+                  ]
+                ]
+              },
+              {
+                "name": "Space",
+                "weaponId": 47,
+                "paint": 861,
+                "ka": 3,
+                "d": 5,
+                "s": 3,
+                "abilities": [
+                  [
+                    "QR"
+                  ],
+                  [
+                    "SSU"
+                  ],
+                  [
+                    "SJ"
+                  ]
+                ]
+              },
+              {
+                "name": "noon",
+                "weaponId": 1121,
+                "paint": 769,
+                "ka": 4,
+                "d": 5,
+                "s": 3,
+                "abilities": [
+                  [
+                    "CB"
+                  ],
+                  [
+                    "NS"
+                  ],
+                  [
+                    "SJ"
+                  ]
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "counts": {
+        "match_start": 1,
+        "objective": 33,
+        "player_status": 198,
+        "roster": 1,
+        "weapon_seen": 8,
+        "minimap_roster": 1,
+        "player_dead": 43,
+        "special_ready": 14,
+        "player_alive": 40,
+        "special_used": 13,
+        "match_end": 1,
+        "result": 1
+      }
+    }
+  ],
+  "files": {
+    "2026-11-29_07-04-37.jsonl": {
+      "bytes": 127720,
+      "sha256": "03cd3aa1834670ee70d20bcfc835aa100c2c0fc4c61c1f916b261b22b16a1918"
+    },
+    "2026-12-01_08-07-44.jsonl": {
+      "bytes": 164980,
+      "sha256": "adf806d36cdbff89cc491f0f18573ce544c5fe02deaade38711f14d64d86ee5c"
+    },
+    "2026-12-04_14-25-56.jsonl": {
+      "bytes": 87132,
+      "sha256": "f613958ed31246c730643c1b0696a719b0b46d1e91a93548fdf87ba9508a36d8"
+    }
+  }
+}

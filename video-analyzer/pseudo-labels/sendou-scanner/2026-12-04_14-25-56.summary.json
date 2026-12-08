@@ -1,0 +1,249 @@
+{
+  "match_id": "2026-12-04_14-25-56",
+  "video": "2026-12-04 14-25-56.mkv",
+  "ui_lang": "zh-Hans",
+  "starts_at": 72,
+  "ends_at": 304,
+  "duration_s": 232,
+  "stage_id": 3,
+  "stage_name": "Undertow Spillway",
+  "mode": null,
+  "lobby": null,
+  "self_team": 1,
+  "self_slot": 2,
+  "self_name": "Space",
+  "self_weapon_id": 47,
+  "self_source": "pov",
+  "self_reliable": true,
+  "scoreboard": true,
+  "has_scoreboard": true,
+  "has_objective": true,
+  "has_player_status": true,
+  "objective_mode": null,
+  "status_deaths": [
+    [
+      3,
+      6,
+      4,
+      5
+    ],
+    [
+      7,
+      8,
+      5,
+      5
+    ]
+  ],
+  "status_specials": [
+    [
+      3,
+      1,
+      2,
+      1
+    ],
+    [
+      1,
+      1,
+      2,
+      2
+    ]
+  ],
+  "scoreboard_deaths": [
+    [
+      3,
+      6,
+      4,
+      5
+    ],
+    [
+      7,
+      8,
+      5,
+      5
+    ]
+  ],
+  "result": {
+    "winner": 0,
+    "match_scores": [
+      100,
+      0
+    ],
+    "replay_code": null,
+    "teams": [
+      {
+        "players": [
+          {
+            "name": "くん",
+            "weaponId": 40,
+            "paint": 944,
+            "ka": 12,
+            "d": 3,
+            "s": 3,
+            "abilities": [
+              [
+                "CB"
+              ],
+              [
+                "SCU"
+              ],
+              [
+                "SSU"
+              ]
+            ]
+          },
+          {
+            "name": "Arrow",
+            "weaponId": 4041,
+            "paint": 694,
+            "ka": 11,
+            "d": 6,
+            "s": 1,
+            "abilities": [
+              [
+                "CB"
+              ],
+              [
+                "RSU"
+              ],
+              [
+                "SJ"
+              ]
+            ]
+          },
+          {
+            "name": "スンスン",
+            "weaponId": 1111,
+            "paint": 597,
+            "ka": 9,
+            "d": 4,
+            "s": 2,
+            "abilities": [
+              [
+                "SSU"
+              ],
+              [
+                "NS"
+              ],
+              [
+                "SJ"
+              ]
+            ]
+          },
+          {
+            "name": "たおる!",
+            "weaponId": 50,
+            "paint": 634,
+            "ka": 1,
+            "d": 5,
+            "s": 2,
+            "abilities": [
+              [
+                "SRU"
+              ],
+              [
+                "ISM"
+              ],
+              [
+                "SSU"
+              ]
+            ]
+          }
+        ]
+      },
+      {
+        "players": [
+          {
+            "name": "らて",
+            "weaponId": 1010,
+            "paint": 620,
+            "ka": 9,
+            "d": 7,
+            "s": 1,
+            "abilities": [
+              [
+                "ISS"
+              ],
+              [
+                "SSU"
+              ],
+              [
+                "SSU"
+              ]
+            ]
+          },
+          {
+            "name": "Re*_ゆi",
+            "weaponId": 4041,
+            "paint": 627,
+            "ka": 6,
+            "d": 8,
+            "s": 0,
+            "abilities": [
+              [
+                "IA"
+              ],
+              [
+                "SSU"
+              ],
+              [
+                "SJ"
+              ]
+            ]
+          },
+          {
+            "name": "Space",
+            "weaponId": 47,
+            "paint": 861,
+            "ka": 3,
+            "d": 5,
+            "s": 3,
+            "abilities": [
+              [
+                "QR"
+              ],
+              [
+                "SSU"
+              ],
+              [
+                "SJ"
+              ]
+            ]
+          },
+          {
+            "name": "noon",
+            "weaponId": 1121,
+            "paint": 769,
+            "ka": 4,
+            "d": 5,
+            "s": 3,
+            "abilities": [
+              [
+                "CB"
+              ],
+              [
+                "NS"
+              ],
+              [
+                "SJ"
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "counts": {
+    "match_start": 1,
+    "objective": 33,
+    "player_status": 198,
+    "roster": 1,
+    "weapon_seen": 8,
+    "minimap_roster": 1,
+    "player_dead": 43,
+    "special_ready": 14,
+    "player_alive": 40,
+    "special_used": 13,
+    "match_end": 1,
+    "result": 1
+  }
+}
