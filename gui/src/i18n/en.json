@@ -381,7 +381,7 @@
   "live.config.title": "Configuration",
   "live.config.sourceKind": "Input",
   "live.config.source": "Capture source",
-  "live.config.sourcePlaceholder": "OBS Virtual Camera",
+  "live.config.sourcePlaceholder": "Select a capture device…",
   "live.config.refreshSources": "Refresh devices",
   "live.config.searchDevices": "Search devices",
   "live.config.noDevices": "No matching devices",

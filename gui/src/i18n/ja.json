@@ -381,7 +381,7 @@
   "live.config.title": "設定",
   "live.config.sourceKind": "入力",
   "live.config.source": "キャプチャ元",
-  "live.config.sourcePlaceholder": "OBS Virtual Camera",
+  "live.config.sourcePlaceholder": "キャプチャ元を選択…",
   "live.config.refreshSources": "デバイスを更新",
   "live.config.searchDevices": "デバイスを検索",
   "live.config.noDevices": "一致するデバイスがありません",

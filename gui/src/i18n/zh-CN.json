@@ -384,7 +384,7 @@
   "live.config.title": "配置",
   "live.config.sourceKind": "输入",
   "live.config.source": "采集源",
-  "live.config.sourcePlaceholder": "OBS Virtual Camera",
+  "live.config.sourcePlaceholder": "选择采集设备…",
   "live.config.refreshSources": "刷新设备",
   "live.config.searchDevices": "搜索设备",
   "live.config.noDevices": "没有匹配的设备",
