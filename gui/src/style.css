@@ -2337,6 +2337,66 @@ input::placeholder {
   padding: 18px 20px;
 }
 
+.live-layout-card {
+  padding: 18px 20px;
+}
+
+.live-layout-card .card-head {
+  align-items: flex-start;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.live-layout-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.live-layout-stage {
+  position: relative;
+  margin-top: 14px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: #0b0d12;
+  aspect-ratio: 16 / 9;
+}
+
+.live-layout-frame {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+.live-layout-empty {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 16px;
+  border: 1px dashed var(--border);
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--text-2);
+}
+
+.live-layout-empty.is-disabled {
+  opacity: 0.72;
+}
+
+.live-layout-empty p {
+  margin: 0;
+}
+
+.live-layout-tip {
+  margin: 10px 0 0;
+  color: var(--text-3);
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
 .live-config .form-grid {
   margin-top: 12px;
 }

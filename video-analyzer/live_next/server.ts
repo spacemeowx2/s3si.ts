@@ -10,8 +10,14 @@
  *     --start 60 --duration 360 --no-realtime
  */
 
-import { extname, join, resolve } from "node:path";
+import { dirname, extname, join, resolve } from "node:path";
 import type { LayoutOffset } from "./layout.ts";
+import {
+  defaultOverlayLayout,
+  type OverlayLayout,
+  parseOverlayLayout,
+  sanitizeOverlayLayout,
+} from "./overlay-layout.ts";
 import { ensureModels } from "./models.ts";
 import { ffmpegCommand } from "./camera.ts";
 import {
@@ -47,6 +53,8 @@ type Args = {
   llmModel: string;
   offset?: LayoutOffset;
   autoLayout: boolean;
+  /** File the GUI layout editor reads/writes; in-memory when absent. */
+  layoutFile?: string;
 };
 
 function parseOffset(value: string): LayoutOffset {
@@ -70,6 +78,7 @@ function parseArgs(argv: string[]): Args {
     llmUrl: "http://127.0.0.1:3425/v1/chat/completions",
     llmModel: "auto/glm-5.3-flash",
     autoLayout: false,
+    layoutFile: Deno.env.get("S3SI_OVERLAY_LAYOUT") || undefined,
   };
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
@@ -138,6 +147,10 @@ function parseArgs(argv: string[]): Args {
       case "--auto-layout":
         args.autoLayout = true;
         break;
+      case "--layout-file":
+        args.layoutFile = value;
+        i++;
+        break;
       case "--help":
       case "-h":
         console.log(
@@ -145,6 +158,7 @@ function parseArgs(argv: string[]): Args {
             '[--source "OBS Virtual Camera"] [--file path --start s --duration s --loop] ' +
             "[--port 8765] [--match m1129] [--no-team] [--no-llm] " +
             "[--offset dx,dy] [--auto-layout] [--max-buffer-sec 8] " +
+            "[--layout-file path] " +
             "[--llm-url url] [--llm-model model]",
         );
         Deno.exit(0);
@@ -181,6 +195,40 @@ if (args.match) {
 
 const overlayHtml = await Deno.readTextFile(OVERLAY_PATH);
 const replayHtml = await Deno.readTextFile(REPLAY_PATH);
+
+// A layout file lets the GUI's editor survive restarts. Without one the
+// overlay still supports live editing, it just cannot persist it.
+const layoutFile = args.layoutFile ? resolve(args.layoutFile) : null;
+let overlayLayout: OverlayLayout = defaultOverlayLayout();
+
+async function readLayoutFile(): Promise<OverlayLayout | null> {
+  if (!layoutFile) return null;
+  try {
+    return parseOverlayLayout(await Deno.readTextFile(layoutFile));
+  } catch {
+    return null;
+  }
+}
+
+async function writeLayoutFile(layout: OverlayLayout): Promise<void> {
+  if (!layoutFile) return;
+  try {
+    await Deno.mkdir(dirname(layoutFile), { recursive: true });
+    const tmp = `${layoutFile}.${crypto.randomUUID()}.tmp`;
+    try {
+      await Deno.writeTextFile(tmp, `${JSON.stringify(layout, null, 2)}\n`);
+      await Deno.rename(tmp, layoutFile);
+    } finally {
+      await Deno.remove(tmp).catch(() => undefined);
+    }
+  } catch (error) {
+    console.error(`layout write failed: ${error}`);
+  }
+}
+
+overlayLayout = (await readLayoutFile()) ?? overlayLayout;
+const LAYOUT_BODY_LIMIT = 64 * 1024;
+
 const clients = new Set<WebSocket>();
 let state: PipelineState | null = null;
 let lastStateAt = -Infinity;
@@ -518,6 +566,28 @@ const mediaPath = args.file ? resolve(args.file) : null;
 
 async function handler(request: Request): Promise<Response> {
   const url = new URL(request.url);
+  if (url.pathname === "/layout.json") {
+    if (request.method === "POST" || request.method === "PUT") {
+      const body = await request.text();
+      if (body.length > LAYOUT_BODY_LIMIT) {
+        return Response.json({ error: "layout too large" }, { status: 413 });
+      }
+      let parsed: unknown;
+      try {
+        parsed = JSON.parse(body);
+      } catch {
+        return Response.json({ error: "invalid JSON" }, { status: 400 });
+      }
+      overlayLayout = sanitizeOverlayLayout(parsed);
+      await writeLayoutFile(overlayLayout);
+      return Response.json(overlayLayout, {
+        headers: { "cache-control": "no-store" },
+      });
+    }
+    return Response.json(overlayLayout, {
+      headers: { "cache-control": "no-store" },
+    });
+  }
   if (url.pathname === "/ws") {
     if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
       return new Response("expected websocket", { status: 426 });
@@ -628,6 +698,9 @@ Deno.serve(
       console.log(`source:      ${args.source ?? args.file}`);
       if (args.file) {
         console.log(`replay:      http://${hostname}:${port}/player`);
+      }
+      if (layoutFile) {
+        console.log(`layout:      ${layoutFile}`);
       }
     },
   },

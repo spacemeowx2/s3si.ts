@@ -251,11 +251,15 @@
       height: auto;
     }
 
-    #multi {
+    #multi-wrap {
       position: absolute;
       left: 50%;
       top: 220px;
       transform: translateX(-50%);
+      transform-origin: 50% 50%;
+      pointer-events: none;
+    }
+    #multi {
       font-size: 96px;
       font-weight: 900;
       letter-spacing: .02em;
@@ -276,22 +280,22 @@
     @keyframes pop {
       0% {
         opacity: 0;
-        transform: translateX(-50%) scale(.6) rotate(-4deg);
+        transform: scale(.6) rotate(-4deg);
       }
       18% {
         opacity: 1;
-        transform: translateX(-50%) scale(1.12) rotate(2deg);
+        transform: scale(1.12) rotate(2deg);
       }
       32% {
-        transform: translateX(-50%) scale(1) rotate(-1deg);
+        transform: scale(1) rotate(-1deg);
       }
       78% {
         opacity: 1;
-        transform: translateX(-50%) scale(1.02) rotate(0);
+        transform: scale(1.02) rotate(0);
       }
       100% {
         opacity: 0;
-        transform: translateX(-50%) scale(.98);
+        transform: scale(.98);
       }
     }
     /* Latency badge. Hidden while the pipeline keeps up; it only appears
@@ -316,6 +320,109 @@
     }
     #lag.show {
       opacity: 1;
+    }
+
+    /* ---- layout customization ------------------------------------------------
+       Modules keep their CSS defaults; the layout editor stores per-module
+       offsets, scale and visibility and this file applies them as transforms.
+       `?edit=1` turns the overlay itself into a drag-and-scale canvas so the
+       user edits the real thing, not a mock. */
+    .ov-hidden {
+      display: none !important;
+    }
+    #hud .ov-module {
+      transform-origin: 0 0;
+    }
+    #hud #multi-wrap {
+      transform-origin: 50% 50%;
+    }
+    #hud.edit-mode {
+      opacity: 1;
+    }
+    #hud.edit-mode .ov-module {
+      pointer-events: auto;
+      cursor: grab;
+      outline: 3px dashed rgba(255, 255, 255, .45);
+      outline-offset: 6px;
+      touch-action: none;
+    }
+    #hud.edit-mode .ov-module:hover {
+      outline-color: rgba(255, 255, 255, .8);
+    }
+    #hud.edit-mode .ov-module.selected {
+      outline-color: var(--orange);
+      outline-style: solid;
+    }
+    #hud.edit-mode .ov-module.dragging {
+      cursor: grabbing;
+    }
+    #hud.edit-mode #multi {
+      opacity: 1;
+    }
+    #layout-editor {
+      position: fixed;
+      left: 50%;
+      top: 16px;
+      z-index: 100;
+      display: none;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px 14px;
+      max-width: min(1180px, calc(100vw - 40px));
+      padding: 10px 16px;
+      transform: translateX(-50%);
+      border: 1px solid rgba(255, 255, 255, .2);
+      border-radius: 12px;
+      background: rgba(15, 13, 22, .95);
+      box-shadow: 0 12px 34px rgba(0, 0, 0, .5);
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--paper);
+      pointer-events: auto;
+    }
+    body.layout-edit #layout-editor {
+      display: flex;
+    }
+    #layout-editor strong {
+      font-size: 14px;
+      letter-spacing: .04em;
+      color: var(--orange-soft);
+    }
+    #layout-toggles {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+    }
+    #layout-toggles label {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      font-weight: 600;
+      color: rgba(255, 255, 255, .78);
+    }
+    #layout-selection {
+      color: rgba(255, 255, 255, .62);
+      font-weight: 600;
+    }
+    #layout-status {
+      min-width: 76px;
+      color: var(--green);
+      font-weight: 600;
+    }
+    #layout-editor button {
+      appearance: none;
+      padding: 5px 12px;
+      border: 1px solid rgba(255, 255, 255, .22);
+      border-radius: 8px;
+      background: rgba(255, 255, 255, .08);
+      color: var(--paper);
+      font: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    #layout-editor button:hover {
+      background: rgba(255, 255, 255, .16);
     }
     </style>
   </head>
@@ -353,7 +460,17 @@
         <canvas id="chart" width="1000" height="520"></canvas>
       </div>
 
-      <div id="multi"></div>
+      <div id="multi-wrap">
+        <div id="multi"></div>
+      </div>
+    </div>
+    <div id="layout-editor">
+      <strong id="layout-editor-title">LAYOUT</strong>
+      <div id="layout-toggles"></div>
+      <span id="layout-selection"></span>
+      <span id="layout-status"></span>
+      <button type="button" id="layout-compact">COMPACT</button>
+      <button type="button" id="layout-reset">RESET</button>
     </div>
     <script>
     (() => {
@@ -378,6 +495,419 @@
       let lastMsgAt = Date.now();
       let pipelineLag = 0;
       let failures = 0;
+
+      // ---- per-module layout ------------------------------------------------
+      // Offsets are relative to the CSS default position, in 1920x1080 pixels.
+      // The server's `/layout.json` is the source of truth; both OBS and the
+      // GUI editor poll it, so a change reaches the stream within ~1.5 s.
+      const LAYOUT_IDS = ["score", "team", "victims", "chart", "multi"];
+      const LAYOUT_ELEMENTS = {
+        score: $("score"),
+        team: $("team-status"),
+        victims: $("victims"),
+        chart: $("chart-panel"),
+        multi: $("multi-wrap"),
+      };
+      const LAYOUT_NAMES = {
+        score: { zh: "K/D 计数", ja: "K/D", en: "K/D" },
+        team: { zh: "队伍状态", ja: "チーム状態", en: "Team" },
+        victims: { zh: "击倒列表", ja: "撃破リスト", en: "Victims" },
+        chart: { zh: "K/D 曲线", ja: "K/D 推移", en: "Timeline" },
+        multi: { zh: "连杀提示", ja: "連続撃破", en: "Multi-kill" },
+      };
+      const EDIT_TEXT = (() => {
+        const lang = (navigator.language || "en").toLowerCase();
+        if (lang.startsWith("zh")) {
+          return {
+            title: "布局编辑",
+            reset: "全部重置",
+            compact: "紧凑模式",
+            hint: "拖动模块移动 · 滚轮缩放 · 双击复位 · 方向键微调",
+            selected: "已选择：{{name}} · {{scale}}%",
+            none: "点击模块开始调整",
+            saving: "保存中…",
+            saved: "已保存",
+            local: "仅本次生效",
+          };
+        }
+        if (lang.startsWith("ja")) {
+          return {
+            title: "レイアウト編集",
+            reset: "すべてリセット",
+            compact: "コンパクト",
+            hint:
+              "ドラッグで移動 · ホイールで拡大縮小 · ダブルクリックでリセット · 矢印キーで微調整",
+            selected: "選択中：{{name}} · {{scale}}%",
+            none: "モジュールをクリックして調整",
+            saving: "保存中…",
+            saved: "保存しました",
+            local: "今回のみ有効",
+          };
+        }
+        return {
+          title: "LAYOUT",
+          reset: "RESET ALL",
+          compact: "COMPACT",
+          hint:
+            "Drag to move · wheel to scale · double-click to reset · arrows to nudge",
+          selected: "{{name}} · {{scale}}%",
+          none: "Click a module to adjust it",
+          saving: "Saving…",
+          saved: "Saved",
+          local: "This session only",
+        };
+      })();
+      const editMode = new URLSearchParams(location.search).get("edit") === "1";
+      const OFFSET_LIMIT_X = 1920;
+      const OFFSET_LIMIT_Y = 1080;
+      const MIN_SCALE = 0.4;
+      const MAX_SCALE = 3;
+
+      const clamp = (value, lo, hi) => value < lo ? lo : value > hi ? hi : value;
+      const defaultModule = () => ({ x: 0, y: 0, scale: 1, visible: true });
+      const defaultLayout = () => {
+        const modules = {};
+        for (const id of LAYOUT_IDS) modules[id] = defaultModule();
+        return { version: 1, modules };
+      };
+      const normalizeModule = (input) => {
+        const raw = input && typeof input === "object" ? input : {};
+        const num = (value, fallback) =>
+          typeof value === "number" && isFinite(value) ? value : fallback;
+        return {
+          x: Math.round(clamp(num(raw.x, 0), -OFFSET_LIMIT_X, OFFSET_LIMIT_X)),
+          y: Math.round(clamp(num(raw.y, 0), -OFFSET_LIMIT_Y, OFFSET_LIMIT_Y)),
+          scale: Math.round(clamp(num(raw.scale, 1), MIN_SCALE, MAX_SCALE) * 100) /
+            100,
+          visible: raw.visible !== false,
+        };
+      };
+      const normalizeLayout = (input) => {
+        const out = defaultLayout();
+        const modules = input && typeof input === "object" ? input.modules : null;
+        if (!modules || typeof modules !== "object") return out;
+        for (const id of LAYOUT_IDS) {
+          if (id in modules) out.modules[id] = normalizeModule(modules[id]);
+        }
+        return out;
+      };
+
+      let layout = defaultLayout();
+      let selectedId = null;
+      let editBuilt = false;
+      let saveTimer = null;
+      let dragging = false;
+      let lastLocalEditAt = 0;
+      // Edit mode may run inside a small GUI iframe. Fit the 1920x1080 stage
+      // to the viewport; OBS itself never loads ?edit=1, so this cannot change
+      // the streamed geometry.
+      let viewScale = 1;
+
+      function fitPreview() {
+        if (!editMode) return;
+        viewScale = Math.min(
+          window.innerWidth / 1920,
+          window.innerHeight / 1080,
+        );
+        if (!isFinite(viewScale) || viewScale <= 0) viewScale = 1;
+        const hud = $("hud");
+        hud.style.transformOrigin = "0 0";
+        hud.style.transform = `scale(${viewScale})`;
+        hud.style.width = "1920px";
+        hud.style.height = "1080px";
+        hud.style.right = "auto";
+        hud.style.bottom = "auto";
+      }
+
+      function applyLayout() {
+        for (const id of LAYOUT_IDS) {
+          const el = LAYOUT_ELEMENTS[id];
+          if (!el) continue;
+          const mod = layout.modules[id] || defaultModule();
+          el.classList.add("ov-module");
+          const shift = `translate(${mod.x}px, ${mod.y}px)`;
+          const scale = `scale(${mod.scale})`;
+          el.style.transform = id === "multi"
+            ? `translateX(-50%) ${shift} ${scale}`
+            : `${shift} ${scale}`;
+          el.classList.toggle("ov-hidden", !mod.visible);
+        }
+        syncEditor();
+      }
+
+      function layoutName(id) {
+        const entry = LAYOUT_NAMES[id];
+        if (!entry) return id;
+        const lang = (navigator.language || "en").toLowerCase();
+        if (lang.startsWith("zh")) return entry.zh;
+        if (lang.startsWith("ja")) return entry.ja;
+        return entry.en;
+      }
+
+      function setEditorStatus(text) {
+        const el = $("layout-status");
+        if (el) el.textContent = text;
+      }
+
+      function syncEditor() {
+        if (!editBuilt) return;
+        const toggles = $("layout-toggles");
+        if (toggles) {
+          for (const input of toggles.querySelectorAll("input[data-module]")) {
+            const mod = layout.modules[input.dataset.module];
+            if (mod) input.checked = mod.visible;
+          }
+        }
+        for (const id of LAYOUT_IDS) {
+          LAYOUT_ELEMENTS[id]?.classList.toggle("selected", id === selectedId);
+        }
+        const selection = $("layout-selection");
+        if (selection) {
+          if (!selectedId) {
+            selection.textContent = EDIT_TEXT.none;
+          } else {
+            const mod = layout.modules[selectedId];
+            selection.textContent = EDIT_TEXT.selected
+              .replace("{{name}}", layoutName(selectedId))
+              .replace("{{scale}}", String(Math.round(mod.scale * 100)));
+          }
+        }
+      }
+
+      async function saveLayout() {
+        saveTimer = null;
+        try {
+          const res = await fetch("/layout.json", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(layout),
+          });
+          if (!res.ok) throw new Error(String(res.status));
+          layout = normalizeLayout(await res.json());
+          applyLayout();
+          setEditorStatus(EDIT_TEXT.saved);
+          window.parent?.postMessage(
+            { type: "s3si-overlay-layout", layout },
+            "*",
+          );
+        } catch {
+          setEditorStatus(EDIT_TEXT.local);
+        }
+      }
+
+      function scheduleSave(delay = 350) {
+        if (!editMode) return;
+        lastLocalEditAt = Date.now();
+        setEditorStatus(EDIT_TEXT.saving);
+        if (saveTimer != null) clearTimeout(saveTimer);
+        saveTimer = setTimeout(saveLayout, delay);
+      }
+
+      async function loadLayout() {
+        try {
+          const res = await fetch("/layout.json", { cache: "no-store" });
+          if (!res.ok) return;
+          layout = normalizeLayout(await res.json());
+          applyLayout();
+        } catch {
+          // The overlay still works with defaults when the endpoint is absent
+          // (for example a static file server).
+        }
+      }
+
+      function resetModule(id) {
+        layout.modules[id] = defaultModule();
+        applyLayout();
+        scheduleSave(0);
+      }
+
+      function selectModule(id) {
+        selectedId = id;
+        syncEditor();
+      }
+
+      function beginDrag(event, id) {
+        const el = LAYOUT_ELEMENTS[id];
+        const mod = layout.modules[id];
+        if (!el || !mod) return;
+        event.preventDefault();
+        event.stopPropagation();
+        selectModule(id);
+        dragging = true;
+        el.classList.add("dragging");
+        try {
+          el.setPointerCapture?.(event.pointerId);
+        } catch {
+          // Synthetic pointer events (tests) have no active pointer to capture.
+        }
+        const startX = event.clientX;
+        const startY = event.clientY;
+        const baseX = mod.x;
+        const baseY = mod.y;
+        const move = (ev) => {
+          // Divide by the preview scale so one screen pixel always drags one
+          // on-screen pixel, even in the compact GUI iframe.
+          mod.x = Math.round(
+            clamp(
+              baseX + (ev.clientX - startX) / viewScale,
+              -OFFSET_LIMIT_X,
+              OFFSET_LIMIT_X,
+            ),
+          );
+          mod.y = Math.round(
+            clamp(
+              baseY + (ev.clientY - startY) / viewScale,
+              -OFFSET_LIMIT_Y,
+              OFFSET_LIMIT_Y,
+            ),
+          );
+          applyLayout();
+          scheduleSave();
+        };
+        const end = () => {
+          dragging = false;
+          el.classList.remove("dragging");
+          el.removeEventListener("pointermove", move);
+          el.removeEventListener("pointerup", end);
+          el.removeEventListener("pointercancel", end);
+          scheduleSave(0);
+        };
+        el.addEventListener("pointermove", move);
+        el.addEventListener("pointerup", end);
+        el.addEventListener("pointercancel", end);
+      }
+
+      function buildEditor() {
+        if (!editMode || editBuilt) return;
+        editBuilt = true;
+        document.body.classList.add("layout-edit");
+        $("hud").classList.add("edit-mode");
+        fitPreview();
+        window.addEventListener("resize", fitPreview);
+        const title = $("layout-editor-title");
+        if (title) title.textContent = EDIT_TEXT.title;
+        const reset = $("layout-reset");
+        if (reset) {
+          reset.textContent = EDIT_TEXT.reset;
+          reset.addEventListener("click", () => {
+            layout = defaultLayout();
+            selectedId = null;
+            applyLayout();
+            scheduleSave(0);
+          });
+        }
+        const compact = $("layout-compact");
+        if (compact) {
+          compact.textContent = EDIT_TEXT.compact;
+          compact.addEventListener("click", () => {
+            // One click for streamers who only want the counters and enemy
+            // list: drop the timeline and shrink the remaining panels.
+            layout = defaultLayout();
+            layout.modules.chart.visible = false;
+            layout.modules.score.scale = 0.9;
+            layout.modules.team.scale = 0.9;
+            layout.modules.victims.scale = 0.85;
+            selectedId = null;
+            applyLayout();
+            scheduleSave(0);
+          });
+        }
+        const toggles = $("layout-toggles");
+        if (toggles) {
+          for (const id of LAYOUT_IDS) {
+            const label = document.createElement("label");
+            const input = document.createElement("input");
+            input.type = "checkbox";
+            input.dataset.module = id;
+            input.checked = layout.modules[id].visible;
+            input.addEventListener("change", () => {
+              layout.modules[id].visible = input.checked;
+              applyLayout();
+              scheduleSave(0);
+            });
+            label.append(input, document.createTextNode(layoutName(id)));
+            toggles.append(label);
+          }
+        }
+        for (const id of LAYOUT_IDS) {
+          const el = LAYOUT_ELEMENTS[id];
+          if (!el) continue;
+          el.classList.add("ov-module");
+          el.addEventListener("pointerdown", (event) => {
+            if (event.button === 0) beginDrag(event, id);
+          });
+          el.addEventListener("wheel", (event) => {
+            event.preventDefault();
+            const mod = layout.modules[id];
+            mod.scale = Math.round(
+              clamp(
+                mod.scale * (event.deltaY < 0 ? 1.06 : 0.94),
+                MIN_SCALE,
+                MAX_SCALE,
+              ) * 100,
+            ) / 100;
+            selectModule(id);
+            applyLayout();
+            scheduleSave();
+          }, { passive: false });
+          el.addEventListener("dblclick", (event) => {
+            event.preventDefault();
+            resetModule(id);
+          });
+        }
+        if (!$("multi").textContent) $("multi").textContent = "DOUBLE KILL";
+        window.addEventListener("keydown", (event) => {
+          if (!selectedId || event.target instanceof HTMLInputElement) return;
+          const mod = layout.modules[selectedId];
+          const step = event.shiftKey ? 10 : 2;
+          let handled = true;
+          switch (event.key) {
+            case "ArrowLeft":
+              mod.x = clamp(mod.x - step, -OFFSET_LIMIT_X, OFFSET_LIMIT_X);
+              break;
+            case "ArrowRight":
+              mod.x = clamp(mod.x + step, -OFFSET_LIMIT_X, OFFSET_LIMIT_X);
+              break;
+            case "ArrowUp":
+              mod.y = clamp(mod.y - step, -OFFSET_LIMIT_Y, OFFSET_LIMIT_Y);
+              break;
+            case "ArrowDown":
+              mod.y = clamp(mod.y + step, -OFFSET_LIMIT_Y, OFFSET_LIMIT_Y);
+              break;
+            case "+":
+            case "=":
+              mod.scale = clamp(
+                Math.round((mod.scale + 0.05) * 100) / 100,
+                MIN_SCALE,
+                MAX_SCALE,
+              );
+              break;
+            case "-":
+              mod.scale = clamp(
+                Math.round((mod.scale - 0.05) * 100) / 100,
+                MIN_SCALE,
+                MAX_SCALE,
+              );
+              break;
+            case "r":
+            case "R":
+              resetModule(selectedId);
+              return;
+            default:
+              handled = false;
+          }
+          if (!handled) return;
+          event.preventDefault();
+          applyLayout();
+          scheduleSave();
+        });
+        const hint = document.createElement("span");
+        hint.id = "layout-hint";
+        hint.style.cssText = "color:rgba(255,255,255,.45);font-weight:500";
+        hint.textContent = EDIT_TEXT.hint;
+        $("layout-editor")?.append(hint);
+        syncEditor();
+      }
 
       function setCounts(k, d) {
         kills = Number(k) || 0;
@@ -849,6 +1379,16 @@
 
       renderVictims();
       drawChart();
+      applyLayout();
+      buildEditor();
+      void loadLayout();
+      setInterval(() => {
+        // While the user is dragging or a save is in flight, a poll could
+        // overwrite the edit with the previous server copy.
+        if (dragging || saveTimer != null) return;
+        if (editMode && Date.now() - lastLocalEditAt < 1500) return;
+        void loadLayout();
+      }, 1500);
       connect();
     })();
     </script>
