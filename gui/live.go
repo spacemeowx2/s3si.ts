@@ -181,6 +181,12 @@ func (m *LiveManager) runtimeRoot() string {
 	return filepath.Join(m.core.DataDir(), "runtime", "live")
 }
 
+// layoutPath is the shared overlay layout document edited from the GUI. The
+// server owns writes; the GUI only embeds its editor.
+func (m *LiveManager) layoutPath() string {
+	return filepath.Join(m.core.DataDir(), "overlay-layout.json")
+}
+
 func (m *LiveManager) liveWorkingDir() string {
 	return filepath.Join(m.runtimeRoot(), "video-analyzer")
 }
@@ -933,7 +939,11 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 	m.mu.Unlock()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, deno, liveServerArgs(s, script)...)
+	cmd := exec.CommandContext(
+		ctx,
+		deno,
+		liveServerArgs(s, script, m.layoutPath())...,
+	)
 	cmd.Dir = m.liveWorkingDir()
 	cmd.Env = m.childEnv(ff, true)
 	configureChildProcess(cmd)
@@ -1162,12 +1172,15 @@ func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool) []string {
 	return appendSystemProxyEnv(env)
 }
 
-func liveServerArgs(s LiveSettings, script string) []string {
+func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
 	args := []string{
 		"run", "-A", script,
 		"--host", "127.0.0.1",
 		"--port", strconv.Itoa(s.Port),
 		"--fps", strconv.Itoa(s.FPS),
+	}
+	if layoutFile != "" {
+		args = append(args, "--layout-file", layoutFile)
 	}
 	if s.SourceKind == "file" {
 		args = append(args, "--file", s.File)

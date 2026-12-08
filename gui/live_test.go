@@ -20,12 +20,13 @@ func TestLiveServerArgsLive(t *testing.T) {
 	s.LLM = true
 	s.Source = "OBS Virtual Camera"
 
-	args := liveServerArgs(s, "server.ts")
+	args := liveServerArgs(s, "server.ts", "/data/overlay-layout.json")
 	want := []string{
 		"run", "-A", "server.ts",
 		"--host", "127.0.0.1",
 		"--port", "9000",
 		"--fps", "15",
+		"--layout-file", "/data/overlay-layout.json",
 		"--source", "OBS Virtual Camera",
 		"--auto-layout",
 		"--llm-url", "http://127.0.0.1:3425/v1/chat/completions",
@@ -48,7 +49,7 @@ func TestLiveServerArgsFile(t *testing.T) {
 	s.OffsetX = 4
 	s.OffsetY = -3
 
-	args := liveServerArgs(s, "server.ts")
+	args := liveServerArgs(s, "server.ts", "/data/overlay-layout.json")
 	for _, want := range []string{
 		"--file", `C:\clips\battle.mkv`, "--loop", "--no-realtime",
 		"--offset", "4,-3", "--no-team", "--no-llm",

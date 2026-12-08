@@ -42,7 +42,8 @@
         "video-analyzer/live_next/ must not import from gui/ or src/",
         "ensureModels verifies exact byte length and SHA-256 before atomic rename and emits throttled JSON progress ticks",
         "camera.ts honors S3SI_FFMPEG env override without breaking default PATH lookup",
-        "overlay.html renders K/D, team status, victims, and timeline chart from WS messages with zero console errors"
+        "overlay.html renders K/D, team status, victims, and timeline chart from WS messages with zero console errors",
+        "overlay.html applies per-module offset/scale/visibility from /layout.json; ?edit=1 drags, scales, hides and persists the real panels"
       ],
       "uiSelectors": {
         "hud": "#hud",
@@ -138,6 +139,7 @@
         "gui/runner_other.go",
         "gui/scripts/build-live.ts",
         "gui/src/App.tsx",
+        "gui/src/live/",
         "gui/src/mygo.ts",
         "gui/src/style.css",
         "gui/src/i18n/",
@@ -156,12 +158,14 @@
         "MKV recordings are remuxed to fragmented MP4 by the bundled ffmpeg (with an H.264 transcode fallback) before the /player video element plays them",
         "OBS running with zero browser-source clients is labelled as an unattached overlay and shows how to refresh the OBS Browser source",
         "The missing-ffmpeg banner with one-click download and pick actions sits directly below the hero",
-        "Live mode shows a 3-step guide (environment, capture source, OBS address) with a combined environment status pill"
+        "Live mode shows a 3-step guide (environment, capture source, OBS address) with a combined environment status pill",
+        "The live layout card embeds the overlay's own ?edit=1 editor; dragging/scaling/hiding a module persists through the server and reaches OBS without a reload"
       ],
       "uiSelectors": {
         "liveEntry": ".live-entry",
         "liveStatGrid": ".live-stat-grid",
         "liveConfig": ".live-config",
+        "liveLayoutCard": ".live-layout-card",
         "liveLogBox": ".live-log-box",
         "liveSegment": ".live-segment button.segment",
         "dependencyBanner": ".live-dependency-actions",

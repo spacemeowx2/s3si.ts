@@ -1,0 +1,84 @@
+import {
+  defaultOverlayLayout,
+  MAX_OVERLAY_SCALE,
+  MIN_OVERLAY_SCALE,
+  OVERLAY_MODULE_IDS,
+  parseOverlayLayout,
+  sanitizeOverlayLayout,
+} from "./overlay-layout.ts";
+
+Deno.test("default layout has every module at rest", () => {
+  const layout = defaultOverlayLayout();
+  for (const id of OVERLAY_MODULE_IDS) {
+    const mod = layout.modules[id];
+    if (!mod) throw new Error(`missing module ${id}`);
+    if (mod.x !== 0 || mod.y !== 0 || mod.scale !== 1 || !mod.visible) {
+      throw new Error(`unexpected default for ${id}: ${JSON.stringify(mod)}`);
+    }
+  }
+});
+
+Deno.test("sanitize clamps offsets and scale and keeps visibility", () => {
+  const layout = sanitizeOverlayLayout({
+    version: 1,
+    modules: {
+      score: { x: -99999, y: 99999, scale: 99, visible: false },
+      team: { x: 12.6, y: -8.4, scale: 1.234 },
+      victims: { scale: 0.01 },
+      // unknown module ids are ignored
+      hacker: { x: 100, y: 100, scale: 2 },
+    },
+  });
+  const score = layout.modules.score;
+  if (
+    score.x !== -1920 || score.y !== 1080 || score.scale !== MAX_OVERLAY_SCALE
+  ) {
+    throw new Error(`score not clamped: ${JSON.stringify(score)}`);
+  }
+  if (score.visible) throw new Error("visible=false was dropped");
+  const team = layout.modules.team;
+  if (team.x !== 13 || team.y !== -8 || team.scale !== 1.23) {
+    throw new Error(`team not rounded: ${JSON.stringify(team)}`);
+  }
+  if (team.visible !== true) {
+    throw new Error("visibility should default to true");
+  }
+  if (layout.modules.victims.scale !== MIN_OVERLAY_SCALE) {
+    throw new Error("victims scale not clamped to minimum");
+  }
+  if ("hacker" in layout.modules) throw new Error("unknown module leaked");
+});
+
+Deno.test("sanitize tolerates garbage and fills missing modules", () => {
+  for (const input of [null, "text", 42, [], { modules: null }]) {
+    const layout = sanitizeOverlayLayout(input);
+    if (Object.keys(layout.modules).length !== OVERLAY_MODULE_IDS.length) {
+      throw new Error(`modules incomplete for ${String(input)}`);
+    }
+  }
+  const partial = sanitizeOverlayLayout({ modules: { chart: { x: 5 } } });
+  if (partial.modules.chart.x !== 5 || partial.modules.chart.scale !== 1) {
+    throw new Error("partial module not merged with defaults");
+  }
+  if (partial.modules.score.x !== 0) {
+    throw new Error("missing module not defaulted");
+  }
+});
+
+Deno.test("parse falls back to defaults for empty or corrupt files", () => {
+  for (const text of [null, "", "{not json", JSON.stringify({ version: 9 })]) {
+    const layout = parseOverlayLayout(text);
+    if (layout.modules.score.scale !== 1 || !layout.modules.chart.visible) {
+      throw new Error(`corrupt layout did not fall back: ${text}`);
+    }
+  }
+  const parsed = parseOverlayLayout(JSON.stringify({
+    modules: { multi: { x: -40, y: 90, scale: 1.5, visible: false } },
+  }));
+  if (
+    parsed.modules.multi.x !== -40 || parsed.modules.multi.y !== 90 ||
+    parsed.modules.multi.scale !== 1.5 || parsed.modules.multi.visible
+  ) {
+    throw new Error("valid layout not preserved");
+  }
+});

@@ -21,6 +21,7 @@ import { Spinner, StatCard, StatusDot, Toggle } from "../components/ui";
 import type { Toast } from "../profiles/model";
 import { baseName, fmtBytes, fmtLiveDuration, liveStateLabel, liveTone } from "./model";
 import { LiveAdvancedPanel, LiveLogsPanel, type AdvancedCheck } from "./LiveAdvancedPanel";
+import { LiveLayoutCard } from "./LiveLayoutCard";
 import { ReplayPlayerCard } from "./ReplayPlayerCard";
 
 const MODELS_PROGRESS_LABELS = new Set(["ffmpeg", "ffmpeg-extract", "运行时组件"]);
@@ -782,6 +783,8 @@ export function LivePage({
           </div>
         )}
       </section>
+
+      <LiveLayoutCard running={running} url={url} notify={notify} />
 
       <LiveAdvancedPanel
         info={info}

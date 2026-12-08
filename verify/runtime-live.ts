@@ -365,6 +365,17 @@ export async function verifyOverlayHtmlCdp(
 
   let port = 0;
   let wsConnected = false;
+  let savedLayout: unknown = null;
+  const testLayout = {
+    version: 1,
+    modules: {
+      score: { x: 120, y: 40, scale: 1.5, visible: true },
+      team: { x: 0, y: 0, scale: 1, visible: true },
+      victims: { x: 0, y: 0, scale: 1, visible: true },
+      chart: { x: 0, y: 0, scale: 1, visible: true },
+      multi: { x: 0, y: 0, scale: 1, visible: false },
+    },
+  };
   const server = Deno.serve(
     {
       hostname: "127.0.0.1",
@@ -373,7 +384,7 @@ export async function verifyOverlayHtmlCdp(
         port = a.port;
       },
     },
-    (req) => {
+    async (req) => {
       const path = new URL(req.url).pathname;
       if (path === "/ws") {
         const { socket, response } = Deno.upgradeWebSocket(req);
@@ -434,6 +445,13 @@ export async function verifyOverlayHtmlCdp(
         };
         return response;
       }
+      if (path === "/layout.json") {
+        if (req.method === "POST") {
+          savedLayout = JSON.parse(await req.text());
+          return Response.json(savedLayout);
+        }
+        return Response.json(savedLayout ?? testLayout);
+      }
       if (path === "/" || path === "/overlay.html") {
         return new Response(overlayHtml, {
           headers: { "content-type": "text/html; charset=utf-8" },
@@ -457,6 +475,12 @@ export async function verifyOverlayHtmlCdp(
       6000,
       "overlay WebSocket kill count update",
     );
+    // The layout is fetched asynchronously after first paint.
+    await page.waitFor(
+      `document.querySelector("#score")?.style.transform.includes("translate(120px, 40px)") === true`,
+      4000,
+      "overlay layout fetch applied",
+    );
     await new Promise((r) => setTimeout(r, 200));
 
     const dom = await page.eval<{
@@ -466,6 +490,9 @@ export async function verifyOverlayHtmlCdp(
       aliveEnemy: string;
       victimText: string;
       hudIdle: boolean;
+      scoreTransform: string;
+      multiHidden: boolean;
+      chartTransform: string;
     }>(`(() => ({
       kills: document.querySelector("#kbox b")?.textContent?.trim() || "",
       deaths: document.querySelector("#dbox b")?.textContent?.trim() || "",
@@ -473,11 +500,69 @@ export async function verifyOverlayHtmlCdp(
       aliveEnemy: document.querySelector("#alive-enemy")?.textContent?.trim() || "",
       victimText: document.querySelector("#victim-list")?.innerText || "",
       hudIdle: document.querySelector("#hud")?.classList.contains("idle") ?? true,
+      scoreTransform: document.querySelector("#score")?.style.transform || "",
+      multiHidden: document.querySelector("#multi-wrap")?.classList.contains("ov-hidden") ?? false,
+      chartTransform: document.querySelector("#chart-panel")?.style.transform || "",
     }))()`);
 
     await page.eval(`document.body.style.background = "#182030"`);
     const shotPath = join(screenshotsDir, "07-overlay-hud.png");
     await page.screenshot(shotPath);
+
+    // Scenario: the GUI's layout editor. Open `?edit=1`, confirm the real
+    // overlay became a drag-and-scale canvas, drag K/D by +100px, and check the
+    // editor persisted it through POST /layout.json.
+    await page.navigate(`http://127.0.0.1:${port}/?edit=1`);
+    await page.waitFor(
+      `document.body.classList.contains("layout-edit") &&
+       document.querySelectorAll("#layout-toggles input").length === 5`,
+      6000,
+      "overlay layout editor",
+    );
+    await new Promise((r) => setTimeout(r, 350));
+    const editor = await page.eval<{
+      toolbarVisible: boolean;
+      hudOpacity: string;
+      multiText: string;
+      scoreTransform: string;
+    }>(`(() => {
+      const editor = document.querySelector("#layout-editor");
+      const style = editor ? getComputedStyle(editor) : null;
+      return {
+        toolbarVisible: style ? style.display !== "none" : false,
+        hudOpacity: getComputedStyle(document.querySelector("#hud")).opacity,
+        multiText: document.querySelector("#multi")?.textContent || "",
+        scoreTransform: document.querySelector("#score")?.style.transform || "",
+      };
+    })()`);
+    await page.eval(`(() => {
+      const el = document.querySelector("#score");
+      const opts = { bubbles: true, pointerId: 1, pointerType: "mouse", button: 0, isPrimary: true };
+      el.dispatchEvent(new PointerEvent("pointerdown", { ...opts, clientX: 200, clientY: 200 }));
+      el.dispatchEvent(new PointerEvent("pointermove", { ...opts, clientX: 300, clientY: 240 }));
+      el.dispatchEvent(new PointerEvent("pointerup", { ...opts, clientX: 300, clientY: 240 }));
+    })()`);
+    await new Promise((r) => setTimeout(r, 500));
+    const draggedTransform = await page.eval<string>(
+      `document.querySelector("#score")?.style.transform || ""`,
+    );
+    const saved = savedLayout as {
+      modules?: { score?: { x?: number; y?: number } };
+    } | null;
+
+    // Compact preset: the answer for "the overlay eats half the screen".
+    await page.eval(`document.querySelector("#layout-compact")?.click()`);
+    await new Promise((r) => setTimeout(r, 500));
+    const compact = await page.eval<{
+      chartHidden: boolean;
+      scoreTransform: string;
+    }>(`(() => ({
+      chartHidden: document.querySelector("#chart-panel")?.classList.contains("ov-hidden") ?? false,
+      scoreTransform: document.querySelector("#score")?.style.transform || "",
+    }))()`);
+    const savedCompact = savedLayout as {
+      modules?: { chart?: { visible?: boolean } };
+    } | null;
 
     const assertions = [
       { name: "Overlay connected to /ws", passed: wsConnected },
@@ -503,6 +588,45 @@ export async function verifyOverlayHtmlCdp(
           dom.victimText.includes("OctoSniper"),
       },
       {
+        name: "Layout endpoint applies offset and scale to K/D",
+        passed: dom.scoreTransform.includes("translate(120px, 40px)") &&
+          dom.scoreTransform.includes("scale(1.5)"),
+        detail: dom.scoreTransform,
+      },
+      {
+        name: "Hidden layout module is suppressed",
+        passed: dom.multiHidden,
+      },
+      {
+        name: "Untouched module keeps the default transform",
+        passed: dom.chartTransform.includes("translate(0px, 0px)") &&
+          dom.chartTransform.includes("scale(1)"),
+        detail: dom.chartTransform,
+      },
+      {
+        name: "Editor mode shows the toolbar, sample banner and visible HUD",
+        passed: editor.toolbarVisible &&
+          editor.multiText === "DOUBLE KILL" &&
+          editor.hudOpacity === "1",
+        detail: JSON.stringify(editor),
+      },
+      {
+        name: "Dragging a module persists its new offset",
+        passed: draggedTransform.includes("translate(220px, 80px)") &&
+          saved?.modules?.score?.x === 220 &&
+          saved?.modules?.score?.y === 80,
+        detail: `${draggedTransform} saved=${JSON.stringify(saved)}`,
+      },
+      {
+        name: "Compact preset hides the timeline and shrinks the counters",
+        passed: compact.chartHidden &&
+          compact.scoreTransform.includes("scale(0.9)") &&
+          savedCompact?.modules?.chart?.visible === false,
+        detail: `${JSON.stringify(compact)} saved=${
+          JSON.stringify(savedCompact)
+        }`,
+      },
+      {
         name: "Zero console/page errors",
         passed: page.consoleErrors.length === 0 && page.pageErrors.length === 0,
       },
@@ -516,7 +640,7 @@ export async function verifyOverlayHtmlCdp(
         status: assertions.every((a) => a.passed) ? "pass" : "fail",
         durationMs: Math.round(performance.now() - t0),
         details:
-          "Streamed live WS state + double-kill events into overlay.html and verified K/D, victims, team status, and chart.",
+          "Streamed live WS state + double-kill events into overlay.html, applied a custom module layout, and dragged it through ?edit=1.",
         screenshots: [shotPath],
         assertions,
       },
@@ -524,7 +648,7 @@ export async function verifyOverlayHtmlCdp(
         name: "07-overlay-hud.png",
         path: shotPath,
         caption:
-          "OBS 1920x1080 overlay.html HUD during active battle (K/D 6/1, victims, timeline chart)",
+          "OBS 1920x1080 overlay.html HUD with a custom K/D offset/scale, victims, and timeline chart",
       },
     };
   } finally {
