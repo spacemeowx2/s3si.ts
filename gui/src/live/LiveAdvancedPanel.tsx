@@ -4,6 +4,7 @@ import { t, tb } from "../i18n";
 import { cls, fmtClock } from "../utils/format";
 import { Icon } from "../components/icons";
 import { Spinner, StatusDot, Toggle } from "../components/ui";
+import { Select } from "../components/select";
 
 export interface AdvancedCheck {
   key: string;
@@ -141,17 +142,15 @@ export function LiveAdvancedPanel({
                   }}
                 />
               </label>
-              <label className="field">
+              <div className="field">
                 <span>{t("live.config.fps")}</span>
-                <select
-                  value={settings.fps}
-                  onChange={(e) => onUpdate("fps", Number(e.target.value) || 10)}
-                >
-                  {[5, 10, 15, 20].map((fps) => (
-                    <option key={fps} value={fps}>{fps} fps</option>
-                  ))}
-                </select>
-              </label>
+                <Select
+                  value={String(settings.fps)}
+                  options={[5, 10, 15, 20].map((fps) => ({ value: String(fps), label: `${fps} fps` }))}
+                  onChange={(next) => onUpdate("fps", Number(next) || 10)}
+                  ariaLabel={t("live.config.fps")}
+                />
+              </div>
             </div>
 
             <div className="live-toggle-grid">

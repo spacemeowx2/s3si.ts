@@ -4,6 +4,7 @@ import { t } from "../i18n";
 import { cls, errText } from "../utils/format";
 import { Icon } from "../components/icons";
 import { Spinner, Toggle } from "../components/ui";
+import { Select } from "../components/select";
 import { ALL_EXPORTERS, EXPORTERS, LANGS, type Toast } from "./model";
 
 export function ProfileSettings({
@@ -126,23 +127,19 @@ export function ProfileSettings({
               <small>{form.enabled ? t("settings.autoUploadOn") : t("settings.autoUploadOff")}</small>
             </div>
           </div>
-          <label className="field">
+          <div className="field">
             <span>{t("settings.splatnetLanguage")}</span>
-            <select
+            <Select
               value={form.userLang}
-              onChange={(e) => set("userLang", e.target.value)}
+              options={LANGS.map(([value, label]) => ({ value, label }))}
+              onChange={(next) => set("userLang", next)}
               disabled={form.exporters.includes("splashcat")}
-            >
-              {LANGS.map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
+              ariaLabel={t("settings.splatnetLanguage")}
+            />
             {form.exporters.includes("splashcat") ? (
               <small>{t("settings.splashcatLanguageNote")}</small>
             ) : null}
-          </label>
+          </div>
         </div>
       </section>
 

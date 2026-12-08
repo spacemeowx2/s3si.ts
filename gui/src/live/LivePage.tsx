@@ -23,6 +23,7 @@ import { baseName, fmtBytes, fmtLiveDuration, liveStateLabel, liveTone } from ".
 import { LiveAdvancedPanel, LiveLogsPanel, type AdvancedCheck } from "./LiveAdvancedPanel";
 import { LiveLayoutCard } from "./LiveLayoutCard";
 import { ReplayPlayerCard } from "./ReplayPlayerCard";
+import { Combobox } from "../components/combobox";
 
 const MODELS_PROGRESS_LABELS = new Set(["ffmpeg", "ffmpeg-extract", "运行时组件"]);
 
@@ -343,6 +344,10 @@ export function LivePage({
     ? !!sourceValue.trim() && (info?.supported ?? false)
     : !!sourceValue;
   const visibleLogs = logs.filter((entry) => !entry.text.startsWith("[models] progress "));
+  // Veyra's virtual camera switches itself off after playback or a source
+  // change; the picture freezes while the pipeline keeps reporting running.
+  const veyraSource = /veyra/i.test(sourceValue) ||
+    sources.some((source) => /veyra/i.test(source.name));
 
   const envMissing: string[] = [];
   if (!info || !info.denoPath || !!info.denoError) envMissing.push(t("live.guide.envDeno"));
@@ -657,18 +662,16 @@ export function LivePage({
               <div className="live-guide-body">
                 <strong>{t("live.guide.stepSource")}</strong>
                 <div className="live-input-row">
-                  <input
-                    list="live-capture-sources"
+                  <Combobox
                     value={settings.source}
-                    onChange={(e) => update("source", e.target.value)}
+                    options={sources.map((source) => ({ value: source.name, label: source.name }))}
+                    onChange={(next) => update("source", next)}
                     placeholder={t("live.config.sourcePlaceholder")}
-                    aria-label={t("live.config.source")}
+                    ariaLabel={t("live.config.source")}
+                    searchPlaceholder={t("live.config.searchDevices")}
+                    noResultsLabel={t("live.config.noDevices")}
+                    customLabel={(name) => t("live.config.useCustom", { name })}
                   />
-                  <datalist id="live-capture-sources">
-                    {sources.map((source) => (
-                      <option key={source.name} value={source.name} />
-                    ))}
-                  </datalist>
                   <button
                     type="button"
                     className="btn small"
@@ -682,6 +685,7 @@ export function LivePage({
                 <small>
                   {info && !info.supported ? t("live.config.unsupported") : t("live.guide.sourceTip")}
                 </small>
+                {veyraSource ? <small className="live-source-note">{t("live.guide.veyraTip")}</small> : null}
                 <small>{t("live.guide.startHint")}</small>
               </div>
             </div>

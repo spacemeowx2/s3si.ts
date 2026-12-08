@@ -13,6 +13,7 @@ import {
 import { cls, errText } from "../utils/format";
 import { Icon } from "../components/icons";
 import { Modal, Spinner, Toggle } from "../components/ui";
+import { Select } from "../components/select";
 import type { Toast } from "./model";
 
 const LOGIN_MODES: Array<{ value: string; labelKey: TKey; hintKey: TKey }> = [
@@ -178,26 +179,22 @@ export function UpdateDialog({
         <section className="card update-section">
           <h3>{t("update.loginSection")}</h3>
           <div className="form-grid">
-            <label className="field">
+            <div className="field">
               <span>{t("update.loginMode")}</span>
-              <select
+              <Select
                 value={loginMode}
-                onChange={(e) => void changeLoginMode(e.target.value)}
+                options={LOGIN_MODES.map((item) => ({ value: item.value, label: t(item.labelKey) }))}
+                onChange={(next) => void changeLoginMode(next)}
                 disabled={loginModeBusy}
-              >
-                {LOGIN_MODES.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {t(item.labelKey)}
-                  </option>
-                ))}
-              </select>
+                ariaLabel={t("update.loginMode")}
+              />
               <small>
                 {t(
                   LOGIN_MODES.find((item) => item.value === loginMode)?.hintKey ??
                     "loginMode.external.hint",
                 )}
               </small>
-            </label>
+            </div>
           </div>
           <p className="card-hint">{t("update.loginSharedHint")}</p>
         </section>
@@ -205,21 +202,20 @@ export function UpdateDialog({
         <section className="card update-section">
           <h3>{t("update.languageSection")}</h3>
           <div className="form-grid">
-            <label className="field">
+            <div className="field">
               <span>{t("update.languageLabel")}</span>
-              <select
+              <Select
                 value={language}
-                onChange={(e) => void changeLanguage(e.target.value)}
+                options={LANGUAGES.map((item) => ({
+                  value: item.value,
+                  label: item.label ?? (item.labelKey ? t(item.labelKey) : item.value),
+                }))}
+                onChange={(next) => void changeLanguage(next)}
                 disabled={languageBusy}
-              >
-                {LANGUAGES.map((item) => (
-                  <option key={item.value} value={item.value}>
-                    {item.label ?? (item.labelKey ? t(item.labelKey) : item.value)}
-                  </option>
-                ))}
-              </select>
+                ariaLabel={t("update.languageLabel")}
+              />
               <small>{t("update.languageHint")}</small>
-            </label>
+            </div>
           </div>
         </section>
 
