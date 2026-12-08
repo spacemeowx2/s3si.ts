@@ -1,0 +1,22 @@
+{
+  "match_id": "2026-12-01_08-07-44",
+  "truth_battle_id": null,
+  "truth_source": null,
+  "verdict": "unaligned",
+  "alignment": {
+    "status": "unmatched",
+    "battle_id": null,
+    "score": 0,
+    "seconds": null,
+    "reasons": [
+      "no battle matched"
+    ],
+    "candidates": []
+  },
+  "fields": [],
+  "events": [],
+  "notes": [
+    "no truth record for this recording"
+  ],
+  "generated_at": "2026-12-08T12:08:37.758Z"
+}

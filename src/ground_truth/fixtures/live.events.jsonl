@@ -1,0 +1,11 @@
+{"event":"session_start","type":"session_start","t":60.0,"session_id":0,"battle_id":1}
+{"event":"kill","type":"kill","t":97.4,"session_id":0,"battle_id":1,"victim":"a","victim_id":1,"marker":"kill","kills":1}
+{"event":"kill","type":"kill","t":107.2,"session_id":0,"battle_id":1,"victim":"b","victim_id":2,"marker":"kill","kills":2}
+{"event":"death","type":"death","t":130.3,"session_id":0,"battle_id":1,"episode_id":1,"deaths":1,"confidence":0.9}
+{"event":"session_end","type":"session_end","t":356.0,"session_id":0,"battle_id":1,"kills":2,"deaths":1}
+{"event":"session_start","type":"session_start","t":420.0,"session_id":1,"battle_id":2}
+{"event":"kill","type":"kill","t":450.0,"session_id":1,"battle_id":2,"victim":"c","victim_id":1,"marker":"kill","kills":1}
+{"event":"assist","type":"assist","t":455.0,"session_id":1,"battle_id":2,"victim":"d","victim_id":2,"marker":"assist","kills":1}
+{"event":"death","type":"death","t":470.0,"session_id":1,"battle_id":2,"episode_id":1,"deaths":1,"confidence":0.8}
+{"event":"death","type":"death","t":500.0,"session_id":1,"battle_id":2,"episode_id":2,"deaths":2,"confidence":0.8}
+{"event":"session_end","type":"session_end","t":560.0,"session_id":1,"battle_id":2,"kills":1,"deaths":2}

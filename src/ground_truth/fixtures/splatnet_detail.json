@@ -1,0 +1,405 @@
+{
+  "id": "VsHistoryDetail-abcdefgh:20261129T070437_11111111-2222-3333-4444-555555555555",
+  "vsRule": { "name": "Splat Zones", "id": "VnRule-1", "rule": "AREA" },
+  "vsMode": { "id": "VnMode-1", "mode": "REGULAR" },
+  "vsStage": { "id": "21", "name": "Robo ROM-en", "image": {} },
+  "xMatch": null,
+  "playedTime": "2026-11-28T23:04:37Z",
+  "bankaraMatch": null,
+  "festMatch": null,
+  "leagueMatch": null,
+  "myTeam": {
+    "order": 1,
+    "judgement": "LOSE",
+    "color": { "r": 0.9, "g": 0.2, "b": 0.4, "a": 1 },
+    "tricolorRole": null,
+    "festTeamName": null,
+    "result": { "paintRatio": 42.5, "score": 40, "noroshi": null },
+    "players": [
+      {
+        "nameplate": {},
+        "id": "self",
+        "nameId": "1234",
+        "name": "Space",
+        "isMyself": true,
+        "byname": "",
+        "species": "INKLING",
+        "weapon": {
+          "id": "47",
+          "name": "Custom Splattershot Jr.",
+          "image": {},
+          "subWeapon": { "id": "1", "name": "Splat Bomb", "image": {} }
+        },
+        "result": {
+          "kill": 6,
+          "death": 8,
+          "assist": 1,
+          "special": 5,
+          "noroshiTry": null
+        },
+        "paint": 1400,
+        "crown": false,
+        "festDragonCert": "NONE",
+        "headGear": {
+          "name": "Squidfin Hook Cans",
+          "image": {},
+          "primaryGearPower": { "name": "Ink Resistance Up", "image": {} },
+          "additionalGearPowers": [{ "name": "Quick Super Jump", "image": {} }],
+          "brand": { "name": "Tentatek", "id": "1" }
+        },
+        "clothingGear": {
+          "name": "Black Inky Rider",
+          "image": {},
+          "primaryGearPower": { "name": "Special Charge Up", "image": {} },
+          "additionalGearPowers": [{ "name": "Special Saver", "image": {} }],
+          "brand": { "name": "Rockenberg", "id": "2" }
+        },
+        "shoesGear": {
+          "name": "Blue Sea Slugs",
+          "image": {},
+          "primaryGearPower": { "name": "Swim Speed Up", "image": {} },
+          "additionalGearPowers": [],
+          "brand": { "name": "Krak-On", "id": "3" }
+        }
+      },
+      {
+        "nameplate": {},
+        "id": "mate1",
+        "nameId": "2001",
+        "name": "Arrow",
+        "isMyself": false,
+        "byname": "",
+        "species": "INKLING",
+        "weapon": {
+          "id": "1010",
+          "name": "Tenta Brella",
+          "image": {},
+          "subWeapon": { "id": "2", "name": "Beakon", "image": {} }
+        },
+        "result": {
+          "kill": 3,
+          "death": 6,
+          "assist": 0,
+          "special": 1,
+          "noroshiTry": null
+        },
+        "paint": 620,
+        "crown": false,
+        "festDragonCert": "NONE",
+        "headGear": {
+          "name": "Head",
+          "image": {},
+          "primaryGearPower": { "name": "Ink Saver (Main)", "image": {} },
+          "additionalGearPowers": [],
+          "brand": { "name": "Zekko", "id": "4" }
+        },
+        "clothingGear": {
+          "name": "Body",
+          "image": {},
+          "primaryGearPower": { "name": "Ink Saver (Sub)", "image": {} },
+          "additionalGearPowers": [],
+          "brand": { "name": "Zekko", "id": "4" }
+        },
+        "shoesGear": {
+          "name": "Shoes",
+          "image": {},
+          "primaryGearPower": { "name": "Run Speed Up", "image": {} },
+          "additionalGearPowers": [],
+          "brand": { "name": "Zekko", "id": "4" }
+        }
+      },
+      {
+        "nameplate": {},
+        "id": "mate2",
+        "nameId": "2002",
+        "name": "noon",
+        "isMyself": false,
+        "byname": "",
+        "species": "OCTOLING",
+        "weapon": {
+          "id": "1121",
+          "name": "Splat Charger",
+          "image": {},
+          "subWeapon": { "id": "3", "name": "Splash Wall", "image": {} }
+        },
+        "result": {
+          "kill": 4,
+          "death": 5,
+          "assist": 2,
+          "special": 2,
+          "noroshiTry": null
+        },
+        "paint": 580,
+        "crown": false,
+        "festDragonCert": "NONE",
+        "headGear": {
+          "name": "Head",
+          "image": {},
+          "primaryGearPower": { "name": "Last-Ditch Effort", "image": {} },
+          "additionalGearPowers": [],
+          "brand": { "name": "Zekko", "id": "4" }
+        },
+        "clothingGear": {
+          "name": "Body",
+          "image": {},
+          "primaryGearPower": { "name": "Comeback", "image": {} },
+          "additionalGearPowers": [],
+          "brand": { "name": "Zekko", "id": "4" }
+        },
+        "shoesGear": {
+          "name": "Shoes",
+          "image": {},
+          "primaryGearPower": { "name": "Object Shredder", "image": {} },
+          "additionalGearPowers": [],
+          "brand": { "name": "Zekko", "id": "4" }
+        }
+      },
+      {
+        "nameplate": {},
+        "id": "mate3",
+        "nameId": "2003",
+        "name": "らて",
+        "isMyself": false,
+        "byname": "",
+        "species": "INKLING",
+        "weapon": {
+          "id": "4041",
+          "name": "Splattershot",
+          "image": {},
+          "subWeapon": { "id": "4", "name": "Suction Bomb", "image": {} }
+        },
+        "result": {
+          "kill": 2,
+          "death": 7,
+          "assist": 1,
+          "special": 3,
+          "noroshiTry": null
+        },
+        "paint": 500,
+        "crown": false,
+        "festDragonCert": "NONE",
+        "headGear": {
+          "name": "Head",
+          "image": {},
+          "primaryGearPower": { "name": "Stealth Jump", "image": {} },
+          "additionalGearPowers": [],
+          "brand": { "name": "Zekko", "id": "4" }
+        },
+        "clothingGear": {
+          "name": "Body",
+          "image": {},
+          "primaryGearPower": { "name": "Quick Respawn", "image": {} },
+          "additionalGearPowers": [],
+          "brand": { "name": "Zekko", "id": "4" }
+        },
+        "shoesGear": {
+          "name": "Shoes",
+          "image": {},
+          "primaryGearPower": { "name": "Special Boost", "image": {} },
+          "additionalGearPowers": [],
+          "brand": { "name": "Zekko", "id": "4" }
+        }
+      }
+    ]
+  },
+  "otherTeams": [
+    {
+      "order": 2,
+      "judgement": "WIN",
+      "color": { "r": 0.2, "g": 0.9, "b": 0.3, "a": 1 },
+      "tricolorRole": null,
+      "festTeamName": null,
+      "result": { "paintRatio": 57.5, "score": 41, "noroshi": null },
+      "players": [
+        {
+          "nameplate": {},
+          "id": "enemy1",
+          "nameId": "3001",
+          "name": "くん",
+          "isMyself": false,
+          "byname": "",
+          "species": "INKLING",
+          "weapon": {
+            "id": "40",
+            "name": "Splattershot Jr.",
+            "image": {},
+            "subWeapon": { "id": "1", "name": "Splat Bomb", "image": {} }
+          },
+          "result": {
+            "kill": 9,
+            "death": 3,
+            "assist": 3,
+            "special": 3,
+            "noroshiTry": null
+          },
+          "paint": 900,
+          "crown": false,
+          "festDragonCert": "NONE",
+          "headGear": {
+            "name": "Head",
+            "image": {},
+            "primaryGearPower": { "name": "Ninja Squid", "image": {} },
+            "additionalGearPowers": [],
+            "brand": { "name": "Zekko", "id": "4" }
+          },
+          "clothingGear": {
+            "name": "Body",
+            "image": {},
+            "primaryGearPower": { "name": "Haunt", "image": {} },
+            "additionalGearPowers": [],
+            "brand": { "name": "Zekko", "id": "4" }
+          },
+          "shoesGear": {
+            "name": "Shoes",
+            "image": {},
+            "primaryGearPower": { "name": "Respawn Punisher", "image": {} },
+            "additionalGearPowers": [],
+            "brand": { "name": "Zekko", "id": "4" }
+          }
+        },
+        {
+          "nameplate": {},
+          "id": "enemy2",
+          "nameId": "3002",
+          "name": "Cardinal",
+          "isMyself": false,
+          "byname": "",
+          "species": "INKLING",
+          "weapon": {
+            "id": "1111",
+            "name": "Splat Roller",
+            "image": {},
+            "subWeapon": { "id": "5", "name": "Curling Bomb", "image": {} }
+          },
+          "result": {
+            "kill": 5,
+            "death": 4,
+            "assist": 1,
+            "special": 2,
+            "noroshiTry": null
+          },
+          "paint": 800,
+          "crown": false,
+          "festDragonCert": "NONE",
+          "headGear": {
+            "name": "Head",
+            "image": {},
+            "primaryGearPower": { "name": "Thermal Ink", "image": {} },
+            "additionalGearPowers": [],
+            "brand": { "name": "Zekko", "id": "4" }
+          },
+          "clothingGear": {
+            "name": "Body",
+            "image": {},
+            "primaryGearPower": { "name": "Ink Recovery Up", "image": {} },
+            "additionalGearPowers": [],
+            "brand": { "name": "Zekko", "id": "4" }
+          },
+          "shoesGear": {
+            "name": "Shoes",
+            "image": {},
+            "primaryGearPower": { "name": "Drop Roller", "image": {} },
+            "additionalGearPowers": [],
+            "brand": { "name": "Zekko", "id": "4" }
+          }
+        },
+        {
+          "nameplate": {},
+          "id": "enemy3",
+          "nameId": "3003",
+          "name": "ごまあぶら〜",
+          "isMyself": false,
+          "byname": "",
+          "species": "OCTOLING",
+          "weapon": {
+            "id": "1011",
+            "name": "Recycled Brella 24 Mk I",
+            "image": {},
+            "subWeapon": { "id": "6", "name": "Torpedo", "image": {} }
+          },
+          "result": {
+            "kill": 4,
+            "death": 3,
+            "assist": 2,
+            "special": 4,
+            "noroshiTry": null
+          },
+          "paint": 700,
+          "crown": false,
+          "festDragonCert": "NONE",
+          "headGear": {
+            "name": "Head",
+            "image": {},
+            "primaryGearPower": { "name": "Swim Speed Up", "image": {} },
+            "additionalGearPowers": [],
+            "brand": { "name": "Zekko", "id": "4" }
+          },
+          "clothingGear": {
+            "name": "Body",
+            "image": {},
+            "primaryGearPower": { "name": "Special Power Up", "image": {} },
+            "additionalGearPowers": [],
+            "brand": { "name": "Zekko", "id": "4" }
+          },
+          "shoesGear": {
+            "name": "Shoes",
+            "image": {},
+            "primaryGearPower": { "name": "Ink Resistance Up", "image": {} },
+            "additionalGearPowers": [],
+            "brand": { "name": "Zekko", "id": "4" }
+          }
+        },
+        {
+          "nameplate": {},
+          "id": "enemy4",
+          "nameId": "3004",
+          "name": "みちょべるみ",
+          "isMyself": false,
+          "byname": "",
+          "species": "INKLING",
+          "weapon": {
+            "id": "50",
+            "name": "Splat Dualies",
+            "image": {},
+            "subWeapon": { "id": "7", "name": "Sprinkler", "image": {} }
+          },
+          "result": {
+            "kill": 6,
+            "death": 2,
+            "assist": 0,
+            "special": 1,
+            "noroshiTry": null
+          },
+          "paint": 750,
+          "crown": false,
+          "festDragonCert": "NONE",
+          "headGear": {
+            "name": "Head",
+            "image": {},
+            "primaryGearPower": { "name": "Quick Super Jump", "image": {} },
+            "additionalGearPowers": [],
+            "brand": { "name": "Zekko", "id": "4" }
+          },
+          "clothingGear": {
+            "name": "Body",
+            "image": {},
+            "primaryGearPower": { "name": "Special Saver", "image": {} },
+            "additionalGearPowers": [],
+            "brand": { "name": "Zekko", "id": "4" }
+          },
+          "shoesGear": {
+            "name": "Shoes",
+            "image": {},
+            "primaryGearPower": { "name": "Stealth Jump", "image": {} },
+            "additionalGearPowers": [],
+            "brand": { "name": "Zekko", "id": "4" }
+          }
+        }
+      ]
+    }
+  ],
+  "judgement": "LOSE",
+  "knockout": "NEITHER",
+  "awards": [],
+  "duration": 296
+}

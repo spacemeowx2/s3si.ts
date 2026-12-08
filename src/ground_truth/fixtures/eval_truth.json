@@ -1,0 +1,31 @@
+{
+  "match_id": "2026-11-29_07-04-37",
+  "result": {
+    "outcome": "LOSE",
+    "turf_p": 1360,
+    "splats_and_assists": 16,
+    "deaths": 7,
+    "specials": 4
+  },
+  "events": [
+    { "event": "kill", "t": 97.5, "victim": "a" },
+    { "event": "kill", "t": 107.88, "victim": "b" },
+    { "event": "kill", "t": 110.5, "victim": "c" },
+    { "event": "death", "t": 130.0 },
+    { "event": "kill", "t": 156.0, "victim": "d" },
+    { "event": "death", "t": 157.95 },
+    { "event": "kill", "t": 189.0, "victim": "b" },
+    { "event": "kill", "t": 193.38, "victim": "d" },
+    { "event": "death", "t": 208.0 },
+    { "event": "kill", "t": 219.38, "victim": "a" },
+    { "event": "kill", "t": 252.88, "victim": "c" },
+    { "event": "kill", "t": 256.5, "victim": "d" },
+    { "event": "death", "t": 267.4 },
+    { "event": "kill", "t": 303.38, "victim": "d" },
+    { "event": "kill", "t": 311.0, "victim": "a" },
+    { "event": "death", "t": 314.0 },
+    { "event": "kill", "t": 341.0, "victim": "a" },
+    { "event": "death", "t": 347.0 },
+    { "event": "death", "t": 362.9 }
+  ]
+}

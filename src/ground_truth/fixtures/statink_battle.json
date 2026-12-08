@@ -1,0 +1,65 @@
+{
+  "id": 424242,
+  "splatnet_number": 9001,
+  "url": "https://stat.ink/@spacemeowx2/spl3/424242",
+  "lobby": { "key": "standard" },
+  "mode": { "key": "regular" },
+  "rule": { "key": "area" },
+  "map": {
+    "key": "Yunohana",
+    "name": { "en_US": "Robo ROM-en", "zh_CN": "竹野原" }
+  },
+  "weapon": {
+    "key": "splattershot_jr_custom",
+    "splatnet": 47,
+    "name": { "en_US": "Custom Splattershot Jr.", "zh_CN": "新叶射击枪 改装" }
+  },
+  "result": "lose",
+  "knock_out": "no",
+  "kill": 6,
+  "death": 8,
+  "kill_or_assist": 7,
+  "special": 5,
+  "my_point": 1400,
+  "my_team_point": 40,
+  "his_team_point": 41,
+  "my_team_percent": 42.5,
+  "his_team_percent": 57.5,
+  "start_at": { "time": 1796003077, "iso8601": "2026-11-28T23:04:37+00:00" },
+  "end_at": { "time": 1796003373, "iso8601": "2026-11-28T23:09:33+00:00" },
+  "players": [
+    {
+      "team": "my",
+      "is_me": true,
+      "name": "Space",
+      "weapon": { "key": "splattershot_jr_custom", "splatnet": 47 },
+      "kill": 6,
+      "death": 8,
+      "assist": 1,
+      "special": 5,
+      "point": 1400
+    },
+    {
+      "team": "my",
+      "is_me": false,
+      "name": "Arrow",
+      "weapon": { "key": "tentabrella", "splatnet": 1010 },
+      "kill": 3,
+      "death": 6,
+      "assist": 0,
+      "special": 1,
+      "point": 620
+    },
+    {
+      "team": "his",
+      "is_me": false,
+      "name": "くん",
+      "weapon": { "key": "splattershot_jr", "splatnet": 40 },
+      "kill": 9,
+      "death": 3,
+      "assist": 3,
+      "special": 3,
+      "point": 900
+    }
+  ]
+}

@@ -1,0 +1,120 @@
+{
+  "match_id": "2026-11-29_07-04-37@scanner-labels",
+  "truth_battle_id": "2026-11-29_07-04-37",
+  "truth_source": "eval-truth",
+  "verdict": "needs_review",
+  "alignment": {
+    "status": "matched",
+    "battle_id": "2026-11-29_07-04-37",
+    "score": 99,
+    "seconds": null,
+    "reasons": [
+      "explicit match id"
+    ],
+    "candidates": [
+      {
+        "battle_id": "2026-11-29_07-04-37",
+        "score": 99,
+        "reasons": [
+          "explicit match id"
+        ],
+        "seconds": null
+      }
+    ]
+  },
+  "fields": [
+    {
+      "field": "outcome",
+      "local": null,
+      "truth": "LOSE",
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": null
+    },
+    {
+      "field": "mode",
+      "local": null,
+      "truth": null,
+      "delta": null,
+      "status": "truth_missing",
+      "tolerance": null
+    },
+    {
+      "field": "rule",
+      "local": null,
+      "truth": null,
+      "delta": null,
+      "status": "truth_missing",
+      "tolerance": null
+    },
+    {
+      "field": "stage",
+      "local": "Robo ROM-en",
+      "truth": null,
+      "delta": null,
+      "status": "truth_missing",
+      "tolerance": null
+    },
+    {
+      "field": "weapon",
+      "local": "47",
+      "truth": null,
+      "delta": null,
+      "status": "truth_missing",
+      "tolerance": null
+    },
+    {
+      "field": "self.kills",
+      "local": null,
+      "truth": 12,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 0
+    },
+    {
+      "field": "self.kills_plus_assists",
+      "local": null,
+      "truth": 16,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 0
+    },
+    {
+      "field": "self.deaths",
+      "local": null,
+      "truth": 7,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 0
+    },
+    {
+      "field": "self.assists",
+      "local": null,
+      "truth": 4,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 0
+    },
+    {
+      "field": "self.specials",
+      "local": null,
+      "truth": 4,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 0
+    },
+    {
+      "field": "self.paint",
+      "local": null,
+      "truth": 1360,
+      "delta": null,
+      "status": "local_missing",
+      "tolerance": 10
+    }
+  ],
+  "events": [],
+  "notes": [
+    "no field could be compared: this local producer has no value the truth is able to check (missing self identity or results table)"
+  ],
+  "generated_at": "2026-12-08T12:08:37.758Z"
+}

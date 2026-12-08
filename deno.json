@@ -34,7 +34,9 @@
       "video-analyzer/recognition/gold/",
       "video-analyzer/temporal/models/",
       "video-analyzer/eval/truth/",
-      "video-analyzer/matches/"
+      "video-analyzer/matches/",
+      "video-analyzer/pseudo-labels/",
+      "data/ground-truth/"
     ]
   },
   "lint": {
@@ -52,7 +54,9 @@
       "video-analyzer/recognition/gold/",
       "video-analyzer/temporal/models/",
       "video-analyzer/eval/truth/",
-      "video-analyzer/matches/"
+      "video-analyzer/matches/",
+      "video-analyzer/pseudo-labels/",
+      "data/ground-truth/"
     ]
   }
 }
