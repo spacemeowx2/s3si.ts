@@ -22,7 +22,8 @@ export type IconName =
   | "copy"
   | "broadcast"
   | "search"
-  | "keyboard";
+  | "keyboard"
+  | "more";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -133,6 +134,13 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <rect x="3" y="6" width="18" height="12" rx="2" />
       <path d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M7.5 14h9" />
+    </>
+  ),
+  more: (
+    <>
+      <circle cx="5.5" cy="12" r="1.2" />
+      <circle cx="12" cy="12" r="1.2" />
+      <circle cx="18.5" cy="12" r="1.2" />
     </>
   ),
 };

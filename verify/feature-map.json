@@ -89,7 +89,7 @@
         "gui/mygo.config.ts",
         ".github/workflows/gui.yaml"
       ],
-      "description": "Multi-profile desktop shell built with MyGo + React, managing Nintendo sign-in, scheduled uploads, runtime updates, logs, a beginner 3-step quick setup card, cancellable uploads, a context-aware ⌘K command palette, undo-first toasts, restored workspace/scroll state, and trilingual i18n (zh-CN/en/ja). Settings stay editable and savable while an upload runs.",
+      "description": "Multi-profile desktop shell built with MyGo + React: Nintendo sign-in, scheduled uploads, plain-language status console, cancellable uploads, a beginner 3-step quick setup card, a context-aware ⌘K command palette, undo-first toasts, diagnostics kept behind progressive disclosure, restored workspace/scroll state, and trilingual i18n (zh-CN/en/ja). Settings stay editable and savable while an upload runs.",
       "invariants": [
         "gui/src/ renderer must never import Node/Deno/video-analyzer modules",
         "Product code under gui/src/ must never call or import useEffect/useLayoutEffect (only gui/src/framework/ primitives may wrap effects with deterministic cleanup)",
@@ -99,8 +99,10 @@
         "No uncaught exceptions, console errors, horizontal overflow, clipped controls, or raw i18n keys in headless Chromium",
         "Unconfigured profiles surface the 3-step quick setup card until Nintendo login and the stat.ink key are complete",
         "Profile Quick Setup saves the stat.ink key inline through S3SI.SaveProfile without leaving the Overview tab",
-        "Cancel Upload stays reachable in the profile header and Overview hero whenever profile.running is true",
+        "Cancel Upload stays reachable in the profile header whenever profile.running is true; the status console summarizes state without duplicating the primary action",
         "Profile settings inputs and Save stay enabled while an upload runs; saving toasts that changes apply next run",
+        "Raw uploader output lives in a diagnostics dialog reachable from the profile menu, error card, settings advanced section and ⌘K — never as a top-level tab",
+        "Profile home answers health, next run and last result in one console surface; technical paths, tokens and logs stay behind progressive disclosure",
         "⌘K / Ctrl+K opens a context-aware command palette with search, grouped intents, recent commands, and Escape dismissal; ? lists every shortcut",
         "Pause/resume auto-upload applies optimistically, rolls back on RPC failure, and offers inline Undo instead of a confirmation dialog",
         "The renderer restores the last workspace, tab, profile, and scroll position instead of resetting to the top"
@@ -117,9 +119,13 @@
         "shortcutSheet": ".shortcut-list",
         "toastAction": ".toast-action",
         "quickSetup": ".quick-setup-card",
-        "cancelUpload": ".status-hero .btn.danger",
+        "cancelUpload": ".profile-actions .btn.danger",
         "runningSettingsBanner": ".settings-running-banner",
-        "techDetails": ".overview-tech-details"
+        "techDetails": ".overview-tech-details",
+        "statusConsole": ".console",
+        "consoleMetrics": ".console-metrics",
+        "profileMenu": ".menu",
+        "diagnosticsDialog": ".diagnostics"
       },
       "verifiers": [
         "static:gui-typecheck",

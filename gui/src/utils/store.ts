@@ -3,7 +3,7 @@
 // degrades to an in-memory default instead of breaking the UI.
 
 export type AppView = "profiles" | "live";
-export type NavTab = "overview" | "settings" | "logs";
+export type NavTab = "overview" | "settings";
 
 export interface NavMemory {
   view: AppView;
@@ -37,7 +37,7 @@ export function readNav(): NavMemory {
   const raw = readJSON<Partial<NavMemory>>(NAV_KEY);
   return {
     view: raw?.view === "live" ? "live" : "profiles",
-    tab: raw?.tab === "settings" || raw?.tab === "logs" ? raw.tab : "overview",
+    tab: raw?.tab === "settings" ? "settings" : "overview",
     profileId: typeof raw?.profileId === "string" && raw.profileId ? raw.profileId : null,
   };
 }

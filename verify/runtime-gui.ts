@@ -257,13 +257,31 @@ export async function runGuiRuntimeVerification(
         `document.documentElement.lang`,
       );
 
-      // Switch to Logs tab and emit a real-time log entry via events.logAppended.
-      const clickedLogsTab = await page.eval<boolean>(`(() => {
-        const tabs = Array.from(document.querySelectorAll("nav.tabs button.tab"));
-        if (tabs.length < 3) return false;
-        tabs[2].click();
+      // Raw logs are intentionally hidden behind the profile menu now. Open
+      // diagnostics, stream one entry, and verify it surfaces there.
+      const openedMenu = await page.eval<boolean>(`(() => {
+        const more = document.querySelector(".profile-actions .menu-anchor > button");
+        if (!more) return false;
+        more.click();
         return true;
       })()`);
+      await page.waitFor(
+        `Boolean(document.querySelector(".menu .menu-item"))`,
+        3000,
+        "Profile menu open",
+      );
+      const openedDiagnostics = await page.eval<boolean>(`(() => {
+        const item = Array.from(document.querySelectorAll(".menu .menu-item"))
+          .find((el) => (el.textContent || "").includes("诊断"));
+        if (!item) return false;
+        item.click();
+        return true;
+      })()`);
+      await page.waitFor(
+        `Boolean(document.querySelector(".diagnostics"))`,
+        3000,
+        "Diagnostics dialog open",
+      );
       await new Promise((r) => setTimeout(r, 150));
       await page.eval(`window.__verifyBridge.emit("log:appended", {
         profileId: "prof-main",
@@ -274,6 +292,13 @@ export async function runGuiRuntimeVerification(
       await new Promise((r) => setTimeout(r, 150));
       const logVisible = await page.eval<boolean>(
         `document.body.innerText.includes("uploaded 3 battles cleanly")`,
+      );
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await new Promise((r) => setTimeout(r, 150));
+      const diagnosticsClosed = await page.eval<boolean>(
+        `!document.querySelector(".diagnostics")`,
       );
 
       // Open settings/update dialog, test Escape key close, and test runtime language sync.
@@ -314,12 +339,15 @@ export async function runGuiRuntimeVerification(
         `!document.querySelector('[role="dialog"]')`,
       );
 
-      const shotPath = join(screenshotsDir, "01b-gui-profiles-logs-en.png");
+      const shotPath = join(
+        screenshotsDir,
+        "01b-gui-profiles-diagnostics-en.png",
+      );
       await page.screenshot(shotPath);
       screenshots.push({
-        name: "01b-gui-profiles-logs-en.png",
+        name: "01b-gui-profiles-diagnostics-en.png",
         path: shotPath,
-        caption: "Profiles workspace: Logs tab with live event & English i18n",
+        caption: "Profiles workspace after diagnostics: English i18n",
       });
 
       // Restore zh-CN & Overview tab for subsequent scenarios.
@@ -341,8 +369,12 @@ export async function runGuiRuntimeVerification(
           detail: `init=${initLang}, afterEn=${enLang}`,
         },
         {
-          name: "Live log:appended event rendered in Logs tab",
-          passed: clickedLogsTab && logVisible,
+          name: "Raw log:appended event rendered inside the diagnostics dialog",
+          passed: openedMenu && openedDiagnostics && logVisible,
+        },
+        {
+          name: "Diagnostics dialog closes with Escape",
+          passed: diagnosticsClosed,
         },
         {
           name: "Escape key closes open modal dialog",
@@ -370,12 +402,13 @@ export async function runGuiRuntimeVerification(
       ];
       scenarios.push({
         id: "gui-profiles-interactions-cdp",
-        name: "GUI Profiles Lifecycle, Modal Escape, Logs & i18n Sync (CDP)",
+        name:
+          "GUI Profiles Lifecycle, Diagnostics, Modal Escape & i18n Sync (CDP)",
         featureId: "gui.profiles",
         status: assertions.every((a) => a.passed) ? "pass" : "fail",
         durationMs: Math.round(performance.now() - t0),
         details:
-          "Verified platform body class, lang sync, live log streaming, modal Escape dismissal, and login auto-clear.",
+          "Verified platform body class, lang sync, menu-hidden diagnostics with live log streaming, modal Escape dismissal, and login auto-clear.",
         screenshots: [shotPath],
         assertions,
       });
@@ -474,11 +507,8 @@ export async function runGuiRuntimeVerification(
       await new Promise((r) => setTimeout(r, 250));
 
       const cancelVisible = await page.eval<boolean>(`(() => {
-        const header = Array.from(document.querySelectorAll(".profile-actions .btn"))
+        return Array.from(document.querySelectorAll(".profile-actions .btn"))
           .some((el) => (el.textContent || "").includes("取消上传"));
-        const hero = Array.from(document.querySelectorAll(".status-hero .btn"))
-          .some((el) => (el.textContent || "").includes("取消上传"));
-        return header && hero;
       })()`);
 
       // Settings must stay editable and savable while the upload runs.
@@ -533,7 +563,7 @@ export async function runGuiRuntimeVerification(
       await new Promise((r) => setTimeout(r, 200));
       await page.eval(`window.__verifyBridge.clearCalls()`);
       const cancelClicked = await page.eval<boolean>(`(() => {
-        const button = Array.from(document.querySelectorAll(".status-hero .btn"))
+        const button = Array.from(document.querySelectorAll(".profile-actions .btn"))
           .find((el) => (el.textContent || "").includes("取消上传"));
         if (!button) return false;
         button.click();
@@ -550,7 +580,7 @@ export async function runGuiRuntimeVerification(
         return Boolean(profile && profile.running);
       })()`);
       const cancelGone = await page.eval<boolean>(
-        `!Array.from(document.querySelectorAll(".status-hero .btn"))
+        `!Array.from(document.querySelectorAll(".profile-actions .btn"))
           .some((el) => (el.textContent || "").includes("取消上传"))`,
       );
 
@@ -588,7 +618,8 @@ export async function runGuiRuntimeVerification(
           passed: skippedQuickSetup && quickSetupHiddenAfterSkip,
         },
         {
-          name: "Cancel Upload is visible in header and Overview while running",
+          name:
+            "Cancel Upload stays visible in the profile header while running",
           passed: pickedMain && cancelVisible,
         },
         {
@@ -721,7 +752,7 @@ export async function runGuiRuntimeVerification(
       // Pause must land instantly (optimistic) and offer Undo instead of a
       // confirmation dialog; Undo flips the same state back.
       const pausedOptimistically = await page.eval<boolean>(`(() => {
-        const button = Array.from(document.querySelectorAll(".status-hero .btn.ghost"))
+        const button = Array.from(document.querySelectorAll(".console-actions .btn"))
           .find((el) => (el.textContent || "").includes("暂停自动上传"));
         if (!button) return false;
         button.click();
@@ -732,7 +763,7 @@ export async function runGuiRuntimeVerification(
         resumedButton: boolean;
         undoToast: boolean;
       }>(`(() => ({
-        resumedButton: Array.from(document.querySelectorAll(".status-hero .btn.ghost"))
+        resumedButton: Array.from(document.querySelectorAll(".console-actions .btn"))
           .some((el) => (el.textContent || "").includes("恢复自动上传")),
         undoToast: Boolean(document.querySelector(".toast-action")),
       }))()`);
@@ -746,7 +777,7 @@ export async function runGuiRuntimeVerification(
       await page.eval(`document.querySelector(".toast-action")?.click()`);
       await new Promise((r) => setTimeout(r, 200));
       const undoRestored = await page.eval<boolean>(
-        `Array.from(document.querySelectorAll(".status-hero .btn.ghost"))
+        `Array.from(document.querySelectorAll(".console-actions .btn"))
           .some((el) => (el.textContent || "").includes("暂停自动上传"))`,
       );
       const setEnabledCalls = await page.eval<number>(

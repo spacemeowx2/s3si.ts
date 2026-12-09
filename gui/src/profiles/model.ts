@@ -2,7 +2,7 @@ import type { ProfileView } from "../mygo";
 import type { TKey } from "../i18n";
 import { t, tb } from "../i18n";
 
-export type Tab = "overview" | "settings" | "logs";
+export type Tab = "overview" | "settings";
 
 export interface ToastAction {
   label: string;
