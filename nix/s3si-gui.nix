@@ -48,11 +48,11 @@ let
 in
 stdenv.mkDerivation (finalAttrs: {
   pname = "s3si-gui";
-  version = "0.5.1";
+  version = "0.6.0";
 
   src = fetchurl {
     url = "https://github.com/spacemeowx2/s3si.ts/releases/download/shell-v${finalAttrs.version}/s3si_${finalAttrs.version}_amd64.deb";
-    hash = "sha256-e9uBnFu27GjF4mhmgSR2tghtEzbB4jEbsQBskC0pCOg=";
+    hash = "sha256-J9+2cib3UfxhpdyPYfvrqLqGZJLv69L0+zQXTOXRYtc=";
   };
 
   nativeBuildInputs = [
