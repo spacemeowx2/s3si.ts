@@ -1,5 +1,13 @@
 # s3si GUI
 
+## 0.5.1
+
+- Fix the live overlay layout editor: module toggles, compact and reset now sit
+  on the card instead of inside the preview canvas, and layouts can be edited
+  while the live server is stopped. The GUI writes `overlay-layout.json`
+  directly and an attached OBS browser source picks up changes without a
+  refresh.
+
 ## 0.5.0
 
 - Replace every native select and the capture-source datalist with Radix-based
