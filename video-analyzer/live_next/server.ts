@@ -19,6 +19,7 @@ import {
   sanitizeOverlayLayout,
 } from "./overlay-layout.ts";
 import { ensureModels } from "./models.ts";
+import { parseUiLangOption, type UiLangOption } from "./ocr.ts";
 import { ffmpegCommand } from "./camera.ts";
 import {
   fileRangeResponse,
@@ -49,6 +50,7 @@ type Args = {
   match?: string;
   team: boolean;
   noLlm: boolean;
+  uiLang: UiLangOption;
   llmUrl: string;
   llmModel: string;
   offset?: LayoutOffset;
@@ -75,6 +77,7 @@ function parseArgs(argv: string[]): Args {
     maxBufferSec: 8,
     team: true,
     noLlm: false,
+    uiLang: "zh-Hans",
     llmUrl: "http://127.0.0.1:3425/v1/chat/completions",
     llmModel: "auto/glm-5.3-flash",
     autoLayout: false,
@@ -132,6 +135,10 @@ function parseArgs(argv: string[]): Args {
       case "--no-llm":
         args.noLlm = true;
         break;
+      case "--ui-lang":
+        args.uiLang = parseUiLangOption(value);
+        i++;
+        break;
       case "--llm-url":
         args.llmUrl = value;
         i++;
@@ -157,6 +164,7 @@ function parseArgs(argv: string[]): Args {
           "deno run -A video-analyzer/live_next/server.ts " +
             '[--source "OBS Virtual Camera"] [--file path --start s --duration s --loop] ' +
             "[--port 8765] [--match m1129] [--no-team] [--no-llm] " +
+            "[--ui-lang zh-Hans|zh-Hant|ja|en|auto] " +
             "[--offset dx,dy] [--auto-layout] [--max-buffer-sec 8] " +
             "[--layout-file path] " +
             "[--llm-url url] [--llm-model model]",
@@ -548,6 +556,7 @@ const pipeline = await LivePipeline.create({
   ),
   hmm: join(HERE, "..", "temporal", "models", "hmm.json"),
   roster,
+  uiLang: args.uiLang,
   teamModels: args.team ? join(HERE, "..", "models_b4") : undefined,
   layoutOffset: args.offset,
   autoLayout: args.autoLayout,
@@ -700,6 +709,7 @@ async function handler(request: Request): Promise<Response> {
       clients: clients.size,
       replay_url: args.file ? `http://${args.host}:${args.port}/player` : null,
       start: args.start ?? 0,
+      ui_lang: pipeline.uiLang,
       media,
       state,
     });

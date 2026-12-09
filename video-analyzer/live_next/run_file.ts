@@ -11,6 +11,7 @@
 import { join } from "node:path";
 import type { LayoutOffset } from "./layout.ts";
 import { ensureModels } from "./models.ts";
+import { parseUiLangOption } from "./ocr.ts";
 import { LivePipeline } from "./pipeline.ts";
 
 const HERE = new URL(".", import.meta.url).pathname.replace(
@@ -47,6 +48,7 @@ const parseOffset = (raw: string): LayoutOffset => {
 const file = value("--file");
 if (!file) throw new Error("usage: run_file.ts --file <video> [--match m1129]");
 const match = value("--match");
+const uiLang = parseUiLangOption(value("--ui-lang"));
 const out = value("--out");
 const obsOut = value("--obs-out");
 const rawOffset = value("--offset");
@@ -89,6 +91,7 @@ const pipeline = await LivePipeline.create({
   ),
   hmm: join(HERE, "..", "temporal", "models", "hmm.json"),
   roster,
+  uiLang,
   teamModels: flags.has("--team") ? join(HERE, "..", "models_b4") : undefined,
   layoutOffset: rawOffset ? parseOffset(rawOffset) : undefined,
   autoLayout: flags.has("--auto-layout"),
@@ -146,6 +149,7 @@ console.log(JSON.stringify({
   kills,
   assists,
   feed_rows: pipeline.fusion.kills.length,
+  ui_lang: pipeline.uiLang,
   state: pipeline.state,
 }));
 // onnxruntime-node keeps its native worker threads alive; end the file-mode

@@ -3,11 +3,15 @@ import {
   adaptivePad,
   Crop,
   ctcLogProb,
+  detectUiLang,
   hasKillfeedCandidate,
+  killfeedTextStart,
   marker,
   parseDeath,
   parseRespawn,
   parseTimer,
+  parseUiLangOption,
+  UiLanguageTracker,
   victimFromText,
 } from "./ocr.ts";
 
@@ -113,6 +117,136 @@ Deno.test("victimFromText strips the verb and keeps a roster name", () => {
     "すみだか",
   );
   assertEquals(victimFromText("", null), null);
+});
+
+Deno.test("marker recognises the Japanese kill and death grammar", () => {
+  assertEquals(marker("しかいちょうソリース を たおした!", "ja"), "kill");
+  assertEquals(marker("くうん を たおした!", "ja"), "kill");
+  assertEquals(marker("やられた!", "ja"), "death");
+  assertEquals(marker("くうん に やられた!", "ja"), "death");
+  assertEquals(marker("X のアシスト", "ja"), "assist");
+  // OCR frequently drops the leading た of たおした.
+  assertEquals(marker("さうをおした!", "ja"), "kill");
+});
+
+Deno.test("marker recognises the English kill and death grammar", () => {
+  assertEquals(marker("Splatted むらさ~ず!", "en"), "kill");
+  assertEquals(marker("Splatted by むらさ~ず!", "en"), "death");
+  assertEquals(marker("Assisted by X", "en"), "assist");
+  // The old x=855 crop cut the leading S; the raw row is still a kill.
+  assertEquals(marker("plattedし!", "en"), "kill");
+});
+
+Deno.test("victimFromText extracts Japanese names before the verb", () => {
+  assertEquals(
+    victimFromText("しかいちょうソリース を たおした!", null, "ja"),
+    "しかいちょうソリース",
+  );
+  assertEquals(victimFromText("くうん に やられた!", null, "ja"), "くうん");
+  assertEquals(victimFromText("やられた!", null, "ja"), null);
+  // Noisy OCR still yields the best-effort name; the row remains a kill.
+  assertEquals(victimFromText("さうをおした!", null, "ja"), "さう");
+  assertEquals(
+    victimFromText("くうん を たおした!", ["くうん", "けんご"], "ja"),
+    "くうん",
+  );
+});
+
+Deno.test("victimFromText extracts English names after Splatted", () => {
+  assertEquals(victimFromText("Splatted むらさ~ず!", null, "en"), "むらさ~ず");
+  assertEquals(victimFromText("Splatted by X!", null, "en"), "X");
+  assertEquals(victimFromText("plattedし!", null, "en"), "し");
+  assertEquals(victimFromText("Splatted", null, "en"), null);
+});
+
+Deno.test("parseDeath handles Japanese death banners", () => {
+  const anonymous = parseDeath(["やられた!"], 0.9, "ja");
+  assertEquals(anonymous.kind, "player");
+  assertEquals(anonymous.value, null);
+  assertEquals(anonymous.rejected, false);
+  const named = parseDeath(["くうん に やられた!"], 0.9, "ja");
+  assertEquals(named.kind, "player");
+  assertEquals(named.value, "くうん");
+  assertEquals(
+    parseDeath(["くうん に", "やられた!"], 0.9, "ja").value,
+    "くうん",
+  );
+  assertEquals(parseDeath([], 0.9, "ja").rejected, true);
+});
+
+Deno.test("parseDeath handles English death banners", () => {
+  const reading = parseDeath(["Splatted by X!"], 0.9, "en");
+  assertEquals(reading.kind, "player");
+  assertEquals(reading.value, "X");
+  assertEquals(reading.rejected, false);
+  assertEquals(parseDeath(["Splatted by", "X!"], 0.9, "en").value, "X");
+  assertEquals(parseDeath([], 0.9, "en").rejected, true);
+});
+
+Deno.test("parseDeath keeps traditional Chinese banners working", () => {
+  const cause = parseDeath(["因墨水而陣亡"], 0.9, "zh-Hant");
+  assertEquals(cause.kind, "cause");
+  assertEquals(cause.value, "墨水");
+  const player = parseDeath(["被玩家A擊倒"], 0.9, "zh-Hant");
+  assertEquals(player.kind, "player");
+  assertEquals(player.value, "玩家A");
+});
+
+Deno.test("detectUiLang votes only on verbs, not victim names", () => {
+  assertEquals(detectUiLang("しかいちょうソリース を たおした!"), "ja");
+  assertEquals(detectUiLang("Splatted むらさ~ず!"), "en");
+  assertEquals(detectUiLang("Splatted by むらさ~ず!"), "en");
+  assertEquals(detectUiLang("击倒了すみだか"), "zh-Hans");
+  assertEquals(detectUiLang("擊倒了すみだか"), "zh-Hant");
+  assertEquals(detectUiLang("すみだか"), null);
+});
+
+Deno.test("parseUiLangOption defaults to zh-Hans and accepts auto", () => {
+  assertEquals(parseUiLangOption(undefined), "zh-Hans");
+  assertEquals(parseUiLangOption(""), "zh-Hans");
+  assertEquals(parseUiLangOption("zh-hans"), "zh-Hans");
+  assertEquals(parseUiLangOption("zh-Hant"), "zh-Hant");
+  assertEquals(parseUiLangOption("ja"), "ja");
+  assertEquals(parseUiLangOption("en-US"), "en");
+  assertEquals(parseUiLangOption("auto"), "auto");
+  let threw = false;
+  try {
+    parseUiLangOption("fr");
+  } catch {
+    threw = true;
+  }
+  assertEquals(threw, true);
+});
+
+Deno.test("UiLanguageTracker locks the first auto-detected language", () => {
+  const auto = new UiLanguageTracker("auto");
+  assertEquals(auto.resolved, "zh-Hans");
+  assertEquals(auto.detected, null);
+  assertEquals(auto.observe("Splatted むらさ~ず!"), "en");
+  assertEquals(auto.detected, "en");
+  // A noisy later row must not flip the language.
+  assertEquals(auto.observe("击倒了すみだか"), "en");
+
+  const fixed = new UiLanguageTracker("zh-Hans");
+  assertEquals(fixed.observe("Splatted X!"), "zh-Hans");
+});
+
+Deno.test("killfeedTextStart keeps the localized first glyph", () => {
+  const crop = feedCrop((x, y) => {
+    const inRow = y >= 100 && y < 128;
+    const icon = x >= 20 && x < 110;
+    // A short first name run plus a word space before the verb: the icon/text
+    // gap must win, not the space inside the sentence.
+    const text = (x >= 160 && x < 185) || (x >= 195 && x < 300);
+    return (inRow && (icon || text)) ? [255, 255, 255] : [0, 0, 0];
+  });
+  // Chinese keeps the measured 855 px column (169 px inside KILLFEED).
+  assertEquals(killfeedTextStart(crop, 100, 128, "zh-Hans"), 169);
+  const left = killfeedTextStart(crop, 100, 128, "ja");
+  assertEquals(left < 169, true);
+  assertEquals(left <= 160, true);
+  assertEquals(left >= 150, true);
+  assertEquals(killfeedTextStart(crop, 100, 128, "en"), left);
 });
 
 Deno.test("ctcLogProb stays finite for long, very low-probability sequences", () => {

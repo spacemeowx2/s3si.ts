@@ -32,6 +32,8 @@ import {
   hasDeathText,
   hasKillfeedCandidate,
   SplatoonOCR,
+  type UiLang,
+  type UiLangOption,
 } from "./ocr.ts";
 import { NameBook } from "./names.ts";
 import { type LlmNameOptions, recognizeName } from "./llm-name.ts";
@@ -45,6 +47,12 @@ export type PipelineOptions = CameraOptions & {
   hmm: string;
   /** Optional closed-set roster for kill-feed victim matching. */
   roster?: string[] | null;
+  /**
+   * UI language of the recording: `zh-Hans` (default), `zh-Hant`, `ja`, `en`
+   * or `auto` (first readable feed row).  Only the kill-feed / death grammar
+   * changes; OCR itself is multilingual.
+   */
+  uiLang?: UiLangOption;
   /** Enables the eight-slot icon/map ledger (models_b4). */
   teamModels?: string;
   /** Vision LLM for the canonical victim name and its Chinese meaning. */
@@ -171,12 +179,12 @@ type OcrCache = {
     confidence: number;
   };
   respawn: { t: number; seconds: number | null; confidence: number };
-  /** Every decoded kill row from the latest OCR tick, oldest (top) first. */
+  /** Every decoded kill row (plus localized death rows) from the latest OCR tick, oldest (top) first. */
   feed: {
     t: number;
     rows: Array<{
       marker: string;
-      victim: string;
+      victim: string | null;
       key: string | null;
       confidence: number;
       /** Top edge of the row inside the feed crop; disambiguates stacked cards. */
@@ -333,7 +341,7 @@ export class LivePipeline {
   static async create(opts: PipelineOptions): Promise<LivePipeline> {
     const [context, ocr, params, team] = await Promise.all([
       ContextClassifier.create(opts.contextModel, opts.contextCalibration),
-      SplatoonOCR.create(opts.recognitionModels),
+      SplatoonOCR.create(opts.recognitionModels, { uiLang: opts.uiLang }),
       HMMParams.load(opts.hmm),
       opts.teamModels
         ? TeamLedger.create(opts.teamModels)
@@ -356,6 +364,11 @@ export class LivePipeline {
 
   get fusion(): OnlineFusion {
     return this.#fusion;
+  }
+
+  /** Resolved UI language used for the kill-feed / death grammar. */
+  get uiLang(): UiLang {
+    return this.#ocr.uiLang;
   }
 
   get state(): PipelineState {
@@ -568,15 +581,23 @@ export class LivePipeline {
         // clipped by the crop edge still decodes the outgoing or incoming
         // name; the row tracker's identity window drops the one already
         // counted, so the clipped row that is genuinely new still counts.
-        const kills = rows.filter((item) =>
-          item.marker === "kill" && item.victim
+        //
+        // The localized death banner (`やられた!` / `Splatted by ...!`) sits
+        // outside the DEATH box, so its feed row is the only death evidence.
+        // Keep it in the HMM feed observation for ja/en; Chinese keeps the old
+        // banner-only path.
+        const localizedDeath = this.#ocr.uiLang === "ja" ||
+          this.#ocr.uiLang === "en";
+        const marked = rows.filter((item) =>
+          (item.marker === "kill" && item.victim) ||
+          (localizedDeath && item.marker === "death")
         );
-        this.#cache.feed = kills.length
+        this.#cache.feed = marked.length
           ? {
             t: frame.t,
-            rows: kills.map((item) => ({
+            rows: marked.map((item) => ({
               marker: item.marker!,
-              victim: item.victim!,
+              victim: item.victim,
               key: item.rawVictim,
               confidence: item.confidence,
               y: Math.round((item.box.y1 + item.box.y2) / 2),
@@ -592,9 +613,8 @@ export class LivePipeline {
         if (this.#opts.trace) {
           this.#log(
             `  feed ${
-              kills.map((item) => `${item.marker}:${item.victim}`).join(
-                " | ",
-              ) || "-"
+              marked.map((item) => `${item.marker}:${item.victim ?? "-"}`)
+                .join(" | ") || "-"
             }`,
           );
         }
@@ -855,11 +875,18 @@ export class LivePipeline {
       timerObs = null;
     }
 
+    const feedDeath = feedFresh && active && result !== true && menu !== true &&
+      (feed?.rows.some((row) => row.marker === "death") ?? false);
+
     let deathBanner: boolean | null = null;
     // The death card is also drawn over the X-map (and its frames often
     // classify as `map_open` with `hud === false`), so the map is a valid
     // banner surface: unknown until the banner text is read, not "absent".
-    if (active && (hud !== false || map === true)) {
+    if (feedDeath) {
+      // Localized death banners (`やられた!` / `Splatted by ...!`) sit outside
+      // the DEATH box; their feed row is the authoritative banner evidence.
+      deathBanner = true;
+    } else if (active && (hud !== false || map === true)) {
       if (deathFresh && death.visible) deathBanner = true;
       else if (map === true) deathBanner = null;
       else deathBanner = false;
@@ -1008,7 +1035,9 @@ export class LivePipeline {
           event.confidence ?? 1,
           event.t,
         );
-        const rows = this.#cache.feed?.rows ?? [];
+        const rows = (this.#cache.feed?.rows ?? []).filter((row) =>
+          row.marker === "kill"
+        );
         const card = rows.find((row) => row.victim === event.victim) ??
           rows[rows.length - 1];
         if (card) {
