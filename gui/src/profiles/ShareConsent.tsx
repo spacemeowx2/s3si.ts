@@ -127,6 +127,7 @@ export function ShareSettingsCard({
 }) {
   const [consent, setConsent] = useState(status.consent);
   const [rawVideo, setRawVideo] = useState(status.rawVideo);
+  const [autoSend, setAutoSend] = useState(status.autoSend);
   const [endpoint, setEndpoint] = useState(status.endpoint);
   const [saving, setSaving] = useState(false);
   const [flushing, setFlushing] = useState(false);
@@ -138,10 +139,12 @@ export function ShareSettingsCard({
         asked: true,
         consent,
         rawVideo: consent && rawVideo,
+        autoSend: consent && endpoint.trim() !== "" && autoSend,
         endpoint: endpoint.trim(),
       });
       setConsent(next.consent);
       setRawVideo(next.rawVideo);
+      setAutoSend(next.autoSend);
       setEndpoint(next.endpoint);
       onSaved(next);
       notify(next.consent ? "success" : "info", t("share.saved"));
@@ -191,7 +194,10 @@ export function ShareSettingsCard({
             label={t("share.consentToggle")}
             onChange={(next) => {
               setConsent(next);
-              if (!next) setRawVideo(false);
+              if (!next) {
+                setRawVideo(false);
+                setAutoSend(false);
+              }
             }}
           />
           <div>
@@ -209,6 +215,18 @@ export function ShareSettingsCard({
           <div>
             <strong>{t("share.rawVideoToggle")}</strong>
             <small>{t("share.rawVideoHint")}</small>
+          </div>
+        </div>
+        <div className={cls("switch-row", (!consent || !endpoint.trim()) && "is-muted")}>
+          <Toggle
+            checked={consent && endpoint.trim() !== "" && autoSend}
+            disabled={!consent || endpoint.trim() === "" || saving || flushing}
+            label={t("share.autoSendToggle")}
+            onChange={setAutoSend}
+          />
+          <div>
+            <strong>{t("share.autoSendToggle")}</strong>
+            <small>{t("share.autoSendHint")}</small>
           </div>
         </div>
       </div>
@@ -230,6 +248,11 @@ export function ShareSettingsCard({
 
       <div className="share-meta">
         <span>{t("share.outboxCount", { count: status.outboxCount })}</span>
+        <span>
+          {status.lastQueuedAt
+            ? t("share.lastQueued", { time: status.lastQueuedAt })
+            : t("share.neverQueued")}
+        </span>
         <span>
           {status.lastSentAt
             ? t("share.lastSent", { time: status.lastSentAt })

@@ -24,6 +24,11 @@ import {
   type PipelineEvent,
   type PipelineState,
 } from "./pipeline.ts";
+import {
+  buildSessionSample,
+  type SessionEvent,
+  writeSessionSample,
+} from "./share.ts";
 
 const HERE = import.meta.dirname ?? ".";
 const OVERLAY_PATH = join(HERE, "overlay.html");
@@ -47,6 +52,8 @@ type Args = {
   llmModel: string;
   offset?: LayoutOffset;
   autoLayout: boolean;
+  /** Inbox the GUI drains; empty means shared samples are disabled. */
+  shareDir?: string;
 };
 
 function parseOffset(value: string): LayoutOffset {
@@ -138,6 +145,10 @@ function parseArgs(argv: string[]): Args {
       case "--auto-layout":
         args.autoLayout = true;
         break;
+      case "--share-dir":
+        args.shareDir = value;
+        i++;
+        break;
       case "--help":
       case "-h":
         console.log(
@@ -145,6 +156,7 @@ function parseArgs(argv: string[]): Args {
             '[--source "OBS Virtual Camera"] [--file path --start s --duration s --loop] ' +
             "[--port 8765] [--match m1129] [--no-team] [--no-llm] " +
             "[--offset dx,dy] [--auto-layout] [--max-buffer-sec 8] " +
+            "[--share-dir path] " +
             "[--llm-url url] [--llm-model model]",
         );
         Deno.exit(0);
@@ -204,9 +216,44 @@ let battleVictims: BattleVictim[] = [];
 let battleChart: BattleChartPoint[] = [];
 const MAX_CHART_POINTS = 900;
 
+// Current session's own events, for the optional anonymized share sample.
+// Names never enter this list: only kind and pipeline time.
+let sessionStartT: number | null = null;
+let sessionEvents: SessionEvent[] = [];
+
 function resetBattleHistory(): void {
   battleVictims = [];
   battleChart = [];
+  sessionStartT = null;
+  sessionEvents = [];
+}
+
+/** Called on session_end: writes at most one already-anonymized sample. */
+async function finishSessionSample(
+  event: Extract<PipelineEvent, { type: "session_end" }>,
+): Promise<void> {
+  const startedAt = sessionStartT;
+  const events = sessionEvents;
+  sessionStartT = null;
+  sessionEvents = [];
+  if (!args.shareDir || startedAt === null) return;
+  const sample = buildSessionSample({
+    battleId: event.battle_id,
+    sessionId: event.session_id,
+    startedAt,
+    endedAt: event.t,
+    kills: event.kills,
+    deaths: event.deaths,
+    events,
+  });
+  if (!sample) return;
+  try {
+    const path = await writeSessionSample(args.shareDir, sample);
+    console.log(`share sample written: ${path}`);
+  } catch (error) {
+    // Sharing is best effort: a full disk must never stop the overlay.
+    console.error("share sample failed:", error);
+  }
 }
 
 type KillEvent = Extract<PipelineEvent, { victim_id: number }>;
@@ -640,8 +687,19 @@ async function consumePipeline(): Promise<void> {
     for (const event of update.events) {
       if (event.type === "session_start") {
         resetBattleHistory();
+        sessionStartT = event.t;
         broadcast({ type: "reset" });
         continue;
+      }
+      if (event.type === "session_end") {
+        await finishSessionSample(event);
+        continue;
+      }
+      if (
+        event.type === "kill" || event.type === "death" ||
+        event.type === "assist"
+      ) {
+        sessionEvents.push({ kind: event.type, t: event.t });
       }
       if (event.type !== "kill" && event.type !== "death") continue;
       if (event.type === "kill") recordKill(event);

@@ -277,7 +277,8 @@ func (m *ShareManager) postLocked(endpoint, path string) error {
 
 // Submit is the only entry point a producer uses. It refuses to even write a
 // queued sample without consent, and it only queues: uploading is an explicit
-// Flush, so a producer can never silently send even when a receiver exists.
+// Flush (or the separate AutoSend opt-in) so a producer can never silently
+// send even when a receiver exists.
 func (m *ShareManager) Submit(raw []byte) (ShareResult, error) {
 	if len(raw) == 0 {
 		return ShareResult{}, errors.New("共享样本为空")
@@ -310,12 +311,95 @@ func (m *ShareManager) Submit(raw []byte) (ShareResult, error) {
 	return result, m.saveLocked()
 }
 
+// IngestDir drains samples a producer wrote to disk (the live server writes
+// one JSON per finished battle). Consent is re-checked here, so a session that
+// started before the user withdrew consent cannot still be queued: those files
+// are discarded, never kept for a later opt-in.
+func (m *ShareManager) IngestDir(dir string) (ShareResult, error) {
+	files, err := outboxFiles(dir)
+	if err != nil {
+		return ShareResult{}, err
+	}
+	if len(files) == 0 {
+		return ShareResult{}, nil
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	if !m.state.Consent {
+		removed := 0
+		for _, file := range files {
+			if os.Remove(file) == nil {
+				removed++
+			}
+		}
+		note := "未授权数据共享，样本未导入也未发送"
+		if removed > 0 {
+			note = fmt.Sprintf("未授权数据共享，%d 份样本已丢弃", removed)
+		}
+		return ShareResult{Note: note}, errShareDisabled
+	}
+
+	result := ShareResult{}
+	queued := 0
+	for _, file := range files {
+		body, err := os.ReadFile(file)
+		if err != nil {
+			result.Failed++
+			continue
+		}
+		sample, err := anonymizeShareSample(body, m.now())
+		if err != nil {
+			result.Failed++
+			_ = os.Remove(file)
+			continue
+		}
+		if _, err := m.writeOutboxLocked(sample); err != nil {
+			result.Failed++
+			continue
+		}
+		if err := os.Remove(file); err != nil {
+			// Never leave an already-queued file in the inbox: the next tick
+			// would queue the same sample_id again.
+			result.Failed++
+		}
+		queued++
+	}
+	if queued > 0 {
+		result.Queued = queued
+		m.state.LastQueuedAt = m.now().UTC().Format(time.RFC3339)
+		// AutoSend is a separate, default-off opt-in; without it a sample only
+		// ever waits in the outbox for the explicit send button.
+		if m.state.AutoSend && m.state.Endpoint != "" {
+			sent, err := m.flushLocked()
+			result.Sent = sent.Sent
+			result.Failed += sent.Failed
+			if err != nil {
+				result.Note = fmt.Sprintf("已加入 %d 份样本，自动发送失败: %v", queued, err)
+			} else {
+				result.Note = fmt.Sprintf("已加入并自动发送 %d 份样本", sent.Sent)
+			}
+		} else {
+			result.Note = fmt.Sprintf("已加入 %d 份待发送样本", queued)
+		}
+	}
+	if err := m.saveLocked(); err != nil {
+		return result, err
+	}
+	return result, nil
+}
+
 // Flush retries everything in the outbox. It is a no-op error when sharing is
 // off, and when no receiver is configured it reports that instead of posting
 // anywhere.
 func (m *ShareManager) Flush() (ShareResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.flushLocked()
+}
+
+func (m *ShareManager) flushLocked() (ShareResult, error) {
 	if !m.state.Consent {
 		return ShareResult{}, errShareDisabled
 	}

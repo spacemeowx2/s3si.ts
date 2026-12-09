@@ -81,9 +81,13 @@
         "gui/runtime.go",
         "gui/splatnet.go",
         "gui/language.go",
+        "gui/share.go",
+        "gui/share_test.go",
+        "gui/consent.go",
         "gui/service.go",
         "gui/types.go",
         "gui/src/",
+        "share-receiver/",
         "gui/scripts/build-s3si.ts",
         "gui/mygo.config.ts",
         ".github/workflows/gui.yaml"
@@ -99,7 +103,9 @@
         "Unconfigured profiles surface the 3-step quick setup card until Nintendo login and the stat.ink key are complete",
         "Profile Quick Setup saves the stat.ink key inline through S3SI.SaveProfile without leaving the Overview tab",
         "Cancel Upload stays reachable in the profile header and Overview hero whenever profile.running is true",
-        "Profile settings inputs and Save stay enabled while an upload runs; saving toasts that changes apply next run"
+        "Profile settings inputs and Save stay enabled while an upload runs; saving toasts that changes apply next run",
+        "No share sample is written, queued or sent unless consent is on; sending requires an explicit receiver and either the send button or the separate default-off autoSend opt-in",
+        "Withdrawn consent discards any late sample and never resurrects it on a later opt-in"
       ],
       "uiSelectors": {
         "sidebar": "aside.sidebar",

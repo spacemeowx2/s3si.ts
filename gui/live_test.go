@@ -20,7 +20,7 @@ func TestLiveServerArgsLive(t *testing.T) {
 	s.LLM = true
 	s.Source = "OBS Virtual Camera"
 
-	args := liveServerArgs(s, "server.ts")
+	args := liveServerArgs(s, "server.ts", "")
 	want := []string{
 		"run", "-A", "server.ts",
 		"--host", "127.0.0.1",
@@ -33,6 +33,19 @@ func TestLiveServerArgsLive(t *testing.T) {
 	}
 	if !slices.Equal(args, want) {
 		t.Fatalf("args mismatch:\n got %q\nwant %q", args, want)
+	}
+	if slices.Contains(args, "--share-dir") {
+		t.Fatalf("sharing off must not pass an inbox: %q", args)
+	}
+}
+
+func TestLiveServerArgsShareInboxOnlyWhenConsented(t *testing.T) {
+	s := defaultLiveSettings()
+	s.Source = "OBS Virtual Camera"
+	args := liveServerArgs(s, "server.ts", `C:\data\live\share-inbox`)
+	idx := slices.Index(args, "--share-dir")
+	if idx < 0 || idx+1 >= len(args) || args[idx+1] != `C:\data\live\share-inbox` {
+		t.Fatalf("args %q missing the inbox", args)
 	}
 }
 
@@ -48,7 +61,7 @@ func TestLiveServerArgsFile(t *testing.T) {
 	s.OffsetX = 4
 	s.OffsetY = -3
 
-	args := liveServerArgs(s, "server.ts")
+	args := liveServerArgs(s, "server.ts", "")
 	for _, want := range []string{
 		"--file", `C:\clips\battle.mkv`, "--loop", "--no-realtime",
 		"--offset", "4,-3", "--no-team", "--no-llm",

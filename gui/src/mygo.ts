@@ -238,6 +238,8 @@ export interface ShareSettings {
   asked: boolean;
   consent: boolean;
   rawVideo: boolean;
+  /** Separate, default-off opt-in: post a newly queued sample immediately. */
+  autoSend: boolean;
   endpoint: string;
 }
 
@@ -246,6 +248,7 @@ export interface ShareStatus {
   asked: boolean;
   consent: boolean;
   rawVideo: boolean;
+  autoSend: boolean;
   endpoint: string;
   active: boolean;
   outboxCount: number;
@@ -353,4 +356,5 @@ export const events = {
   updateState: event<UpdateInfo>("update:state"),
   liveChanged: event<LiveStatus>("live:changed"),
   liveLog: event<LogEntry>("live:log"),
+  shareChanged: event<ShareStatus>("share:changed"),
 } as const;

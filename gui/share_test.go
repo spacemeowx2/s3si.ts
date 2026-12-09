@@ -295,3 +295,228 @@ func TestShareRejectsEmptyOrInvalidSamples(t *testing.T) {
 		t.Fatalf("rejected samples were queued: %d", m.Status().OutboxCount)
 	}
 }
+
+const liveBattleSample = `{
+  "kind": "battle_events",
+  "source_id": "live:4:12000",
+  "local_source": "live_next",
+  "self": {"kills": 3, "deaths": 2},
+  "battle": {"duration_s": 120.5},
+  "events": [
+    {"kind": "kill", "t": 31.235},
+    {"kind": "death", "t": 60}
+  ]
+}`
+
+func writeInboxFile(t *testing.T, dir, name, body string) string {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestShareIngestDirQueuesAndMovesTheInboxFile(t *testing.T) {
+	m := newTestShareManager(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	writeInboxFile(t, inbox, "battle.json", liveBattleSample)
+	if _, err := m.Save(ShareSettings{Asked: true, Consent: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := m.IngestDir(inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Queued != 1 || result.Sent != 0 || result.Failed != 0 {
+		t.Fatalf("result = %+v", result)
+	}
+	if m.Status().OutboxCount != 1 {
+		t.Fatalf("outbox = %d", m.Status().OutboxCount)
+	}
+	if count := countJSONFiles(inbox); count != 0 {
+		t.Fatalf("inbox still has %d file(s)", count)
+	}
+
+	files, err := os.ReadDir(m.outboxDir())
+	if err != nil || len(files) != 1 {
+		t.Fatalf("outbox files = %v, %v", files, err)
+	}
+	body, err := os.ReadFile(filepath.Join(m.outboxDir(), files[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sample map[string]any
+	if err := json.Unmarshal(body, &sample); err != nil {
+		t.Fatal(err)
+	}
+	if sample["kind"] != "battle_events" || sample["schema"] != shareSchema {
+		t.Fatalf("sample = %+v", sample)
+	}
+	if id, _ := sample["sample_id"].(string); len(id) != 16 {
+		t.Fatalf("sample_id = %q", id)
+	}
+	if strings.Contains(string(body), "live:4:12000") {
+		t.Fatalf("source id survived anonymization: %s", body)
+	}
+}
+
+func TestShareIngestDirWithoutConsentDiscardsInsteadOfQueueing(t *testing.T) {
+	m := newTestShareManager(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	writeInboxFile(t, inbox, "battle.json", liveBattleSample)
+
+	if _, err := m.IngestDir(inbox); err == nil {
+		t.Fatal("expected ingest to fail without consent")
+	}
+	if m.Status().OutboxCount != 0 {
+		t.Fatalf("unconsented sample was queued: %d", m.Status().OutboxCount)
+	}
+	if count := countJSONFiles(inbox); count != 0 {
+		t.Fatalf("unconsented sample was kept on disk: %d", count)
+	}
+
+	// Re-enabling later must not resurrect the discarded sample.
+	if _, err := m.Save(ShareSettings{Asked: true, Consent: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.IngestDir(inbox); err != nil {
+		t.Fatal(err)
+	}
+	if m.Status().OutboxCount != 0 {
+		t.Fatalf("discarded sample came back: %d", m.Status().OutboxCount)
+	}
+}
+
+func TestShareIngestDirAutoSendPostsWhenOptedIn(t *testing.T) {
+	var hits int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	defer server.Close()
+
+	m := newTestShareManager(t)
+	m.client = server.Client()
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	writeInboxFile(t, inbox, "battle.json", liveBattleSample)
+	if _, err := m.Save(ShareSettings{
+		Asked:    true,
+		Consent:  true,
+		AutoSend: true,
+		Endpoint: server.URL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := m.IngestDir(inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Queued != 1 || result.Sent != 1 || hits != 1 {
+		t.Fatalf("result = %+v, hits = %d", result, hits)
+	}
+	status := m.Status()
+	if status.OutboxCount != 0 || status.LastSentAt == "" {
+		t.Fatalf("status = %+v", status)
+	}
+}
+
+func TestShareIngestDirDiscardsInvalidFiles(t *testing.T) {
+	m := newTestShareManager(t)
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	writeInboxFile(t, inbox, "bad.json", "not json")
+	if _, err := m.Save(ShareSettings{Asked: true, Consent: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	result, err := m.IngestDir(inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Queued != 0 || result.Failed != 1 {
+		t.Fatalf("result = %+v", result)
+	}
+	if count := countJSONFiles(m.outboxDir()); count != 0 {
+		t.Fatalf("invalid sample was queued: %d", count)
+	}
+	if count := countJSONFiles(inbox); count != 0 {
+		t.Fatalf("invalid sample was kept: %d", count)
+	}
+}
+
+func TestShareAutoSendRequiresConsent(t *testing.T) {
+	m := newTestShareManager(t)
+	status, err := m.Save(ShareSettings{Asked: true, Consent: false, AutoSend: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status.AutoSend {
+		t.Fatal("auto-send survived consent being off")
+	}
+	status, err = m.Save(ShareSettings{
+		Asked:    true,
+		Consent:  true,
+		AutoSend: true,
+		Endpoint: "https://example.com/ingest",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.AutoSend {
+		t.Fatal("auto-send was dropped with consent and a receiver")
+	}
+	if status, err = m.Save(ShareSettings{Asked: true, Consent: true, AutoSend: true}); err != nil {
+		t.Fatal(err)
+	}
+	if status.AutoSend {
+		t.Fatal("auto-send was kept without a receiver")
+	}
+}
+
+// The real receiver lives in share-receiver/ and needs a running process, so
+// this contract check is opt-in:
+//
+//	deno task share:receiver --port 8792 --dir <tmp> &
+//	S3SI_SHARE_RECEIVER=http://127.0.0.1:8792/ingest go test ./... -run ContractReceiver
+func TestShareContractReceiverAcceptsARealSample(t *testing.T) {
+	endpoint := os.Getenv("S3SI_SHARE_RECEIVER")
+	if endpoint == "" {
+		t.Skip("set S3SI_SHARE_RECEIVER to run the receiver contract test")
+	}
+
+	m := newTestShareManager(t)
+	if _, err := m.Save(ShareSettings{
+		Asked:    true,
+		Consent:  true,
+		AutoSend: true,
+		Endpoint: endpoint,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	inbox := filepath.Join(t.TempDir(), "inbox")
+	body := liveBattleSample
+	if path := os.Getenv("S3SI_SHARE_SAMPLE_FILE"); path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = string(data)
+	}
+	writeInboxFile(t, inbox, "battle.json", body)
+
+	result, err := m.IngestDir(inbox)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Queued != 1 || result.Sent != 1 {
+		t.Fatalf("receiver rejected the client sample: %+v", result)
+	}
+	if status := m.Status(); status.LastError != "" || status.OutboxCount != 0 {
+		t.Fatalf("receiver contract failed: %+v", status)
+	}
+}

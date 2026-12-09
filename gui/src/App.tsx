@@ -177,6 +177,7 @@ export default function App() {
     if (isLanguage(next.language)) setLanguage(next.language);
   });
   useMyGoEvent(events.liveChanged, setLiveStatus);
+  useMyGoEvent(events.shareChanged, setShareStatus);
   useMyGoEvent(events.notice, (notice) => {
     const kind = notice.kind === "success" || notice.kind === "error" ? notice.kind : "info";
     notify(kind, tb(notice.message));
@@ -296,6 +297,7 @@ export default function App() {
         asked: true,
         consent,
         rawVideo,
+        autoSend: shareStatus?.autoSend ?? false,
         endpoint: shareStatus?.endpoint ?? "",
       });
       setShareStatus(next);

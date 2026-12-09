@@ -16,9 +16,12 @@ import (
 // has seen the explanation, so the first-run dialog does not reappear; it is
 // never a proxy for consent.
 type ShareSettings struct {
-	Asked    bool   `json:"asked"`
-	Consent  bool   `json:"consent"`
-	RawVideo bool   `json:"rawVideo"`
+	Asked    bool `json:"asked"`
+	Consent  bool `json:"consent"`
+	RawVideo bool `json:"rawVideo"`
+	// AutoSend is a second, default-off opt-in: with it on, a newly queued
+	// sample is posted right away instead of waiting for the send button.
+	AutoSend bool   `json:"autoSend"`
 	Endpoint string `json:"endpoint"`
 }
 
@@ -27,6 +30,7 @@ type ShareStatus struct {
 	Asked        bool   `json:"asked"`
 	Consent      bool   `json:"consent"`
 	RawVideo     bool   `json:"rawVideo"`
+	AutoSend     bool   `json:"autoSend"`
 	Endpoint     string `json:"endpoint"`
 	Active       bool   `json:"active"`
 	OutboxCount  int    `json:"outboxCount"`
@@ -106,6 +110,9 @@ func normalizeShareSettings(in ShareSettings) (ShareSettings, error) {
 		RawVideo: in.RawVideo && in.Consent,
 		Endpoint: strings.TrimSpace(in.Endpoint),
 	}
+	// Auto-send needs consent AND a receiver; without one it would silently
+	// degrade, so it is reported as off rather than looking active.
+	out.AutoSend = in.AutoSend && out.Consent && out.Endpoint != ""
 	if len(out.Endpoint) > 2048 {
 		return out, errors.New("接收端地址过长")
 	}
@@ -144,6 +151,7 @@ func (m *ShareManager) Save(in ShareSettings) (ShareStatus, error) {
 	m.state.ShareSettings = normalized
 	if !normalized.Consent {
 		m.state.RawVideo = false
+		m.state.AutoSend = false
 	}
 	err = m.saveLocked()
 	status := m.statusLocked()
@@ -162,6 +170,7 @@ func (m *ShareManager) statusLocked() ShareStatus {
 		Asked:        m.state.Asked,
 		Consent:      m.state.Consent,
 		RawVideo:     m.state.RawVideo,
+		AutoSend:     m.state.AutoSend,
 		Endpoint:     m.state.Endpoint,
 		Active:       m.state.Consent && m.state.Endpoint != "",
 		OutboxCount:  countJSONFiles(m.outboxDir()),

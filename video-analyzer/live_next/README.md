@@ -78,7 +78,21 @@ deno run -A video-analyzer/live_next/server.ts \
 
 # same recording as video + overlay in one page (/player, or /replay)
 # http://127.0.0.1:8765/player
+
+# also write one anonymized sample per finished battle for the GUI to queue
+deno run -A video-analyzer/live_next/server.ts \
+  --file "recordings/2026-11-29 07-04-37.mkv" --no-realtime \
+  --share-dir "$TEMP/s3si-share-inbox"
 ```
+
+## Share sample
+
+With `--share-dir <dir>` the server writes one JSON per finished session: K/D
+totals plus `{kind, t}` for each recognized kill/death, and no player names,
+ids, tokens or paths. It writes only when the option is present; the GUI passes
+it only while sharing consent is on, and the GUI's `IngestDir` re-checks consent
+before queueing. `share.ts` builds the document and `share-receiver/` is the
+matching receiver.
 
 File mode also serves the recording itself:
 

@@ -189,6 +189,13 @@ func (m *LiveManager) liveScript() string {
 	return filepath.Join(m.liveWorkingDir(), "live_next", "server.ts")
 }
 
+// shareInbox is where the live server drops one already-anonymized JSON per
+// finished session. The GUI drains it, so consent is enforced here and not in
+// the child process.
+func (m *LiveManager) shareInbox() string {
+	return filepath.Join(m.core.DataDir(), "live", "share-inbox")
+}
+
 // Init loads live.json and refreshes the model cache. A user who enabled
 // start-on-launch gets the same asynchronous startup the button uses.
 func (m *LiveManager) Init() {
@@ -933,7 +940,11 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 	m.mu.Unlock()
 
 	ctx, cancel := context.WithCancel(context.Background())
-	cmd := exec.CommandContext(ctx, deno, liveServerArgs(s, script)...)
+	shareDir := ""
+	if m.core.share.Settings().Consent {
+		shareDir = m.shareInbox()
+	}
+	cmd := exec.CommandContext(ctx, deno, liveServerArgs(s, script, shareDir)...)
 	cmd.Dir = m.liveWorkingDir()
 	cmd.Env = m.childEnv(ff, true)
 	configureChildProcess(cmd)
@@ -992,6 +1003,9 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 
 	go m.monitor(sess)
 	go m.pollHealth(ctx, sess)
+	if shareDir != "" {
+		go m.ingestShare(ctx)
+	}
 	return nil
 }
 
@@ -1000,6 +1014,39 @@ func runtimeSupportedFor(kind string) bool {
 		return runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "linux"
 	}
 	return runtime.GOOS == "windows"
+}
+
+// ingestShare drains the live server's sample inbox while a session runs. The
+// child only writes when the GUI passed --share-dir (consent was on at start);
+// each file is re-checked against the current consent before it is queued.
+func (m *LiveManager) ingestShare(ctx context.Context) {
+	ticker := time.NewTicker(5 * time.Second)
+	defer ticker.Stop()
+	m.drainShare()
+	for {
+		select {
+		case <-ctx.Done():
+			m.drainShare()
+			return
+		case <-ticker.C:
+			m.drainShare()
+		}
+	}
+}
+
+func (m *LiveManager) drainShare() {
+	result, err := m.core.share.IngestDir(m.shareInbox())
+	if err != nil {
+		if errors.Is(err, errShareDisabled) {
+			return
+		}
+		m.appendLog("err", "共享样本导入失败: "+err.Error())
+		return
+	}
+	if result.Queued > 0 {
+		m.appendLog("run", fmt.Sprintf("[share] %d 份对战样本已加入待发送队列", result.Queued))
+		ShareChanged.Broadcast(m.core.share.Status())
+	}
 }
 
 func (m *LiveManager) Stop() error {
@@ -1162,12 +1209,15 @@ func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool) []string {
 	return appendSystemProxyEnv(env)
 }
 
-func liveServerArgs(s LiveSettings, script string) []string {
+func liveServerArgs(s LiveSettings, script, shareDir string) []string {
 	args := []string{
 		"run", "-A", script,
 		"--host", "127.0.0.1",
 		"--port", strconv.Itoa(s.Port),
 		"--fps", strconv.Itoa(s.FPS),
+	}
+	if shareDir != "" {
+		args = append(args, "--share-dir", shareDir)
 	}
 	if s.SourceKind == "file" {
 		args = append(args, "--file", s.File)

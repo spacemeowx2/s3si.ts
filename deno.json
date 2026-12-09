@@ -12,11 +12,15 @@
     "verify:static": "deno run -A ./verify/cli.ts static",
     "verify:model": "deno run -A ./verify/cli.ts model-check",
     "verify:runtime": "deno run -A ./verify/cli.ts runtime",
-    "verify:self": "deno test --allow-read --allow-write --allow-run --allow-net --allow-env verify/"
+    "verify:self": "deno test --allow-read --allow-write --allow-run --allow-net --allow-env verify/",
+    "share:receiver": "deno run -A ./share-receiver/server.ts",
+    "share:test": "deno test --allow-read --allow-write share-receiver/",
+    "live:test": "deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-ffi --allow-env video-analyzer/live_next/"
   },
   "test": {
     "include": [
-      "src/"
+      "src/",
+      "share-receiver/"
     ]
   },
   "fmt": {

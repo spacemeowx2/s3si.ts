@@ -17,6 +17,10 @@ type Service struct {
 	core *Core
 }
 
+// ShareChanged pushes queue/consent state to the UI, so a sample queued by the
+// live producer while the settings dialog is open updates without a refresh.
+var ShareChanged = mygo.NewEvent[ShareStatus]("share:changed")
+
 func (s *Service) AppInfo() AppInfo {
 	return AppInfo{Version: mygo.App.Version(), Platform: runtime.GOOS, DataDir: s.core.DataDir()}
 }
@@ -167,7 +171,11 @@ func (s *Service) SaveLiveSettings(in LiveSettings) (LiveSettings, error) {
 func (s *Service) ShareStatus() ShareStatus { return s.core.share.Status() }
 
 func (s *Service) SaveShareSettings(in ShareSettings) (ShareStatus, error) {
-	return s.core.share.Save(in)
+	status, err := s.core.share.Save(in)
+	if err == nil {
+		ShareChanged.Broadcast(status)
+	}
+	return status, err
 }
 
 // SubmitShareSample is called by a producer with one battle/diff document.
@@ -177,7 +185,11 @@ func (s *Service) SubmitShareSample(raw string) (ShareResult, error) {
 }
 
 func (s *Service) FlushShareOutbox() (ShareResult, error) {
-	return s.core.share.Flush()
+	result, err := s.core.share.Flush()
+	if err == nil {
+		ShareChanged.Broadcast(s.core.share.Status())
+	}
+	return result, err
 }
 
 func (s *Service) OpenShareOutbox() error {

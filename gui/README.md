@@ -57,6 +57,16 @@ against the SHA-256 in `manifest.json`.
 - **SplatNet.** Each profile gets a persistent cookie jar and a window
   showing `https://api.lp1.av5ja.srv.nintendo.net/?lang=…`, signed in by the
   profile's `gToken`.
+- **Data sharing (opt-in).** The first-run dialog explains the anonymized
+  sample and is off unless the user agrees; Settings can withdraw it. With
+  consent on, the live server writes one already-anonymized JSON per finished
+  battle to `<user data>/live/share-inbox/`, the GUI drains that inbox into
+  `<user data>/share/outbox/`, and only an explicit **send** (or the separate
+  `autoSend` opt-in, default off) posts it to the configured receiver. Late
+  samples that arrive after consent was withdrawn are discarded, never queued.
+  `share-receiver/` is a runnable Deno receiver; see its README for the
+  contract and retention notes. No tokens, names, replay codes or recording
+  paths are part of a sample.
 - **Close to tray.** Closing the window hides it; quit from the tray menu.
 
 ## Development
