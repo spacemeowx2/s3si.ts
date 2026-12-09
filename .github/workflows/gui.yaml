@@ -26,6 +26,7 @@ on:
 
 permissions:
   contents: write
+  actions: read
 
 env:
   DENO_VERSION: "2.9.8"
@@ -143,6 +144,59 @@ jobs:
           MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run build
+      - name: Read prepared release metadata
+        id: prepared
+        if: matrix.target == 'linux-amd64' && startsWith(github.ref, 'refs/tags/shell-v')
+        working-directory: gui
+        run: |
+          version="${GITHUB_REF_NAME#shell-v}"
+          metadata="../nix/release-artifact.json"
+          if [ ! -f "$metadata" ]; then
+            echo "::error::nix/release-artifact.json is missing. Run the Prepare release workflow and prepare:release before tagging."
+            exit 1
+          fi
+          if [ "$(jq -r .version "$metadata")" != "$version" ]; then
+            echo "::error::release metadata is for $(jq -r .version "$metadata"), tag is $version"
+            exit 1
+          fi
+          run_id="$(jq -r .runId "$metadata")"
+          artifact="$(jq -r .artifact "$metadata")"
+          expected="$(jq -r .sha256 "$metadata")"
+          if [ "$run_id" = "null" ] || [ -z "$run_id" ]; then
+            echo "::error::release metadata has no runId"
+            exit 1
+          fi
+          echo "present=true" >> "$GITHUB_OUTPUT"
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          echo "artifact=$artifact" >> "$GITHUB_OUTPUT"
+          echo "sha256=$expected" >> "$GITHUB_OUTPUT"
+
+      - name: Download the prepared release .deb
+        if: steps.prepared.outputs.present == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.prepared.outputs.artifact }}
+          path: prepared-deb
+          run-id: ${{ steps.prepared.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify and install prepared .deb
+        if: steps.prepared.outputs.present == 'true'
+        working-directory: gui
+        run: |
+          deb="$(find ../prepared-deb -name '*.deb' -print -quit)"
+          if [ -z "$deb" ]; then
+            echo "::error::the prepared artifact did not contain a .deb"
+            exit 1
+          fi
+          actual="$(sha256sum "$deb" | cut -d' ' -f1)"
+          expected="${{ steps.prepared.outputs.sha256 }}"
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::prepared .deb sha256 mismatch (expected $expected, got $actual)"
+            exit 1
+          fi
+          cp "$deb" "build/linux-amd64/s3si_${GITHUB_REF_NAME#shell-v}_amd64.deb"
+
       - name: Upload the packages
         uses: actions/upload-artifact@v4
         with:
@@ -180,75 +234,3 @@ jobs:
           files: |
             release/*
 
-  nix:
-    # Keep the committed Nix package in lockstep with the release users
-    # install.  Runs after the .deb is published so `gh release download`
-    # always sees the asset, then rebuilds it through Nix before committing.
-    if: startsWith(github.ref, 'refs/tags/shell-v')
-    needs: release
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-      pull-requests: write
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ github.event.repository.default_branch }}
-          fetch-depth: 0
-      - uses: cachix/install-nix-action@v31
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-      - name: Download the release .deb
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          version="${GITHUB_REF_NAME#shell-v}"
-          mkdir -p deb
-          gh release download "$GITHUB_REF_NAME" \
-            --pattern "s3si_${version}_amd64.deb" \
-            --dir deb
-      - name: Point the Nix package at this release
-        run: |
-          version="${GITHUB_REF_NAME#shell-v}"
-          hash="$(nix hash file --sri "deb/s3si_${version}_amd64.deb")"
-          VERSION="$version" HASH="$hash" python3 - <<'PY'
-          import os
-          import pathlib
-          import re
-
-          path = pathlib.Path("nix/s3si-gui.nix")
-          text = path.read_text()
-          text = re.sub(r'version = "[^"]+";', f'version = "{os.environ["VERSION"]}";', text, count=1)
-          text = re.sub(r'hash = "sha256-[^"]+";', f'hash = "{os.environ["HASH"]}";', text, count=1)
-          path.write_text(text)
-          PY
-      - name: Build the Nix package
-        run: nix build .#s3si-gui --print-build-logs
-      - name: Commit the updated package
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          version="${GITHUB_REF_NAME#shell-v}"
-          branch="nix/s3si-gui-${version}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add nix/s3si-gui.nix
-          if [ -f flake.lock ]; then git add flake.lock; fi
-          if git diff --cached --quiet; then
-            echo "nix/s3si-gui.nix already at ${version}"
-            exit 0
-          fi
-          git checkout -B "$branch"
-          git commit -m "chore(nix): s3si-gui ${version}"
-          git push --force -u origin "$branch"
-          # main is protected: land the update through a PR. Auto-merge it
-          # when the repository allows it; otherwise the PR stays for review.
-          if ! gh pr view "$branch" --json number >/dev/null 2>&1; then
-            gh pr create \
-              --base "${{ github.event.repository.default_branch }}" \
-              --head "$branch" \
-              --title "chore(nix): s3si-gui ${version}" \
-              --body "Automated Nix package bump for \`shell-v${version}\`. The derivation was rebuilt from the published .deb before this PR was opened."
-          fi
-          gh pr merge "$branch" --auto --squash || true

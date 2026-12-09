@@ -1,0 +1,95 @@
+name: Prepare release
+
+# Builds the exact linux-amd64 .deb that a release PR will hash into the Nix
+# package. Run this against the release branch before tagging:
+#
+#   gh workflow run prepare-release.yaml -f version=0.9.0 --ref <branch>
+#
+# Then download the artifact with `npm run prepare:release -- --version ...`.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "shell version without the shell-v prefix (e.g. 0.9.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  DENO_VERSION: "2.9.8"
+
+jobs:
+  deb:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+
+      - name: Install frontend dependencies
+        working-directory: gui
+        run: npm ci
+
+      - name: Fetch Deno for linux-amd64
+        working-directory: gui
+        run: npm run fetch:deno -- --target linux-amd64
+
+      - name: Bundle s3si
+        working-directory: gui
+        run: npm run bundle:s3si
+
+      - name: Bundle live overlay
+        working-directory: gui
+        run: npm run bundle:live
+
+      - name: Build linux-amd64 packages
+        working-directory: gui
+        env:
+          S3SI_SHELL_VERSION: ${{ inputs.version }}
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: npm run build
+
+      - name: Record the prepared .deb
+        id: deb
+        working-directory: gui
+        run: |
+          deb="$(find build/linux-amd64 -name 's3si_*.deb' -print -quit)"
+          if [ -z "$deb" ]; then
+            echo "::error::no .deb produced under gui/build/linux-amd64"
+            exit 1
+          fi
+          sha="$(sha256sum "$deb" | cut -d' ' -f1)"
+          echo "path=$deb" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Prepared linux-amd64 .deb"
+            echo
+            echo "- version: \`${{ inputs.version }}\`"
+            echo "- file: \`$(basename "$deb")\`"
+            echo "- sha256: \`$sha\`"
+            echo
+            echo "Run \`cd gui && npm run prepare:release -- --version ${{ inputs.version }} --run-id ${{ github.run_id }}\`"
+            echo "on the release branch, then commit \`nix/release-artifact.json\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the prepared .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: s3si-deb-${{ inputs.version }}
+          path: gui/build/linux-amd64/s3si_*.deb
+          if-no-files-found: error
+          retention-days: 30
