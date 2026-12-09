@@ -1,0 +1,817 @@
+{
+  "generated_at": "2026-12-09T10:01:22.851Z",
+  "source": "s3-analyzer",
+  "fields": [
+    "kills",
+    "deaths",
+    "specials",
+    "paint"
+  ],
+  "totals": {
+    "cells": 64,
+    "ok": 64,
+    "accuracy": 1
+  },
+  "matches": [
+    {
+      "match_id": "2026-12-09_13-33-02",
+      "truth_played_at": "2026-12-09T05:33:07Z",
+      "local_players": 8,
+      "matched": 8,
+      "rows": [
+        {
+          "local": {
+            "team": "self",
+            "side": "top",
+            "rank": 1,
+            "me": false,
+            "kills": 18,
+            "deaths": 9,
+            "specials": 5,
+            "paint": 1439,
+            "weapon": "maneuver_collabo"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": false,
+            "weapon": "Enperry Splat Dualies",
+            "kill": 18,
+            "death": 9,
+            "assist": 3,
+            "special": 5,
+            "paint": 1439
+          },
+          "values": {
+            "kills": {
+              "local": 18,
+              "truth": 18,
+              "ok": true
+            },
+            "deaths": {
+              "local": 9,
+              "truth": 9,
+              "ok": true
+            },
+            "specials": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "paint": {
+              "local": 1439,
+              "truth": 1439,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "top",
+            "rank": 2,
+            "me": false,
+            "kills": 7,
+            "deaths": 9,
+            "specials": 4,
+            "paint": 1290,
+            "weapon": "nautilus47"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": false,
+            "weapon": "Nautilus 47",
+            "kill": 7,
+            "death": 9,
+            "assist": 1,
+            "special": 4,
+            "paint": 1290
+          },
+          "values": {
+            "kills": {
+              "local": 7,
+              "truth": 7,
+              "ok": true
+            },
+            "deaths": {
+              "local": 9,
+              "truth": 9,
+              "ok": true
+            },
+            "specials": {
+              "local": 4,
+              "truth": 4,
+              "ok": true
+            },
+            "paint": {
+              "local": 1290,
+              "truth": 1290,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "top",
+            "rank": 3,
+            "me": true,
+            "kills": 10,
+            "deaths": 8,
+            "specials": 5,
+            "paint": 1185,
+            "weapon": "order_shooter_replica"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": true,
+            "weapon": "Order Shot Replica",
+            "kill": 10,
+            "death": 8,
+            "assist": 4,
+            "special": 5,
+            "paint": 1185
+          },
+          "values": {
+            "kills": {
+              "local": 10,
+              "truth": 10,
+              "ok": true
+            },
+            "deaths": {
+              "local": 8,
+              "truth": 8,
+              "ok": true
+            },
+            "specials": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "paint": {
+              "local": 1185,
+              "truth": 1185,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "top",
+            "rank": 4,
+            "me": false,
+            "kills": 4,
+            "deaths": 9,
+            "specials": 5,
+            "paint": 1241,
+            "weapon": "bold"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": false,
+            "weapon": "Sploosh-o-matic",
+            "kill": 4,
+            "death": 9,
+            "assist": 0,
+            "special": 5,
+            "paint": 1241
+          },
+          "values": {
+            "kills": {
+              "local": 4,
+              "truth": 4,
+              "ok": true
+            },
+            "deaths": {
+              "local": 9,
+              "truth": 9,
+              "ok": true
+            },
+            "specials": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "paint": {
+              "local": 1241,
+              "truth": 1241,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "bottom",
+            "rank": 1,
+            "me": false,
+            "kills": 19,
+            "deaths": 7,
+            "specials": 4,
+            "paint": 1207,
+            "weapon": "sharp"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Splash-o-matic",
+            "kill": 19,
+            "death": 7,
+            "assist": 4,
+            "special": 4,
+            "paint": 1207
+          },
+          "values": {
+            "kills": {
+              "local": 19,
+              "truth": 19,
+              "ok": true
+            },
+            "deaths": {
+              "local": 7,
+              "truth": 7,
+              "ok": true
+            },
+            "specials": {
+              "local": 4,
+              "truth": 4,
+              "ok": true
+            },
+            "paint": {
+              "local": 1207,
+              "truth": 1207,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "bottom",
+            "rank": 2,
+            "me": false,
+            "kills": 5,
+            "deaths": 5,
+            "specials": 5,
+            "paint": 1599,
+            "weapon": "tristringer_collabo"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Inkline Tri-Stringer",
+            "kill": 5,
+            "death": 5,
+            "assist": 3,
+            "special": 5,
+            "paint": 1599
+          },
+          "values": {
+            "kills": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "deaths": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "specials": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "paint": {
+              "local": 1599,
+              "truth": 1599,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "bottom",
+            "rank": 3,
+            "me": false,
+            "kills": 15,
+            "deaths": 12,
+            "specials": 4,
+            "paint": 1021,
+            "weapon": "hotblaster_custom"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Custom Blaster",
+            "kill": 15,
+            "death": 12,
+            "assist": 2,
+            "special": 4,
+            "paint": 1021
+          },
+          "values": {
+            "kills": {
+              "local": 15,
+              "truth": 15,
+              "ok": true
+            },
+            "deaths": {
+              "local": 12,
+              "truth": 12,
+              "ok": true
+            },
+            "specials": {
+              "local": 4,
+              "truth": 4,
+              "ok": true
+            },
+            "paint": {
+              "local": 1021,
+              "truth": 1021,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "bottom",
+            "rank": 4,
+            "me": false,
+            "kills": 5,
+            "deaths": 7,
+            "specials": 4,
+            "paint": 1132,
+            "weapon": "sshooter"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Splattershot",
+            "kill": 5,
+            "death": 7,
+            "assist": 1,
+            "special": 4,
+            "paint": 1132
+          },
+          "values": {
+            "kills": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "deaths": {
+              "local": 7,
+              "truth": 7,
+              "ok": true
+            },
+            "specials": {
+              "local": 4,
+              "truth": 4,
+              "ok": true
+            },
+            "paint": {
+              "local": 1132,
+              "truth": 1132,
+              "ok": true
+            }
+          }
+        }
+      ],
+      "local_outcome": "WIN",
+      "truth_outcome": "WIN",
+      "local_stage": "manta",
+      "truth_stage": "Manta Maria",
+      "local_rule": "area",
+      "truth_rule": "AREA",
+      "hud": {
+        "kills": 6,
+        "deaths": 8,
+        "specials": 5
+      },
+      "truth_self": {
+        "kills": 10,
+        "deaths": 8,
+        "assists": 4,
+        "ka": 14,
+        "specials": 5,
+        "paint": 1185
+      }
+    },
+    {
+      "match_id": "2026-12-09_13-19-25",
+      "truth_played_at": "2026-12-09T05:19:42Z",
+      "local_players": 8,
+      "matched": 8,
+      "rows": [
+        {
+          "local": {
+            "team": "enemy",
+            "side": "top",
+            "rank": 1,
+            "me": false,
+            "kills": 16,
+            "deaths": 4,
+            "specials": 4,
+            "paint": 1235,
+            "weapon": "hissen_hue"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Tri-Slosher Nouveau",
+            "kill": 16,
+            "death": 4,
+            "assist": 7,
+            "special": 4,
+            "paint": 1235
+          },
+          "values": {
+            "kills": {
+              "local": 16,
+              "truth": 16,
+              "ok": true
+            },
+            "deaths": {
+              "local": 4,
+              "truth": 4,
+              "ok": true
+            },
+            "specials": {
+              "local": 4,
+              "truth": 4,
+              "ok": true
+            },
+            "paint": {
+              "local": 1235,
+              "truth": 1235,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "top",
+            "rank": 2,
+            "me": false,
+            "kills": 12,
+            "deaths": 5,
+            "specials": 3,
+            "paint": 1337,
+            "weapon": "tristringer_tou"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Bulbz Tri-Stringer",
+            "kill": 12,
+            "death": 5,
+            "assist": 5,
+            "special": 3,
+            "paint": 1337
+          },
+          "values": {
+            "kills": {
+              "local": 12,
+              "truth": 12,
+              "ok": true
+            },
+            "deaths": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "specials": {
+              "local": 3,
+              "truth": 3,
+              "ok": true
+            },
+            "paint": {
+              "local": 1337,
+              "truth": 1337,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "top",
+            "rank": 3,
+            "me": false,
+            "kills": 14,
+            "deaths": 5,
+            "specials": 3,
+            "paint": 1142,
+            "weapon": "sshooter"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Splattershot",
+            "kill": 14,
+            "death": 5,
+            "assist": 1,
+            "special": 3,
+            "paint": 1142
+          },
+          "values": {
+            "kills": {
+              "local": 14,
+              "truth": 14,
+              "ok": true
+            },
+            "deaths": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "specials": {
+              "local": 3,
+              "truth": 3,
+              "ok": true
+            },
+            "paint": {
+              "local": 1142,
+              "truth": 1142,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "top",
+            "rank": 4,
+            "me": false,
+            "kills": 14,
+            "deaths": 10,
+            "specials": 2,
+            "paint": 990,
+            "weapon": "sputtery_hue"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Dapple Dualies Nouveau",
+            "kill": 14,
+            "death": 10,
+            "assist": 3,
+            "special": 2,
+            "paint": 990
+          },
+          "values": {
+            "kills": {
+              "local": 14,
+              "truth": 14,
+              "ok": true
+            },
+            "deaths": {
+              "local": 10,
+              "truth": 10,
+              "ok": true
+            },
+            "specials": {
+              "local": 2,
+              "truth": 2,
+              "ok": true
+            },
+            "paint": {
+              "local": 990,
+              "truth": 990,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "bottom",
+            "rank": 1,
+            "me": true,
+            "kills": 9,
+            "deaths": 10,
+            "specials": 5,
+            "paint": 1283,
+            "weapon": "order_shooter_replica"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": true,
+            "weapon": "Order Shot Replica",
+            "kill": 9,
+            "death": 10,
+            "assist": 0,
+            "special": 5,
+            "paint": 1283
+          },
+          "values": {
+            "kills": {
+              "local": 9,
+              "truth": 9,
+              "ok": true
+            },
+            "deaths": {
+              "local": 10,
+              "truth": 10,
+              "ok": true
+            },
+            "specials": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "paint": {
+              "local": 1283,
+              "truth": 1283,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "bottom",
+            "rank": 2,
+            "me": false,
+            "kills": 7,
+            "deaths": 10,
+            "specials": 3,
+            "paint": 971,
+            "weapon": "sshooter_collabo"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": false,
+            "weapon": "Tentatek Splattershot",
+            "kill": 7,
+            "death": 10,
+            "assist": 4,
+            "special": 3,
+            "paint": 971
+          },
+          "values": {
+            "kills": {
+              "local": 7,
+              "truth": 7,
+              "ok": true
+            },
+            "deaths": {
+              "local": 10,
+              "truth": 10,
+              "ok": true
+            },
+            "specials": {
+              "local": 3,
+              "truth": 3,
+              "ok": true
+            },
+            "paint": {
+              "local": 971,
+              "truth": 971,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "bottom",
+            "rank": 3,
+            "me": false,
+            "kills": 5,
+            "deaths": 9,
+            "specials": 4,
+            "paint": 1141,
+            "weapon": "hydra_custom"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": false,
+            "weapon": "Custom Hydra Splatling",
+            "kill": 5,
+            "death": 9,
+            "assist": 1,
+            "special": 4,
+            "paint": 1141
+          },
+          "values": {
+            "kills": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "deaths": {
+              "local": 9,
+              "truth": 9,
+              "ok": true
+            },
+            "specials": {
+              "local": 4,
+              "truth": 4,
+              "ok": true
+            },
+            "paint": {
+              "local": 1141,
+              "truth": 1141,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "bottom",
+            "rank": 4,
+            "me": false,
+            "kills": 9,
+            "deaths": 11,
+            "specials": 3,
+            "paint": 849,
+            "weapon": null
+          },
+          "truth": {
+            "team": "self",
+            "is_self": false,
+            "weapon": "Splat Roller",
+            "kill": 9,
+            "death": 11,
+            "assist": 2,
+            "special": 3,
+            "paint": 849
+          },
+          "values": {
+            "kills": {
+              "local": 9,
+              "truth": 9,
+              "ok": true
+            },
+            "deaths": {
+              "local": 11,
+              "truth": 11,
+              "ok": true
+            },
+            "specials": {
+              "local": 3,
+              "truth": 3,
+              "ok": true
+            },
+            "paint": {
+              "local": 849,
+              "truth": 849,
+              "ok": true
+            }
+          }
+        }
+      ],
+      "local_outcome": "LOSE",
+      "truth_outcome": "LOSE",
+      "local_stage": "yagara",
+      "truth_stage": "Bluefin Depot",
+      "local_rule": "hoko",
+      "truth_rule": "GOAL",
+      "hud": {
+        "kills": 9,
+        "deaths": 10,
+        "specials": 5
+      },
+      "truth_self": {
+        "kills": 9,
+        "deaths": 10,
+        "assists": 0,
+        "ka": 9,
+        "specials": 5,
+        "paint": 1283
+      }
+    },
+    {
+      "match_id": "2026-12-09_13-25-48",
+      "truth_played_at": "2026-12-09T05:26:19Z",
+      "local_players": 0,
+      "matched": 0,
+      "rows": [],
+      "local_outcome": "LOSE",
+      "truth_outcome": "LOSE",
+      "local_stage": null,
+      "truth_stage": "Bluefin Depot",
+      "local_rule": "hoko",
+      "truth_rule": "GOAL",
+      "hud": {
+        "kills": 5,
+        "deaths": 7,
+        "specials": 3
+      },
+      "truth_self": {
+        "kills": 8,
+        "deaths": 7,
+        "assists": 3,
+        "ka": 11,
+        "specials": 3,
+        "paint": 1511
+      }
+    }
+  ]
+}

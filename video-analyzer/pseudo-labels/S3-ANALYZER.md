@@ -6,8 +6,9 @@ SplatNet 3 真值逐格对账。
 
 - 分支：`feat/scanner-pseudo-lab`
 - 对账真值：`data/ground-truth/truth/`（SplatNet 3，`src/ground_truth` 同步）
-- 交付物：`video-analyzer/tools/s3analyzer_label/`（转换 + 对账 + 8 个单测）、
-  `video-analyzer/pseudo-labels/s3-analyzer/`（2 局、16 人、64 个数字格）
+- 交付物：`video-analyzer/tools/s3analyzer_label/`（转换 + 对账 + 10 个单测）、
+  `video-analyzer/pseudo-labels/s3-analyzer/`（中文 2 局、16 人、64 个数字格）、
+  `video-analyzer/pseudo-labels/s3-analyzer-ja/`（日文 2 局有表 + 1 局仅 HUD）
 - 上游版本：`3d52b79c95c60d69475aaf80474b6886dd0f93bf`（2026-12-04），`s3 0.2.0`
 - 构建/运行都在 `%TEMP%\opencode\s3-analyzer\`，仓库里没有任何该项目的源码、模型或字形模板
 
@@ -17,7 +18,8 @@ SplatNet 3 真值逐格对账。
 
 1. **它读不了中文文字，但读得懂中文画面的数字。** 上游 README 明说只支持日语游戏画面，
    字形模板也只有 298 个日文字形；可是结算表是「图标 + 数字」，所以 8 人表的
-   **击杀/死亡/大招/涂地 64/64 与 SplatNet 3 真值完全一致**（2 局 × 8 人 × 4 栏）。
+   **击杀/死亡/大招/涂地 64/64 与 SplatNet 3 真值完全一致**（中文 2 局 × 8 人 × 4 栏）。
+   日语 UI 的 2 局同样 64/64（见 §4b）。
 2. **这是对 sendou 扫描器死亡矩阵的独立复核。** 第一轮用 sendou 的 1 Hz 状态矩阵数出
    「逐格死亡 16/16」；这次换一个完全不同的实现，从结算表直接读出同样的 16 个死亡数，
    仍然 16/16。两条独立链路互证，这批标签可以放心当评测/校准真值。
@@ -115,6 +117,30 @@ Hagglefish Market，所以**场地不可信**——和中文 UI 下文本失配�
 
 ---
 
+## 4b. 日语 UI 批次（2026-12-09）：也是 64/64
+
+同一天换了日语 UI 的录像，用 `--ui-lang ja` 重跑，产物在
+`video-analyzer/pseudo-labels/s3-analyzer-ja/`（3 局，其中 2 局有 8 人表）：
+
+| 录像 | 8 人表 | 结局 | 场地（s3 / 真值） | 规则（s3 / 真值） | HUD 击杀/死亡/大招（真值） |
+| --- | ---: | --- | --- | --- | --- |
+| `2026-12-09 13-19-25` | 8/8 | LOSE ✓ | `yagara` / Bluefin Depot ✗ | `hoko` / GOAL ✓ | 9/10/5（9/10/5） |
+| `2026-12-09 13-33-02` | 8/8 | WIN ✓ | `manta` / Manta Maria ✓ | `area` / AREA ✓ | 6/8/5（10/8/5） |
+| `2026-12-09 13-25-48` | 0/8 | LOSE ✓ | — / Bluefin Depot | `hoko` / GOAL ✓ | 5/7/3（8/7/3） |
+
+- 两局有表的录像 **64/64 格（8 人 × 4 栏）与 SplatNet 3 完全一致**，和中文批次同分。
+- 日语 UI 下规则读得对（中文批次是 0/2）；场地仍会错（`yagara` 是ヤガラ市場，
+  实际是ネギトロ炭鉱 / Bluefin Depot），继续不参与计分。
+- HUD 击杀是分析器自己数的，比结算表少：它只数自己的击杀，miss 掉的那几杀
+  没有出现在击杀栏里。**标签用结算表，不用 HUD。**
+- 第三局（13-25-48）玩家跳过了结算表，只有 HUD 数，不能当 8 人标签。
+
+同一天还有 2 盘**英语 UI** 录像（`13-42-11`、`13-48-50`）：规则/场地/结局全空，
+HUD 数也不对（11/6/2 vs 真值 14/9/3；4/4/5 vs 11/5/5）。上游只支持日语画面，
+英语批次不产出标签。
+
+---
+
 ## 5. 覆盖与失效项
 
 对 5 盘录像各跑一遍（总计约 6 分钟墙钟）：
@@ -156,6 +182,12 @@ deno run --allow-read --allow-write \
   --battle "$TEMP/opencode/s3out/2026-12-04.json" \
   --battle "$TEMP/opencode/s3out/2026-12-01.json"
 
+# 日语 UI 的录像显式声明语言（默认 zh-Hans，行为不变）
+deno run --allow-read --allow-write \
+  video-analyzer/tools/s3analyzer_label/convert.ts \
+  --dir "$TEMP/opencode/s3in-ja" --ui-lang ja \
+  --out video-analyzer/pseudo-labels/s3-analyzer-ja
+
 # 2) 对账（默认读 data/ground-truth/truth 和同目录的 pairs.json）
 deno run --allow-read --allow-write \
   video-analyzer/tools/s3analyzer_label/compare.ts
@@ -176,10 +208,11 @@ deno task labels:s3:test
 | --- | --- |
 | `tools/s3analyzer_label/convert.ts` | battle JSON → `PseudoLabel` jsonl + summary + manifest；丢名字、保留数字 |
 | `tools/s3analyzer_label/compare.ts` | 按涂地配对 8 人，逐格对 SplatNet 真值，写 `comparison.json` / `COMPARISON.md` |
-| `tools/s3analyzer_label/convert.test.ts` | 4 个单测：命名、POV 侧、多局切分、CLI/manifest/重复 `--battle` |
+| `tools/s3analyzer_label/convert.test.ts` | 6 个单测：命名、POV 侧、多局切分、CLI/manifest/重复 `--battle`、`--ui-lang` |
 | `tools/s3analyzer_label/compare.test.ts` | 4 个单测：涂地配对、武器兜底、逐格计分、Markdown |
 | `pseudo-labels/s3-analyzer/*.jsonl` | 2 局各 11 行：`match_start` + `hud_deaths` + 8×`result` + `match_end` |
 | `pseudo-labels/s3-analyzer/*.summary.json` | 逐局摘要（含 `self` 行、HUD 计数、覆盖位） |
 | `pseudo-labels/s3-analyzer/pairs.json` | 录像 ↔ 真值 `played_at` 的显式映射（可审计） |
 | `pseudo-labels/s3-analyzer/COMPARISON.md` | 人读对账；`comparison.json` 是机器读版本 |
 | `pseudo-labels/s3-analyzer/manifest.json` | 派生文件清单 + sha256 |
+| `pseudo-labels/s3-analyzer-ja/` | 日语 UI 批次：3 局 jsonl/summary + `pairs.json` + 对账 + manifest（`ui_lang: ja`） |

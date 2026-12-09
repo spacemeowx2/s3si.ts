@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "source": "s3-analyzer",
+  "tool": "video-analyzer/tools/s3analyzer_label/convert.ts",
+  "generated_at": "2026-12-09T10:00:29.098Z",
+  "ui_lang": "ja",
+  "matches": [
+    {
+      "match_id": "2026-12-09_13-19-25",
+      "video": "E:\\recording\\2026-12-09 13-19-25.mkv",
+      "scoreboard": true,
+      "players": 8
+    },
+    {
+      "match_id": "2026-12-09_13-25-48",
+      "video": "E:\\recording\\2026-12-09 13-25-48.mkv",
+      "scoreboard": false,
+      "players": 0
+    },
+    {
+      "match_id": "2026-12-09_13-33-02",
+      "video": "E:\\recording\\2026-12-09 13-33-02.mkv",
+      "scoreboard": true,
+      "players": 8
+    }
+  ],
+  "files": {
+    "2026-12-09_13-19-25.jsonl": {
+      "bytes": 2708,
+      "sha256": "0db5ac129c64528f9fae5214d57ccf2fc802dc6e808bf8286e44fefcf1532a02"
+    },
+    "2026-12-09_13-25-48.jsonl": {
+      "bytes": 726,
+      "sha256": "4f66d1e33c82ffc2dca66651162bf2e46755eba61970716ca6698b89b135f6f9"
+    },
+    "2026-12-09_13-33-02.jsonl": {
+      "bytes": 2707,
+      "sha256": "674584a92e16c274ffd74a86197b3a0358bb6bdb5b77b17cea35ddeec37bc5f8"
+    }
+  }
+}

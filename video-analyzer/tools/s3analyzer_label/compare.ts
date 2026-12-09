@@ -235,7 +235,7 @@ export function renderMarkdown(pairs: Pair[], generatedAt: string): string {
   lines.push("");
   lines.push(
     "比较对象：`s3-analyzer` 结算表读数 vs SplatNet 3 真值（`data/ground-truth/truth/`）。" +
-      "只比较数字栏（击杀 / 死亡 / 大招 / 涂地），因为文字栏在简体中文 UI 下不可用。",
+      "只比较数字栏（击杀 / 死亡 / 大招 / 涂地）；文字栏（规则 / 场地 / 击杀流）只记录、不计分。",
   );
   lines.push("");
   lines.push("## 总计");
@@ -276,8 +276,8 @@ export function renderMarkdown(pairs: Pair[], generatedAt: string): string {
   }
   lines.push("");
   lines.push(
-    "> 场地是 s3 的内部键（`amabi` = 海女美術大学 / Undertow Spillway），中文 UI 下 1/2 会读错；" +
-      "规则全空。场地和规则都不参与计分，只记录它读到了什么。",
+    "> 场地是 s3 的内部键（`amabi` = 海女美術大学 / Undertow Spillway），能不能读对取决于 UI 语言；" +
+      "规则同理。场地和规则都不参与计分，只记录它读到了什么。",
   );
   lines.push("");
   lines.push("## 逐玩家");
@@ -304,8 +304,8 @@ export function renderMarkdown(pairs: Pair[], generatedAt: string): string {
   }
   lines.push("");
   lines.push(
-    "> `HUD 击杀/死亡/大招` 是分析器在视频里实时数出来的（中文 UI 下击杀栏与阵亡横幅失效，" +
-      "死亡恒为 0），不是结算表；表里的数字才是可用标签。`self*` 是分析器自己定位到的本人行。",
+    "> `HUD 击杀/死亡/大招` 是分析器在视频里实时数出来的，不是结算表；文字栏能不能用取决于 UI 语言" +
+      "（简中下击杀栏/阵亡横幅失效，日文下可用）。表里的数字才是可用标签。`self*` 是分析器自己定位到的本人行。",
   );
   return lines.join("\n") + "\n";
 }

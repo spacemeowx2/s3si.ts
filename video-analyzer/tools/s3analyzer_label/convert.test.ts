@@ -208,3 +208,82 @@ Deno.test("CLI writes jsonl, summary and a hashed manifest", async () => {
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("normalizeBattle records the UI language it was told", () => {
+  const { labels, summary } = normalizeBattle(
+    battleFile.battles![0],
+    "2026-12-09_13-19-25",
+    "E:\\recording\\2026-12-09 13-19-25.mkv",
+    "ja",
+  );
+  assertEquals(labels.every((l) => l.ui_lang === "ja"), true);
+  assertEquals(summary.ui_lang, "ja");
+  // the default stays the Simplified-Chinese batch the tool was written for
+  const zh = normalizeBattle(
+    battleFile.battles![0],
+    "2026-12-04_14-25-56",
+    "E:\\recording\\2026-12-04 14-25-56.mkv",
+  );
+  assertEquals(zh.summary.ui_lang, "zh-Hans");
+});
+
+Deno.test("CLI honours --ui-lang and rejects an unknown one", async () => {
+  const dir = await Deno.makeTempDir();
+  try {
+    const input = `${dir}/in`;
+    const out = `${dir}/out`;
+    await Deno.mkdir(input, { recursive: true });
+    await Deno.writeTextFile(
+      `${input}/2026-12-09 13-19-25.json`,
+      JSON.stringify({
+        source: "E:\\recording\\2026-12-09 13-19-25.mkv",
+        battles: battleFile.battles,
+      }),
+    );
+    const ok = await new Deno.Command(Deno.execPath(), {
+      args: [
+        "run",
+        "--allow-read",
+        "--allow-write",
+        `${HERE}convert.ts`,
+        "--dir",
+        input,
+        "--out",
+        out,
+        "--ui-lang",
+        "ja",
+      ],
+    }).output();
+    assertEquals(ok.code, 0, new TextDecoder().decode(ok.stderr));
+    const manifest = JSON.parse(
+      await Deno.readTextFile(`${out}/manifest.json`),
+    );
+    assertEquals(manifest.ui_lang, "ja");
+    const summary = JSON.parse(
+      await Deno.readTextFile(`${out}/2026-12-09_13-19-25.summary.json`),
+    );
+    assertEquals(summary.ui_lang, "ja");
+
+    const bad = await new Deno.Command(Deno.execPath(), {
+      args: [
+        "run",
+        "--allow-read",
+        "--allow-write",
+        `${HERE}convert.ts`,
+        "--dir",
+        input,
+        "--out",
+        out,
+        "--ui-lang",
+        "fr",
+      ],
+    }).output();
+    assert(bad.code !== 0);
+    assertStringIncludes(
+      new TextDecoder().decode(bad.stderr),
+      "--ui-lang must be one of",
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

@@ -70,6 +70,14 @@ export type CaptureFile = {
   battles?: CaptureBattle[];
 };
 
+/** The UI language of the recording the labels were read from. */
+export type UiLang = "zh-Hans" | "zh-Hant" | "ja" | "en";
+
+export const UI_LANGS: readonly UiLang[] = ["zh-Hans", "zh-Hant", "ja", "en"];
+
+export const isUiLang = (value: string): value is UiLang =>
+  (UI_LANGS as readonly string[]).includes(value);
+
 /** One normalised pseudo-label row. `video_t` is the recording clock. */
 export type PseudoLabel = {
   match_id: string;
@@ -77,7 +85,7 @@ export type PseudoLabel = {
   event_type: "match_start" | "match_end" | "hud_deaths" | "result";
   payload: Record<string, unknown>;
   source: "s3-analyzer";
-  ui_lang: "zh-Hans";
+  ui_lang: UiLang;
 };
 
 export type NormalizedPlayer = {
@@ -96,7 +104,7 @@ export type MatchSummary = {
   match_id: string;
   video: string;
   source: "s3-analyzer";
-  ui_lang: "zh-Hans";
+  ui_lang: UiLang;
   start_s: number | null;
   end_s: number | null;
   scoreboard_s: number | null;
@@ -123,7 +131,7 @@ export type Manifest = {
   source: "s3-analyzer";
   tool: "video-analyzer/tools/s3analyzer_label/convert.ts";
   generated_at: string;
-  ui_lang: "zh-Hans";
+  ui_lang: UiLang;
   matches: ManifestEntry[];
   files: Record<string, { bytes: number; sha256: string }>;
 };
@@ -189,6 +197,7 @@ export function normalizeBattle(
   battle: CaptureBattle,
   matchId: string,
   video: string,
+  uiLang: UiLang = "zh-Hans",
 ): { labels: PseudoLabel[]; summary: MatchSummary } {
   const players = normalizePlayers(battle);
   const start = clean(battle.t_start) ?? clean(battle.t_intro);
@@ -215,7 +224,7 @@ export function normalizeBattle(
       knockout: battle.knockout ?? null,
     },
     source: "s3-analyzer",
-    ui_lang: "zh-Hans",
+    ui_lang: uiLang,
   });
   counts.match_start = 1;
 
@@ -235,7 +244,7 @@ export function normalizeBattle(
           "top-bar slot order, 1 Hz state matrix; compare with result.deaths",
       },
       source: "s3-analyzer",
-      ui_lang: "zh-Hans",
+      ui_lang: uiLang,
     });
     counts.hud_deaths = 1;
   }
@@ -247,7 +256,7 @@ export function normalizeBattle(
       event_type: "result",
       payload: { ...player },
       source: "s3-analyzer",
-      ui_lang: "zh-Hans",
+      ui_lang: uiLang,
     });
   }
   if (players.length) counts.result = players.length;
@@ -258,7 +267,7 @@ export function normalizeBattle(
     event_type: "match_end",
     payload: { scoreboard: players.length > 0, players: players.length },
     source: "s3-analyzer",
-    ui_lang: "zh-Hans",
+    ui_lang: uiLang,
   });
   counts.match_end = 1;
 
@@ -266,7 +275,7 @@ export function normalizeBattle(
     match_id: matchId,
     video,
     source: "s3-analyzer",
-    ui_lang: "zh-Hans",
+    ui_lang: uiLang,
     start_s: start,
     end_s: end,
     scoreboard_s: clean(battle.t_scoreboard),
@@ -356,6 +365,13 @@ async function listBattles(
 
 async function main(): Promise<void> {
   const flags = parseFlags(Deno.args);
+  const langFlag = flag(flags, "--ui-lang") ?? "zh-Hans";
+  if (!isUiLang(langFlag)) {
+    throw new Error(
+      `--ui-lang must be one of ${UI_LANGS.join(", ")}, got ${langFlag}`,
+    );
+  }
+  const uiLang: UiLang = langFlag;
   const out = flag(flags, "--out") ??
     `${REPO}/video-analyzer/pseudo-labels/s3-analyzer`;
   await Deno.mkdir(out, { recursive: true });
@@ -365,7 +381,7 @@ async function main(): Promise<void> {
     source: "s3-analyzer",
     tool: "video-analyzer/tools/s3analyzer_label/convert.ts",
     generated_at: new Date().toISOString(),
-    ui_lang: "zh-Hans",
+    ui_lang: uiLang,
     matches: [],
     files: {},
   };
@@ -375,7 +391,12 @@ async function main(): Promise<void> {
     const file = JSON.parse(raw) as CaptureFile;
     const video = file.source ?? path;
     for (const { matchId, battle } of battleFiles(file, video)) {
-      const { labels, summary } = normalizeBattle(battle, matchId, video);
+      const { labels, summary } = normalizeBattle(
+        battle,
+        matchId,
+        video,
+        uiLang,
+      );
       const body = labels.map((l) => JSON.stringify(l)).join("\n") + "\n";
       await Deno.writeTextFile(`${out}/${matchId}.jsonl`, body);
       await Deno.writeTextFile(

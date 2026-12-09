@@ -1,0 +1,3 @@
+{"match_id":"2026-12-09_13-25-48","video_t":54.133,"event_type":"match_start","payload":{"t_intro":38.233333333333334,"t_start":54.13333333333333,"t_end":379.73333333333335,"t_result":391.53333333333336,"t_scoreboard":null,"stage_key":null,"outcome":"LOSE","rule":"hoko","knockout":false},"source":"s3-analyzer","ui_lang":"ja"}
+{"match_id":"2026-12-09_13-25-48","video_t":54.133,"event_type":"hud_deaths","payload":{"self":[7,8,6,2],"enemy":[5,7,13,7],"note":"top-bar slot order, 1 Hz state matrix; compare with result.deaths"},"source":"s3-analyzer","ui_lang":"ja"}
+{"match_id":"2026-12-09_13-25-48","video_t":379.733,"event_type":"match_end","payload":{"scoreboard":false,"players":0},"source":"s3-analyzer","ui_lang":"ja"}

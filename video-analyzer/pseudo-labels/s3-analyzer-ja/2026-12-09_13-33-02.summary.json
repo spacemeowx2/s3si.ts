@@ -1,0 +1,125 @@
+{
+  "match_id": "2026-12-09_13-33-02",
+  "video": "E:\\recording\\2026-12-09 13-33-02.mkv",
+  "source": "s3-analyzer",
+  "ui_lang": "ja",
+  "start_s": 29.433333333333334,
+  "end_s": 364.6333333333333,
+  "scoreboard_s": 402.8333333333333,
+  "stage_key": "manta",
+  "outcome": "WIN",
+  "rule": "area",
+  "knockout": false,
+  "hud": {
+    "kills": 6,
+    "deaths": 8,
+    "specials": 5
+  },
+  "self": {
+    "team": "self",
+    "side": "top",
+    "rank": 3,
+    "me": true,
+    "kills": 10,
+    "deaths": 8,
+    "specials": 5,
+    "paint": 1185,
+    "weapon": "order_shooter_replica"
+  },
+  "players": [
+    {
+      "team": "self",
+      "side": "top",
+      "rank": 1,
+      "me": false,
+      "kills": 18,
+      "deaths": 9,
+      "specials": 5,
+      "paint": 1439,
+      "weapon": "maneuver_collabo"
+    },
+    {
+      "team": "self",
+      "side": "top",
+      "rank": 2,
+      "me": false,
+      "kills": 7,
+      "deaths": 9,
+      "specials": 4,
+      "paint": 1290,
+      "weapon": "nautilus47"
+    },
+    {
+      "team": "self",
+      "side": "top",
+      "rank": 3,
+      "me": true,
+      "kills": 10,
+      "deaths": 8,
+      "specials": 5,
+      "paint": 1185,
+      "weapon": "order_shooter_replica"
+    },
+    {
+      "team": "self",
+      "side": "top",
+      "rank": 4,
+      "me": false,
+      "kills": 4,
+      "deaths": 9,
+      "specials": 5,
+      "paint": 1241,
+      "weapon": "bold"
+    },
+    {
+      "team": "enemy",
+      "side": "bottom",
+      "rank": 1,
+      "me": false,
+      "kills": 19,
+      "deaths": 7,
+      "specials": 4,
+      "paint": 1207,
+      "weapon": "sharp"
+    },
+    {
+      "team": "enemy",
+      "side": "bottom",
+      "rank": 2,
+      "me": false,
+      "kills": 5,
+      "deaths": 5,
+      "specials": 5,
+      "paint": 1599,
+      "weapon": "tristringer_collabo"
+    },
+    {
+      "team": "enemy",
+      "side": "bottom",
+      "rank": 3,
+      "me": false,
+      "kills": 15,
+      "deaths": 12,
+      "specials": 4,
+      "paint": 1021,
+      "weapon": "hotblaster_custom"
+    },
+    {
+      "team": "enemy",
+      "side": "bottom",
+      "rank": 4,
+      "me": false,
+      "kills": 5,
+      "deaths": 7,
+      "specials": 4,
+      "paint": 1132,
+      "weapon": "sshooter"
+    }
+  ],
+  "counts": {
+    "match_start": 1,
+    "hud_deaths": 1,
+    "result": 8,
+    "match_end": 1
+  }
+}

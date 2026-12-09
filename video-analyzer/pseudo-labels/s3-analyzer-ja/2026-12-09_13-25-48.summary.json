@@ -1,0 +1,25 @@
+{
+  "match_id": "2026-12-09_13-25-48",
+  "video": "E:\\recording\\2026-12-09 13-25-48.mkv",
+  "source": "s3-analyzer",
+  "ui_lang": "ja",
+  "start_s": 54.13333333333333,
+  "end_s": 379.73333333333335,
+  "scoreboard_s": null,
+  "stage_key": null,
+  "outcome": "LOSE",
+  "rule": "hoko",
+  "knockout": false,
+  "hud": {
+    "kills": 5,
+    "deaths": 7,
+    "specials": 3
+  },
+  "self": null,
+  "players": [],
+  "counts": {
+    "match_start": 1,
+    "hud_deaths": 1,
+    "match_end": 1
+  }
+}
