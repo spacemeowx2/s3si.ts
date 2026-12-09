@@ -206,13 +206,17 @@ func (a *AppUI) runCommand(cmd appCommand) {
 }
 
 func kbd(text string) ui.Element {
-	return ui.Text(text).Style(
+	return ui.Row().Style(
 		s.Height(18), s.MinWidth(18), s.Padding(0, 5), s.Radius(5),
 		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
 		s.Background(s.Palette.SurfaceHover), s.TextColor(dimText()),
-		s.Font("monospace"), s.FontSize(10.5), s.FontWeight(s.Semibold),
-		s.AlignSelf(s.Center), s.TextAlign(s.Center),
-	)
+		s.AlignSelf(s.Center), s.Align(s.Center), s.Justify(s.Center),
+	).Children(func() {
+		ui.Text(text).Style(
+			s.Font("monospace"), s.FontSize(10.5), s.FontWeight(s.Semibold),
+			s.TextAlign(s.Center),
+		)
+	})
 }
 
 func (a *AppUI) paletteDialog() {

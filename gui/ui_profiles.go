@@ -246,7 +246,7 @@ func (a *AppUI) tabButton(id, tab, label string, count func() int) {
 	ui.Button("").Style(
 		s.Padding(10, 12, 11, 12), s.Background(s.Transparent), s.Cursor(s.CursorPointer),
 		s.BorderWidth(0, 0, 2, 0), s.BorderColor(s.Transparent),
-		s.FontSize(13), s.FontWeight(s.Semibold),
+		s.FontSize(13), s.FontWeight(s.Semibold), s.Align(s.Center), s.Justify(s.Center),
 		s.Dynamic(func() s.Attr {
 			if a.tab.Get() == tab {
 				return s.Of(s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text))
@@ -259,12 +259,15 @@ func (a *AppUI) tabButton(id, tab, label string, count func() int) {
 	}).Children(func() {
 		ui.Text(label)
 		if count != nil {
-			ui.Text(func() string {
-				return intString(count())
-			}).Hidden(func() bool { return count() == 0 }).Style(
-				s.Height(17), s.FontSize(10.5), s.FontWeight(s.Semibold), s.Padding(0, 6), s.Radius(999),
-				s.Background(s.Palette.SurfacePressed), s.TextColor(dimText()),
-			)
+			ui.Row().Style(
+				s.Height(17), s.Padding(0, 6), s.Radius(999),
+				s.Background(s.Palette.SurfacePressed),
+				s.Align(s.Center), s.Justify(s.Center),
+			).Hidden(func() bool { return count() == 0 }).Children(func() {
+				ui.Text(func() string { return intString(count()) }).Style(
+					s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(dimText()),
+				)
+			})
 		}
 	})
 }
