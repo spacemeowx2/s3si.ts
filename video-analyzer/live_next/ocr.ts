@@ -11,11 +11,42 @@ import { editDistance, normalizeName } from "./text.ts";
 
 export type Box = { x1: number; y1: number; x2: number; y2: number };
 
+/**
+ * UI language of the game.  The multilingual PP-OCRv5 head reads all of them;
+ * only the kill-feed / death-banner grammar differs.  `zh-Hans` stays the
+ * default so existing Chinese recordings keep their exact behaviour.
+ */
+export type UiLang = "zh-Hans" | "zh-Hant" | "ja" | "en";
+export type UiLangOption = UiLang | "auto";
+
+/** Parse a `--ui-lang` value (or an environment/UI setting). */
+export function parseUiLangOption(
+  value: string | null | undefined,
+): UiLangOption {
+  const raw = (value ?? "").trim().toLowerCase();
+  if (!raw) return "zh-Hans";
+  if (raw === "auto") return "auto";
+  if (raw === "zh-hans" || raw === "zh_cn" || raw === "zh" || raw === "cn") {
+    return "zh-Hans";
+  }
+  if (raw === "zh-hant" || raw === "zh_tw" || raw === "tw") return "zh-Hant";
+  if (raw === "ja" || raw === "jp" || raw === "ja-jp") return "ja";
+  if (raw === "en" || raw === "en-us" || raw === "en-gb") return "en";
+  throw new Error(
+    `unsupported --ui-lang ${value}: use zh-Hans, zh-Hant, ja, en or auto`,
+  );
+}
+
 export const TIMER: Box = { x1: 878, y1: 34, x2: 1048, y2: 104 };
 export const RESPAWN: Box = { x1: 1570, y1: 952, x2: 1905, y2: 1042 };
 export const DEATH: Box = { x1: 745, y1: 285, x2: 1175, y2: 515 };
 export const KILLFEED: Box = { x1: 686, y1: 790, x2: 1285, y2: 1068 };
 export const KILLFEED_TEXT: Box = { x1: 855, y1: 790, x2: 1285, y2: 1068 };
+/**
+ * Localized (ja/en) feed text starts at x≈816 in the real 1920x1080
+ * recordings; 800 keeps a margin without reaching the weapon icon.
+ */
+export const KILLFEED_TEXT_LOCALIZED_X1 = 800 - KILLFEED.x1;
 
 const REF_W = 1920;
 const REF_H = 1080;
@@ -740,6 +771,22 @@ export const RESPAWN_CANDIDATES = Array.from(
   (_, value) => `离复活还剩${String(value).padStart(2, "0")}秒`,
 );
 
+/**
+ * Left edge of one kill-feed text row.
+ *
+ * `KILLFEED_TEXT.x1` (855 px) is the Chinese verb's measured left edge.  The
+ * localized kill card starts further left: the English `Splatted` line begins
+ * at x≈816 in the real recordings, so the old 855 column clipped `Sp`.  Keep
+ * Chinese at 855 and start ja/en at 800 (16 px safety margin before the
+ * measured 816).  The tight line box must not move this right again.
+ */
+export function killfeedTextStart(lang: UiLang): number {
+  if (lang === "zh-Hans" || lang === "zh-Hant") {
+    return KILLFEED_TEXT.x1 - KILLFEED.x1;
+  }
+  return KILLFEED_TEXT_LOCALIZED_X1;
+}
+
 export type TimerReading = {
   seconds: number | null;
   text: string;
@@ -846,10 +893,129 @@ export function parseRespawn(text: string, confidence: number): RespawnReading {
   return { seconds, text, confidence, rejected: false };
 }
 
-export function parseDeath(lines: string[], confidence: number): DeathReading {
+function cleanVictim(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const tail = value
+    .normalize("NFKC")
+    .trim()
+    .replace(/^[\s!！?？,，、.。:：;；]+/u, "")
+    .replace(/[\s!！?？,，、.。:：;；]+$/u, "")
+    .trim();
+  return tail || null;
+}
+
+/**
+ * Kill-feed grammar for the localized UIs.
+ *
+ * Japanese: `<name> を たおした!`, death `<name> に やられた!` (no name for an
+ * unattributed death).  English: `Splatted <name>!`, death
+ * `Splatted by <name>!`.  OCR can drop the leading `た` (`おした`) or the
+ * leading `S` (`platted`), so both spellings are accepted.
+ */
+function victimFromJapanese(text: string): string | null {
+  const compact = text.normalize("NFKC").replace(/\s+/g, "").trim();
+  let match = compact.match(/(.+?)にやられた/);
+  if (match) return cleanVictim(match[1]);
+  match = compact.match(/(.+?)を(?:た?おした|倒した|撃った)/);
+  if (match) return cleanVictim(match[1]);
+  // The particle itself can be lost: `さうおした!`.
+  match = compact.match(/(.+?)(?:たおした|おした|倒した|撃った)[!！?？。]*$/);
+  if (match) return cleanVictim(match[1]);
+  return null;
+}
+
+function victimFromEnglish(text: string): string | null {
+  const spaced = text.normalize("NFKC").replace(/\s+/g, " ").trim();
+  let match = spaced.match(/platted\s*by\s*(.*?)\s*[!！?？]*$/i);
+  if (match) return cleanVictim(match[1]);
+  match = spaced.match(/platted\s*(.+?)\s*[!！?？]*$/i);
+  if (match) return cleanVictim(match[1]);
+  return null;
+}
+
+/**
+ * Is this death row the player's own death rather than a teammate's?
+ *
+ * Japanese team feeds put a subject before the killer (`<mate> が <killer> に
+ * やられた`); a personal death has no `が` before `に やられた`.  English
+ * personal deaths start with `Splatted by`; a teammate row starts with the
+ * teammate name.
+ */
+export function isPersonalDeath(text: string, lang: UiLang): boolean {
+  const normalized = text.normalize("NFKC").trim();
+  if (lang === "en") {
+    return /^[\s\p{P}\p{S}]*s?platted\s*by/iu.test(normalized);
+  }
+  if (lang === "ja") {
+    const compact = normalized.replace(/\s+/g, "");
+    if (/^やられた|^やられました/.test(compact)) return true;
+    const index = compact.search(/にやられた/);
+    if (index <= 0) return false;
+    const subject = compact.slice(0, index);
+    return !subject.includes("が");
+  }
+  return false;
+}
+
+/**
+ * First readable feed/death row decides the UI language when `--ui-lang auto`
+ * is selected.  Patterns are deliberately verb-only: player names are
+ * arbitrary and must not vote.
+ */
+export function detectUiLang(text: string): UiLang | null {
+  const normalized = text.normalize("NFKC");
+  if (/platted/i.test(normalized)) return "en";
+  if (/やられた|たおした|をおした|倒した|アシスト/.test(normalized)) {
+    return "ja";
+  }
+  if (/擊倒|陣亡|助攻|協助|被擊/.test(normalized)) return "zh-Hant";
+  if (/击倒|阵亡|助攻|协助|被击/.test(normalized)) return "zh-Hans";
+  return null;
+}
+
+/** Mutable language state owned by one OCR instance. */
+export class UiLanguageTracker {
+  #option: UiLangOption;
+  #language: UiLang | null;
+
+  constructor(option: UiLangOption = "zh-Hans") {
+    this.#option = option;
+    this.#language = option === "auto" ? null : option;
+  }
+
+  get mode(): UiLangOption {
+    return this.#option;
+  }
+
+  /** `null` until auto detection sees a readable row. */
+  get detected(): UiLang | null {
+    return this.#language;
+  }
+
+  /** Language to parse with; unknown auto falls back to the old zh-Hans path. */
+  get resolved(): UiLang {
+    return this.#language ?? "zh-Hans";
+  }
+
+  observe(text: string): UiLang {
+    if (this.#option === "auto" && this.#language === null) {
+      const found = detectUiLang(text);
+      if (found) this.#language = found;
+    }
+    return this.resolved;
+  }
+}
+
+export function parseDeath(
+  lines: string[],
+  confidence: number,
+  lang: UiLang = "zh-Hans",
+): DeathReading {
   const text = lines.map((line) => line.trim()).filter(Boolean).join("");
+  if (lang === "ja") return parseDeathJapanese(lines, confidence);
+  if (lang === "en") return parseDeathEnglish(lines, confidence);
   const compact = text.normalize("NFKC").replace(/\s+/g, "");
-  let match = compact.match(/因(.+?)而阵亡/);
+  let match = compact.match(/因(.+?)而[阵陣]亡/);
   if (match) {
     return {
       kind: "cause",
@@ -859,7 +1025,7 @@ export function parseDeath(lines: string[], confidence: number): DeathReading {
       rejected: false,
     };
   }
-  match = compact.match(/被(.+?)(?:击倒|阵亡|打飞)/);
+  match = compact.match(/被(.+?)(?:击倒|阵亡|打飞|擊倒|陣亡|打飛)/);
   if (match) {
     return {
       kind: "player",
@@ -869,7 +1035,7 @@ export function parseDeath(lines: string[], confidence: number): DeathReading {
       rejected: false,
     };
   }
-  match = compact.match(/(.+?)(?:击倒了你|把你击倒)/);
+  match = compact.match(/(.+?)(?:击倒了你|把你击倒|擊倒了你|把你擊倒)/);
   if (match) {
     return {
       kind: "player",
@@ -883,6 +1049,61 @@ export function parseDeath(lines: string[], confidence: number): DeathReading {
     return { kind: null, value: null, text, confidence, rejected: true };
   }
   return { kind: "unknown", value: compact, text, confidence, rejected: false };
+}
+
+function parseDeathJapanese(
+  lines: string[],
+  confidence: number,
+): DeathReading {
+  const text = lines.map((line) => line.trim()).filter(Boolean).join(" ");
+  const compact = text.normalize("NFKC").replace(/\s+/g, "");
+  if (!compact) {
+    return { kind: null, value: null, text, confidence, rejected: true };
+  }
+  const match = compact.match(/(.+?)にやられた/);
+  if (match) {
+    return {
+      kind: "player",
+      value: cleanVictim(match[1]),
+      text,
+      confidence,
+      rejected: false,
+    };
+  }
+  if (/やられた|やられました|倒された/.test(compact)) {
+    // `やられた!` is still a personal death, just without a killer name.
+    return {
+      kind: "player",
+      value: null,
+      text,
+      confidence,
+      rejected: false,
+    };
+  }
+  return { kind: "unknown", value: compact, text, confidence, rejected: false };
+}
+
+function parseDeathEnglish(lines: string[], confidence: number): DeathReading {
+  const text = lines.map((line) => line.trim()).filter(Boolean).join(" ");
+  const spaced = text.normalize("NFKC").replace(/\s+/g, " ").trim();
+  if (!spaced) {
+    return { kind: null, value: null, text, confidence, rejected: true };
+  }
+  // The game draws `Splatted by <weapon>!`; PP-OCRv5 often drops the spaces
+  // (`Splattedbythe Rainmaker!`), so accept zero whitespace around `by`.
+  // A line that is only `Splatted by` / `Splattedby` is still a personal death
+  // and must not wait for the wrapped weapon line.
+  const match = spaced.match(/platted\s*by\s*(.*)$/i);
+  if (match) {
+    return {
+      kind: "player",
+      value: cleanVictim(match[1]),
+      text,
+      confidence,
+      rejected: false,
+    };
+  }
+  return { kind: "unknown", value: spaced, text, confidence, rejected: false };
 }
 
 const KILL_PREFIXES = [
@@ -940,8 +1161,17 @@ function nameScore(text: string, name: string): number {
 export function victimFromText(
   text: string,
   roster: string[] | null,
+  lang: UiLang = "zh-Hans",
 ): string | null {
   if (!text.trim()) return null;
+  if (lang === "ja") {
+    const tail = victimFromJapanese(text);
+    return rosterMatch(tail, roster);
+  }
+  if (lang === "en") {
+    const tail = victimFromEnglish(text);
+    return rosterMatch(tail, roster);
+  }
   // The verb may itself be partly garbled; 了 is the particle that follows
   // 击倒/助攻, so it is a safe second boundary for the name.
   const marker = text.search(/[倒助了]/);
@@ -950,6 +1180,14 @@ export function victimFromText(
     .replace(/^[了7!！\p{P}\p{S}\d]+/u, "")
     .replace(/[\p{P}\p{S}]+$/u, "")
     .trim();
+  return rosterMatch(tail || null, roster);
+}
+
+function rosterMatch(
+  tail: string | null,
+  roster: string[] | null,
+): string | null {
+  if (!tail) return null;
   if (roster && roster.length) {
     const compact = compactName(tail);
     const ranked = roster
@@ -965,10 +1203,23 @@ export function victimFromText(
       return best.name;
     }
   }
-  return tail || null;
+  return tail;
 }
 
-export function marker(text: string): string | null {
+export function marker(text: string, lang: UiLang = "zh-Hans"): string | null {
+  if (lang === "ja") {
+    if (/アシスト|手助け/.test(text)) return "assist";
+    if (/やられた|やられました|倒された|撃たれた/.test(text)) return "death";
+    if (/たおした|たおす|倒した|撃った/.test(text)) return "kill";
+    if (/[をゐ]\s*た?おした/.test(text)) return "kill";
+    return null;
+  }
+  if (lang === "en") {
+    if (/\bassist(?:ed)?\b/i.test(text)) return "assist";
+    if (/platted\s*by/i.test(text)) return "death";
+    if (/platted/i.test(text)) return "kill";
+    return null;
+  }
   if (ASSIST_MARKERS.some((value) => text.includes(value))) return "assist";
   if (
     DEATH_MARKERS.some((value) => text.includes(value)) ||
@@ -995,19 +1246,38 @@ export function adaptivePad(height: number): number {
 export class SplatoonOCR {
   #rec: CtcRecognizer;
   #digits: DigitReader;
+  #lang: UiLanguageTracker;
 
-  private constructor(rec: CtcRecognizer, digits: DigitReader) {
+  private constructor(
+    rec: CtcRecognizer,
+    digits: DigitReader,
+    uiLang: UiLangOption,
+  ) {
     this.#rec = rec;
     this.#digits = digits;
+    this.#lang = new UiLanguageTracker(uiLang);
   }
 
-  static async create(modelDir: string): Promise<SplatoonOCR> {
+  static async create(
+    modelDir: string,
+    opts: { uiLang?: UiLangOption } = {},
+  ): Promise<SplatoonOCR> {
     const rec = await CtcRecognizer.create(
       `${modelDir}/ch_PP-OCRv5_rec_mobile_infer.onnx`,
       `${modelDir}/ppocrv5_dict.txt`,
     );
     const digits = await DigitReader.create(`${modelDir}/timer_digits.onnx`);
-    return new SplatoonOCR(rec, digits);
+    return new SplatoonOCR(rec, digits, opts.uiLang ?? "zh-Hans");
+  }
+
+  /** Resolved UI language (auto mode falls back to zh-Hans until detected). */
+  get uiLang(): UiLang {
+    return this.#lang.resolved;
+  }
+
+  /** `null` until auto detection has seen a readable row. */
+  get detectedUiLang(): UiLang | null {
+    return this.#lang.detected;
   }
 
   timer(
@@ -1137,13 +1407,15 @@ export class SplatoonOCR {
       const confidence = confidences.length
         ? confidences.reduce((a, b) => a + b, 0) / confidences.length
         : 0;
-      const reading = parseDeath(texts, confidence);
+      this.#lang.observe(texts.join(""));
+      const reading = parseDeath(texts, confidence, this.#lang.resolved);
       if (reading.kind === "cause" || reading.kind === "player") return reading;
     }
     const confidence = confidences.length
       ? confidences.reduce((a, b) => a + b, 0) / confidences.length
       : 0;
-    return parseDeath(texts, confidence);
+    this.#lang.observe(texts.join(""));
+    return parseDeath(texts, confidence, this.#lang.resolved);
   }
 
   killfeed(
@@ -1168,7 +1440,6 @@ export class SplatoonOCR {
       minHeight: 18,
       maxLines: 5,
     });
-    const tx1 = KILLFEED_TEXT.x1 - KILLFEED.x1;
     const tx2 = KILLFEED_TEXT.x2 - KILLFEED.x1;
     const rows: KillFeedRow[] = [];
     for (const box of rawLines) {
@@ -1187,23 +1458,54 @@ export class SplatoonOCR {
       const absY1 = box.y1 + tight.y1;
       const absX2 = box.x1 + tight.x2;
       const absY2 = box.y1 + tight.y2;
-      const x1 = Math.max(absX1, tx1);
+      const lang = this.#lang.resolved;
+      const localized = lang === "ja" || lang === "en";
+      const textStart = killfeedTextStart(lang);
+      // The tight line box can start at the old Chinese column (169) even when
+      // the localized first glyph sits at 130.  For ja/en the measured 800 px
+      // column wins; Chinese keeps `max(tight, 855)` unchanged.
+      const left = localized ? textStart : Math.max(absX1, textStart);
       const x2 = Math.min(absX2, tx2);
-      if (x2 - x1 < 40) {
+      if (x2 - left < 40) {
         continue;
       }
-      const line = crop.sub(x1, absY1, x2, absY2);
-      const pad = adaptivePad(line.height);
-      const decoded = await this.#rec.recognizeWithProbs(line, { pad });
-      const rec = decoded.result;
-      const text = rec.text;
+      let x1 = left;
+      let line = crop.sub(x1, absY1, x2, absY2);
+      let pad = adaptivePad(line.height);
+      let decoded = await this.#rec.recognizeWithProbs(line, { pad });
+      let text = decoded.result.text;
       // The icon/bar outline can form a layout line with no text; it must not
       // become a roster-matched event.
       if (!text.trim()) {
         continue;
       }
-      const mark = marker(text);
-      const rawVictim = victimFromText(text, null);
+      // `--ui-lang auto`: the first readable row may be exactly the one whose
+      // first glyph was clipped by the old Chinese column.  Once that row
+      // identifies the language, re-read it with the localized left edge.
+      const before = this.#lang.resolved;
+      const resolved = this.#lang.observe(text);
+      if (resolved !== before) {
+        const retryStart = killfeedTextStart(resolved);
+        const retryX1 = resolved === "ja" || resolved === "en"
+          ? retryStart
+          : Math.max(absX1, retryStart);
+        if (retryX1 < x1) {
+          const retryLine = crop.sub(retryX1, absY1, x2, absY2);
+          const retryPad = adaptivePad(retryLine.height);
+          const retry = await this.#rec.recognizeWithProbs(retryLine, {
+            pad: retryPad,
+          });
+          if (retry.result.text.trim()) {
+            x1 = retryX1;
+            line = retryLine;
+            pad = retryPad;
+            decoded = retry;
+            text = retry.result.text;
+          }
+        }
+      }
+      const mark = marker(text, this.#lang.resolved);
+      const rawVictim = victimFromText(text, null, this.#lang.resolved);
       let victim = rawVictim;
       if (roster && roster.length) {
         // Known roster: closed-set CTC over the whole row.  The name line is
@@ -1224,9 +1526,9 @@ export class SplatoonOCR {
         marker: mark,
         victim,
         rawVictim,
-        rawZh: rec.text,
-        rawJa: rec.text,
-        confidence: rec.confidence,
+        rawZh: decoded.result.text,
+        rawJa: decoded.result.text,
+        confidence: decoded.result.confidence,
         box: { x1, y1: absY1, x2, y2: absY2 },
       });
     }

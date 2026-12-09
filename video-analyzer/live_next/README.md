@@ -58,6 +58,24 @@ kill card for the canonical name and a short Chinese meaning. The kill is
 counted immediately from the decoded row; the late LLM reading only renames the
 row. `--no-llm` disables the call.
 
+The OCR head is multilingual; only the feed/death grammar is localized. Use
+`--ui-lang zh-Hans` (default, unchanged), `zh-Hant`, `ja`, `en`, or `auto` to
+let the first readable feed row choose. The localized feed verbs are
+`<name> を たおした!` / `やられた!` (ja) and `Splatted <name>!` /
+`Splatted by <name>!` (en); player names stay arbitrary. ja/en feed text starts
+at x≈816 in the real recordings, so it is read from x=800 instead of the Chinese
+855 px column; the tight line box is not allowed to move it right again.
+
+Death evidence is language-specific. The Japanese `やられた!` banner sits
+outside the `DEATH` box, so its personal feed row is passed to the HMM as banner
+evidence (teammate rows with `が` are excluded). The English `Splatted by ...!`
+banner is inside `DEATH` and is parsed there; PP-OCRv5 often drops the spaces
+(`Splattedbythe Rainmaker!`), and a first wrapped line of just `Splatted by` is
+already a personal death. English kill feeds contain no death rows. A 3.5 s
+death-start dedupe applies to every language: if the HMM re-enters `dead` after
+a blink, the same death is not counted twice. Chinese keeps the old banner-only
+path.
+
 ## Commands
 
 ```sh
@@ -66,6 +84,14 @@ deno run --allow-read --allow-run --allow-write --allow-ffi \
   video-analyzer/live_next/run_file.ts \
   --file "recordings/2026-11-29 07-04-37.mkv" --match m1129 \
   --start 60 --duration 360
+
+# non-Chinese UI: explicit language or auto-detect from the first feed row
+deno run --allow-read --allow-run --allow-write --allow-ffi \
+  video-analyzer/live_next/run_file.ts \
+  --file "recordings/2026-12-09 13-19-25.mkv" --ui-lang ja
+deno run --allow-read --allow-run --allow-write --allow-ffi \
+  video-analyzer/live_next/run_file.ts \
+  --file "recordings/2026-12-09 13-42-11.mkv" --ui-lang auto
 
 # OBS Browser Source, 1920x1080, transparent
 # (team K/D uses the 8-slot ledger; --no-team disables it;

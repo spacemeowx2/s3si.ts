@@ -2,6 +2,7 @@ import { assertEquals } from "../../dev_deps.ts";
 import {
   type FeedObservation,
   HMMParams,
+  isDuplicateDeathStart,
   type Observation,
   OnlineFusion,
 } from "./temporal.ts";
@@ -201,4 +202,16 @@ Deno.test("same-y card whose OCR expands from truncated to full stays one kill",
   }
   assertEquals(fusion.kills.length, 1);
   assertEquals(fusion.kills[0].t, 1.0);
+});
+
+Deno.test("a death screen re-entered inside 3.5 s is the same death", () => {
+  // Duplicate `death_start` timestamps seen on 2026-12-09 ja and zh runs:
+  // 107.9/111.3, 157/159.5, 202/204.8.
+  assertEquals(isDuplicateDeathStart(107.9, 111.3), true);
+  assertEquals(isDuplicateDeathStart(157.0, 159.5), true);
+  assertEquals(isDuplicateDeathStart(202.0, 204.8), true);
+  // A normal ~5 s respawn is a new death.
+  assertEquals(isDuplicateDeathStart(107.9, 115.0), false);
+  // The first death has no previous start.
+  assertEquals(isDuplicateDeathStart(-Infinity, 10), false);
 });

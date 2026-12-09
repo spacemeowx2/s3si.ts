@@ -108,7 +108,8 @@ bottom-centre kill feed at x=686..1285, y=790..1068 (four stacked cards).
 
 The vision LLM for victim names and Chinese meanings is on by default; use
 `--no-llm` to disable it and `--llm-url` / `--llm-model` to point at another
-gateway.
+gateway. Non-Chinese game UIs use `--ui-lang zh-Hant|ja|en|auto` (default
+`zh-Hans`) for the localized kill-feed and death grammar.
 
 Replay a recording through the same live path (no capture device):
 

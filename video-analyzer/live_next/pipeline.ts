@@ -23,6 +23,7 @@ import {
 import { HudOffsetAggregator, type LayoutOffset } from "./layout.ts";
 import {
   HMMParams,
+  isDuplicateDeathStart,
   type Observation,
   OnlineFusion,
   type StepEvent,
@@ -31,7 +32,10 @@ import {
   Crop,
   hasDeathText,
   hasKillfeedCandidate,
+  isPersonalDeath,
   SplatoonOCR,
+  type UiLang,
+  type UiLangOption,
 } from "./ocr.ts";
 import { NameBook } from "./names.ts";
 import { type LlmNameOptions, recognizeName } from "./llm-name.ts";
@@ -45,6 +49,12 @@ export type PipelineOptions = CameraOptions & {
   hmm: string;
   /** Optional closed-set roster for kill-feed victim matching. */
   roster?: string[] | null;
+  /**
+   * UI language of the recording: `zh-Hans` (default), `zh-Hant`, `ja`, `en`
+   * or `auto` (first readable feed row).  Only the kill-feed / death grammar
+   * changes; OCR itself is multilingual.
+   */
+  uiLang?: UiLangOption;
   /** Enables the eight-slot icon/map ledger (models_b4). */
   teamModels?: string;
   /** Vision LLM for the canonical victim name and its Chinese meaning. */
@@ -171,12 +181,12 @@ type OcrCache = {
     confidence: number;
   };
   respawn: { t: number; seconds: number | null; confidence: number };
-  /** Every decoded kill row from the latest OCR tick, oldest (top) first. */
+  /** Every decoded kill row (plus localized death rows) from the latest OCR tick, oldest (top) first. */
   feed: {
     t: number;
     rows: Array<{
       marker: string;
-      victim: string;
+      victim: string | null;
       key: string | null;
       confidence: number;
       /** Top edge of the row inside the feed crop; disambiguates stacked cards. */
@@ -190,6 +200,12 @@ type OcrCache = {
 const FEED_STRIDE = 4;
 const TIMER_STRIDE = 5;
 const DEATH_STRIDE = 5;
+/**
+ * Hold a Japanese personal-death feed row as banner evidence for this long.
+ * The row itself can be unreadable for a tick or fade before the respawn, and
+ * letting the HMM drop out of `dead` re-counts the same death on re-entry.
+ */
+const FEED_DEATH_HOLD_SECONDS = 3.5;
 /** Same acceptance floor as the offline adapter: low-confidence timer reads
  * are loading-screen noise, not battle time. */
 const MIN_TIMER_CONFIDENCE = 0.8;
@@ -256,6 +272,8 @@ export class LivePipeline {
   #frames = 0;
   #feedSig = -1;
   #lastFeedOcrT = -Infinity;
+  /** Japanese personal death row seen; banner evidence stays true until then. */
+  #feedDeathUntil = -Infinity;
   /** Bright-text signature of the last checked death banner. */
   #deathSig = -1;
   #names = new NameBook();
@@ -333,7 +351,7 @@ export class LivePipeline {
   static async create(opts: PipelineOptions): Promise<LivePipeline> {
     const [context, ocr, params, team] = await Promise.all([
       ContextClassifier.create(opts.contextModel, opts.contextCalibration),
-      SplatoonOCR.create(opts.recognitionModels),
+      SplatoonOCR.create(opts.recognitionModels, { uiLang: opts.uiLang }),
       HMMParams.load(opts.hmm),
       opts.teamModels
         ? TeamLedger.create(opts.teamModels)
@@ -356,6 +374,11 @@ export class LivePipeline {
 
   get fusion(): OnlineFusion {
     return this.#fusion;
+  }
+
+  /** Resolved UI language used for the kill-feed / death grammar. */
+  get uiLang(): UiLang {
+    return this.#ocr.uiLang;
   }
 
   get state(): PipelineState {
@@ -568,15 +591,33 @@ export class LivePipeline {
         // clipped by the crop edge still decodes the outgoing or incoming
         // name; the row tracker's identity window drops the one already
         // counted, so the clipped row that is genuinely new still counts.
-        const kills = rows.filter((item) =>
-          item.marker === "kill" && item.victim
+        //
+        // The Japanese death banner (`やられた!`) sits outside the DEATH box,
+        // so its personal feed row is the only death evidence.  English deaths
+        // are inside DEATH (`Splatted by ...!`) and are parsed there; the en
+        // kill feed contains no death rows.  A teammate death row starts with
+        // a subject (`<mate> が ...`) and is not personal evidence.  Chinese
+        // keeps the old banner-only path.
+        const lang = this.#ocr.uiLang;
+        const feedDeathLanguage = lang === "ja";
+        const personalDeath = feedDeathLanguage &&
+          rows.some((item) =>
+            item.marker === "death" && isPersonalDeath(item.text, lang)
+          );
+        if (personalDeath) {
+          this.#feedDeathUntil = frame.t + FEED_DEATH_HOLD_SECONDS;
+        }
+        const marked = rows.filter((item) =>
+          (item.marker === "kill" && item.victim) ||
+          (feedDeathLanguage && item.marker === "death" &&
+            isPersonalDeath(item.text, lang))
         );
-        this.#cache.feed = kills.length
+        this.#cache.feed = marked.length
           ? {
             t: frame.t,
-            rows: kills.map((item) => ({
+            rows: marked.map((item) => ({
               marker: item.marker!,
-              victim: item.victim!,
+              victim: item.victim,
               key: item.rawVictim,
               confidence: item.confidence,
               y: Math.round((item.box.y1 + item.box.y2) / 2),
@@ -592,9 +633,8 @@ export class LivePipeline {
         if (this.#opts.trace) {
           this.#log(
             `  feed ${
-              kills.map((item) => `${item.marker}:${item.victim}`).join(
-                " | ",
-              ) || "-"
+              marked.map((item) => `${item.marker}:${item.victim ?? "-"}`)
+                .join(" | ") || "-"
             }`,
           );
         }
@@ -607,6 +647,7 @@ export class LivePipeline {
       this.#cache.feed = null;
       this.#feedSig = -1;
       this.#lastFeedOcrT = -Infinity;
+      this.#feedDeathUntil = -Infinity;
     }
 
     if (
@@ -855,11 +896,20 @@ export class LivePipeline {
       timerObs = null;
     }
 
+    const feedDeath = active && result !== true && menu !== true &&
+      (t <= this.#feedDeathUntil ||
+        (feedFresh &&
+          (feed?.rows.some((row) => row.marker === "death") ?? false)));
+
     let deathBanner: boolean | null = null;
     // The death card is also drawn over the X-map (and its frames often
     // classify as `map_open` with `hud === false`), so the map is a valid
     // banner surface: unknown until the banner text is read, not "absent".
-    if (active && (hud !== false || map === true)) {
+    if (feedDeath) {
+      // A Japanese personal death row sits outside the DEATH box, so its feed
+      // row is the authoritative banner evidence.
+      deathBanner = true;
+    } else if (active && (hud !== false || map === true)) {
       if (deathFresh && death.visible) deathBanner = true;
       else if (map === true) deathBanner = null;
       else deathBanner = false;
@@ -931,6 +981,7 @@ export class LivePipeline {
         this.#cache.feed = null;
         this.#feedSig = -1;
         this.#lastFeedOcrT = -Infinity;
+        this.#feedDeathUntil = -Infinity;
         this.#cache.death = {
           t: -Infinity,
           visible: false,
@@ -956,6 +1007,11 @@ export class LivePipeline {
           deaths: this.#deaths,
         };
       case "death_start": {
+        if (isDuplicateDeathStart(this.#lastPersonalDeathT, event.t)) {
+          // Same death screen re-entered after a blind gap; do not count it
+          // twice.  The HMM episode may still close normally.
+          return null;
+        }
         this.#deaths++;
         this.#lastPersonalDeathT = event.t;
         for (let s = 0; s < 4; s++) {
@@ -1008,7 +1064,9 @@ export class LivePipeline {
           event.confidence ?? 1,
           event.t,
         );
-        const rows = this.#cache.feed?.rows ?? [];
+        const rows = (this.#cache.feed?.rows ?? []).filter((row) =>
+          row.marker === "kill"
+        );
         const card = rows.find((row) => row.victim === event.victim) ??
           rows[rows.length - 1];
         if (card) {

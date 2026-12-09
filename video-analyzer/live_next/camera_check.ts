@@ -1,7 +1,7 @@
 /** Smoke test the live camera composite and the OCR/context models on it. */
 import { readCameraFrames } from "./camera.ts";
 import { ContextClassifier } from "./context.ts";
-import { SplatoonOCR } from "./ocr.ts";
+import { parseUiLangOption, SplatoonOCR } from "./ocr.ts";
 
 const HERE = new URL(".", import.meta.url).pathname.replace(
   /^\/([A-Za-z]:)/,
@@ -32,7 +32,9 @@ const context = await ContextClassifier.create(
   `${HERE}../detect/models/context_mnv3s_512.onnx`,
   `${HERE}../detect/models/context_small_calibration.json`,
 );
-const ocr = await SplatoonOCR.create(`${HERE}../recognition/models`);
+const ocr = await SplatoonOCR.create(`${HERE}../recognition/models`, {
+  uiLang: parseUiLangOption(args.get("--ui-lang")),
+});
 
 let count = 0;
 for await (
@@ -66,6 +68,7 @@ for await (
       death,
       respawn,
       feed,
+      ui_lang: ocr.uiLang,
       ocrMs: ocrMs.toFixed(1),
     },
     null,

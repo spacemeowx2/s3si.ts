@@ -1,5 +1,5 @@
 /** One-frame Deno OCR check against the Python reference. */
-import { SplatoonOCR } from "./ocr.ts";
+import { parseUiLangOption, SplatoonOCR } from "./ocr.ts";
 
 const HERE = new URL(".", import.meta.url).pathname.replace(
   /^\/([A-Za-z]:)/,
@@ -51,7 +51,9 @@ try {
   roster = null;
 }
 
-const ocr = await SplatoonOCR.create(`${HERE}../recognition/models`);
+const ocr = await SplatoonOCR.create(`${HERE}../recognition/models`, {
+  uiLang: parseUiLangOption(args.get("--ui-lang")),
+});
 const started = performance.now();
 const timer = await ocr.timer(frame, 1920, 1080);
 const death = await ocr.death(frame, 1920, 1080);
@@ -59,7 +61,15 @@ const respawn = await ocr.respawn(frame, 1920, 1080);
 const feed = await ocr.killfeed(frame, 1920, 1080, roster);
 console.log(
   JSON.stringify(
-    { t, timer, death, respawn, feed, ms: performance.now() - started },
+    {
+      t,
+      timer,
+      death,
+      respawn,
+      feed,
+      ui_lang: ocr.uiLang,
+      ms: performance.now() - started,
+    },
     null,
     2,
   ),
