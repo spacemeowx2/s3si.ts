@@ -52,9 +52,7 @@ func dataLanguageCode(label string) string {
 func (a *AppUI) profileWorkspace(p ProfileView) {
 	id := p.ID
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.Column().Style(
-			s.Width(s.Fill), s.Padding(16, 22, 10, 22), s.Gap(12), s.NoShrink(true),
-		).Children(func() {
+		ui.Column().Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
 			a.profileHead(id)
 			a.profileTabs(id)
 		})
@@ -74,28 +72,31 @@ func (a *AppUI) profileWorkspace(p ProfileView) {
 func (a *AppUI) profileHead(id string) {
 	p, _ := a.profilePeek(id)
 	ui.Row().Style(
-		s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(14),
+		s.Width(s.Fill), s.Padding(22, 28, 14, 28),
+		s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(18),
 		s.Justify(s.SpaceBetween), s.Wrap(true),
 	).Children(func() {
-		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12)).Children(func() {
-			ui.Avatar(p.Name, nil).Style(s.Width(46), s.Height(46))
+		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(14)).Children(func() {
+			headerAvatar(p)
 			ui.Column().Style(s.Gap(3)).Children(func() {
 				ui.Row().Style(styleRow).Children(func() {
 					ui.Text(func() string { return a.currentName(id) }).Style(styleH2)
 					a.statusBadge(id)
 				})
-				ui.Text(func() string { return a.profileSummary(id) }).Style(styleSmallMuted)
+				ui.Text(func() string { return a.profileSummary(id) }).Style(
+					s.FontSize(12.5), s.TextColor(s.Palette.TextMuted),
+				)
 			})
 		})
 
-		ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(7), s.Wrap(true), s.Align(s.Center)).Children(func() {
 			ui.Button("").Label(func() string {
 				p, _ := a.profileLive(id)
 				if p.HasGToken {
 					return T(a.lang, "profile.relogin", nil)
 				}
 				return T(a.lang, "profile.loginNintendo", nil)
-			}).Disabled(func() bool {
+			}).Style(styleButton).Disabled(func() bool {
 				p, _ := a.profileLive(id)
 				return p.Running
 			}).OnClick(func() {
@@ -112,7 +113,7 @@ func (a *AppUI) profileHead(id string) {
 					return T(a.lang, "profile.loginNintendo", nil)
 				})
 			})
-			ui.Button("").Label(func() string { return T(a.lang, "profile.splatnet", nil) }).Disabled(func() bool {
+			ui.Button("").Label(func() string { return T(a.lang, "profile.splatnet", nil) }).Style(styleButton).Disabled(func() bool {
 				p, _ := a.profileLive(id)
 				return !p.HasGToken
 			}).Tooltip(func() string {
@@ -133,7 +134,7 @@ func (a *AppUI) profileHead(id string) {
 					return T(a.lang, "profile.cancelUpload", nil)
 				}
 				return T(a.lang, "profile.uploadNow", nil)
-			}).Disabled(func() bool {
+			}).Style(styleButton).Disabled(func() bool {
 				p, _ := a.profileLive(id)
 				return !p.Running && p.SetupError != ""
 			}).Tooltip(func() string {
@@ -213,27 +214,20 @@ func (a *AppUI) profileStatusOf(id string) profileStatusInfo {
 
 func (a *AppUI) statusBadge(id string) ui.Element {
 	return ui.Row().Style(styleBadge, s.Dynamic(func() s.Attr {
-		switch a.profileStatusOf(id).Tone {
-		case "ok":
-			return s.Of(s.Background(s.RGBA(31, 157, 97, 0.12)), s.BorderColor(s.RGBA(31, 157, 97, 0.3)))
-		case "run":
-			return s.Of(s.Background(s.RGBA(79, 110, 247, 0.12)), s.BorderColor(s.RGBA(79, 110, 247, 0.3)))
-		case "warn":
-			return s.Of(s.Background(s.RGBA(201, 138, 18, 0.13)), s.BorderColor(s.RGBA(201, 138, 18, 0.32)))
-		case "error":
-			return s.Of(s.Background(s.RGBA(214, 69, 69, 0.12)), s.BorderColor(s.RGBA(214, 69, 69, 0.3)))
-		default:
-			return s.Of(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.Border))
-		}
+		tone := a.profileStatusOf(id).Tone
+		return s.Of(
+			s.Background(toneSoft(tone)),
+			s.TextColor(toneColor(tone)),
+		)
 	})).Children(func() {
 		statusDotFunc(func() string { return a.profileStatusOf(id).Tone })
-		ui.Text(func() string { return a.profileStatusOf(id).Label }).Style(s.FontSize(12))
+		ui.Text(func() string { return a.profileStatusOf(id).Label }).Style(s.FontSize(11), s.FontWeight(s.Semibold))
 	})
 }
 
 func (a *AppUI) profileTabs(id string) {
 	ui.Row().Style(
-		s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(2),
+		s.Width(s.Fill), s.Padding(0, 28), s.Direction(s.Horizontal), s.Gap(2),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 	).Children(func() {
 		a.tabButton(id, tabOverview, T(a.lang, "tabs.overview", nil), nil)
@@ -249,11 +243,12 @@ func (a *AppUI) profileTabs(id string) {
 
 func (a *AppUI) tabButton(id, tab, label string, count func() int) {
 	ui.Button("").Style(
-		s.Padding(8, 4), s.Background(s.Transparent), s.Cursor(s.CursorPointer),
+		s.Padding(10, 12, 11, 12), s.Background(s.Transparent), s.Cursor(s.CursorPointer),
 		s.BorderWidth(0, 0, 2, 0), s.BorderColor(s.Transparent),
+		s.FontSize(13), s.FontWeight(s.Semibold),
 		s.Dynamic(func() s.Attr {
 			if a.tab.Get() == tab {
-				return s.Of(s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Accent))
+				return s.Of(s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text))
 			}
 			return s.Of(s.TextColor(s.Palette.TextMuted))
 		}),
@@ -261,17 +256,13 @@ func (a *AppUI) tabButton(id, tab, label string, count func() int) {
 	).OnClick(func() {
 		a.tab.Set(tab)
 	}).Children(func() {
-		ui.Text(label).Style(s.FontSize(14), s.Padding(0, 8))
+		ui.Text(label)
 		if count != nil {
 			ui.Text(func() string {
-				n := count()
-				if n == 0 {
-					return ""
-				}
-				return intString(n)
-			}).Style(
-				s.FontSize(11), s.Padding(0, 6), s.Radius(999),
-				s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.TextMuted),
+				return intString(count())
+			}).Hidden(func() bool { return count() == 0 }).Style(
+				s.Height(17), s.FontSize(10.5), s.FontWeight(s.Semibold), s.Padding(0, 6), s.Radius(999),
+				s.Background(s.Palette.SurfacePressed), s.TextColor(dimText()),
 			)
 		}
 	})
@@ -281,7 +272,7 @@ func (a *AppUI) tabButton(id, tab, label string, count func() int) {
 
 func (a *AppUI) overview(id string) {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-		ui.Column().Style(s.Padding(0, 22, 24, 22), s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Padding(20, 28, 32, 28), s.Gap(16)).Children(func() {
 			a.statusHero(id)
 			ui.Show(func() bool {
 				p, ok := a.profileLive(id)
@@ -297,35 +288,30 @@ func (a *AppUI) overview(id string) {
 	})
 }
 
-func heroTint(tone string) s.Color {
-	switch tone {
-	case "ok":
-		return s.LightDark(s.Hex("#e9f8f0"), s.Hex("#10231a"))
-	case "run":
-		return s.LightDark(s.Hex("#eef1ff"), s.Hex("#151a30"))
-	case "warn":
-		return s.LightDark(s.Hex("#fff7e6"), s.Hex("#261f0d"))
-	case "error":
-		return s.LightDark(s.Hex("#fdeeee"), s.Hex("#2a1414"))
-	default:
-		return s.LightDark(s.Hex("#f7f8fb"), s.Hex("#141821"))
-	}
-}
-
 func (a *AppUI) statusHero(id string) {
-	ui.Row().Style(
-		styleHero,
-		s.Dynamic(func() s.Attr { return s.Background(heroTint(a.profileStatusOf(id).Tone)) }),
-	).Children(func() {
-		ui.Column().Style(s.Gap(6), s.Grow(1)).Children(func() {
-			ui.Row().Style(styleRow).Children(func() {
+	ui.Row().Style(styleHero).Children(func() {
+		ui.Box().Style(
+			s.Position(s.Absolute), s.Top(-110), s.Right(-40), s.Width(280), s.Height(280), s.Radius(140),
+			s.Dynamic(func() s.Attr {
+				return ui.GradientFill(ui.RadialGradient{Stops: []ui.GradientStop{
+					{Color: toneSoft(a.profileStatusOf(id).Tone), At: 0},
+					{Color: s.Transparent, At: 1},
+				}})
+			}),
+		).IgnoreInput(true)
+		ui.Column().Style(s.Gap(0), s.Grow(1), s.MaxWidth(620)).Children(func() {
+			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(7), s.Align(s.Center)).Children(func() {
 				statusDotFunc(func() string { return a.profileStatusOf(id).Tone })
-				ui.Text(func() string { return a.profileStatusOf(id).Label }).
-					Style(s.FontSize(12), s.FontWeight(s.Medium))
+				ui.Text(func() string { return a.profileStatusOf(id).Label }).Style(
+					s.FontSize(11), s.FontWeight(s.Semibold), s.LetterSpacing(0.8),
+					s.TextColor(s.Palette.TextMuted),
+				)
 			})
-			ui.Text(func() string { return a.profileStatusOf(id).Detail }).
-				Style(s.FontSize(19), s.FontWeight(s.Bold), s.Wrap(true))
-			ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
+			ui.Text(func() string { return a.profileStatusOf(id).Detail }).Style(
+				s.FontSize(17), s.FontWeight(s.Semibold), s.LineHeight(1.5),
+				s.LetterSpacing(-0.1), s.Wrap(true), s.MarginTop(8),
+			)
+			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(7), s.Wrap(true), s.MarginTop(16)).Children(func() {
 				ui.Button("").Label(func() string {
 					if a.profileStatusOf(id).Tone == "run" {
 						return T(a.lang, "profile.cancelUpload", nil)
@@ -333,9 +319,9 @@ func (a *AppUI) statusHero(id string) {
 					return T(a.lang, "overview.uploadNow", nil)
 				}).Style(s.Dynamic(func() s.Attr {
 					if a.profileStatusOf(id).Tone == "run" {
-						return s.Of(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText))
+						return styleDangerButton
 					}
-					return s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+					return stylePrimaryButton
 				})).Disabled(func() bool {
 					p, _ := a.profileLive(id)
 					return !p.Running && p.SetupError != ""
@@ -368,7 +354,7 @@ func (a *AppUI) statusHero(id string) {
 						return T(a.lang, "overview.pauseAuto", nil)
 					}
 					return T(a.lang, "overview.resumeAuto", nil)
-				}).Style(styleToolbarButton).OnClick(func() {
+				}).Style(styleButton).OnClick(func() {
 					p, _ := a.profileLive(id)
 					success := T(a.lang, "nav.pausedToast", nil)
 					if !p.Enabled {
@@ -392,21 +378,30 @@ func (a *AppUI) statusHero(id string) {
 				})
 			})
 		})
-		ui.Box().Style(
-			s.Width(120), s.Height(120), s.Radius(60),
-			s.Background(s.RGBA(255, 255, 255, 0.32)),
-			s.BorderWidth(1), s.BorderColor(s.RGBA(255, 255, 255, 0.5)),
-		).Children(func() {
+		ui.Column().Style(s.Width(92), s.Height(92), s.NoShrink(true)).Children(func() {
 			ui.Box().Style(
-				s.Width(64), s.Height(64), s.Radius(32), s.AlignSelf(s.Center),
-				s.Background(s.RGBA(79, 110, 247, 0.16)),
-			)
+				s.Position(s.Absolute), s.Left(4), s.Top(4), s.Width(84), s.Height(84),
+				s.Radius(42), s.BorderWidth(1), s.BorderStyle(s.Dashed), s.BorderColor(s.Palette.BorderStrong),
+			).IgnoreInput(true)
+			ui.Box().Style(
+				s.Position(s.Absolute), s.Left(22), s.Top(22), s.Width(48), s.Height(48),
+				s.Radius(24), s.Align(s.Center), s.Justify(s.Center),
+				ui.GradientFill(ui.ConicGradient{Stops: []ui.GradientStop{
+					{Color: s.RGBA(255, 92, 141, 0.95), At: 0},
+					{Color: s.RGBA(255, 157, 92, 0.95), At: 0.28},
+					{Color: s.RGBA(61, 155, 255, 0.95), At: 0.56},
+					{Color: s.RGBA(164, 92, 255, 0.95), At: 0.84},
+					{Color: s.RGBA(255, 92, 141, 0.95), At: 1},
+				}}),
+			).IgnoreInput(true).Children(func() {
+				ui.Box().Style(s.Width(22), s.Height(22), s.Radius(11), s.Background(s.Palette.Surface))
+			})
 		})
 	})
 }
 
 func (a *AppUI) statGrid(id string) {
-	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true)).Children(func() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Wrap(true)).Children(func() {
 		wrapStat(func() {
 			statCard(T(a.lang, "overview.stat.lastSuccess", nil),
 				func() string {
@@ -476,7 +471,7 @@ func (a *AppUI) statGrid(id string) {
 }
 
 func wrapStat(fn func()) {
-	ui.Box().Style(s.Grow(1), s.Basis(150)).Children(fn)
+	ui.Box().Style(s.Grow(1), s.Basis(120)).Children(fn)
 }
 
 func (a *AppUI) nextRunText(id string) string {
@@ -509,9 +504,9 @@ func (a *AppUI) errorCard(id string) {
 }
 
 func (a *AppUI) overviewGrid(id string) {
-	ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Align(s.Start), s.Wrap(true)).Children(func() {
-		ui.Box().Style(s.Grow(1), s.Basis(320)).Children(func() { a.infoCard(id) })
-		ui.Box().Style(s.Grow(1), s.Basis(320)).Children(func() { a.recentCard(id) })
+	ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Align(s.Start), s.Wrap(true)).Children(func() {
+		ui.Box().Style(s.Grow(1.15), s.Basis(300)).Children(func() { a.infoCard(id) })
+		ui.Box().Style(s.Grow(0.85), s.Basis(260)).Children(func() { a.recentCard(id) })
 	})
 }
 
@@ -534,12 +529,12 @@ func (a *AppUI) infoCard(id string) {
 		infoRow(T(a.lang, "overview.nintendoLogin", nil), func() {
 			p, _ := a.profileLive(id)
 			if p.HasSessionToken {
-				chip(T(a.lang, "overview.sessionSaved", nil), true)
+				chipOK(T(a.lang, "overview.sessionSaved", nil))
 			} else {
 				chip(T(a.lang, "overview.notLoggedIn", nil), false)
 			}
 			if p.HasGToken {
-				chip(T(a.lang, "overview.splatnetOnline", nil), true)
+				chipOK(T(a.lang, "overview.splatnetOnline", nil))
 			} else {
 				chip(T(a.lang, "overview.missingSplatnetToken", nil), false)
 			}
@@ -571,7 +566,7 @@ func (a *AppUI) infoCard(id string) {
 			infoRow(T(a.lang, "overview.nxapiConsentLabel", nil), func() {
 				p, _ := a.profileLive(id)
 				if p.NxapiConsent {
-					chip(T(a.lang, "overview.nxapiConsent", nil), false)
+					chipMuted(T(a.lang, "overview.nxapiConsent", nil))
 				} else {
 					chip(T(a.lang, "overview.notFilled", nil), false)
 				}
@@ -599,9 +594,16 @@ func (a *AppUI) infoCard(id string) {
 }
 
 func infoRow(label string, fn func()) {
-	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-		ui.Text(label).Style(styleFieldLabel)
-		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Wrap(true), s.Align(s.Center)).Children(fn)
+	ui.Row().Style(
+		s.Width(s.Fill), s.Padding(12, 0), s.Direction(s.Horizontal),
+		s.Gap(16), s.Align(s.Start),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+	).Children(func() {
+		ui.Text(label).Style(
+			s.Width(104), s.NoShrink(true), s.PaddingTop(2),
+			s.FontSize(12), s.TextColor(dimText()), s.Wrap(true),
+		)
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Wrap(true), s.Align(s.Center), s.Grow(1)).Children(fn)
 	})
 }
 
@@ -617,7 +619,7 @@ func (a *AppUI) recentCard(id string) {
 				ui.Text(T(a.lang, "overview.noRuns", nil)).Style(styleSmallMuted)
 			})
 		})
-		ui.Column().Style(s.Gap(3)).Children(func() {
+		ui.Column().Style(s.Gap(7), s.MarginTop(14)).Children(func() {
 			ui.For(func() []LogEntry {
 				ls := a.logs.Get()
 				if len(ls) > 7 {
@@ -626,8 +628,10 @@ func (a *AppUI) recentCard(id string) {
 				return ls
 			}, logKey, func(entry LogEntry) {
 				ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Start)).Children(func() {
-					ui.Text(fmtClock(a.lang, entry.At)).Style(styleTiny, s.NoShrink(true))
-					ui.Text(TB(a.lang, entry.Text)).Style(logTextStyle(entry))
+					ui.Text(fmtClock(a.lang, entry.At)).Style(
+						s.Width(38), s.NoShrink(true), s.Font("monospace"), s.FontSize(10), s.TextColor(dimText()),
+					)
+					ui.Text(TB(a.lang, entry.Text)).Style(recentLogTextStyle(entry), s.Grow(1))
 				})
 			})
 		})
@@ -636,11 +640,25 @@ func (a *AppUI) recentCard(id string) {
 
 func logKey(e LogEntry) string { return e.At + "|" + e.Stream + "|" + e.Text }
 
-func logTextStyle(e LogEntry) s.Attr {
-	base := s.Of(s.FontSize(12), s.Wrap(true))
+func recentLogTextStyle(e LogEntry) s.Attr {
+	base := s.Of(s.Font("monospace"), s.FontSize(11), s.NoWrap(true), s.Ellipsis("…"))
 	switch e.Stream {
 	case "stderr", "err", "error":
 		return s.Of(base, s.TextColor(s.Palette.Danger))
+	case "run":
+		return s.Of(base, s.TextColor(accentInk()))
+	default:
+		return s.Of(base, s.TextColor(s.Palette.TextMuted))
+	}
+}
+
+func logTextStyle(e LogEntry) s.Attr {
+	base := s.Of(s.Font("monospace"), s.FontSize(11.5), s.Wrap(true), s.LineHeight(1.65), s.TextColor(s.Palette.TextMuted))
+	switch e.Stream {
+	case "stderr", "err", "error":
+		return s.Of(base, s.TextColor(s.Palette.Danger))
+	case "run":
+		return s.Of(base, s.TextColor(accentInk()))
 	default:
 		return base
 	}
@@ -663,13 +681,17 @@ func (a *AppUI) quickSetupCard(id string) {
 		}
 		return state
 	}, func(string) {
-		ui.Column().Style(styleCardStyle).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween)).Children(func() {
+		ui.Column().Style(
+			styleCardStyle, s.Padding(18, 20),
+			s.BorderColor(accentSoft()),
+			ui.GradientFill(ui.LinearGradient{From: s.RGBA(255, 92, 141, 0.06), To: s.Transparent, Angle: 135}),
+		).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween), s.Gap(12)).Children(func() {
 				ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
 					ui.Text(T(a.lang, "quickSetup.title", nil)).Style(styleH3)
 					ui.Text(T(a.lang, "quickSetup.subtitle", nil)).Style(styleSmallMuted)
 				})
-				ui.Button(T(a.lang, "quickSetup.skip", nil)).Style(styleToolbarButton).OnClick(func() {
+				ui.Button(T(a.lang, "quickSetup.skip", nil)).Style(styleSmallGhost).OnClick(func() {
 					a.dismissQuickSetup(id)
 				})
 			})
@@ -683,7 +705,7 @@ func (a *AppUI) quickSetupCard(id string) {
 					return
 				}
 				ui.Text(T(a.lang, "quickSetup.step1Hint", nil)).Style(styleSmallMuted)
-				ui.PrimaryButton("").Label(T(a.lang, "quickSetup.loginFirst", nil)).Style(s.AlignSelf(s.Start)).OnClick(func() {
+				appPrimary("").Label(T(a.lang, "quickSetup.loginFirst", nil)).Style(s.AlignSelf(s.Start)).OnClick(func() {
 					if p, ok := a.profileLive(id); ok {
 						a.startLogin(p)
 					}
@@ -704,7 +726,7 @@ func (a *AppUI) quickSetupCard(id string) {
 				ui.Text(T(a.lang, "quickSetup.step2Hint", nil)).Style(styleSmallMuted)
 				ui.Row().Style(styleInputRow).Children(func() {
 					ui.TextInput(key).Password(true).Placeholder(T(a.lang, "quickSetup.keyPlaceholder", nil)).Label(T(a.lang, "quickSetup.step2", nil)).Style(s.Grow(1))
-					ui.PrimaryButton(T(a.lang, "quickSetup.save", nil)).Disabled(saving).OnClick(func() {
+					appPrimary(T(a.lang, "quickSetup.save", nil)).Disabled(saving).OnClick(func() {
 						value := strings.TrimSpace(key.Peek())
 						if value == "" {
 							a.toast("error", T(a.lang, "quickSetup.keyRequired", nil), "")
@@ -748,7 +770,7 @@ func (a *AppUI) quickSetupCard(id string) {
 				default:
 					ui.Text(T(a.lang, "quickSetup.step3Blocked", nil)).Style(styleSmallMuted)
 				}
-				ui.PrimaryButton(T(a.lang, "overview.uploadNow", nil)).Style(s.AlignSelf(s.Start)).Disabled(func() bool { return !ready || p.Running }).OnClick(func() {
+				appPrimary(T(a.lang, "overview.uploadNow", nil)).Style(s.AlignSelf(s.Start)).Disabled(func() bool { return !ready || p.Running }).OnClick(func() {
 					a.runProfileAction(func() error { return a.svc.RunNow(id) }, "")
 				})
 			})
@@ -757,24 +779,36 @@ func (a *AppUI) quickSetupCard(id string) {
 }
 
 func quickStep(done func() bool, index, title string, body func()) {
-	ui.Row().Style(s.Direction(s.Horizontal), s.Gap(12), s.Align(s.Start)).Children(func() {
+	ui.Row().Style(
+		s.Direction(s.Horizontal), s.Gap(12), s.Align(s.Start), s.Padding(12, 14),
+		s.Radius(12), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Dynamic(func() s.Attr {
+			if done() {
+				return s.Of(
+					s.Background(s.LightDark(s.RGBA(22, 167, 101, 0.05), s.RGBA(57, 201, 138, 0.06))),
+					s.BorderColor(s.LightDark(s.RGBA(22, 167, 101, 0.3), s.RGBA(57, 201, 138, 0.3))),
+				)
+			}
+			return s.Background(s.Palette.SurfaceHover)
+		}),
+	).Children(func() {
 		ui.Box().Style(
-			s.Width(26), s.Height(26), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Width(24), s.Height(24), s.Radius(12), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
 			s.Dynamic(func() s.Attr {
 				if done() {
 					return s.Background(s.Palette.Success)
 				}
-				return s.Background(s.Palette.SurfaceHover)
+				return s.Background(s.Palette.SurfacePressed)
 			}),
 		).Children(func() {
 			if done() {
 				ui.Icon(iconCheck).Style(icon14, s.TextColor(s.Palette.AccentText))
 			} else {
-				ui.Text(index).Style(s.FontSize(12), s.FontWeight(s.Bold))
+				ui.Text(index).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
 			}
 		})
-		ui.Column().Style(s.Gap(5), s.Grow(1)).Children(func() {
-			ui.Text(title).Style(styleBold)
+		ui.Column().Style(s.Gap(4), s.Grow(1)).Children(func() {
+			ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
 			body()
 		})
 	})
@@ -812,7 +846,7 @@ func defaultString(v, fallback string) string {
 
 func (a *AppUI) profileSettings(p ProfileView) {
 	name := ui.NewSignal(p.Name)
-	interval := ui.NewSignal(float64(p.IntervalMinutes))
+	interval := ui.NewSignal(intString(p.IntervalMinutes))
 	enabled := ui.NewSignal(p.Enabled)
 	langLabel := ui.NewSignal(dataLanguageLabel(defaultString(p.UserLang, "zh-CN")))
 	statInk := ui.NewSignal(containsString(p.Exporters, "stat.ink"))
@@ -829,33 +863,35 @@ func (a *AppUI) profileSettings(p ProfileView) {
 	advanced := ui.NewSignal(false)
 
 	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-		ui.Column().Style(s.Padding(0, 22, 24, 22), s.Gap(12)).Children(func() {
+		ui.Column().Style(s.Padding(20, 28, 32, 28), s.Gap(16)).Children(func() {
 			ui.Show(func() bool {
 				cur, _ := a.profileLive(p.ID)
 				return cur.Running
 			}, func() {
 				ui.Row().Style(
-					s.Width(s.Fill), s.Padding(10, 12), s.Radius(8), s.Gap(8), s.Align(s.Center),
-					s.Background(s.RGBA(79, 110, 247, 0.1)),
-					s.BorderWidth(1), s.BorderColor(s.RGBA(79, 110, 247, 0.3)),
+					s.Width(s.Fill), s.Padding(11, 14), s.Radius(12), s.Gap(9), s.Align(s.Start),
+					s.Background(s.LightDark(s.RGBA(61, 155, 255, 0.07), s.RGBA(61, 155, 255, 0.1))),
+					s.BorderWidth(1), s.BorderColor(s.LightDark(s.RGBA(61, 155, 255, 0.32), s.RGBA(61, 155, 255, 0.32))),
 				).Children(func() {
-					ui.Icon(iconInfo).Style(icon16, s.TextColor(s.Palette.Accent))
-					ui.Text(T(a.lang, "settings.runningBanner", nil)).Style(s.FontSize(12))
+					ui.Icon(iconInfo).Style(icon16, s.TextColor(s.LightDark(s.Hex("#3d9bff"), s.Hex("#5aaeff"))))
+					ui.Text(T(a.lang, "settings.runningBanner", nil)).Style(
+						s.FontSize(12), s.TextColor(s.Palette.TextMuted), s.Wrap(true), s.LineHeight(1.55),
+					)
 				})
 			})
 
 			cardTitled(T(a.lang, "settings.basic", nil), "", func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Wrap(true)).Children(func() {
-					formField(T(a.lang, "settings.name", nil), 220, func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Wrap(true)).Children(func() {
+					formField(T(a.lang, "settings.name", nil), 0, func() {
 						ui.TextInput(name).Placeholder(T(a.lang, "settings.namePlaceholder", nil)).MaxLength(60)
 					})
-					formField(T(a.lang, "settings.uploadInterval", nil), 230, func() {
+					formField(T(a.lang, "settings.uploadInterval", nil), 0, func() {
 						ui.Row().Style(styleInputRow).Children(func() {
-							ui.NumberInput(interval, 1, 1440, 1).Style(s.Width(110))
+							ui.TextInput(interval).Style(s.Width(120))
 							ui.Text(T(a.lang, "settings.minutesUnit", nil)).Style(styleSmallMuted, s.NoWrap(true))
 						})
 					})
-					formField(T(a.lang, "settings.autoUpload", nil), 200, func() {
+					formField(T(a.lang, "settings.autoUpload", nil), 0, func() {
 						ui.Switch(enabled, "").Label(T(a.lang, "settings.autoUpload", nil))
 						ui.Text(func() string {
 							if enabled.Get() {
@@ -864,7 +900,7 @@ func (a *AppUI) profileSettings(p ProfileView) {
 							return T(a.lang, "settings.autoUploadOff", nil)
 						}).Style(styleSmallMuted)
 					})
-					formField(T(a.lang, "settings.splatnetLanguage", nil), 200, func() {
+					formField(T(a.lang, "settings.splatnetLanguage", nil), 0, func() {
 						labels := make([]string, len(dataLanguages))
 						for i, l := range dataLanguages {
 							labels[i] = l.label
@@ -878,19 +914,19 @@ func (a *AppUI) profileSettings(p ProfileView) {
 			})
 
 			cardTitled(T(a.lang, "settings.exportTargets", nil), T(a.lang, "settings.exportTargetsHint", nil), func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Wrap(true)).Children(func() {
-					ui.Checkbox(statInk, T(a.lang, "exporter.statInk.label", nil)).OnChange(func() {})
-					ui.Checkbox(splashcat, T(a.lang, "exporter.splashcat.label", nil)).OnChange(func() {
+				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true)).Children(func() {
+					a.exporterCard(statInk, "stat.ink", func() {})
+					a.exporterCard(splashcat, "splashcat", func() {
 						if splashcat.Peek() {
 							langLabel.Set("English")
 						}
 					})
-					ui.Checkbox(fileExport, T(a.lang, "exporter.file.label", nil)).OnChange(func() {})
+					a.exporterCard(fileExport, "file", func() {})
 				})
 				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Wrap(true)).Children(func() {
-					formField(T(a.lang, "exporter.statInk.label", nil)+" API Key", 260, func() {
+					formField(T(a.lang, "exporter.statInk.label", nil)+" API Key", 0, func() {
 						ui.Row().Style(styleInputRow).Children(func() {
-							ui.TextInput(statKey).Password(func() bool { return !showKeys.Get() }).Placeholder(T(a.lang, "settings.statInkKeyPlaceholder", nil))
+							ui.TextInput(statKey).Password(func() bool { return !showKeys.Get() }).Placeholder(T(a.lang, "settings.statInkKeyPlaceholder", nil)).Style(s.Grow(1))
 							textButton(T(a.lang, "settings.getKey", nil), func() {
 								go func() {
 									if err := a.svc.OpenURL("https://stat.ink/profile"); err != nil {
@@ -900,9 +936,9 @@ func (a *AppUI) profileSettings(p ProfileView) {
 							})
 						})
 					})
-					formField(T(a.lang, "exporter.splashcat.label", nil)+" API Key", 260, func() {
+					formField(T(a.lang, "exporter.splashcat.label", nil)+" API Key", 0, func() {
 						ui.Row().Style(styleInputRow).Children(func() {
-							ui.TextInput(splashKey).Password(func() bool { return !showKeys.Get() }).Placeholder(T(a.lang, "settings.splashcatKeyPlaceholder", nil))
+							ui.TextInput(splashKey).Password(func() bool { return !showKeys.Get() }).Placeholder(T(a.lang, "settings.splashcatKeyPlaceholder", nil)).Style(s.Grow(1))
 							textButton(T(a.lang, "settings.getKey", nil), func() {
 								go func() {
 									if err := a.svc.OpenURL("https://splashcat.ink/users/settings/"); err != nil {
@@ -923,13 +959,13 @@ func (a *AppUI) profileSettings(p ProfileView) {
 							ui.TextInput(tokenFile).Placeholder(T(a.lang, "settings.tokenFilePlaceholder", nil))
 							ui.Text(T(a.lang, "settings.tokenFileHint", nil)).Style(styleSmallMuted)
 						})
-						formField(T(a.lang, "settings.fileExportPath", nil), 220, func() {
+						formField(T(a.lang, "settings.fileExportPath", nil), 0, func() {
 							ui.TextInput(filePath).Placeholder("./export")
 						})
-						formField(T(a.lang, "settings.cacheDir", nil), 220, func() {
+						formField(T(a.lang, "settings.cacheDir", nil), 0, func() {
 							ui.TextInput(cacheDir).Placeholder("./cache")
 						})
-						formField(T(a.lang, "settings.nxapiClientId", nil), 260, func() {
+						formField(T(a.lang, "settings.nxapiClientId", nil), 0, func() {
 							ui.TextInput(nxapiClient).Placeholder(T(a.lang, "settings.nxapiPlaceholder", nil))
 							ui.Text(T(a.lang, "settings.nxapiHint", nil)).Style(styleSmallMuted)
 						})
@@ -938,7 +974,7 @@ func (a *AppUI) profileSettings(p ProfileView) {
 			})
 
 			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Justify(s.End)).Children(func() {
-				ui.PrimaryButton("").Label(func() string {
+				appPrimary("").Label(func() string {
 					if busy.Get() {
 						return T(a.lang, "settings.save", nil)
 					}
@@ -966,7 +1002,7 @@ func (a *AppUI) profileSettings(p ProfileView) {
 						a.toast("error", T(a.lang, "validation.atLeastOneExporter", nil), "")
 						return
 					}
-					minutes := int(interval.Peek() + 0.5)
+					minutes := atoiDefault(strings.TrimSpace(interval.Peek()), p.IntervalMinutes)
 					if minutes < 1 {
 						minutes = 1
 					}
@@ -1019,9 +1055,64 @@ func (a *AppUI) profileSettings(p ProfileView) {
 }
 
 func formField(label string, width float32, fn func()) {
-	ui.Column().Style(s.Width(width), s.Gap(5)).Children(func() {
+	style := s.Of(s.Gap(6), s.Grow(1), s.Basis(300))
+	if width > 0 {
+		style = s.Of(s.Gap(6), s.Width(width))
+	}
+	ui.Column().Style(style).Children(func() {
 		fieldLabel(label)
 		fn()
+	})
+}
+
+func (a *AppUI) exporterCard(active *ui.Signal[bool], name string, onChange func()) ui.Element {
+	meta := exporterMetas[name]
+	label := name
+	hint := ""
+	if meta.labelKey != "" {
+		label = T(a.lang, meta.labelKey, nil)
+		hint = T(a.lang, meta.hintKey, nil)
+	}
+	return ui.Row().Style(
+		s.Direction(s.Horizontal), s.Gap(9), s.Align(s.Start),
+		s.Padding(12), s.Radius(11), s.Cursor(s.CursorPointer),
+		s.Grow(1), s.Basis(160),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		s.Background(s.Palette.SurfaceHover),
+		s.Hover(s.BorderColor(s.Palette.BorderStrong)),
+		s.Dynamic(func() s.Attr {
+			if active.Get() {
+				return s.Of(
+					s.Background(accentSoft()),
+					s.BorderColor(s.LightDark(s.RGBA(255, 92, 141, 0.5), s.RGBA(255, 92, 141, 0.5))),
+				)
+			}
+			return s.Attr{}
+		}),
+	).OnClick(func() {
+		active.Set(!active.Peek())
+		onChange()
+	}).Children(func() {
+		ui.Box().Style(
+			s.Width(18), s.Height(18), s.Radius(6), s.NoShrink(true),
+			s.Align(s.Center), s.Justify(s.Center),
+			s.BorderWidth(1.5), s.BorderColor(s.Palette.BorderStrong),
+			s.Dynamic(func() s.Attr {
+				if active.Get() {
+					return s.Of(s.Background(s.Palette.Accent), s.BorderColor(s.Transparent))
+				}
+				return s.Attr{}
+			}),
+		).Children(func() {
+			ui.Icon(iconCheck).Style(icon14, s.TextColor(s.Palette.AccentText)).
+				Hidden(func() bool { return !active.Get() })
+		})
+		ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+			ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
+			if hint != "" {
+				ui.Text(hint).Style(s.FontSize(10.5), s.TextColor(dimText()), s.Wrap(true), s.LineHeight(1.45))
+			}
+		})
 	})
 }
 
@@ -1037,7 +1128,7 @@ func containsString(list []string, value string) bool {
 // ------------------------------------------------------------------ logs
 
 func (a *AppUI) logsPane(id string) {
-	ui.Column().Style(s.Padding(0, 22, 20, 22), s.Grow(1)).Children(func() {
+	ui.Column().Style(s.Padding(20, 28, 32, 28), s.Grow(1)).Children(func() {
 		card(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Column().Style(s.Gap(3)).Children(func() {
@@ -1045,10 +1136,10 @@ func (a *AppUI) logsPane(id string) {
 					ui.Text(T(a.lang, "logs.hint", nil)).Style(styleSmallMuted)
 				})
 				ui.Row().Style(styleRow).Children(func() {
-					ui.Button(T(a.lang, "logs.openFile", nil)).Style(styleToolbarButton).OnClick(func() {
+					ui.Button(T(a.lang, "logs.openFile", nil)).Style(styleSmallGhost).OnClick(func() {
 						a.runProfileAction(func() error { return a.svc.OpenLogFile(id) }, "")
 					})
-					ui.Button(T(a.lang, "logs.clear", nil)).Style(styleToolbarButton).OnClick(func() {
+					ui.Button(T(a.lang, "logs.clear", nil)).Style(styleSmallGhost).OnClick(func() {
 						go func() {
 							err := a.svc.ClearLogs(id)
 							a.post(func() {
@@ -1068,12 +1159,19 @@ func (a *AppUI) logsPane(id string) {
 			ui.ScrollView().Style(styleLogBox).Children(func() {
 				body := ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
 					ui.Show(func() bool { return len(a.logs.Get()) == 0 }, func() {
-						ui.Text(T(a.lang, "logs.empty", nil)).Style(styleSmallMuted)
+						ui.Column().Style(
+							s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center),
+						).Children(func() {
+							ui.Text(T(a.lang, "logs.empty", nil)).Style(styleSmallMuted)
+						})
 					})
 					ui.For(a.logs, logKey, func(entry LogEntry) {
-						ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Start)).Children(func() {
-							ui.Text(fmtClock(a.lang, entry.At)).Style(styleTiny, s.NoShrink(true))
-							ui.Text(TB(a.lang, entry.Text)).Style(logTextStyle(entry))
+						ui.Row().Style(s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Start)).Children(func() {
+							ui.Text(fmtClock(a.lang, entry.At)).Style(
+								s.Width(58), s.NoShrink(true), s.Font("monospace"), s.FontSize(10.5),
+								s.TextColor(dimText()), s.PaddingTop(1),
+							)
+							ui.Text(TB(a.lang, entry.Text)).Style(logTextStyle(entry), s.Grow(1))
 						})
 					})
 				})

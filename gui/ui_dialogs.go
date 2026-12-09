@@ -28,7 +28,7 @@ func dialogActions(fn func()) {
 func (a *AppUI) createDialog() {
 	ui.Dialog(a.createOpen, func(panel ui.Element) {
 		panel.Label(T(a.lang, "modal.newProfileTitle", nil))
-		panel.Style(s.Width(420))
+		panel.Style(s.Width(480), s.Radius(20))
 		dialogColumn(func() {
 			ui.Text(T(a.lang, "modal.newProfileTitle", nil)).Style(styleH2)
 			ui.Text(T(a.lang, "modal.newProfileSubtitle", nil)).Style(styleSmallMuted)
@@ -40,11 +40,11 @@ func (a *AppUI) createDialog() {
 				Focus()
 			ui.Text(T(a.lang, "modal.createHint", nil)).Style(styleSmallMuted)
 			dialogActions(func() {
-				ui.Button(T(a.lang, "common.cancel", nil)).Disabled(a.createBusy).OnClick(func() {
+				appGhost(T(a.lang, "common.cancel", nil)).Disabled(a.createBusy).OnClick(func() {
 					a.createOpen.Set(false)
 					a.newName.Set("")
 				})
-				ui.PrimaryButton("").Label(T(a.lang, "common.create", nil)).Disabled(a.createBusy).OnClick(a.createProfile).Children(func() {
+				appPrimary("").Label(T(a.lang, "common.create", nil)).Disabled(a.createBusy).OnClick(a.createProfile).Children(func() {
 					ui.Dynamic(func() {
 						if a.createBusy.Get() {
 							spinner(14)
@@ -90,7 +90,7 @@ func (a *AppUI) createProfile() {
 func (a *AppUI) consentDialog() {
 	ui.Dialog(a.consentOpen, func(panel ui.Element) {
 		panel.Label(T(a.lang, "consent.title", nil))
-		panel.Style(s.Width(500))
+		panel.Style(s.Width(480), s.Radius(20))
 		dialogColumn(func() {
 			ui.Row().Style(styleRow).Children(func() {
 				ui.Box().Style(
@@ -124,8 +124,8 @@ func (a *AppUI) consentDialog() {
 			}).Style(styleSmallMuted)
 			ui.Text(T(a.lang, "consent.remember", nil)).Style(styleSmallMuted)
 			dialogActions(func() {
-				ui.Button(T(a.lang, "common.cancel", nil)).OnClick(func() { a.consentOpen.Set(false) })
-				ui.PrimaryButton("").Label(T(a.lang, "consent.agree", nil)).OnClick(a.acceptConsent).Children(func() {
+				appGhost(T(a.lang, "common.cancel", nil)).OnClick(func() { a.consentOpen.Set(false) })
+				appPrimary("").Label(T(a.lang, "consent.agree", nil)).OnClick(a.acceptConsent).Children(func() {
 					ui.Icon(iconCheck).Style(icon15)
 					ui.Text(T(a.lang, "consent.agree", nil))
 				})
@@ -189,7 +189,7 @@ func (a *AppUI) beginLogin(profile ProfileView) {
 func (a *AppUI) loginDialog() {
 	ui.Dialog(a.loginOpen, func(panel ui.Element) {
 		panel.Label(T(a.lang, "login.title", nil))
-		panel.Style(s.Width(520))
+		panel.Style(s.Width(480), s.Radius(20))
 		ui.Dynamic(func() {
 			state := a.loginState.Get()
 			if state == nil {
@@ -284,17 +284,17 @@ func (a *AppUI) loginDialog() {
 
 				dialogActions(func() {
 					if state.State == "waiting" {
-						ui.Button(T(a.lang, "login.cancel", nil)).OnClick(func() {
+						appGhost(T(a.lang, "login.cancel", nil)).OnClick(func() {
 							if a.loginFor != "" {
 								a.svc.CancelLogin(a.loginFor)
 							}
 							a.loginOpen.Set(false)
 						})
 					} else {
-						ui.Button(T(a.lang, "login.close", nil)).OnClick(func() { a.loginOpen.Set(false) })
+						appButton(T(a.lang, "login.close", nil)).OnClick(func() { a.loginOpen.Set(false) })
 					}
 					if state.State == "error" {
-						ui.PrimaryButton("").Label(T(a.lang, "login.retry", nil)).OnClick(func() {
+						appPrimary("").Label(T(a.lang, "login.retry", nil)).OnClick(func() {
 							if p, ok := a.profileLive(a.loginFor); ok {
 								a.beginLogin(p)
 							}
@@ -341,7 +341,7 @@ func (a *AppUI) deleteDialog() {
 		}
 		profile := *a.deleteFor
 		panel.Label(T(a.lang, "delete.title", map[string]any{"name": profile.Name}))
-		panel.Style(s.Width(440))
+		panel.Style(s.Width(480), s.Radius(20))
 		dialogColumn(func() {
 			ui.Text(T(a.lang, "delete.title", map[string]any{"name": profile.Name})).Style(styleH2)
 			ui.Text(T(a.lang, "delete.subtitle", nil)).Style(styleSmallMuted)
@@ -357,7 +357,7 @@ func (a *AppUI) deleteDialog() {
 				})
 			})
 			dialogActions(func() {
-				ui.Button(T(a.lang, "common.cancel", nil)).Disabled(a.deleteBusy).OnClick(func() {
+				appGhost(T(a.lang, "common.cancel", nil)).Disabled(a.deleteBusy).OnClick(func() {
 					a.deleteOpen.Set(false)
 				})
 				ui.Button("").Label(T(a.lang, "common.delete", nil)).Style(
@@ -400,7 +400,7 @@ func (a *AppUI) deleteDialog() {
 func (a *AppUI) updateDialog() {
 	ui.Dialog(a.updateOpen, func(panel ui.Element) {
 		panel.Label(T(a.lang, "update.title", nil))
-		panel.Style(s.Width(620), s.MaxHeight(720))
+		panel.Style(s.Width(760), s.MaxHeight(760), s.Radius(20))
 		runtime := a.runtime.Peek()
 		repo := ui.NewSignal(runtime.Repo)
 		auto := ui.NewSignal(runtime.AutoCheckUpdate)
@@ -535,7 +535,7 @@ func (a *AppUI) updateDialog() {
 										"version": defaultString(info.Current, T(a.lang, "common.unknown", nil)),
 									})).Style(styleSmallMuted)
 								})
-								ui.PrimaryButton(func() string {
+								appPrimary(func() string {
 									if a.updateBusy.Get() == "install" {
 										return T(a.lang, "update.updating", nil)
 									}
@@ -575,7 +575,7 @@ func (a *AppUI) updateDialog() {
 						})
 					})
 					ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Justify(s.End)).Children(func() {
-						ui.PrimaryButton("").Label(T(a.lang, "common.save", nil)).
+						appPrimary("").Label(T(a.lang, "common.save", nil)).
 							Disabled(func() bool { return a.updateBusy.Get() != "" }).
 							OnClick(func() {
 								r := strings.TrimSpace(repo.Peek())

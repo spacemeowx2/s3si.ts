@@ -599,6 +599,7 @@ func (a *AppUI) viewRoot() {
 	ctx.Root().Style(s.Background(s.Palette.Background))
 
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		backgroundGlow()
 		a.titleBar()
 		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Align(s.Stretch)).Children(func() {
 			a.sidebar()
@@ -614,19 +615,26 @@ func (a *AppUI) titleBar() {
 	ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 		b := bar.Get()
 		return s.Of(
-			s.Width(s.Fill), s.Height(46), s.NoShrink(true),
-			s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10),
-			s.Padding(0, 16, 0, b.Left+16),
+			s.Width(s.Fill), s.Height(44), s.NoShrink(true),
+			s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(16),
+			s.Padding(0, 10, 0, b.Left+18),
 			s.Background(s.Palette.Background),
 			s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 		)
 	})).Children(func() {
-		ui.Row().Style(styleRow).Children(func() {
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(9), s.Align(s.Center)).Children(func() {
 			if src := loadAppIcon(); src != nil {
-				ui.Image(src).Style(s.Width(24), s.Height(24), s.Radius(6))
+				ui.Image(src).Style(
+					s.Width(24), s.Height(24), s.Radius(7),
+					s.Shadow(s.BoxShadow{Y: 2, Blur: 8, Color: s.RGBA(18, 24, 40, 0.18)}),
+				)
 			}
-			ui.Text("s3si").Style(s.FontSize(15), s.FontWeight(s.Bold))
-			ui.Text(T(a.lang, "app.brandSub", nil)).Style(styleSmallMuted)
+			ui.Text("s3si").Style(s.FontSize(15), s.FontWeight(s.Bold), s.LetterSpacing(0.2))
+			ui.Text(T(a.lang, "app.brandSub", nil)).Style(
+				s.FontSize(11.5), s.TextColor(dimText()), s.PaddingLeft(9),
+				s.BorderWidth(0, 0, 0, 1), s.BorderColor(s.Palette.BorderStrong),
+				s.NoWrap(true),
+			)
 		})
 		ui.Spacer()
 		ui.Row().Style(styleRow).Children(func() {
@@ -639,7 +647,10 @@ func (a *AppUI) titleBar() {
 				label = "v" + shortVersion(version)
 			}
 			ui.Button("").Style(
-				styleToolbarButton, s.Gap(7), s.Radius(999), s.Padding(4, 10),
+				s.Height(26), s.Padding(0, 11), s.Radius(999), s.Gap(7),
+				s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+				s.TextColor(s.Palette.TextMuted), s.FontSize(11.5), s.FontWeight(s.Medium),
+				s.Hover(s.BorderColor(s.Palette.BorderStrong), s.TextColor(s.Palette.Text)),
 			).Tooltip(T(a.lang, "app.runtimeTitle", nil)).OnClick(func() { a.openUpdate() }).Children(func() {
 				statusDotFunc(func() string {
 					if a.runtime.Get().UpdateAvailable {
@@ -647,7 +658,7 @@ func (a *AppUI) titleBar() {
 					}
 					return "ok"
 				})
-				ui.Text(label).Style(s.FontSize(12))
+				ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(s.Medium))
 			})
 			iconButton(T(a.lang, "app.settingsTitle", nil), iconSettings, a.openUpdate)
 		})
@@ -657,9 +668,14 @@ func (a *AppUI) titleBar() {
 func (a *AppUI) sidebar() {
 	ui.Column().Style(styleSidebar).Children(func() {
 		// header
-		ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+		ui.Row().Style(
+			s.Width(s.Fill), s.Padding(2, 8, 4, 8),
+			s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween),
+		).Children(func() {
 			ui.Column().Style(s.Gap(2)).Children(func() {
-				ui.Text(T(a.lang, "nav.profiles", nil)).Style(styleH2)
+				ui.Text(T(a.lang, "nav.profiles", nil)).Style(
+					s.FontSize(17), s.FontWeight(s.Bold), s.LetterSpacing(-0.2),
+				)
 				ui.Text(func() string {
 					return TP(a.lang, "profiles.accountCount", len(a.profiles.Get()), nil)
 				}).Style(styleSmallMuted)
@@ -669,26 +685,33 @@ func (a *AppUI) sidebar() {
 
 		// live entry
 		ui.Box().Style(
-			s.Width(s.Fill), s.Padding(10), s.Radius(10), s.Gap(10),
+			s.Width(s.Fill), s.Padding(9, 10), s.Radius(14), s.Gap(10),
 			s.Direction(s.Horizontal), s.Align(s.Center), s.Cursor(s.CursorPointer),
+			s.Overflow(s.Clip),
+			ui.GradientFill(ui.LinearGradient{From: accentSoft(), To: infoSoft(), Angle: 135}),
 			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			s.Dynamic(func() s.Attr {
 				if a.view.Get() == viewLive {
-					return s.Background(s.Palette.SurfaceHover)
+					return s.Of(
+						s.BorderColor(s.LightDark(s.RGBA(255, 92, 141, 0.55), s.RGBA(255, 92, 141, 0.55))),
+						s.Shadow(s.BoxShadow{Spread: 2, Color: accentSoft()}),
+					)
 				}
-				return s.Background(s.Palette.Background)
+				return s.Attr{}
 			}),
-			s.Hover(s.Background(s.Palette.SurfaceHover)),
+			s.Hover(s.BorderColor(s.LightDark(s.RGBA(255, 92, 141, 0.38), s.RGBA(255, 92, 141, 0.38)))),
 		).OnClick(a.selectLive).Children(func() {
 			ui.Box().Style(
-				s.Width(30), s.Height(30), s.Radius(8), s.Align(s.Center), s.Justify(s.Center),
-				s.Background(s.RGBA(79, 110, 247, 0.14)),
+				s.Width(34), s.Height(34), s.Radius(10), s.Align(s.Center), s.Justify(s.Center),
+				s.Background(s.Palette.Surface), cardShadow,
 			).Children(func() {
-				ui.Icon(iconBroadcast).Style(icon16, s.TextColor(s.Palette.Accent))
+				ui.Icon(iconBroadcast).Style(icon16, s.TextColor(accentInk()))
 			})
-			ui.Column().Style(s.Gap(1), s.Grow(1)).Children(func() {
-				ui.Text(T(a.lang, "live.navTitle", nil)).Style(styleBold)
-				ui.Text(func() string { return a.liveNavSubtitle() }).Style(styleSmallMuted, s.NoWrap(true))
+			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+				ui.Text(T(a.lang, "live.navTitle", nil)).Style(s.FontSize(13), s.FontWeight(s.Semibold))
+				ui.Text(func() string { return a.liveNavSubtitle() }).Style(
+					s.FontSize(11), s.TextColor(dimText()), s.NoWrap(true),
+				)
 			})
 			statusDotFunc(func() string {
 				st := a.liveStatus.Peek()
@@ -701,7 +724,7 @@ func (a *AppUI) sidebar() {
 
 		// profile list
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.Radius(8)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 				ui.For(a.profiles, func(p ProfileView) string { return p.ID }, func(p ProfileView) {
 					a.profileRow(p)
 				})
@@ -715,19 +738,27 @@ func (a *AppUI) sidebar() {
 		})
 
 		ui.Button("").Label(T(a.lang, "nav.newProfile", nil)).Style(
-			s.Width(s.Fill), s.Height(38), s.Radius(9),
-			s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-			s.Hover(s.Background(s.Palette.SurfaceHover)),
+			s.Width(s.Fill), s.Height(40), s.Radius(12),
+			s.Background(s.Transparent), s.BorderWidth(1), s.BorderStyle(s.Dashed),
+			s.BorderColor(s.Palette.BorderStrong),
+			s.TextColor(s.Palette.TextMuted), s.FontSize(13), s.FontWeight(s.Semibold),
+			s.Hover(s.Background(accentSoft()), s.BorderColor(s.LightDark(s.RGBA(255, 92, 141, 0.55), s.RGBA(255, 92, 141, 0.55))), s.TextColor(accentInk())),
 		).OnClick(func() {
 			a.newName.Set("")
 			a.createOpen.Set(true)
 		}).Children(func() {
-			ui.Icon(iconPlus).Style(icon15)
+			ui.Box().Style(
+				s.Width(21), s.Height(21), s.Radius(6), s.Align(s.Center), s.Justify(s.Center),
+				s.Background(s.Palette.SurfacePressed),
+			).Children(func() { ui.Icon(iconPlus).Style(icon14) })
 			ui.Text(T(a.lang, "nav.newProfile", nil))
 		})
 
-		ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-			ui.Button("").Label(T(a.lang, "nav.dataDir", nil)).Style(styleTextButton).OnClick(func() {
+		ui.Row().Style(
+			s.Width(s.Fill), s.Padding(8, 6, 0, 6), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween),
+			s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border),
+		).Children(func() {
+			ui.Button("").Label(T(a.lang, "nav.dataDir", nil)).Style(styleTextButton, s.FontSize(11.5), s.TextColor(dimText())).OnClick(func() {
 				go func() {
 					if err := a.svc.OpenDataDir(); err != nil {
 						a.post(func() { a.report(err) })
@@ -738,7 +769,7 @@ func (a *AppUI) sidebar() {
 				ui.Text(T(a.lang, "nav.dataDir", nil))
 			})
 			if a.appInfo.Version != "" {
-				ui.Text("v" + a.appInfo.Version).Style(styleTiny)
+				ui.Text("v"+a.appInfo.Version).Style(s.FontSize(10.5), s.Font("monospace"), s.TextColor(dimText()))
 			}
 		})
 	})
@@ -747,23 +778,29 @@ func (a *AppUI) sidebar() {
 func (a *AppUI) profileRow(p ProfileView) {
 	status := a.profileStatus(p)
 	ui.Row().Style(
-		s.Width(s.Fill), s.Padding(6, 8), s.Radius(9), s.Gap(9),
+		s.Width(s.Fill), s.Padding(9, 10), s.Radius(12), s.Gap(11),
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Cursor(s.CursorPointer),
 		s.Dynamic(func() s.Attr {
 			if a.selected.Get() == p.ID {
-				return s.Of(s.Background(s.Palette.SurfacePressed), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+				return s.Of(
+					s.Background(s.Palette.Surface),
+					s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+					cardShadow,
+				)
 			}
 			return s.Of(s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Transparent))
 		}),
-		s.Hover(s.Background(s.Palette.SurfaceHover)),
+		s.Hover(s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.65), s.RGBA(255, 255, 255, 0.06)))),
 	).OnClick(func() { a.selectProfile(p.ID) }).Children(func() {
 		avatarFor(p)
-		ui.Column().Style(s.Gap(1), s.Grow(1), s.MinWidth(0)).Children(func() {
+		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6)).Children(func() {
-				ui.Text(p.Name).Style(styleBold, s.NoWrap(true), s.Grow(1))
+				ui.Text(p.Name).Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.NoWrap(true), s.Grow(1))
 				statusDot(status.Tone)
 			})
-			ui.Text(func() string { return a.profileSubtitle(p) }).Style(styleSmallMuted, s.NoWrap(true))
+			ui.Text(func() string { return a.profileSubtitle(p) }).Style(
+				s.FontSize(11.5), s.TextColor(dimText()), s.NoWrap(true),
+			)
 		})
 		if p.Running {
 			ui.Spinner().Style(s.Width(14), s.Height(14), s.NoShrink(true))
@@ -791,19 +828,24 @@ func (a *AppUI) selectLive() {
 }
 
 func (a *AppUI) emptyState() {
-	ui.Column().Style(styleScroll, s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Padding(32)).Children(func() {
+	ui.Column().Style(
+		styleScroll, s.Align(s.Center), s.Justify(s.Center), s.Gap(2),
+		s.Padding(32), s.MaxWidth(480),
+	).Children(func() {
 		emptyIllustration()
-		ui.Text(T(a.lang, "nav.emptyTitle", nil)).Style(styleH1)
-		ui.Text(T(a.lang, "nav.emptyHint", nil)).Style(styleSmallMuted)
-		ui.Row().Style(styleRow).Children(func() {
-			ui.PrimaryButton("").Label(T(a.lang, "nav.newProfile", nil)).OnClick(func() {
+		ui.Text(T(a.lang, "nav.emptyTitle", nil)).Style(styleH1, s.MarginTop(22))
+		ui.Text(T(a.lang, "nav.emptyHint", nil)).Style(
+			s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.TextAlign(s.Center), s.Wrap(true), s.MarginTop(10),
+		)
+		ui.Row().Style(styleRow, s.MarginTop(24)).Children(func() {
+			ui.Button("").Label(T(a.lang, "nav.newProfile", nil)).Style(stylePrimaryButton).OnClick(func() {
 				a.newName.Set("")
 				a.createOpen.Set(true)
 			}).Children(func() {
 				ui.Icon(iconPlus).Style(icon16)
 				ui.Text(T(a.lang, "nav.newProfile", nil))
 			})
-			ui.Button("").Label(T(a.lang, "nav.importConfig", nil)).OnClick(a.importProfile).Children(func() {
+			ui.Button("").Label(T(a.lang, "nav.importConfig", nil)).Style(styleButton).OnClick(a.importProfile).Children(func() {
 				ui.Icon(iconDownload).Style(icon16)
 				ui.Text(T(a.lang, "nav.importConfig", nil))
 			})

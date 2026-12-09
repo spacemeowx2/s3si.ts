@@ -77,11 +77,25 @@ func TestNativeRenderScreenshot(t *testing.T) {
 	}
 	dir := os.Getenv("S3SI_NATIVE_SHOT")
 	c := testCore(t)
+	empty := ui.NewTester(c.ui.viewRoot, 1120, 760)
+	if err := writePNG(filepath.Join(dir, "empty.png"), empty.Image()); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := c.CreateProfile("Ada"); err != nil {
 		t.Fatal(err)
 	}
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 760)
 	if err := writePNG(filepath.Join(dir, "profiles.png"), tt.Image()); err != nil {
+		t.Fatal(err)
+	}
+	tall := ui.NewTester(c.ui.viewRoot, 1120, 1100)
+	if err := writePNG(filepath.Join(dir, "profiles-tall.png"), tall.Image()); err != nil {
+		t.Fatal(err)
+	}
+	dark := ui.NewTester(c.ui.viewRoot, 1120, 760)
+	dark.SetDark(true)
+	dark.Frame()
+	if err := writePNG(filepath.Join(dir, "profiles-dark.png"), dark.Image()); err != nil {
 		t.Fatal(err)
 	}
 	settings := defaultLiveSettings()
@@ -98,6 +112,10 @@ func TestNativeRenderScreenshot(t *testing.T) {
 	c.ui.view.Set(viewLive)
 	tt2 := ui.NewTester(c.ui.viewRoot, 1120, 760)
 	if err := writePNG(filepath.Join(dir, "live.png"), tt2.Image()); err != nil {
+		t.Fatal(err)
+	}
+	liveTall := ui.NewTester(c.ui.viewRoot, 1120, 1100)
+	if err := writePNG(filepath.Join(dir, "live-tall.png"), liveTall.Image()); err != nil {
 		t.Fatal(err)
 	}
 
