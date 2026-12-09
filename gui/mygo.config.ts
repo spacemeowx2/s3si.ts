@@ -47,6 +47,16 @@ export default defineConfig({
 
   macos: {
     minimumSystemVersion: "12.0",
+    // ffmpeg's AVFoundation backend runs as a child process whose privacy
+    // grants belong to this app, so the app declares why it reads a camera
+    // (webcam, capture card or OBS Virtual Camera). No screen permission:
+    // ffmpeg's "Capture screen" pseudo-device is filtered out of the source
+    // list and never selected.
+    infoPlist: {
+      NSCameraUsageDescription:
+        "s3si 通过摄像头读取《斯普拉遁 3》画面，用于生成直播覆盖层。",
+      NSCameraUseContinuityCameraDeviceType: true,
+    },
     // Deno compiles JavaScript at run time, which the hardened runtime
     // forbids unless the helper is signed with these entitlements.
     helperEntitlements: { "bin/deno": "deno.entitlements" },

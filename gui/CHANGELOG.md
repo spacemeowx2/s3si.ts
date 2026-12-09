@@ -1,5 +1,18 @@
 # s3si GUI
 
+## 0.7.0
+
+- Live capture now works on macOS. AVFoundation lists cameras, capture cards
+  and OBS Virtual Camera, and ffmpeg's desktop pseudo-device is filtered out,
+  so the app asks only for the Camera privacy grant it actually needs. Before
+  Start it checks that grant (the app owns it, not the ffmpeg child), requests
+  it when undecided, and a denied grant shows a one-click
+  System Settings → Privacy & Security → Camera button. The source picker
+  starts empty instead of pointing at an opaque index, and the app declares
+  `NSCameraUsageDescription` plus Continuity Camera enumeration.
+- A capture that produces no frames for 20 s now fails with an actionable
+  message instead of showing a running-but-frozen overlay.
+
 ## 0.6.0
 
 - Live capture now works outside Windows: Linux lists V4L2 capture devices

@@ -200,6 +200,17 @@ func (s *Service) OpenLiveURL() error { return s.core.live.OpenURL() }
 
 func (s *Service) OpenReplayURL() error { return s.core.live.OpenReplayURL() }
 
+// OpenCameraSettings opens the macOS camera privacy pane so a denied grant
+// can be fixed without hunting through System Settings.
+func (s *Service) OpenCameraSettings() error {
+	if runtime.GOOS != "darwin" {
+		return errors.New("只有 macOS 需要设置相机权限")
+	}
+	return mygo.Shell.OpenExternal(
+		"x-apple.systempreferences:com.apple.preference.security?Privacy_Camera",
+	)
+}
+
 func (s *Service) PickLiveFile() (string, error) { return s.core.live.PickFile() }
 
 func (s *Service) CopyText(text string) error {

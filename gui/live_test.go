@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -68,7 +71,7 @@ func TestNormalizeLiveSettings(t *testing.T) {
 	if s.Port != liveDefaultPort || s.FPS != liveDefaultFPS || s.OffsetX != -400 {
 		t.Fatalf("unexpected normalization: %+v", s)
 	}
-	if s.SourceKind != "live" || s.Source == "" || s.LLM {
+	if s.SourceKind != "live" || s.Source != defaultLiveSource() || s.LLM {
 		t.Fatalf("defaults not applied: %+v", s)
 	}
 }
@@ -153,6 +156,128 @@ func TestFFmpegAssets(t *testing.T) {
 		if len(asset.SHA256) != 64 || strings.Trim(asset.SHA256, "0123456789abcdef") != "" {
 			t.Fatalf("%s has an invalid sha256: %q", key, asset.SHA256)
 		}
+	}
+}
+
+func TestDefaultLiveSource(t *testing.T) {
+	want := "OBS Virtual Camera"
+	switch runtime.GOOS {
+	case "linux":
+		want = "/dev/video0"
+	case "darwin":
+		// An empty default keeps the opaque AVFoundation index out of the UI.
+		want = ""
+	}
+	if got := defaultLiveSource(); got != want {
+		t.Fatalf("defaultLiveSource() = %q, want %q", got, want)
+	}
+}
+
+func TestCameraPermissionStatusIsKnown(t *testing.T) {
+	switch cameraPermissionStatus() {
+	case "authorized", "denied", "restricted", "notDetermined", "unknown":
+	default:
+		t.Fatalf("unexpected camera permission status: %q", cameraPermissionStatus())
+	}
+}
+
+func TestCameraPermissionError(t *testing.T) {
+	if err := cameraPermissionError("authorized"); err != nil {
+		t.Fatalf("authorized must not block Start: %v", err)
+	}
+	pending := cameraPermissionError("notDetermined")
+	if pending == nil || !strings.Contains(pending.Error(), "系统提示") {
+		t.Fatalf("pending permission needs prompt guidance: %v", pending)
+	}
+	for _, status := range []string{"denied", "restricted", "unknown"} {
+		err := cameraPermissionError(status)
+		if err == nil ||
+			!strings.Contains(err.Error(), "系统设置") ||
+			!strings.Contains(err.Error(), "相机") {
+			t.Fatalf("%s must point at System Settings → Camera: %v", status, err)
+		}
+	}
+}
+
+func TestAVFoundationDevices(t *testing.T) {
+	// Live capture reads cameras and virtual cameras only. ffmpeg also lists
+	// the desktop ("Capture screen N"); those entries must be dropped so the
+	// app never asks for a Screen Recording grant it does not need.
+	text := strings.Join([]string{
+		"[AVFoundation indev @ 0x1234] AVFoundation video devices:",
+		"[AVFoundation indev @ 0x1234] [0] FaceTime HD Camera",
+		"[AVFoundation indev @ 0x1234] [1] Capture screen 0",
+		"[AVFoundation indev @ 0x1234] [1] Capture screen 0",
+		"[AVFoundation indev @ 0x1234] [2] OBS Virtual Camera",
+		"[AVFoundation indev @ 0x1234] [3] USB Video",
+		"[AVFoundation indev @ 0x1234] AVFoundation audio devices:",
+		"[AVFoundation indev @ 0x1234] [0] MacBook Pro Microphone",
+	}, "\n")
+	got := avfoundationDevices(text)
+	want := []LiveSource{
+		{Name: "avfoundation:0", Label: "FaceTime HD Camera", Kind: "video"},
+		{Name: "avfoundation:2", Label: "OBS Virtual Camera", Kind: "video"},
+		{Name: "avfoundation:3", Label: "USB Video", Kind: "video"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("avfoundationDevices mismatch:\n got %+v\nwant %+v", got, want)
+	}
+	if len(avfoundationDevices("")) != 0 {
+		t.Fatal("empty ffmpeg output must list no devices")
+	}
+}
+
+func TestDarwinCaptureSourcesFiltersScreen(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("AVFoundation listing only exists on macOS")
+	}
+	ff, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg is not on PATH")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	sources, err := darwinCaptureSources(ctx, ff)
+	if err != nil {
+		t.Skipf("this ffmpeg has no avfoundation backend: %v", err)
+	}
+	for _, source := range sources {
+		if strings.HasPrefix(source.Label, "Capture screen") {
+			t.Fatalf("screen pseudo-device leaked into the live source list: %+v", source)
+		}
+		if source.Kind != "video" {
+			t.Fatalf("unexpected source kind: %+v", source)
+		}
+	}
+}
+
+func TestMacOSCameraUsageDescription(t *testing.T) {
+	// macOS terminates a process that touches the camera without a usage
+	// description in the responsible app's Info.plist. mygo.config.ts carries
+	// it into mygo build; this keeps a refactor from silently dropping it.
+	config, err := os.ReadFile("mygo.config.ts")
+	if err != nil {
+		t.Fatalf("read mygo.config.ts: %v", err)
+	}
+	text := string(config)
+	if !strings.Contains(text, "NSCameraUsageDescription") {
+		t.Fatal("mygo.config.ts must declare NSCameraUsageDescription for camera capture")
+	}
+	if strings.Contains(text, "NSMicrophoneUsageDescription") {
+		t.Fatal("live capture reads video only; do not add a microphone usage description")
+	}
+}
+
+func TestSourceUnavailableError(t *testing.T) {
+	empty := sourceUnavailableError(nil)
+	if empty == nil || !strings.Contains(empty.Error(), "OBS") {
+		t.Fatalf("empty list must explain how to start OBS Virtual Camera: %v", empty)
+	}
+	stale := sourceUnavailableError([]LiveSource{
+		{Name: "avfoundation:1", Label: "OBS Virtual Camera", Kind: "video"},
+	})
+	if stale == nil || !strings.Contains(stale.Error(), "不采集屏幕") {
+		t.Fatalf("a non-camera index must explain that screen capture is not used: %v", stale)
 	}
 }
 

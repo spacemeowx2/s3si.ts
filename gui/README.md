@@ -53,10 +53,15 @@ recording replay works everywhere.
   the installer; the ~24 MB ONNX models download on first use into
   `<user data>/runtime/live/` and are verified against the release manifest.
   Live capture uses ffmpeg + DirectShow (Windows), V4L2 or X11 (Linux) and
-  AVFoundation (macOS); every platform can also use the recording replay mode. ffmpeg is not bundled: the live page can download the
-  pinned `ffmpeg-static` b6.0 GPL build into `<user data>/runtime/ffmpeg/` or
-  use an installed binary. `onnxruntime-node` is fetched into
-  `video-analyzer/node_modules` on first start.
+  AVFoundation (macOS); every platform can also use the recording replay mode.
+  On macOS the app declares a camera usage description and checks the Camera
+  grant before Start, guiding a denied user to System Settings → Privacy &
+  Security → Camera. ffmpeg's screen-capture pseudo-device is filtered out, so
+  the app never asks for a Screen Recording grant it does not need. ffmpeg is
+  not bundled: the live page can download the pinned `ffmpeg-static` b6.0 GPL
+  build into `<user data>/runtime/ffmpeg/` or use an installed binary.
+  `onnxruntime-node` is fetched into `video-analyzer/node_modules` on first
+  start.
 - **Overlay layout.** The live page's **悬浮层布局** card runs the overlay
   locally in edit mode, so panels can be dragged, scaled, hidden, compacted or
   reset even while the live server is stopped. Layouts live in

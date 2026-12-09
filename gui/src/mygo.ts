@@ -46,6 +46,12 @@ export interface LiveInfo {
   platform: string;
   supported: boolean;
   supportedDetail: string;
+  /**
+   * CameraPermission is macOS's AVFoundation camera grant ("authorized",
+   * "denied", "restricted", "notDetermined"), empty elsewhere. Live capture
+   * reads cameras and virtual cameras; no screen grant is requested.
+   */
+  cameraPermission: string;
   denoPath: string;
   denoVersion: string;
   denoError: string;
@@ -103,7 +109,9 @@ export interface LiveSettings {
 
 /** LiveSource is one capture device reported by the platform backend. */
 export interface LiveSource {
+  /** Name is the canonical value persisted in settings, e.g. "v4l2:/dev/video0". */
   name: string;
+  /** Label is the human-readable device name; falls back to Name in the UI. */
   label: string;
   kind: string;
 }
@@ -295,6 +303,11 @@ export const S3SI = {
   liveStatus: bind<[], LiveStatus>("S3SI.LiveStatus", () => []),
   login: bind<[string], void>("S3SI.Login", (id: string) => [id]),
   logs: bind<[string, number], LogEntry[]>("S3SI.Logs", (id: string, limit: number) => [id, limit]),
+  /**
+   * OpenCameraSettings opens the macOS camera privacy pane so a denied grant
+   * can be fixed without hunting through System Settings.
+   */
+  openCameraSettings: bind<[], void>("S3SI.OpenCameraSettings", () => []),
   openDataDir: bind<[], void>("S3SI.OpenDataDir", () => []),
   openLiveLog: bind<[], void>("S3SI.OpenLiveLog", () => []),
   openLiveURL: bind<[], void>("S3SI.OpenLiveURL", () => []),
