@@ -129,6 +129,22 @@ export async function runToolchainChecks(
         analyzerDir,
       ),
     );
+    results.push(
+      await execCheck(
+        "deno-test-labels",
+        "Video-analyzer pseudo-label tool tests",
+        "deno",
+        [
+          "test",
+          "--allow-read",
+          "--allow-write",
+          "--allow-run",
+          "tools/scanner_label/",
+          "tools/s3analyzer_label/",
+        ],
+        analyzerDir,
+      ),
+    );
   }
 
   const guiDir = join(root, "gui");

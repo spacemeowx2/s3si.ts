@@ -1,0 +1,791 @@
+{
+  "generated_at": "2026-12-09T03:18:43.190Z",
+  "source": "s3-analyzer",
+  "fields": [
+    "kills",
+    "deaths",
+    "specials",
+    "paint"
+  ],
+  "totals": {
+    "cells": 64,
+    "ok": 64,
+    "accuracy": 1
+  },
+  "matches": [
+    {
+      "match_id": "2026-12-04_14-25-56",
+      "truth_played_at": "2026-12-04T06:26:44Z",
+      "local_players": 8,
+      "matched": 8,
+      "rows": [
+        {
+          "local": {
+            "team": "enemy",
+            "side": "top",
+            "rank": 1,
+            "me": false,
+            "kills": 12,
+            "deaths": 3,
+            "specials": 3,
+            "paint": 944,
+            "weapon": "sshooter"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Splattershot",
+            "kill": 12,
+            "death": 3,
+            "assist": 4,
+            "special": 3,
+            "paint": 944
+          },
+          "values": {
+            "kills": {
+              "local": 12,
+              "truth": 12,
+              "ok": true
+            },
+            "deaths": {
+              "local": 3,
+              "truth": 3,
+              "ok": true
+            },
+            "specials": {
+              "local": 3,
+              "truth": 3,
+              "ok": true
+            },
+            "paint": {
+              "local": 944,
+              "truth": 944,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "top",
+            "rank": 2,
+            "me": false,
+            "kills": 11,
+            "deaths": 6,
+            "specials": 1,
+            "paint": 694,
+            "weapon": "nautilus79"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Nautilus 79",
+            "kill": 11,
+            "death": 6,
+            "assist": 2,
+            "special": 1,
+            "paint": 694
+          },
+          "values": {
+            "kills": {
+              "local": 11,
+              "truth": 11,
+              "ok": true
+            },
+            "deaths": {
+              "local": 6,
+              "truth": 6,
+              "ok": true
+            },
+            "specials": {
+              "local": 1,
+              "truth": 1,
+              "ok": true
+            },
+            "paint": {
+              "local": 694,
+              "truth": 694,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "top",
+            "rank": 3,
+            "me": false,
+            "kills": 9,
+            "deaths": 4,
+            "specials": 2,
+            "paint": 597,
+            "weapon": "hokusai_hue"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Octobrush Nouveau",
+            "kill": 9,
+            "death": 4,
+            "assist": 2,
+            "special": 2,
+            "paint": 597
+          },
+          "values": {
+            "kills": {
+              "local": 9,
+              "truth": 9,
+              "ok": true
+            },
+            "deaths": {
+              "local": 4,
+              "truth": 4,
+              "ok": true
+            },
+            "specials": {
+              "local": 2,
+              "truth": 2,
+              "ok": true
+            },
+            "paint": {
+              "local": 597,
+              "truth": 597,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "top",
+            "rank": 4,
+            "me": false,
+            "kills": 1,
+            "deaths": 5,
+            "specials": 2,
+            "paint": 634,
+            "weapon": "52gal"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": ".52 Gal",
+            "kill": 1,
+            "death": 5,
+            "assist": 0,
+            "special": 2,
+            "paint": 634
+          },
+          "values": {
+            "kills": {
+              "local": 1,
+              "truth": 1,
+              "ok": true
+            },
+            "deaths": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "specials": {
+              "local": 2,
+              "truth": 2,
+              "ok": true
+            },
+            "paint": {
+              "local": 634,
+              "truth": 634,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "bottom",
+            "rank": 1,
+            "me": false,
+            "kills": 9,
+            "deaths": 7,
+            "specials": 1,
+            "paint": 620,
+            "weapon": null
+          },
+          "truth": {
+            "team": "self",
+            "is_self": false,
+            "weapon": "Splat Roller",
+            "kill": 9,
+            "death": 7,
+            "assist": 0,
+            "special": 1,
+            "paint": 620
+          },
+          "values": {
+            "kills": {
+              "local": 9,
+              "truth": 9,
+              "ok": true
+            },
+            "deaths": {
+              "local": 7,
+              "truth": 7,
+              "ok": true
+            },
+            "specials": {
+              "local": 1,
+              "truth": 1,
+              "ok": true
+            },
+            "paint": {
+              "local": 620,
+              "truth": 620,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "bottom",
+            "rank": 2,
+            "me": false,
+            "kills": 6,
+            "deaths": 8,
+            "specials": 0,
+            "paint": 627,
+            "weapon": "nautilus79"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": false,
+            "weapon": "Nautilus 79",
+            "kill": 6,
+            "death": 8,
+            "assist": 3,
+            "special": 0,
+            "paint": 627
+          },
+          "values": {
+            "kills": {
+              "local": 6,
+              "truth": 6,
+              "ok": true
+            },
+            "deaths": {
+              "local": 8,
+              "truth": 8,
+              "ok": true
+            },
+            "specials": {
+              "local": 0,
+              "truth": 0,
+              "ok": true
+            },
+            "paint": {
+              "local": 627,
+              "truth": 627,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "bottom",
+            "rank": 3,
+            "me": true,
+            "kills": 3,
+            "deaths": 5,
+            "specials": 3,
+            "paint": 861,
+            "weapon": "order_shooter_replica"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": true,
+            "weapon": "Order Shot Replica",
+            "kill": 3,
+            "death": 5,
+            "assist": 1,
+            "special": 3,
+            "paint": 861
+          },
+          "values": {
+            "kills": {
+              "local": 3,
+              "truth": 3,
+              "ok": true
+            },
+            "deaths": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "specials": {
+              "local": 3,
+              "truth": 3,
+              "ok": true
+            },
+            "paint": {
+              "local": 861,
+              "truth": 861,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "bottom",
+            "rank": 4,
+            "me": false,
+            "kills": 4,
+            "deaths": 5,
+            "specials": 3,
+            "paint": 769,
+            "weapon": "fincent_hue"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": false,
+            "weapon": "Painbrush Nouveau",
+            "kill": 4,
+            "death": 5,
+            "assist": 0,
+            "special": 3,
+            "paint": 769
+          },
+          "values": {
+            "kills": {
+              "local": 4,
+              "truth": 4,
+              "ok": true
+            },
+            "deaths": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "specials": {
+              "local": 3,
+              "truth": 3,
+              "ok": true
+            },
+            "paint": {
+              "local": 769,
+              "truth": 769,
+              "ok": true
+            }
+          }
+        }
+      ],
+      "local_outcome": "LOSE",
+      "truth_outcome": "LOSE",
+      "local_stage": "amabi",
+      "truth_stage": "Undertow Spillway",
+      "local_rule": null,
+      "truth_rule": "CLAM",
+      "hud": {
+        "kills": 2,
+        "deaths": 0,
+        "specials": 2
+      },
+      "truth_self": {
+        "kills": 3,
+        "deaths": 5,
+        "assists": 1,
+        "ka": 4,
+        "specials": 3,
+        "paint": 861
+      }
+    },
+    {
+      "match_id": "2026-12-01_08-07-44",
+      "truth_played_at": "2026-12-01T00:07:24Z",
+      "local_players": 8,
+      "matched": 8,
+      "rows": [
+        {
+          "local": {
+            "team": "enemy",
+            "side": "top",
+            "rank": 1,
+            "me": false,
+            "kills": 20,
+            "deaths": 6,
+            "specials": 4,
+            "paint": 1077,
+            "weapon": "kugelschreiber"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Ballpoint Splatling",
+            "kill": 20,
+            "death": 6,
+            "assist": 9,
+            "special": 4,
+            "paint": 1077
+          },
+          "values": {
+            "kills": {
+              "local": 20,
+              "truth": 20,
+              "ok": true
+            },
+            "deaths": {
+              "local": 6,
+              "truth": 6,
+              "ok": true
+            },
+            "specials": {
+              "local": 4,
+              "truth": 4,
+              "ok": true
+            },
+            "paint": {
+              "local": 1077,
+              "truth": 1077,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "top",
+            "rank": 2,
+            "me": false,
+            "kills": 16,
+            "deaths": 7,
+            "specials": 3,
+            "paint": 923,
+            "weapon": "nova_neo"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Luna Blaster Neo",
+            "kill": 16,
+            "death": 7,
+            "assist": 4,
+            "special": 3,
+            "paint": 923
+          },
+          "values": {
+            "kills": {
+              "local": 16,
+              "truth": 16,
+              "ok": true
+            },
+            "deaths": {
+              "local": 7,
+              "truth": 7,
+              "ok": true
+            },
+            "specials": {
+              "local": 3,
+              "truth": 3,
+              "ok": true
+            },
+            "paint": {
+              "local": 923,
+              "truth": 923,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "top",
+            "rank": 3,
+            "me": false,
+            "kills": 16,
+            "deaths": 10,
+            "specials": 4,
+            "paint": 1203,
+            "weapon": "order_shooter_replica"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Order Shot Replica",
+            "kill": 16,
+            "death": 10,
+            "assist": 5,
+            "special": 4,
+            "paint": 1203
+          },
+          "values": {
+            "kills": {
+              "local": 16,
+              "truth": 16,
+              "ok": true
+            },
+            "deaths": {
+              "local": 10,
+              "truth": 10,
+              "ok": true
+            },
+            "specials": {
+              "local": 4,
+              "truth": 4,
+              "ok": true
+            },
+            "paint": {
+              "local": 1203,
+              "truth": 1203,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "enemy",
+            "side": "top",
+            "rank": 4,
+            "me": false,
+            "kills": 13,
+            "deaths": 10,
+            "specials": 3,
+            "paint": 1048,
+            "weapon": "hissen_hue"
+          },
+          "truth": {
+            "team": "enemy",
+            "is_self": false,
+            "weapon": "Tri-Slosher Nouveau",
+            "kill": 13,
+            "death": 10,
+            "assist": 2,
+            "special": 3,
+            "paint": 1048
+          },
+          "values": {
+            "kills": {
+              "local": 13,
+              "truth": 13,
+              "ok": true
+            },
+            "deaths": {
+              "local": 10,
+              "truth": 10,
+              "ok": true
+            },
+            "specials": {
+              "local": 3,
+              "truth": 3,
+              "ok": true
+            },
+            "paint": {
+              "local": 1048,
+              "truth": 1048,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "bottom",
+            "rank": 1,
+            "me": false,
+            "kills": 11,
+            "deaths": 10,
+            "specials": 3,
+            "paint": 921,
+            "weapon": "hydra"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": false,
+            "weapon": "Hydra Splatling",
+            "kill": 11,
+            "death": 10,
+            "assist": 2,
+            "special": 3,
+            "paint": 921
+          },
+          "values": {
+            "kills": {
+              "local": 11,
+              "truth": 11,
+              "ok": true
+            },
+            "deaths": {
+              "local": 10,
+              "truth": 10,
+              "ok": true
+            },
+            "specials": {
+              "local": 3,
+              "truth": 3,
+              "ok": true
+            },
+            "paint": {
+              "local": 921,
+              "truth": 921,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "bottom",
+            "rank": 2,
+            "me": false,
+            "kills": 14,
+            "deaths": 14,
+            "specials": 2,
+            "paint": 892,
+            "weapon": "nova_neo"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": false,
+            "weapon": "Luna Blaster Neo",
+            "kill": 14,
+            "death": 14,
+            "assist": 0,
+            "special": 2,
+            "paint": 892
+          },
+          "values": {
+            "kills": {
+              "local": 14,
+              "truth": 14,
+              "ok": true
+            },
+            "deaths": {
+              "local": 14,
+              "truth": 14,
+              "ok": true
+            },
+            "specials": {
+              "local": 2,
+              "truth": 2,
+              "ok": true
+            },
+            "paint": {
+              "local": 892,
+              "truth": 892,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "bottom",
+            "rank": 3,
+            "me": false,
+            "kills": 9,
+            "deaths": 13,
+            "specials": 1,
+            "paint": 708,
+            "weapon": "hotblaster"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": false,
+            "weapon": "Blaster",
+            "kill": 9,
+            "death": 13,
+            "assist": 3,
+            "special": 1,
+            "paint": 708
+          },
+          "values": {
+            "kills": {
+              "local": 9,
+              "truth": 9,
+              "ok": true
+            },
+            "deaths": {
+              "local": 13,
+              "truth": 13,
+              "ok": true
+            },
+            "specials": {
+              "local": 1,
+              "truth": 1,
+              "ok": true
+            },
+            "paint": {
+              "local": 708,
+              "truth": 708,
+              "ok": true
+            }
+          }
+        },
+        {
+          "local": {
+            "team": "self",
+            "side": "bottom",
+            "rank": 4,
+            "me": true,
+            "kills": 6,
+            "deaths": 8,
+            "specials": 5,
+            "paint": 1400,
+            "weapon": "order_shooter_replica"
+          },
+          "truth": {
+            "team": "self",
+            "is_self": true,
+            "weapon": "Order Shot Replica",
+            "kill": 6,
+            "death": 8,
+            "assist": 2,
+            "special": 5,
+            "paint": 1400
+          },
+          "values": {
+            "kills": {
+              "local": 6,
+              "truth": 6,
+              "ok": true
+            },
+            "deaths": {
+              "local": 8,
+              "truth": 8,
+              "ok": true
+            },
+            "specials": {
+              "local": 5,
+              "truth": 5,
+              "ok": true
+            },
+            "paint": {
+              "local": 1400,
+              "truth": 1400,
+              "ok": true
+            }
+          }
+        }
+      ],
+      "local_outcome": "LOSE",
+      "truth_outcome": "LOSE",
+      "local_stage": "amabi",
+      "truth_stage": "Hagglefish Market",
+      "local_rule": null,
+      "truth_rule": "LOFT",
+      "hud": {
+        "kills": 4,
+        "deaths": 0,
+        "specials": 5
+      },
+      "truth_self": {
+        "kills": 6,
+        "deaths": 8,
+        "assists": 2,
+        "ka": 8,
+        "specials": 5,
+        "paint": 1400
+      }
+    }
+  ]
+}

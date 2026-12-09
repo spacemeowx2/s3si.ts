@@ -1,0 +1,125 @@
+{
+  "match_id": "2026-12-01_08-07-44",
+  "video": "E:\\recording\\2026-12-01 08-07-44.mkv",
+  "source": "s3-analyzer",
+  "ui_lang": "zh-Hans",
+  "start_s": 0.03333333333333333,
+  "end_s": 302.73333333333335,
+  "scoreboard_s": 342.53333333333336,
+  "stage_key": "amabi",
+  "outcome": "LOSE",
+  "rule": null,
+  "knockout": null,
+  "hud": {
+    "kills": 4,
+    "deaths": 0,
+    "specials": 5
+  },
+  "self": {
+    "team": "self",
+    "side": "bottom",
+    "rank": 4,
+    "me": true,
+    "kills": 6,
+    "deaths": 8,
+    "specials": 5,
+    "paint": 1400,
+    "weapon": "order_shooter_replica"
+  },
+  "players": [
+    {
+      "team": "enemy",
+      "side": "top",
+      "rank": 1,
+      "me": false,
+      "kills": 20,
+      "deaths": 6,
+      "specials": 4,
+      "paint": 1077,
+      "weapon": "kugelschreiber"
+    },
+    {
+      "team": "enemy",
+      "side": "top",
+      "rank": 2,
+      "me": false,
+      "kills": 16,
+      "deaths": 7,
+      "specials": 3,
+      "paint": 923,
+      "weapon": "nova_neo"
+    },
+    {
+      "team": "enemy",
+      "side": "top",
+      "rank": 3,
+      "me": false,
+      "kills": 16,
+      "deaths": 10,
+      "specials": 4,
+      "paint": 1203,
+      "weapon": "order_shooter_replica"
+    },
+    {
+      "team": "enemy",
+      "side": "top",
+      "rank": 4,
+      "me": false,
+      "kills": 13,
+      "deaths": 10,
+      "specials": 3,
+      "paint": 1048,
+      "weapon": "hissen_hue"
+    },
+    {
+      "team": "self",
+      "side": "bottom",
+      "rank": 1,
+      "me": false,
+      "kills": 11,
+      "deaths": 10,
+      "specials": 3,
+      "paint": 921,
+      "weapon": "hydra"
+    },
+    {
+      "team": "self",
+      "side": "bottom",
+      "rank": 2,
+      "me": false,
+      "kills": 14,
+      "deaths": 14,
+      "specials": 2,
+      "paint": 892,
+      "weapon": "nova_neo"
+    },
+    {
+      "team": "self",
+      "side": "bottom",
+      "rank": 3,
+      "me": false,
+      "kills": 9,
+      "deaths": 13,
+      "specials": 1,
+      "paint": 708,
+      "weapon": "hotblaster"
+    },
+    {
+      "team": "self",
+      "side": "bottom",
+      "rank": 4,
+      "me": true,
+      "kills": 6,
+      "deaths": 8,
+      "specials": 5,
+      "paint": 1400,
+      "weapon": "order_shooter_replica"
+    }
+  ],
+  "counts": {
+    "match_start": 1,
+    "hud_deaths": 1,
+    "result": 8,
+    "match_end": 1
+  }
+}

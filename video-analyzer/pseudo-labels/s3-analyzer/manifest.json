@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "source": "s3-analyzer",
+  "tool": "video-analyzer/tools/s3analyzer_label/convert.ts",
+  "generated_at": "2026-12-09T03:13:11.435Z",
+  "ui_lang": "zh-Hans",
+  "matches": [
+    {
+      "match_id": "2026-12-01_08-07-44",
+      "video": "E:\\recording\\2026-12-01 08-07-44.mkv",
+      "scoreboard": true,
+      "players": 8
+    },
+    {
+      "match_id": "2026-12-04_14-25-56",
+      "video": "E:\\recording\\2026-12-04 14-25-56.mkv",
+      "scoreboard": true,
+      "players": 8
+    }
+  ],
+  "files": {
+    "2026-12-01_08-07-44.jsonl": {
+      "bytes": 2737,
+      "sha256": "33cd0189124009ba12a3009b97424533e8f7eace34d071eb0a19534290726d6a"
+    },
+    "2026-12-04_14-25-56.jsonl": {
+      "bytes": 2712,
+      "sha256": "6a0a3854fc8ce01c83ccac50224fc07604f1939b5b1a3bc325867432d64a034b"
+    }
+  }
+}

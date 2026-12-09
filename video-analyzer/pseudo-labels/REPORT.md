@@ -6,6 +6,8 @@
 - 交付物：`video-analyzer/tools/scanner_label/`（采集 + 转换 + 比对）、`video-analyzer/pseudo-labels/`（3 局伪标签 1607 行、manifest、比对结果）
 - 所有中间文件（重封装 mp4、解压的 zip、抽帧、浏览器 profile）都在 `%TEMP%\scanner-lab\`，没有进入仓库
 
+> 第二轮换了一个独立实现交叉验证结算表：见 [S3-ANALYZER.md](S3-ANALYZER.md)。8 人 × 4 栏 64/64 与 SplatNet 真值一致，独立复核了本文 §6.1 的死亡矩阵。
+
 ---
 
 ## 0. 结论摘要

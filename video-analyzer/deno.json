@@ -10,6 +10,9 @@
     "test": "deno test --allow-read --allow-write --allow-net=127.0.0.1 --allow-ffi --allow-env live_next/",
     "labels:convert": "deno run --allow-read --allow-write tools/scanner_label/convert.ts --ui-lang zh-Hans",
     "labels:compare": "deno run --allow-read --allow-write --allow-env tools/scanner_label/compare.ts",
-    "labels:test": "deno test --allow-read tools/scanner_label/"
+    "labels:test": "deno test --allow-read tools/scanner_label/",
+    "labels:s3:convert": "deno run --allow-read --allow-write tools/s3analyzer_label/convert.ts",
+    "labels:s3:compare": "deno run --allow-read --allow-write tools/s3analyzer_label/compare.ts",
+    "labels:s3:test": "deno test --allow-read --allow-write --allow-run tools/s3analyzer_label/"
   }
 }

@@ -1,0 +1,125 @@
+{
+  "match_id": "2026-12-04_14-25-56",
+  "video": "E:\\recording\\2026-12-04 14-25-56.mkv",
+  "source": "s3-analyzer",
+  "ui_lang": "zh-Hans",
+  "start_s": 71.73333333333333,
+  "end_s": 269.1333333333333,
+  "scoreboard_s": 297.8333333333333,
+  "stage_key": "amabi",
+  "outcome": "LOSE",
+  "rule": null,
+  "knockout": null,
+  "hud": {
+    "kills": 2,
+    "deaths": 0,
+    "specials": 2
+  },
+  "self": {
+    "team": "self",
+    "side": "bottom",
+    "rank": 3,
+    "me": true,
+    "kills": 3,
+    "deaths": 5,
+    "specials": 3,
+    "paint": 861,
+    "weapon": "order_shooter_replica"
+  },
+  "players": [
+    {
+      "team": "enemy",
+      "side": "top",
+      "rank": 1,
+      "me": false,
+      "kills": 12,
+      "deaths": 3,
+      "specials": 3,
+      "paint": 944,
+      "weapon": "sshooter"
+    },
+    {
+      "team": "enemy",
+      "side": "top",
+      "rank": 2,
+      "me": false,
+      "kills": 11,
+      "deaths": 6,
+      "specials": 1,
+      "paint": 694,
+      "weapon": "nautilus79"
+    },
+    {
+      "team": "enemy",
+      "side": "top",
+      "rank": 3,
+      "me": false,
+      "kills": 9,
+      "deaths": 4,
+      "specials": 2,
+      "paint": 597,
+      "weapon": "hokusai_hue"
+    },
+    {
+      "team": "enemy",
+      "side": "top",
+      "rank": 4,
+      "me": false,
+      "kills": 1,
+      "deaths": 5,
+      "specials": 2,
+      "paint": 634,
+      "weapon": "52gal"
+    },
+    {
+      "team": "self",
+      "side": "bottom",
+      "rank": 1,
+      "me": false,
+      "kills": 9,
+      "deaths": 7,
+      "specials": 1,
+      "paint": 620,
+      "weapon": null
+    },
+    {
+      "team": "self",
+      "side": "bottom",
+      "rank": 2,
+      "me": false,
+      "kills": 6,
+      "deaths": 8,
+      "specials": 0,
+      "paint": 627,
+      "weapon": "nautilus79"
+    },
+    {
+      "team": "self",
+      "side": "bottom",
+      "rank": 3,
+      "me": true,
+      "kills": 3,
+      "deaths": 5,
+      "specials": 3,
+      "paint": 861,
+      "weapon": "order_shooter_replica"
+    },
+    {
+      "team": "self",
+      "side": "bottom",
+      "rank": 4,
+      "me": false,
+      "kills": 4,
+      "deaths": 5,
+      "specials": 3,
+      "paint": 769,
+      "weapon": "fincent_hue"
+    }
+  ],
+  "counts": {
+    "match_start": 1,
+    "hud_deaths": 1,
+    "result": 8,
+    "match_end": 1
+  }
+}
