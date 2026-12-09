@@ -514,7 +514,8 @@ export async function runGuiRuntimeVerification(
       // Settings must stay editable and savable while the upload runs.
       await page.eval(`(() => {
         const tabs = Array.from(document.querySelectorAll("nav.tabs button.tab"));
-        if (tabs[1]) tabs[1].click();
+        const settings = tabs.find((tab) => (tab.textContent || "").includes("设置"));
+        if (settings) settings.click();
       })()`);
       await new Promise((r) => setTimeout(r, 250));
 
@@ -850,6 +851,148 @@ export async function runGuiRuntimeVerification(
         details:
           "Verified ⌘K palette filtering and grouping, Escape dismissal, the ? shortcut sheet, optimistic pause, and undo-first recovery.",
         screenshots: [paletteShot, undoShot],
+        assertions,
+      });
+    }
+
+    // Scenario 1E: Local battle history & one-click export enable
+    {
+      const t0 = performance.now();
+      const openedHistory = await page.eval<boolean>(`(() => {
+        const tab = Array.from(document.querySelectorAll("nav.tabs button.tab"))
+          .find((el) => (el.textContent || "").includes("战绩"));
+        if (!tab) return false;
+        tab.click();
+        return true;
+      })()`);
+      await page.waitFor(
+        `Boolean(document.querySelector(".battle-row"))`,
+        3000,
+        "Battle history rows",
+      );
+      await new Promise((r) => setTimeout(r, 200));
+
+      const history = await page.eval<{
+        rows: number;
+        summary: string;
+        hasCoop: boolean;
+        hasWin: boolean;
+        hasLoss: boolean;
+        badge: string;
+      }>(`(() => {
+        const rows = Array.from(document.querySelectorAll(".history-list .battle-row"));
+        const text = document.body.innerText;
+        return {
+          rows: rows.length,
+          summary: document.querySelector(".history-summary")?.innerText || "",
+          hasCoop: rows.some((row) => (row.textContent || "").includes("全清") || (row.textContent || "").includes("打工")),
+          hasWin: rows.some((row) => (row.textContent || "").includes("胜利")),
+          hasLoss: rows.some((row) => (row.textContent || "").includes("失败")),
+          badge: document.querySelector("nav.tabs .tab-count")?.textContent || "",
+        };
+      })()`);
+      const historyInv = await checkDomInvariants(page);
+      const historyShot = join(screenshotsDir, "01f-battle-history-zh.png");
+      await page.screenshot(historyShot);
+      screenshots.push({
+        name: "01f-battle-history-zh.png",
+        path: historyShot,
+        caption:
+          "Battle history read from local export files: result, mode, stage, K/D",
+      });
+
+      // A profile created before local export existed gets a one-click enable.
+      await page.eval(`(() => {
+        const target = Array.from(document.querySelectorAll(".profile-list .profile-item"))
+          .find((el) => (el.textContent || "").includes("Fresh Squid"));
+        target?.click();
+      })()`);
+      await new Promise((r) => setTimeout(r, 300));
+      await page.eval(`window.__verifyBridge.clearCalls()`);
+      const ctaVisible = await page.eval<boolean>(
+        `Boolean(document.querySelector(".history-empty")) &&
+         (document.querySelector(".history-empty")?.innerText || "").includes("开启本地导出")`,
+      );
+      const enableShot = join(screenshotsDir, "01g-enable-local-export-zh.png");
+      await page.screenshot(enableShot);
+      screenshots.push({
+        name: "01g-enable-local-export-zh.png",
+        path: enableShot,
+        caption:
+          "History offers a one-click local export enable for older profiles",
+      });
+      await page.eval(
+        `document.querySelector(".history-empty .btn.primary")?.click()`,
+      );
+      await page.waitFor(
+        `Boolean(document.querySelector(".history-list .battle-row"))`,
+        3000,
+        "Battle rows after enabling export",
+      );
+      const enabledSave = await page.eval<{ exporters?: string[] } | null>(
+        `(() => {
+        const calls = window.__verifyBridge.getCalls().filter((c) => c.method === "S3SI.SaveProfile");
+        return calls.length ? calls[calls.length - 1].args[0] : null;
+      })()`,
+      );
+
+      const assertions = [
+        {
+          name: "Battles tab renders outcome rows from local export",
+          passed: openedHistory && history.rows >= 5,
+          detail: `rows=${history.rows}`,
+        },
+        {
+          name: "History summary reports win rate and record",
+          passed: history.summary.includes("胜率") &&
+            history.summary.includes("胜") &&
+            history.summary.includes("负"),
+          detail: history.summary,
+        },
+        {
+          name: "VS wins/losses and a Salmon Run record are visible",
+          passed: history.hasWin && history.hasLoss && history.hasCoop,
+          detail: JSON.stringify(history),
+        },
+        {
+          name: "Tab badge shows the recorded battle count",
+          passed: Number(history.badge) >= 5,
+          detail: `badge=${history.badge}`,
+        },
+        {
+          name: "History layout invariants hold",
+          passed: historyInv.horizontalOverflowPx <= 2 &&
+            historyInv.clippedControls.length === 0 &&
+            historyInv.leakedPlaceholders.length === 0,
+          detail: historyInv.clippedControls.join("; "),
+        },
+        {
+          name: "Older profiles get a local export call-to-action",
+          passed: ctaVisible,
+        },
+        {
+          name:
+            "Enabling local export saves the file exporter and loads battles",
+          passed: Boolean(enabledSave?.exporters?.includes("file")),
+          detail: JSON.stringify(enabledSave),
+        },
+        {
+          name: "Zero console/page errors",
+          passed: page.consoleErrors.length === 0 &&
+            page.pageErrors.length === 0,
+          detail: [...page.pageErrors, ...page.consoleErrors.map((e) => e.text)]
+            .join("; "),
+        },
+      ];
+      scenarios.push({
+        id: "gui-battle-history-cdp",
+        name: "GUI Battle History from Local Export (CDP)",
+        featureId: "gui.profiles",
+        status: assertions.every((a) => a.passed) ? "pass" : "fail",
+        durationMs: Math.round(performance.now() - t0),
+        details:
+          "Verified battle rows and summary from local export files, the tab count badge, and the one-click enable path for older profiles.",
+        screenshots: [historyShot, enableShot],
         assertions,
       });
     }

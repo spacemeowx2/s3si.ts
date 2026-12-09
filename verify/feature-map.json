@@ -87,9 +87,11 @@
         "gui/src/",
         "gui/scripts/build-s3si.ts",
         "gui/mygo.config.ts",
-        ".github/workflows/gui.yaml"
+        ".github/workflows/gui.yaml",
+        "gui/history.go",
+        "gui/history_test.go"
       ],
-      "description": "Multi-profile desktop shell built with MyGo + React: Nintendo sign-in, scheduled uploads, plain-language status console, cancellable uploads, a beginner 3-step quick setup card, a context-aware ⌘K command palette, undo-first toasts, diagnostics kept behind progressive disclosure, restored workspace/scroll state, and trilingual i18n (zh-CN/en/ja). Settings stay editable and savable while an upload runs.",
+      "description": "Multi-profile desktop shell built with MyGo + React: Nintendo sign-in, scheduled uploads, plain-language status console, user-facing battle history read from local export files, cancellable uploads, a beginner 3-step quick setup card, a context-aware ⌘K command palette, undo-first toasts, diagnostics kept behind progressive disclosure, restored workspace/scroll state, and trilingual i18n (zh-CN/en/ja). Settings stay editable and savable while an upload runs.",
       "invariants": [
         "gui/src/ renderer must never import Node/Deno/video-analyzer modules",
         "Product code under gui/src/ must never call or import useEffect/useLayoutEffect (only gui/src/framework/ primitives may wrap effects with deterministic cleanup)",
@@ -105,7 +107,9 @@
         "Profile home answers health, next run and last result in one console surface; technical paths, tokens and logs stay behind progressive disclosure",
         "⌘K / Ctrl+K opens a context-aware command palette with search, grouped intents, recent commands, and Escape dismissal; ? lists every shortcut",
         "Pause/resume auto-upload applies optimistically, rolls back on RPC failure, and offers inline Undo instead of a confirmation dialog",
-        "The renderer restores the last workspace, tab, profile, and scroll position instead of resetting to the top"
+        "The renderer restores the last workspace, tab, profile, and scroll position instead of resetting to the top",
+        "Local battle history is read from the file exporter's JSON files and rendered as outcome rows (mode, stage, K/D, weapon), never raw logs",
+        "New and imported profiles enable the local file exporter by default; older profiles get a one-click enable action in the Battles tab"
       ],
       "uiSelectors": {
         "sidebar": "aside.sidebar",
@@ -125,7 +129,11 @@
         "statusConsole": ".console",
         "consoleMetrics": ".console-metrics",
         "profileMenu": ".menu",
-        "diagnosticsDialog": ".diagnostics"
+        "diagnosticsDialog": ".diagnostics",
+        "historyTab": ".history",
+        "battleRow": ".battle-row",
+        "historySummary": ".history-summary",
+        "historyEmpty": ".history-empty"
       },
       "verifiers": [
         "static:gui-typecheck",
@@ -137,7 +145,8 @@
         "guardrail:I18N-PARITY",
         "guardrail:I18N-BACKEND-COVERAGE",
         "runtime:gui-profiles-cdp",
-        "runtime:gui-command-palette-cdp"
+        "runtime:gui-command-palette-cdp",
+        "runtime:gui-battle-history-cdp"
       ]
     },
     {

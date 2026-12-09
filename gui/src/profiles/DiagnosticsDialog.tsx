@@ -147,10 +147,6 @@ export function DiagnosticsDialog({
             </button>
           </div>
           <div className="diagnostics-actions">
-            <button type="button" className="btn small" onClick={() => void copyDiagnostics()} disabled={copying}>
-              {copying ? <Spinner size={14} /> : <Icon name="copy" size={15} />}
-              {t("diagnostics.copy")}
-            </button>
             <button
               type="button"
               className="btn small ghost"
@@ -184,7 +180,13 @@ export function DiagnosticsDialog({
           )}
         </div>
 
-        <p className="diagnostics-hint">{t("diagnostics.hint")}</p>
+        <div className="diagnostics-foot">
+          <p className="diagnostics-hint">{t("diagnostics.hint")}</p>
+          <button type="button" className="text-btn" onClick={() => void copyDiagnostics()} disabled={copying}>
+            {copying ? <Spinner size={12} /> : null}
+            {t("diagnostics.copy")}
+          </button>
+        </div>
       </div>
     </Modal>
   );

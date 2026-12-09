@@ -3,6 +3,7 @@ import {
   S3SI,
   events,
   type AppInfo,
+  type HistoryView,
   type LiveStatus,
   type LogEntry,
   type LoginUpdate,
@@ -11,6 +12,7 @@ import {
 } from "./mygo";
 import { isLanguage, setLanguage, t, tb, tp, useI18n } from "./i18n";
 import {
+  useAsyncResource,
   useAsyncValue,
   useBodyClass,
   useHotkey,
@@ -20,7 +22,7 @@ import {
   usePersistedNav,
   useTimedCallback,
 } from "./framework/hooks";
-import { type AppCommand, useCommands } from "./framework/commands";
+import { useCommands } from "./framework/commands";
 import { cls, errText, fmtRelative, modLabel, shortVersion } from "./utils/format";
 import { readNav, type AppView } from "./utils/store";
 import { Icon } from "./components/icons";
@@ -31,6 +33,8 @@ import { EXPORTERS, profileStatus, type Tab, type Toast } from "./profiles/model
 import { Overview } from "./profiles/Overview";
 import { ProfileSettings } from "./profiles/ProfileSettings";
 import { DiagnosticsDialog } from "./profiles/DiagnosticsDialog";
+import { HistoryTab } from "./profiles/HistoryTab";
+import { buildAppCommands } from "./profiles/commands";
 import { UpdateDialog } from "./profiles/UpdateDialog";
 import {
   ConsentDialog,
@@ -97,6 +101,11 @@ export default function App() {
     EMPTY_LOGS,
   );
 
+  const history = useAsyncResource<HistoryView>(
+    selected?.id ?? null,
+    (id) => S3SI.history(id, 60),
+  );
+
   const notify = useCallback((kind: Toast["kind"], message: string, action?: Toast["action"]) => {
     const id = ++toastSeq.current;
     setToasts((list) => [...list.slice(-3), { id, kind, message, action }]);
@@ -140,6 +149,7 @@ export default function App() {
   const applyProfiles = useCallback((list: ProfileView[]) => {
     setProfiles(list);
     setProfilesLoaded(true);
+    history.refresh();
     const current = selectedIdRef.current;
     const next = current && list.some((p) => p.id === current) ? current : list[0]?.id ?? null;
     if (next !== current) {
@@ -149,7 +159,7 @@ export default function App() {
         if (contentRef.current) contentRef.current.scrollTop = 0;
       });
     }
-  }, []);
+  }, [history.refresh]);
 
   const refreshProfiles = useCallback(async () => {
     try {
@@ -180,7 +190,10 @@ export default function App() {
     void S3SI.liveStatus().then(setLiveStatus).catch(() => undefined);
   };
 
-  const selectTab = (nextTab: Tab) => navigate({ tab: nextTab });
+  const selectTab = (nextTab: Tab) => {
+    if (nextTab === "battles") history.refresh();
+    navigate({ tab: nextTab });
+  };
 
   useMountTask(async () => {
     try {
@@ -420,171 +433,29 @@ export default function App() {
 
   usePersistedNav({ view, tab, profileId: selectedId });
 
-  const commands = useMemo<AppCommand[]>(() => {
-    const list: AppCommand[] = [];
-    const profileGroup = t("command.groupProfile");
-    const goGroup = t("command.groupNavigate");
-    const appGroup = t("command.groupApp");
-
-    if (selected) {
-      const profile = selected;
-      list.push({
-        id: "profile.upload",
-        label: profile.running ? t("profile.cancelUpload") : t("overview.uploadNow"),
-        group: profileGroup,
-        icon: profile.running ? "x" : "upload",
-        shortcut: modLabel("↵"),
-        keywords: ["upload", "run", "now", "cancel"],
-        hint: profileStatus(profile).label,
-        priority: 5,
-        run: () => {
-          if (profile.running) {
-            void runAction(() => S3SI.cancelRun(profile.id), t("profile.canceledToast"));
-          } else if (!profile.setupError) {
-            void runAction(() => S3SI.runNow(profile.id));
-          }
-        },
-      });
-      list.push({
-        id: "profile.toggle",
-        label: profile.enabled ? t("overview.pauseAuto") : t("overview.resumeAuto"),
-        group: profileGroup,
-        icon: profile.enabled ? "pause" : "play",
-        keywords: ["pause", "resume", "auto", "schedule"],
-        priority: 5,
-        run: () => toggleEnabled(profile),
-      });
-      list.push({
-        id: "profile.login",
-        label: profile.hasGToken ? t("profile.relogin") : t("profile.loginNintendo"),
-        group: profileGroup,
-        icon: "login",
-        keywords: ["login", "nintendo", "token"],
-        disabled: profile.running,
-        priority: 5,
-        run: () => startLogin(profile),
-      });
-      list.push({
-        id: "profile.splatnet",
-        label: t("profile.splatnet"),
-        group: profileGroup,
-        icon: "external",
-        keywords: ["splatnet", "browser"],
-        disabled: !profile.hasGToken,
-        priority: 5,
-        run: () => void runAction(() => S3SI.openSplatnet(profile.id)),
-      });
-      list.push({
-        id: "profile.folder",
-        label: t("command.openFolder"),
-        group: profileGroup,
-        icon: "folder",
-        keywords: ["folder", "files", "path"],
-        priority: 5,
-        run: () => void runAction(() => S3SI.openProfileDir(profile.id)),
-      });
-      list.push({
-        id: "profile.diagnostics",
-        label: t("diagnostics.open"),
-        group: profileGroup,
-        icon: "terminal",
-        keywords: ["diagnostics", "logs", "troubleshoot", "support"],
-        priority: 5,
-        run: () => setDiagnosticsFor(profile),
-      });
-      list.push({
-        id: "profile.delete",
-        label: t("profile.deleteTitle"),
-        group: profileGroup,
-        icon: "trash",
-        keywords: ["delete", "remove"],
-        priority: 5,
-        run: () => setDeleteFor(profile),
-      });
-    }
-
-    list.push({
-      id: "nav.live",
-      label: t("command.goLive"),
-      group: goGroup,
-      icon: "broadcast",
-      shortcut: modLabel("L"),
-      keywords: ["live", "obs", "overlay", "stream"],
-      run: selectLive,
-    });
-    for (const profile of profiles) {
-      list.push({
-        id: `nav.profile.${profile.id}`,
-        label: profile.name,
-        group: goGroup,
-        hint: profileStatus(profile).label,
-        keywords: [profile.id, "profile", "account"],
-        run: () => selectProfile(profile.id),
-      });
-    }
-    if (selected) {
-      list.push({
-        id: "nav.overview",
-        label: t("command.goOverview"),
-        group: goGroup,
-        shortcut: modLabel("1"),
-        run: () => selectTab("overview"),
-      });
-      list.push({
-        id: "nav.settings",
-        label: t("command.goSettings"),
-        group: goGroup,
-        shortcut: modLabel("2"),
-        run: () => selectTab("settings"),
-      });
-    }
-
-    list.push({
-      id: "app.newProfile",
-      label: t("nav.newProfile"),
-      group: appGroup,
-      icon: "plus",
-      shortcut: modLabel("N"),
-      keywords: ["new", "create", "profile", "account"],
-      run: () => setCreating(true),
-    });
-    list.push({
-      id: "app.import",
-      label: t("nav.importConfig"),
-      group: appGroup,
-      icon: "download",
-      keywords: ["import", "profile.json"],
-      run: () => void importProfile(),
-    });
-    list.push({
-      id: "app.dataDir",
-      label: t("nav.dataDir"),
-      group: appGroup,
-      icon: "folder",
-      keywords: ["data", "folder"],
-      run: () => void runAction(() => S3SI.openDataDir()),
-    });
-    list.push({
-      id: "app.settings",
-      label: t("app.settingsTitle"),
-      group: appGroup,
-      icon: "settings",
-      keywords: ["settings", "update", "language", "runtime"],
-      run: () => setUpdateOpen(true),
-    });
-    list.push({
-      id: "app.shortcuts",
-      label: t("command.shortcuts"),
-      group: appGroup,
-      icon: "keyboard",
-      shortcut: "?",
-      keywords: ["keyboard", "keys", "help"],
-      run: () => setShortcutsOpen(true),
-    });
-
-    return list;
-  }, [selected, profiles, view, tab, runtime, appInfo, setProfileEnabled]);
-
+  const commands = buildAppCommands(selected, profiles, {
+    upload: (profile) => {
+      if (profile.running) {
+        void runAction(() => S3SI.cancelRun(profile.id), t("profile.canceledToast"));
+      } else if (!profile.setupError) {
+        void runAction(() => S3SI.runNow(profile.id));
+      }
+    },
+    toggleEnabled,
+    login: startLogin,
+    openSplatnet: (profile) => void runAction(() => S3SI.openSplatnet(profile.id)),
+    openFolder: (profile) => void runAction(() => S3SI.openProfileDir(profile.id)),
+    openDiagnostics: (profile) => setDiagnosticsFor(profile),
+    deleteProfile: (profile) => setDeleteFor(profile),
+    selectLive,
+    selectProfile,
+    selectTab,
+    newProfile: () => setCreating(true),
+    importProfile: () => void importProfile(),
+    openDataDir: () => void runAction(() => S3SI.openDataDir()),
+    openSettings: () => setUpdateOpen(true),
+    openShortcuts: () => setShortcutsOpen(true),
+  });
   useCommands(commands);
 
   useHotkey("mod+k", () => {
@@ -608,6 +479,11 @@ export default function App() {
   }, { allowInEditable: true });
 
   useHotkey("mod+2", () => {
+    if (secondaryModalOpen || paletteOpen || !selected) return;
+    selectTab("battles");
+  }, { allowInEditable: true });
+
+  useHotkey("mod+3", () => {
     if (secondaryModalOpen || paletteOpen || !selected) return;
     selectTab("settings");
   }, { allowInEditable: true });
@@ -986,6 +862,16 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  className={cls("tab", tab === "battles" && "active")}
+                  onClick={() => selectTab("battles")}
+                >
+                  {t("tabs.battles")}
+                  {history.value && history.value.total > 0 ? (
+                    <span className="tab-count">{history.value.total}</span>
+                  ) : null}
+                </button>
+                <button
+                  type="button"
                   className={cls("tab", tab === "settings" && "active")}
                   onClick={() => selectTab("settings")}
                 >
@@ -998,13 +884,33 @@ export default function App() {
                   <Overview
                     profile={selected}
                     now={now}
-                    logs={logs}
+                    battles={history.value?.items.slice(0, 3) ?? []}
+                    battlesLoading={history.loading}
+                    localExport={selected.exporters.includes("file")}
                     onLogin={() => startLogin(selected)}
                     onSplatnet={() => void runAction(() => S3SI.openSplatnet(selected.id))}
                     onRun={() => void runAction(() => S3SI.runNow(selected.id))}
                     onToggle={() => void toggleEnabled(selected)}
                     onOpenFolder={() => void runAction(() => S3SI.openProfileDir(selected.id))}
+                    onBattles={() => selectTab("battles")}
                     onDiagnostics={() => setDiagnosticsFor(selected)}
+                    notify={notify}
+                  />
+                ) : null}
+
+                {tab === "battles" ? (
+                  <HistoryTab
+                    key={selected.id}
+                    profile={selected}
+                    history={history.value}
+                    loading={history.loading}
+                    error={history.error}
+                    onRefresh={history.refresh}
+                    onSaved={(profile) => {
+                      setProfiles((list) => list.map((x) => (x.id === profile.id ? profile : x)));
+                    }}
+                    onOpenFolder={() => void runAction(() => S3SI.openProfileDir(selected.id))}
+                    onRun={() => void runAction(() => S3SI.runNow(selected.id))}
                     notify={notify}
                   />
                 ) : null}

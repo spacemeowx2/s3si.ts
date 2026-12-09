@@ -49,7 +49,7 @@
       profilePath: "/tmp/s3si-verify-data/profiles/prof-main/profile.json",
       enabled: true,
       intervalMinutes: 15,
-      exporters: ["stat.ink"],
+      exporters: ["stat.ink", "file"],
       userLang: "zh-CN",
       nxapiClientId: "",
       statInkApiKey: "test-key",
@@ -243,11 +243,114 @@
     hasLayout: false,
   };
 
+  const nowMs = Date.now();
+  const sampleBattle = (index, overrides) => ({
+    id: `battle-${index}`,
+    kind: "VS",
+    playedAt: new Date(nowMs - index * 3600_000).toISOString(),
+    mode: "BANKARA",
+    rule: "Splat Zones",
+    stage: "Scorch Gorge",
+    result: "WIN",
+    knockout: "NEITHER",
+    duration: 180,
+    kills: 7,
+    deaths: 3,
+    assists: 2,
+    specials: 4,
+    weapon: "Splattershot Jr.",
+    grade: "",
+    goldenEggs: 0,
+    powerEggs: 0,
+    boss: "",
+    cleared: false,
+    waves: 0,
+    ...overrides,
+  });
+  let historyItems = [
+    sampleBattle(0, {
+      rule: "Splat Zones",
+      stage: "Scorch Gorge",
+      result: "WIN",
+      knockout: "WIN",
+      kills: 9,
+      deaths: 2,
+    }),
+    sampleBattle(1, {
+      mode: "REGULAR",
+      rule: "Turf War",
+      stage: "MakoMart",
+      result: "LOSE",
+      knockout: "NEITHER",
+      kills: 3,
+      deaths: 6,
+      weapon: "Aerospray MG",
+    }),
+    sampleBattle(2, {
+      mode: "X_MATCH",
+      rule: "Tower Control",
+      stage: "Museum d'Alfonsino",
+      result: "WIN",
+      knockout: "NEITHER",
+      kills: 8,
+      deaths: 4,
+      weapon: "Splat Dualies",
+    }),
+    sampleBattle(3, {
+      kind: "COOP",
+      mode: "REGULAR",
+      rule: "REGULAR",
+      stage: "Spawning Grounds",
+      result: "CLEARED",
+      cleared: true,
+      waves: 0,
+      kills: 0,
+      deaths: 0,
+      weapon: "Splattershot",
+      grade: "Profreshional +1",
+      goldenEggs: 42,
+      powerEggs: 860,
+      boss: "King Salmonid",
+      duration: 0,
+    }),
+    sampleBattle(4, {
+      mode: "REGULAR",
+      rule: "Turf War",
+      stage: "Hammerhead Bridge",
+      result: "WIN",
+      knockout: "NEITHER",
+      kills: 5,
+      deaths: 4,
+      weapon: "Splattershot Jr.",
+    }),
+    sampleBattle(5, {
+      mode: "BANKARA",
+      rule: "Rainmaker",
+      stage: "Undertow Spillway",
+      result: "LOSE",
+      knockout: "LOSE",
+      kills: 2,
+      deaths: 7,
+      weapon: "Splattershot Jr.",
+    }),
+  ];
+
   const handlers = {
     "S3SI.AppInfo": () => ({ ...appInfo }),
     "S3SI.Profiles": () => cloneProfiles(),
     "S3SI.Runtime": () => ({ ...runtimeView }),
     "S3SI.Logs": () => [],
+    "S3SI.History": (id, limit) => {
+      const profile = profiles.find((p) => p.id === id);
+      const enabled = Boolean(
+        profile && (profile.exporters || []).includes("file"),
+      );
+      return {
+        items: enabled ? historyItems.slice(0, Math.max(1, limit)) : [],
+        total: enabled ? historyItems.length : 0,
+        exportPath: `/tmp/s3si-verify-data/profiles/${id}/export`,
+      };
+    },
     "S3SI.SaveProfile": (input) => {
       const index = profiles.findIndex((p) => p.id === input.id);
       if (index < 0) throw new Error("profile 不存在");
@@ -475,6 +578,9 @@
       liveOverlayHtml = String(html);
     },
     getProfiles: () => cloneProfiles(),
+    setHistory: (items) => {
+      historyItems = Array.isArray(items) ? items.slice() : [];
+    },
     setProfileRunning: (id, running) => {
       const profile = profiles.find((p) => p.id === id);
       if (!profile) return false;

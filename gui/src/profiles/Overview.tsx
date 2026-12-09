@@ -1,9 +1,8 @@
 import { useState } from "react";
-import type { LogEntry, ProfileView } from "../mygo";
+import type { BattleRecord, ProfileView } from "../mygo";
 import { t, tb, tp } from "../i18n";
 import {
   cls,
-  fmtClock,
   fmtDateTime,
   fmtDuration,
   fmtRelative,
@@ -13,6 +12,7 @@ import {
 import { Icon } from "../components/icons";
 import { StatusDot } from "../components/ui";
 import { EXPORTERS, profileStatus, type Toast } from "./model";
+import { BattleRow } from "./BattleRow";
 import { QuickSetupCard } from "./QuickSetupCard";
 
 const QUICK_SETUP_DISMISSED_KEY = "s3si.quickSetupDismissed";
@@ -38,23 +38,29 @@ function readDismissedQuickSetup(): string[] {
 export function Overview({
   profile,
   now,
-  logs,
+  battles,
+  battlesLoading,
+  localExport,
   onLogin,
   onSplatnet,
   onRun,
   onToggle,
   onOpenFolder,
+  onBattles,
   onDiagnostics,
   notify,
 }: {
   profile: ProfileView;
   now: number;
-  logs: LogEntry[];
+  battles: BattleRecord[];
+  battlesLoading: boolean;
+  localExport: boolean;
   onLogin: () => void;
   onSplatnet: () => void;
   onRun: () => void;
   onToggle: () => void;
   onOpenFolder: () => void;
+  onBattles: () => void;
   onDiagnostics: () => void;
   notify: (kind: Toast["kind"], message: string) => void;
 }) {
@@ -82,7 +88,6 @@ export function Overview({
     });
   };
 
-  const recent = logs.slice(-6);
   const needsSetup = (!profile.hasGToken || !!profile.setupError) &&
     !dismissedIds.includes(profile.id);
 
@@ -244,23 +249,32 @@ export function Overview({
 
         <section className="card recent-card">
           <div className="card-head">
-            <h3>{t("overview.recentRuns")}</h3>
-            <button type="button" className="text-btn" onClick={onDiagnostics}>
-              {t("overview.allLogs")}
+            <h3>{t("battles.recentTitle")}</h3>
+            <button type="button" className="text-btn" onClick={onBattles}>
+              {t("battles.viewAll")}
             </button>
           </div>
-          {recent.length === 0 ? (
+          {battlesLoading ? (
+            <div className="history-skeleton" aria-hidden="true">
+              {[0, 1, 2].map((row) => (
+                <div key={row} className="history-skeleton-row">
+                  <span className="skeleton skeleton-pill" />
+                  <span className="skeleton skeleton-line" />
+                </div>
+              ))}
+            </div>
+          ) : battles.length === 0 ? (
             <div className="recent-empty">
               <Icon name="terminal" size={22} />
-              <p>{t("overview.noRuns")}</p>
+              <p>{localExport ? t("battles.emptyTitle") : t("battles.exportOffTitle")}</p>
+              <button type="button" className="text-btn" onClick={onBattles}>
+                {localExport ? t("battles.viewAll") : t("battles.exportEnable")}
+              </button>
             </div>
           ) : (
-            <div className="mini-log">
-              {recent.map((entry, i) => (
-                <div key={`${entry.at}-${i}`} className={cls("mini-log-line", `stream-${entry.stream}`)}>
-                  <span>{fmtClock(entry.at)}</span>
-                  <p>{tb(entry.text)}</p>
-                </div>
+            <div className="battle-list">
+              {battles.map((record, index) => (
+                <BattleRow key={`${record.id}-${index}`} record={record} compact />
               ))}
             </div>
           )}

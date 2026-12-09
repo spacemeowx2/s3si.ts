@@ -4327,3 +4327,360 @@ input::placeholder {
 .mini-log-line > span {
   white-space: nowrap;
 }
+
+/* -------------------------------------------------------- battle history */
+
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.history-card {
+  padding: 18px 20px;
+}
+
+.history-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.history-head h3 {
+  font-size: 14px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+}
+
+.history-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.history-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  padding: 42px 20px;
+  text-align: center;
+}
+
+.history-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--text-3);
+}
+
+.history-empty strong {
+  font-size: 14px;
+  font-weight: 640;
+}
+
+.history-empty p {
+  max-width: 380px;
+  color: var(--text-3);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.history-empty .btn {
+  margin-top: 6px;
+}
+
+.history-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 14px;
+}
+
+.history-skeleton-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 0;
+}
+
+.skeleton-pill {
+  width: 46px;
+  height: 22px;
+  border-radius: 999px;
+  flex: none;
+}
+
+.history-skeleton-row .skeleton-line {
+  height: 12px;
+  flex: 1;
+  max-width: 60%;
+}
+
+.history-summary {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 16px 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--panel-2) 55%, transparent);
+}
+
+.history-summary > div {
+  min-width: 0;
+  padding: 12px 16px;
+  border-left: 1px solid var(--border);
+}
+
+.history-summary > div:first-child {
+  border-left: 0;
+}
+
+.history-summary dt {
+  color: var(--text-3);
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.history-summary dd {
+  margin: 3px 0 0;
+  font-size: 18px;
+  font-weight: 680;
+  letter-spacing: -0.01em;
+  font-variant-numeric: tabular-nums;
+}
+
+.history-summary span {
+  display: block;
+  margin-top: 1px;
+  color: var(--text-3);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.history-list {
+  margin-top: 10px;
+}
+
+.history-day h4 {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin: 14px 0 6px;
+  padding: 4px 2px;
+  background: color-mix(in srgb, var(--panel) 92%, transparent);
+  color: var(--text-3);
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.history-day:first-child h4 {
+  margin-top: 4px;
+}
+
+.history-foot {
+  margin-top: 12px;
+  color: var(--text-3);
+  font-size: 11px;
+  text-align: center;
+}
+
+.battle-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.battle-row {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) 62px 110px;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 6px;
+  border-top: 1px solid var(--border);
+}
+
+.battle-row:first-child {
+  border-top: 0;
+}
+
+.battle-result {
+  display: inline-flex;
+  justify-content: center;
+  padding: 2px 0;
+  border-radius: 6px;
+  background: var(--panel-3);
+  color: var(--text-2);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.battle-win .battle-result {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.battle-lose .battle-result {
+  background: var(--err-soft);
+  color: var(--err);
+}
+
+.battle-draw .battle-result {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.battle-coop .battle-result {
+  background: var(--info-soft);
+  color: var(--accent-2);
+}
+
+.battle-main {
+  min-width: 0;
+}
+
+.battle-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+
+.battle-title strong {
+  font-size: 12.5px;
+  font-weight: 620;
+  white-space: nowrap;
+}
+
+.battle-stage {
+  color: var(--text-2);
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.battle-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  color: var(--text-3);
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.battle-score {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.battle-score strong {
+  font-size: 13.5px;
+  font-weight: 680;
+}
+
+.battle-score strong span {
+  color: var(--text-3);
+  font-weight: 500;
+}
+
+.battle-score small {
+  display: block;
+  color: var(--text-3);
+  font-size: 10px;
+}
+
+.battle-weapon {
+  color: var(--text-3);
+  font-size: 11px;
+  text-align: right;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.battle-row-compact {
+  grid-template-columns: 52px minmax(0, 1fr) 62px;
+  padding: 9px 2px;
+}
+
+.battle-row-compact .battle-weapon {
+  display: none;
+}
+
+.recent-card .battle-row {
+  padding: 8px 2px;
+}
+
+.diagnostics-foot {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.diagnostics-foot .diagnostics-hint {
+  flex: 1;
+  margin-top: 10px;
+}
+
+.diagnostics-foot .text-btn {
+  flex: none;
+  margin-top: 8px;
+}
+
+@media (max-width: 900px) {
+  .battle-row {
+    grid-template-columns: 46px minmax(0, 1fr) 54px;
+  }
+
+  .battle-weapon {
+    display: none;
+  }
+}
+
+@media (max-width: 700px) {
+  .history-summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .history-summary > div {
+    border-left: 0;
+    border-top: 1px solid var(--border);
+  }
+
+  .history-summary > div:first-child {
+    border-top: 0;
+  }
+}
+
+.history-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: var(--warn-soft);
+  color: var(--warn);
+  font-size: 11.5px;
+}
+
+.history-banner span {
+  flex: 1;
+  min-width: 0;
+}

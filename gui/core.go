@@ -319,7 +319,7 @@ func (c *Core) ImportProfile() (ProfileView, error) {
 		return ProfileView{}, err
 	}
 	next := time.Now().Add(2 * time.Minute)
-	p.meta.Exporters = []string{"stat.ink"}
+	p.meta.Exporters = []string{"stat.ink", "file"}
 	if jsonString(state, "splashcatApiKey") != "" {
 		p.meta.Exporters = append(p.meta.Exporters, "splashcat")
 	}

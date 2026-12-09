@@ -59,7 +59,7 @@ func newProfile(id, dir, name string) *Profile {
 			Name:            name,
 			Enabled:         true,
 			IntervalMinutes: 30,
-			Exporters:       []string{"stat.ink"},
+			Exporters:       []string{"stat.ink", "file"},
 			CreatedAt:       now,
 			NextRunAt:       &next,
 		},

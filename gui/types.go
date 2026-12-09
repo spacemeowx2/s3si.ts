@@ -72,6 +72,38 @@ type LogEntry struct {
 	Text      string `json:"text"`
 }
 
+// BattleRecord is one row in the local battle history. It is derived from the
+// JSON files the "file" exporter writes, so the GUI never has to scrape logs.
+type BattleRecord struct {
+	ID         string `json:"id"`
+	Kind       string `json:"kind"` // VS | COOP
+	PlayedAt   string `json:"playedAt"`
+	Mode       string `json:"mode"` // REGULAR | BANKARA | X_MATCH | LEAGUE | PRIVATE | FEST
+	Rule       string `json:"rule"` // localized rule name from SplatNet
+	Stage      string `json:"stage"`
+	Result     string `json:"result"` // WIN | LOSE | DRAW | CLEARED | FAILED
+	Knockout   string `json:"knockout"`
+	Duration   int    `json:"duration"`
+	Kills      int    `json:"kills"`
+	Deaths     int    `json:"deaths"`
+	Assists    int    `json:"assists"`
+	Specials   int    `json:"specials"`
+	Weapon     string `json:"weapon"`
+	Grade      string `json:"grade"`
+	GoldenEggs int    `json:"goldenEggs"`
+	PowerEggs  int    `json:"powerEggs"`
+	Boss       string `json:"boss"`
+	Cleared    bool   `json:"cleared"`
+	Waves      int    `json:"waves"`
+}
+
+// HistoryView is the local battle history plus the directory it was read from.
+type HistoryView struct {
+	Items      []BattleRecord `json:"items"`
+	Total      int            `json:"total"`
+	ExportPath string         `json:"exportPath"`
+}
+
 // RuntimeView describes the bundled Deno and s3si runtime.
 type RuntimeView struct {
 	ShellVersion       string `json:"shellVersion"`

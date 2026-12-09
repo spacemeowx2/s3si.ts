@@ -252,8 +252,56 @@ export function useAsyncValue<T>(
   return [value, setValue];
 }
 
-/** Keeps a scroll container pinned to the bottom whenever `trigger` changes. */
-export function useStickToBottom(
+export interface AsyncResource<T> {
+  value: T | null;
+  loading: boolean;
+  error: unknown;
+  refresh: () => void;
+}
+
+/**
+ * Loads an async resource for `key`, exposing loading/error state and a stable
+ * refresh callback. Unlike useAsyncValue this distinguishes "not loaded yet"
+ * from "loaded and empty", which user-facing history surfaces need.
+ */
+export function useAsyncResource<T>(
+  key: string | null,
+  fetcher: (key: string) => Promise<T>,
+): AsyncResource<T> {
+  const fetcherRef = useRef(fetcher);
+  fetcherRef.current = fetcher;
+  const [version, setVersion] = useState(0);
+  const [state, setState] = useState<{ value: T | null; loading: boolean; error: unknown }>({
+    value: null,
+    loading: key !== null,
+    error: null,
+  });
+
+  useEffect(() => {
+    if (key === null) {
+      setState({ value: null, loading: false, error: null });
+      return;
+    }
+    let active = true;
+    setState({ value: null, loading: true, error: null });
+    void fetcherRef.current(key).then(
+      (value) => {
+        if (active) setState({ value, loading: false, error: null });
+      },
+      (error) => {
+        if (active) setState({ value: null, loading: false, error });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [key, version]);
+
+  const refresh = useCallback(() => setVersion((current) => current + 1), []);
+  return { value: state.value, loading: state.loading, error: state.error, refresh };
+}
+
+/** Keeps a scroll container pinned to the bottom whenever `trigger` changes. */export function useStickToBottom(
   ref: RefObject<HTMLElement | null>,
   enabled: boolean,
   trigger: unknown,
