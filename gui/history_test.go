@@ -18,15 +18,21 @@ const vsWinJSON = `{
       "judgement": "WIN",
       "knockout": "WIN",
       "duration": 180,
-      "vsRule": {"name": "Splat Zones", "id": "AREA", "rule": "AREA"},
+      "vsRule": {"name": "Splat Zones", "id": "VnNSdWxlLTE=", "rule": "AREA"},
       "vsMode": {"id": "VnNNb2RlLTE=", "mode": "BANKARA"},
-      "vsStage": {"id": "stage", "name": "Scorch Gorge"},
+      "vsStage": {"id": "VnNTdGFnZS0x", "name": "Scorch Gorge"},
       "myTeam": {
+        "judgement": "WIN",
+        "result": {"paintRatio": 0.56, "score": null},
         "players": [
-          {"isMyself": false, "weapon": {"name": "Splattershot"}},
-          {"isMyself": true, "weapon": {"name": "Splattershot Jr."}, "result": {"kill": 5, "death": 2, "assist": 1, "special": 3}}
+          {"name": "Ally", "isMyself": false, "weapon": {"id": "V2VhcG9uLTQw", "name": "Splattershot"}},
+          {"name": "Main Inkling", "isMyself": true, "weapon": {"id": "V2VhcG9uLTEw", "name": "Splattershot Jr."}, "result": {"kill": 5, "death": 2, "assist": 1, "special": 3}, "paint": 820}
         ]
-      }
+      },
+      "otherTeams": [
+        {"judgement": "LOSE", "result": {"paintRatio": 0.44}, "players": [{"name": "Octo", "isMyself": false, "weapon": {"id": "V2VhcG9uLTMw", "name": "Aerospray MG"}}]}
+      ],
+      "awards": [{"name": "区域达人", "rank": "gold"}]
     }
   }
 }`
@@ -56,14 +62,24 @@ const coopClearJSON = `{
       "playedTime": "2024-01-03T18:00:00Z",
       "rule": "REGULAR",
       "resultWave": 0,
-      "coopStage": {"name": "Spawning Grounds"},
+      "coopStage": {"id": "Q29vcFN0YWdlLTE=", "name": "Spawning Grounds"},
       "afterGrade": {"name": "Profreshional +1"},
+      "dangerRate": 1.33,
+      "jobScore": 245,
+      "jobRate": 1.2,
+      "memberResults": [
+        {"player": {"name": "Crew A"}, "weapons": [{"name": "Carbon Roller"}], "goldenDeliverCount": 28, "deliverCount": 640, "rescueCount": 1, "rescuedCount": 2, "defeatEnemyCount": 22}
+      ],
+      "waveResults": [
+        {"waveNumber": 1, "waterLevel": 1, "deliverNorm": 21, "teamDeliverCount": 23, "goldenPopCount": 12},
+        {"waveNumber": 2, "waterLevel": 2, "eventWave": {"name": "Fog"}, "deliverNorm": 23, "teamDeliverCount": 25, "goldenPopCount": 14}
+      ],
       "myResult": {
         "goldenDeliverCount": 40,
         "deliverCount": 850,
         "weapons": [{"name": "Splattershot"}]
       },
-      "bossResult": {"hasDefeatBoss": true, "boss": {"name": "King Salmonid"}}
+      "bossResult": {"hasDefeatBoss": true, "boss": {"id": "Q29vcEVuZW15LTIz", "name": "King Salmonid"}}
     }
   }
 }`
@@ -99,6 +115,15 @@ func TestLoadHistoryReadsExportedBattles(t *testing.T) {
 	if view.Items[0].GoldenEggs != 40 || view.Items[0].Boss != "King Salmonid" {
 		t.Fatalf("coop projection = %+v", view.Items[0])
 	}
+	if view.Items[0].StageID != "Q29vcFN0YWdlLTE=" || view.Items[0].BossID != "Q29vcEVuZW15LTIz" {
+		t.Fatalf("coop ids = %+v", view.Items[0])
+	}
+	if len(view.Items[0].Members) != 2 || len(view.Items[0].CoopWaves) != 2 {
+		t.Fatalf("coop detail = %+v", view.Items[0])
+	}
+	if view.Items[0].DangerRate != 1.33 || view.Items[0].JobScore != 245 {
+		t.Fatalf("coop job stats = %+v", view.Items[0])
+	}
 	if view.Items[1].Kind != "VS" || view.Items[1].Result != "WIN" {
 		t.Fatalf("second item = %+v, want winning VS battle", view.Items[1])
 	}
@@ -107,6 +132,21 @@ func TestLoadHistoryReadsExportedBattles(t *testing.T) {
 	}
 	if view.Items[1].Knockout != "WIN" || view.Items[1].Duration != 180 {
 		t.Fatalf("VS detail projection = %+v", view.Items[1])
+	}
+	if view.Items[1].StageID != "VnNTdGFnZS0x" || view.Items[1].RuleID != "VnNSdWxlLTE=" {
+		t.Fatalf("VS ids = %+v", view.Items[1])
+	}
+	if view.Items[1].WeaponID != "10" {
+		t.Fatalf("VS weapon id = %q, want 10", view.Items[1].WeaponID)
+	}
+	if len(view.Items[1].MyTeam.Players) != 2 || len(view.Items[1].OtherTeams) != 1 {
+		t.Fatalf("VS teams = %+v", view.Items[1])
+	}
+	if view.Items[1].MyTeam.PaintRatio == nil || *view.Items[1].MyTeam.PaintRatio != 0.56 {
+		t.Fatalf("VS paint ratio = %+v", view.Items[1].MyTeam)
+	}
+	if len(view.Items[1].Awards) != 1 {
+		t.Fatalf("VS awards = %+v", view.Items[1].Awards)
 	}
 	if view.Items[2].Result != "LOSE" {
 		t.Fatalf("oldest item = %+v, want loss", view.Items[2])

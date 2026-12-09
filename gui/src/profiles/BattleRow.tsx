@@ -2,10 +2,13 @@ import type { BattleRecord } from "../mygo";
 import { t } from "../i18n";
 import { cls, fmtClock } from "../utils/format";
 import {
+  battleBossLabel,
   battleModeLabel,
   battleResultLabel,
   battleRuleLabel,
+  battleStageLabel,
   battleTone,
+  battleWeaponLabel,
   fmtBattleDuration,
 } from "./battles";
 
@@ -13,18 +16,25 @@ import {
 export function BattleRow({
   record,
   compact,
+  onOpen,
 }: {
   record: BattleRecord;
   compact?: boolean;
+  onOpen: () => void;
 }) {
   const tone = battleTone(record);
   return (
-    <div className={cls("battle-row", `battle-${tone}`, compact && "battle-row-compact")}>
+    <button
+      type="button"
+      className={cls("battle-row", `battle-${tone}`, compact && "battle-row-compact")}
+      onClick={onOpen}
+      title={t("battles.openDetail")}
+    >
       <span className="battle-result">{battleResultLabel(record)}</span>
       <div className="battle-main">
         <div className="battle-title">
           <strong>{battleRuleLabel(record)}</strong>
-          <span className="battle-stage">{record.stage}</span>
+          <span className="battle-stage">{battleStageLabel(record)}</span>
         </div>
         <div className="battle-sub">
           {record.kind === "VS" ? (
@@ -49,7 +59,7 @@ export function BattleRow({
           {record.kind === "COOP" && record.boss ? (
             <>
               <span className="dot-sep">·</span>
-              <span>{record.boss}</span>
+              <span>{battleBossLabel(record)}</span>
             </>
           ) : null}
           {record.kind === "COOP" && !record.cleared ? (
@@ -77,9 +87,9 @@ export function BattleRow({
           </>
         )}
       </div>
-      <span className="battle-weapon" title={record.weapon}>
-        {record.weapon || "—"}
+      <span className="battle-weapon" title={battleWeaponLabel(record.weaponId, record.weapon)}>
+        {battleWeaponLabel(record.weaponId, record.weapon) || "—"}
       </span>
-    </div>
+    </button>
   );
 }

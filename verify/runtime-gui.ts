@@ -901,6 +901,82 @@ export async function runGuiRuntimeVerification(
           "Battle history read from local export files: result, mode, stage, K/D",
       });
 
+      // Rows localize stage/rule names even though the export stores English.
+      const listText = await page.eval<string>(
+        `document.querySelector(".history-list")?.textContent || ""`,
+      );
+      const listLocalized = listText.includes("温泉花大峡谷") &&
+        listText.includes("真格区域") && listText.includes("斯普拉射击枪") &&
+        !listText.includes("Scorch Gorge") && !listText.includes("Splat Zones");
+
+      // Open the first battle: full scoreboard, localized names, awards.
+      await page.eval(
+        `document.querySelector(".history-list .battle-row")?.click()`,
+      );
+      await page.waitFor(
+        `Boolean(document.querySelector(".battle-detail"))`,
+        3000,
+        "Battle detail dialog",
+      );
+      await new Promise((r) => setTimeout(r, 150));
+      const detail = await page.eval<{
+        text: string;
+        players: number;
+        hasSelf: boolean;
+        hasAwards: boolean;
+        rawEnglish: boolean;
+      }>(`(() => {
+        const root = document.querySelector(".modal");
+        const text = root?.innerText || "";
+        return {
+          text,
+          players: root ? root.querySelectorAll(".battle-player:not(.battle-player-head)").length : 0,
+          hasSelf: Boolean(root?.querySelector(".battle-player-self")),
+          hasAwards: Boolean(root?.querySelector(".battle-detail-awards")),
+          rawEnglish: text.includes("Scorch Gorge") || text.includes("Splat Zones"),
+        };
+      })()`);
+      const detailShot = join(screenshotsDir, "01h-battle-detail-zh.png");
+      await page.screenshot(detailShot);
+      screenshots.push({
+        name: "01h-battle-detail-zh.png",
+        path: detailShot,
+        caption:
+          "Battle detail: localized stage/rule, scoreboard, K/D/A and awards",
+      });
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await new Promise((r) => setTimeout(r, 150));
+
+      // Salmon Run detail localizes its stage and boss too.
+      await page.eval(`(() => {
+        const row = Array.from(document.querySelectorAll(".history-list .battle-row"))
+          .find((el) => (el.textContent || "").includes("全清"));
+        row?.click();
+      })()`);
+      await page.waitFor(
+        `Boolean(document.querySelector(".battle-detail"))`,
+        3000,
+        "Coop detail dialog",
+      );
+      await new Promise((r) => setTimeout(r, 150));
+      const coopDetail = await page.eval<
+        { text: string; waves: number; members: number }
+      >(`(() => {
+        const root = document.querySelector(".modal");
+        return {
+          text: root?.innerText || "",
+          waves: root ? root.querySelectorAll(".battle-wave").length : 0,
+          members: root ? root.querySelectorAll(".battle-coop-member").length : 0,
+        };
+      })()`);
+      await page.screenshot(join(screenshotsDir, "01i-coop-detail-zh.png"));
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await new Promise((r) => setTimeout(r, 150));
+
       // A profile created before local export existed gets a one-click enable.
       await page.eval(`(() => {
         const target = Array.from(document.querySelectorAll(".profile-list .profile-item"))
@@ -967,6 +1043,31 @@ export async function runGuiRuntimeVerification(
           detail: historyInv.clippedControls.join("; "),
         },
         {
+          name: "History rows localize stage and rule names",
+          passed: listLocalized,
+          detail: listText.slice(0, 160),
+        },
+        {
+          name: "Battle detail shows a scoreboard with localized names",
+          passed: detail.players >= 8 && detail.hasSelf && detail.hasAwards &&
+            detail.text.includes("温泉花大峡谷") &&
+            detail.text.includes("真格区域") &&
+            !detail.rawEnglish,
+          detail: JSON.stringify({
+            players: detail.players,
+            hasSelf: detail.hasSelf,
+            hasAwards: detail.hasAwards,
+            rawEnglish: detail.rawEnglish,
+          }),
+        },
+        {
+          name: "Salmon Run detail localizes stage, boss and waves",
+          passed: coopDetail.members >= 4 && coopDetail.waves >= 3 &&
+            coopDetail.text.includes("鲑坝") &&
+            coopDetail.text.includes("横纲"),
+          detail: JSON.stringify(coopDetail),
+        },
+        {
           name: "Older profiles get a local export call-to-action",
           passed: ctaVisible,
         },
@@ -991,7 +1092,7 @@ export async function runGuiRuntimeVerification(
         status: assertions.every((a) => a.passed) ? "pass" : "fail",
         durationMs: Math.round(performance.now() - t0),
         details:
-          "Verified battle rows and summary from local export files, the tab count badge, and the one-click enable path for older profiles.",
+          "Verified battle rows and summary from local export files, localized stage/rule/weapon names, full VS and Salmon Run detail dialogs, the tab count badge, and the one-click enable path for older profiles.",
         screenshots: [historyShot, enableShot],
         assertions,
       });

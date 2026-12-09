@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"os"
@@ -21,6 +22,31 @@ type historyFile struct {
 	stamp string
 }
 
+type vsPlayerRaw struct {
+	Name     string `json:"name"`
+	IsMyself bool   `json:"isMyself"`
+	Weapon   struct {
+		ID   string `json:"id"`
+		Name string `json:"name"`
+	} `json:"weapon"`
+	Result *struct {
+		Kill    int `json:"kill"`
+		Death   int `json:"death"`
+		Assist  int `json:"assist"`
+		Special int `json:"special"`
+	} `json:"result"`
+	Paint int `json:"paint"`
+}
+
+type vsTeamRaw struct {
+	Judgement string `json:"judgement"`
+	Result    *struct {
+		PaintRatio *float64 `json:"paintRatio"`
+		Score      *int     `json:"score"`
+	} `json:"result"`
+	Players []vsPlayerRaw `json:"players"`
+}
+
 type vsRecordFile struct {
 	Type string `json:"type"`
 	Data struct {
@@ -31,59 +57,75 @@ type vsRecordFile struct {
 			Knockout   *string `json:"knockout"`
 			Duration   int     `json:"duration"`
 			VsRule     struct {
+				ID   string `json:"id"`
 				Name string `json:"name"`
+				Rule string `json:"rule"`
 			} `json:"vsRule"`
 			VsMode struct {
 				Mode string `json:"mode"`
 			} `json:"vsMode"`
 			VsStage struct {
+				ID   string `json:"id"`
 				Name string `json:"name"`
 			} `json:"vsStage"`
-			MyTeam struct {
-				Players []struct {
-					IsMyself bool `json:"isMyself"`
-					Weapon   struct {
-						Name string `json:"name"`
-					} `json:"weapon"`
-					Result *struct {
-						Kill    int `json:"kill"`
-						Death   int `json:"death"`
-						Assist  int `json:"assist"`
-						Special int `json:"special"`
-					} `json:"result"`
-				} `json:"players"`
-			} `json:"myTeam"`
+			MyTeam     vsTeamRaw   `json:"myTeam"`
+			OtherTeams []vsTeamRaw `json:"otherTeams"`
+			Awards     []struct {
+				Name string `json:"name"`
+				Rank string `json:"rank"`
+			} `json:"awards"`
 		} `json:"detail"`
 	} `json:"data"`
+}
+
+type coopPlayerRaw struct {
+	Player struct {
+		Name string `json:"name"`
+	} `json:"player"`
+	Weapons []struct {
+		Name string `json:"name"`
+	} `json:"weapons"`
+	DefeatEnemyCount   int `json:"defeatEnemyCount"`
+	DeliverCount       int `json:"deliverCount"`
+	GoldenDeliverCount int `json:"goldenDeliverCount"`
+	RescueCount        int `json:"rescueCount"`
+	RescuedCount       int `json:"rescuedCount"`
 }
 
 type coopRecordFile struct {
 	Type string `json:"type"`
 	Data struct {
 		Detail struct {
-			ID         string `json:"id"`
-			PlayedTime string `json:"playedTime"`
-			Rule       string `json:"rule"`
-			ResultWave int    `json:"resultWave"`
+			ID         string   `json:"id"`
+			PlayedTime string   `json:"playedTime"`
+			Rule       string   `json:"rule"`
+			ResultWave int      `json:"resultWave"`
+			DangerRate float64  `json:"dangerRate"`
+			JobScore   *int     `json:"jobScore"`
+			JobRate    *float64 `json:"jobRate"`
 			CoopStage  struct {
+				ID   string `json:"id"`
 				Name string `json:"name"`
 			} `json:"coopStage"`
 			AfterGrade *struct {
 				Name string `json:"name"`
 			} `json:"afterGrade"`
-			MyResult struct {
-				DefeatEnemyCount   int `json:"defeatEnemyCount"`
-				DeliverCount       int `json:"deliverCount"`
-				GoldenDeliverCount int `json:"goldenDeliverCount"`
-				RescueCount        int `json:"rescueCount"`
-				RescuedCount       int `json:"rescuedCount"`
-				Weapons            []struct {
+			MyResult      coopPlayerRaw   `json:"myResult"`
+			MemberResults []coopPlayerRaw `json:"memberResults"`
+			WaveResults   []struct {
+				WaveNumber int `json:"waveNumber"`
+				WaterLevel int `json:"waterLevel"`
+				EventWave  *struct {
 					Name string `json:"name"`
-				} `json:"weapons"`
-			} `json:"myResult"`
+				} `json:"eventWave"`
+				DeliverNorm      int `json:"deliverNorm"`
+				TeamDeliverCount int `json:"teamDeliverCount"`
+				GoldenPopCount   int `json:"goldenPopCount"`
+			} `json:"waveResults"`
 			BossResult *struct {
 				HasDefeatBoss bool `json:"hasDefeatBoss"`
 				Boss          struct {
+					ID   string `json:"id"`
 					Name string `json:"name"`
 				} `json:"boss"`
 			} `json:"bossResult"`
@@ -188,6 +230,50 @@ func readBattleRecord(path string) (BattleRecord, bool) {
 	}
 }
 
+func splatNetNumber(id string) string {
+	decoded, err := base64.StdEncoding.DecodeString(id)
+	if err != nil {
+		return ""
+	}
+	text := string(decoded)
+	if index := strings.LastIndex(text, "-"); index >= 0 {
+		return text[index+1:]
+	}
+	return text
+}
+
+func toBattlePlayer(raw vsPlayerRaw) BattlePlayer {
+	player := BattlePlayer{
+		Name:     raw.Name,
+		IsMyself: raw.IsMyself,
+		Weapon:   raw.Weapon.Name,
+		WeaponID: splatNetNumber(raw.Weapon.ID),
+		Paint:    raw.Paint,
+	}
+	if raw.Result != nil {
+		player.Kills = raw.Result.Kill
+		player.Deaths = raw.Result.Death
+		player.Assists = raw.Result.Assist
+		player.Specials = raw.Result.Special
+	}
+	return player
+}
+
+func toBattleTeam(raw vsTeamRaw) BattleTeam {
+	team := BattleTeam{
+		Judgement: raw.Judgement,
+		Players:   make([]BattlePlayer, 0, len(raw.Players)),
+	}
+	if raw.Result != nil {
+		team.PaintRatio = raw.Result.PaintRatio
+		team.Score = raw.Result.Score
+	}
+	for _, player := range raw.Players {
+		team.Players = append(team.Players, toBattlePlayer(player))
+	}
+	return team
+}
+
 func readVsRecord(raw []byte) (BattleRecord, bool) {
 	var file vsRecordFile
 	if err := json.Unmarshal(raw, &file); err != nil {
@@ -198,29 +284,41 @@ func readVsRecord(raw []byte) (BattleRecord, bool) {
 		return BattleRecord{}, false
 	}
 	record := BattleRecord{
-		ID:       detail.ID,
-		Kind:     "VS",
-		PlayedAt: detail.PlayedTime,
-		Mode:     detail.VsMode.Mode,
-		Rule:     detail.VsRule.Name,
-		Stage:    detail.VsStage.Name,
-		Result:   detail.Judgement,
-		Duration: detail.Duration,
+		ID:         detail.ID,
+		Kind:       "VS",
+		PlayedAt:   detail.PlayedTime,
+		Mode:       detail.VsMode.Mode,
+		Rule:       detail.VsRule.Name,
+		RuleID:     detail.VsRule.ID,
+		Stage:      detail.VsStage.Name,
+		StageID:    detail.VsStage.ID,
+		Result:     detail.Judgement,
+		Duration:   detail.Duration,
+		Awards:     make([]string, 0, len(detail.Awards)),
+		OtherTeams: make([]BattleTeam, 0, len(detail.OtherTeams)),
 	}
 	if detail.Knockout != nil {
 		record.Knockout = *detail.Knockout
 	}
-	for _, player := range detail.MyTeam.Players {
+	record.MyTeam = toBattleTeam(detail.MyTeam)
+	for _, team := range detail.OtherTeams {
+		record.OtherTeams = append(record.OtherTeams, toBattleTeam(team))
+	}
+	for _, award := range detail.Awards {
+		if award.Name != "" {
+			record.Awards = append(record.Awards, award.Name)
+		}
+	}
+	for _, player := range record.MyTeam.Players {
 		if !player.IsMyself {
 			continue
 		}
-		record.Weapon = player.Weapon.Name
-		if player.Result != nil {
-			record.Kills = player.Result.Kill
-			record.Deaths = player.Result.Death
-			record.Assists = player.Result.Assist
-			record.Specials = player.Result.Special
-		}
+		record.Kills = player.Kills
+		record.Deaths = player.Deaths
+		record.Assists = player.Assists
+		record.Specials = player.Specials
+		record.Weapon = player.Weapon
+		record.WeaponID = player.WeaponID
 		break
 	}
 	return record, true
@@ -242,11 +340,20 @@ func readCoopRecord(raw []byte) (BattleRecord, bool) {
 		Mode:       detail.Rule,
 		Rule:       detail.Rule,
 		Stage:      detail.CoopStage.Name,
-		Duration:   0,
+		StageID:    detail.CoopStage.ID,
 		GoldenEggs: detail.MyResult.GoldenDeliverCount,
 		PowerEggs:  detail.MyResult.DeliverCount,
 		Cleared:    detail.ResultWave == 0,
 		Waves:      detail.ResultWave,
+		DangerRate: detail.DangerRate,
+		Members:    make([]CoopMember, 0, 4),
+		CoopWaves:  make([]CoopWave, 0, len(detail.WaveResults)),
+	}
+	if detail.JobScore != nil {
+		record.JobScore = *detail.JobScore
+	}
+	if detail.JobRate != nil {
+		record.JobRate = *detail.JobRate
 	}
 	if detail.AfterGrade != nil {
 		record.Grade = detail.AfterGrade.Name
@@ -256,6 +363,40 @@ func readCoopRecord(raw []byte) (BattleRecord, bool) {
 	}
 	if detail.BossResult != nil {
 		record.Boss = detail.BossResult.Boss.Name
+		record.BossID = detail.BossResult.Boss.ID
+	}
+	addMember := func(raw coopPlayerRaw) {
+		weapon := ""
+		if len(raw.Weapons) > 0 {
+			weapon = raw.Weapons[0].Name
+		}
+		record.Members = append(record.Members, CoopMember{
+			Name:       raw.Player.Name,
+			Weapon:     weapon,
+			GoldenEggs: raw.GoldenDeliverCount,
+			PowerEggs:  raw.DeliverCount,
+			Rescues:    raw.RescueCount,
+			Rescued:    raw.RescuedCount,
+			Defeated:   raw.DefeatEnemyCount,
+		})
+	}
+	addMember(detail.MyResult)
+	for _, member := range detail.MemberResults {
+		addMember(member)
+	}
+	for _, wave := range detail.WaveResults {
+		event := ""
+		if wave.EventWave != nil {
+			event = wave.EventWave.Name
+		}
+		record.CoopWaves = append(record.CoopWaves, CoopWave{
+			Number:    wave.WaveNumber,
+			Event:     event,
+			Water:     wave.WaterLevel,
+			Delivered: wave.TeamDeliverCount,
+			Quota:     wave.DeliverNorm,
+			Golden:    wave.GoldenPopCount,
+		})
 	}
 	if record.Cleared {
 		record.Result = "CLEARED"

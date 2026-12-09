@@ -47,6 +47,7 @@ export function Overview({
   onToggle,
   onOpenFolder,
   onBattles,
+  onOpenBattle,
   onDiagnostics,
   notify,
 }: {
@@ -61,6 +62,7 @@ export function Overview({
   onToggle: () => void;
   onOpenFolder: () => void;
   onBattles: () => void;
+  onOpenBattle: (record: BattleRecord) => void;
   onDiagnostics: () => void;
   notify: (kind: Toast["kind"], message: string) => void;
 }) {
@@ -274,7 +276,12 @@ export function Overview({
           ) : (
             <div className="battle-list">
               {battles.map((record, index) => (
-                <BattleRow key={`${record.id}-${index}`} record={record} compact />
+                <BattleRow
+                  key={`${record.id}-${index}`}
+                  record={record}
+                  compact
+                  onOpen={() => onOpenBattle(record)}
+                />
               ))}
             </div>
           )}

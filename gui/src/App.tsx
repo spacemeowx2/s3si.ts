@@ -3,6 +3,7 @@ import {
   S3SI,
   events,
   type AppInfo,
+  type BattleRecord,
   type HistoryView,
   type LiveStatus,
   type LogEntry,
@@ -33,6 +34,7 @@ import { EXPORTERS, profileStatus, type Tab, type Toast } from "./profiles/model
 import { Overview } from "./profiles/Overview";
 import { ProfileSettings } from "./profiles/ProfileSettings";
 import { DiagnosticsDialog } from "./profiles/DiagnosticsDialog";
+import { BattleDetailDialog } from "./profiles/BattleDetailDialog";
 import { HistoryTab } from "./profiles/HistoryTab";
 import { buildAppCommands } from "./profiles/commands";
 import { UpdateDialog } from "./profiles/UpdateDialog";
@@ -64,6 +66,7 @@ export default function App() {
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [diagnosticsFor, setDiagnosticsFor] = useState<ProfileView | null>(null);
+  const [detailFor, setDetailFor] = useState<BattleRecord | null>(null);
 
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
@@ -429,7 +432,7 @@ export default function App() {
   // open; global shortcuts stay quiet so they never fight the dialog.
   const secondaryModalOpen =
     creating || !!consentFor || !!loginState || !!deleteFor || updateOpen || shortcutsOpen ||
-    !!diagnosticsFor || menuOpen;
+    !!diagnosticsFor || !!detailFor || menuOpen;
 
   usePersistedNav({ view, tab, profileId: selectedId });
 
@@ -893,6 +896,7 @@ export default function App() {
                     onToggle={() => void toggleEnabled(selected)}
                     onOpenFolder={() => void runAction(() => S3SI.openProfileDir(selected.id))}
                     onBattles={() => selectTab("battles")}
+                    onOpenBattle={setDetailFor}
                     onDiagnostics={() => setDiagnosticsFor(selected)}
                     notify={notify}
                   />
@@ -911,6 +915,7 @@ export default function App() {
                     }}
                     onOpenFolder={() => void runAction(() => S3SI.openProfileDir(selected.id))}
                     onRun={() => void runAction(() => S3SI.runNow(selected.id))}
+                    onOpenBattle={setDetailFor}
                     notify={notify}
                   />
                 ) : null}
@@ -993,6 +998,10 @@ export default function App() {
           }}
           onConfirm={() => void confirmDelete()}
         />
+      ) : null}
+
+      {detailFor ? (
+        <BattleDetailDialog record={detailFor} onClose={() => setDetailFor(null)} />
       ) : null}
 
       {diagnosticsFor ? (

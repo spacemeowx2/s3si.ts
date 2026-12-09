@@ -109,7 +109,8 @@
         "Pause/resume auto-upload applies optimistically, rolls back on RPC failure, and offers inline Undo instead of a confirmation dialog",
         "The renderer restores the last workspace, tab, profile, and scroll position instead of resetting to the top",
         "Local battle history is read from the file exporter's JSON files and rendered as outcome rows (mode, stage, K/D, weapon), never raw logs",
-        "New and imported profiles enable the local file exporter by default; older profiles get a one-click enable action in the Battles tab"
+        "New and imported profiles enable the local file exporter by default; older profiles get a one-click enable action in the Battles tab",
+        "Battle history and detail views localize stage, rule, weapon and boss names by stable SplatNet IDs, falling back to the exported name for unknown IDs"
       ],
       "uiSelectors": {
         "sidebar": "aside.sidebar",
@@ -133,7 +134,10 @@
         "historyTab": ".history",
         "battleRow": ".battle-row",
         "historySummary": ".history-summary",
-        "historyEmpty": ".history-empty"
+        "historyEmpty": ".history-empty",
+        "battleDetail": ".battle-detail",
+        "battlePlayer": ".battle-player",
+        "battleTeam": ".battle-team"
       },
       "verifiers": [
         "static:gui-typecheck",

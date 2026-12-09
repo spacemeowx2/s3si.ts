@@ -36,6 +36,7 @@ export function HistoryTab({
   onSaved,
   onOpenFolder,
   onRun,
+  onOpenBattle,
   notify,
 }: {
   profile: ProfileView;
@@ -46,6 +47,7 @@ export function HistoryTab({
   onSaved: (profile: ProfileView) => void;
   onOpenFolder: () => void;
   onRun: () => void;
+  onOpenBattle: (record: BattleRecord) => void;
   notify: (kind: Toast["kind"], message: string) => void;
 }) {
   const [enabling, setEnabling] = useState(false);
@@ -177,7 +179,11 @@ export function HistoryTab({
                 <section key={group.key} className="history-day">
                   <h4>{group.label}</h4>
                   {group.items.map((record, index) => (
-                    <BattleRow key={`${record.id}-${index}`} record={record} />
+                    <BattleRow
+                      key={`${record.id}-${index}`}
+                      record={record}
+                      onOpen={() => onOpenBattle(record)}
+                    />
                   ))}
                 </section>
               ))}
