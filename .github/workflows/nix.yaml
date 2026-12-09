@@ -61,8 +61,8 @@ jobs:
               let
                 flake = builtins.getFlake (toString $PWD);
                 pkgs = flake.inputs.nixpkgs.legacyPackages.x86_64-linux;
-                src = builtins.path { path = $S3SI_DEB; name = \"s3si.deb\"; };
-              in pkgs.callPackage $PWD/nix/s3si-gui.nix { inherit src; }
+                debSrc = builtins.path { path = $S3SI_DEB; name = \"s3si.deb\"; };
+              in pkgs.callPackage $PWD/nix/s3si-gui.nix { inherit debSrc; }
             " --print-build-logs
           else
             nix build .#s3si-gui --print-build-logs

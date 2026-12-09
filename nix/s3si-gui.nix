@@ -27,7 +27,8 @@
   nix-update-script,
   # Optional local/prebuilt .deb. Release checks pass the exact artifact that
   # will be published, so Nix can validate it before the release exists.
-  src ? null,
+  # Not named `src`: callPackage would auto-fill it from nixpkgs' `src` alias.
+  debSrc ? null,
 }:
 
 let
@@ -53,7 +54,7 @@ stdenv.mkDerivation (finalAttrs: {
   pname = "s3si-gui";
   version = "0.8.0";
 
-  src = if src != null then src else fetchurl {
+  src = if debSrc != null then debSrc else fetchurl {
     url = "https://github.com/spacemeowx2/s3si.ts/releases/download/shell-v${finalAttrs.version}/s3si_${finalAttrs.version}_amd64.deb";
     hash = "sha256-ybr+pW5j0ivFo4DgnQE0Usp5IQY6ab+DPSfpqv5oZpU=";
   };
