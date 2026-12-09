@@ -1,5 +1,33 @@
 # s3si GUI
 
+## 0.8.0
+
+- Rework the profile workspace around outcomes instead of raw logs: one status
+  console (health, next run, last result, interval), one primary upload action,
+  and a quiet overflow menu for SplatNet, the profile folder and deletion. The
+  separate Logs tab is gone; raw output, issue filtering, copy-technical-info,
+  open-file and clear now live in a diagnostics dialog reachable from the
+  profile menu, error card, Settings → Advanced and ⌘K.
+- Add a Battles tab backed by the local file exporter: win rate, recent K/D,
+  day-grouped rows (result, rule, stage, mode, duration, K/D, weapon) and a tab
+  count. New and imported profiles enable the file exporter by default; older
+  profiles get a one-click enable. The home surface shows the latest three
+  battles.
+- Click a battle for the full record: VS scoreboard for both teams with K/D/A,
+  specials, paint, weapons and awards; Salmon Run members, waves, eggs, boss,
+  hazard level and job score.
+- Localize stages, rules, weapons and bosses from stable SplatNet IDs, so an
+  English export still shows Chinese/Japanese names. A generated game-data
+  table covers 40 stages, 5 rules, 5 bosses and 185 weapons; `npm run
+  generate:game-data` refreshes it.
+- Add a context-aware ⌘K command palette (recent commands, intent search),
+  ⌘N/⌘1–3/⌘L/⌘↵, a `?` shortcut sheet and ↑↓ profile navigation. Pause/resume
+  is optimistic with rollback and an inline Undo; clearing logs is deferred and
+  undoable. The shell restores the last workspace, tab, profile and scroll
+  position, and shows skeletons instead of empty flashes.
+- Visual cleanup: neutral selected-profile cards, no partial accent strokes on
+  rounded corners, flatter cards, one solid primary button.
+
 ## 0.7.0
 
 - Live capture now works on macOS. AVFoundation lists cameras, capture cards
