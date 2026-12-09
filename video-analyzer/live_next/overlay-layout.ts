@@ -12,6 +12,11 @@
  * only change default positions.
  */
 
+import {
+  DEFAULT_POST_MATCH_LINGER_SEC,
+  normalizePostMatchLingerSec,
+} from "./post-match-linger.ts";
+
 export const OVERLAY_MODULE_IDS = [
   "score",
   "team",
@@ -33,6 +38,11 @@ export type OverlayModuleLayout = {
 export type OverlayLayout = {
   version: 1;
   modules: Record<OverlayModuleId, OverlayModuleLayout>;
+  /**
+   * Keep the final stats panel on screen for this many seconds after a battle
+   * ends. `0` restores the old immediate-hide behavior.
+   */
+  postMatchLingerSec: number;
 };
 
 export const OVERLAY_LAYOUT_VERSION = 1;
@@ -40,13 +50,22 @@ export const MIN_OVERLAY_SCALE = 0.4;
 export const MAX_OVERLAY_SCALE = 3;
 export const OVERLAY_OFFSET_LIMIT_X = 1920;
 export const OVERLAY_OFFSET_LIMIT_Y = 1080;
+export {
+  DEFAULT_POST_MATCH_LINGER_SEC,
+  MAX_POST_MATCH_LINGER_SEC,
+  MIN_POST_MATCH_LINGER_SEC,
+} from "./post-match-linger.ts";
 
 export function defaultOverlayLayout(): OverlayLayout {
   const modules = {} as Record<OverlayModuleId, OverlayModuleLayout>;
   for (const id of OVERLAY_MODULE_IDS) {
     modules[id] = { x: 0, y: 0, scale: 1, visible: true };
   }
-  return { version: OVERLAY_LAYOUT_VERSION, modules };
+  return {
+    version: OVERLAY_LAYOUT_VERSION,
+    modules,
+    postMatchLingerSec: DEFAULT_POST_MATCH_LINGER_SEC,
+  };
 }
 
 function clamp(value: number, lo: number, hi: number): number {
@@ -95,6 +114,9 @@ function sanitizeModule(input: unknown): OverlayModuleLayout {
 export function sanitizeOverlayLayout(input: unknown): OverlayLayout {
   const out = defaultOverlayLayout();
   if (!input || typeof input !== "object") return out;
+  out.postMatchLingerSec = normalizePostMatchLingerSec(
+    (input as { postMatchLingerSec?: unknown }).postMatchLingerSec,
+  );
   const modules = (input as { modules?: unknown }).modules;
   if (!modules || typeof modules !== "object") return out;
   const record = modules as Record<string, unknown>;

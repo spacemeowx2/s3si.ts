@@ -82,10 +82,14 @@ func TestNormalizeOverlayLayout(t *testing.T) {
 			Score: OverlayModuleLayout{X: -9999, Y: 9999, Scale: 9, Visible: false},
 			Team:  OverlayModuleLayout{X: 12, Y: -8, Scale: 1.234, Visible: true},
 		},
+		PostMatchLingerSec: 999,
 	}
 	out := normalizeOverlayLayout(in)
 	if out.Version != overlayLayoutVersion {
 		t.Fatalf("version = %d", out.Version)
+	}
+	if out.PostMatchLingerSec != overlayMaxPostMatchLingerSec {
+		t.Fatalf("linger not clamped: %d", out.PostMatchLingerSec)
 	}
 	if out.Modules.Score.X != -overlayOffsetLimitX ||
 		out.Modules.Score.Y != overlayOffsetLimitY ||
@@ -99,6 +103,45 @@ func TestNormalizeOverlayLayout(t *testing.T) {
 	}
 	if out.Modules.Victims.Scale != 1 || !out.Modules.Victims.Visible {
 		t.Fatalf("missing module not defaulted: %+v", out.Modules.Victims)
+	}
+}
+
+func TestOverlayPostMatchLinger(t *testing.T) {
+	if got := defaultOverlayLayout().PostMatchLingerSec; got != overlayDefaultPostMatchLingerSec {
+		t.Fatalf("default linger = %d", got)
+	}
+	if got := normalizePostMatchLingerSec(-3); got != overlayMinPostMatchLingerSec {
+		t.Fatalf("negative linger = %d", got)
+	}
+	if got := normalizePostMatchLingerSec(999); got != overlayMaxPostMatchLingerSec {
+		t.Fatalf("large linger = %d", got)
+	}
+	// Zero is an explicit opt-out (hide immediately), not a missing value.
+	if got := normalizePostMatchLingerSec(0); got != 0 {
+		t.Fatalf("explicit zero linger = %d", got)
+	}
+}
+
+func TestReadOverlayLayoutPostMatchLinger(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "overlay-layout.json")
+	if err := os.WriteFile(path, []byte(`{"modules":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readOverlayLayout(path).PostMatchLingerSec; got != overlayDefaultPostMatchLingerSec {
+		t.Fatalf("missing linger = %d, want default", got)
+	}
+	if err := os.WriteFile(path, []byte(`{"postMatchLingerSec":0}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readOverlayLayout(path).PostMatchLingerSec; got != 0 {
+		t.Fatalf("explicit zero linger = %d", got)
+	}
+	if err := os.WriteFile(path, []byte(`{"postMatchLingerSec":500}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := readOverlayLayout(path).PostMatchLingerSec; got != overlayMaxPostMatchLingerSec {
+		t.Fatalf("clamped linger = %d", got)
 	}
 }
 

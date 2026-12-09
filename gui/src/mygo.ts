@@ -261,6 +261,8 @@ export interface Notice {
 export interface OverlayLayout {
   version: number;
   modules: OverlayModules;
+  /** Keep the final panel visible this many seconds after a match; 0 hides immediately. */
+  postMatchLingerSec: number;
 }
 
 /**

@@ -274,6 +274,9 @@ type OverlayModules struct {
 type OverlayLayout struct {
 	Version int            `json:"version"`
 	Modules OverlayModules `json:"modules"`
+	// PostMatchLingerSec keeps the final stats panel on screen after a battle
+	// ends. 0 hides it immediately; the overlay server clamps it to 0-60.
+	PostMatchLingerSec int `json:"postMatchLingerSec"`
 }
 
 // LiveSource is one capture device reported by the platform backend.

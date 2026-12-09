@@ -2394,6 +2394,15 @@ input::placeholder {
   margin-left: auto;
 }
 
+.live-layout-linger {
+  flex: 1 1 220px;
+  min-width: 180px;
+}
+
+.live-layout-linger input {
+  max-width: 96px;
+}
+
 .live-layout-stage {
   position: relative;
   margin-top: 14px;

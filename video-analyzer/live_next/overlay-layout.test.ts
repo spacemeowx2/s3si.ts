@@ -9,6 +9,9 @@ import {
 
 Deno.test("default layout has every module at rest", () => {
   const layout = defaultOverlayLayout();
+  if (layout.postMatchLingerSec !== 15) {
+    throw new Error(`unexpected linger default: ${layout.postMatchLingerSec}`);
+  }
   for (const id of OVERLAY_MODULE_IDS) {
     const mod = layout.modules[id];
     if (!mod) throw new Error(`missing module ${id}`);
@@ -47,6 +50,27 @@ Deno.test("sanitize clamps offsets and scale and keeps visibility", () => {
     throw new Error("victims scale not clamped to minimum");
   }
   if ("hacker" in layout.modules) throw new Error("unknown module leaked");
+  if (layout.postMatchLingerSec !== 15) {
+    throw new Error("missing linger value did not default to 15");
+  }
+});
+
+Deno.test("sanitize clamps the post-match linger window", () => {
+  const cases: Array<[unknown, number]> = [
+    [0, 0],
+    [12.6, 13],
+    [-5, 0],
+    [999, 60],
+    [undefined, 15],
+  ];
+  for (const [input, want] of cases) {
+    const layout = sanitizeOverlayLayout({ postMatchLingerSec: input });
+    if (layout.postMatchLingerSec !== want) {
+      throw new Error(
+        `linger ${String(input)} -> ${layout.postMatchLingerSec}, want ${want}`,
+      );
+    }
+  }
 });
 
 Deno.test("sanitize tolerates garbage and fills missing modules", () => {
