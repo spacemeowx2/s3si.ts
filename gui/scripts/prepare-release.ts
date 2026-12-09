@@ -30,6 +30,20 @@ async function findDeb(dir: string): Promise<string> {
   return "";
 }
 
+async function ghJSON(args: string[]): Promise<{ artifacts?: Array<{ id: number; name: string }> }> {
+  const result = await new Deno.Command("gh", {
+    args,
+    cwd: root,
+    stdout: "piped",
+    stderr: "inherit",
+  }).output();
+  if (!result.success) {
+    console.error(`gh ${args.join(" ")} failed`);
+    Deno.exit(1);
+  }
+  return JSON.parse(new TextDecoder().decode(result.stdout));
+}
+
 async function sha256(path: string): Promise<{ hex: string; sri: string }> {
   const bytes = await Deno.readFile(path);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
@@ -57,14 +71,35 @@ if (!debPath && !runId) {
 let deb = debPath ?? "";
 if (!deb) {
   const dir = await Deno.makeTempDir({ prefix: "s3si-release-" });
-  const result = await new Deno.Command("gh", {
-    args: ["run", "download", runId!, "-n", artifact, "-D", dir],
+  const artifacts = await ghJSON([
+    "api",
+    `repos/{owner}/{repo}/actions/runs/${runId}/artifacts`,
+  ]);
+  const match = (artifacts.artifacts ?? []).find((item: { name: string }) => item.name === artifact);
+  if (!match) {
+    console.error(`No artifact named ${artifact} in run ${runId}`);
+    Deno.exit(1);
+  }
+  const zipPath = join(dir, "artifact.zip");
+  const zip = await new Deno.Command("gh", {
+    args: ["api", `repos/{owner}/{repo}/actions/artifacts/${match.id}/zip`],
+    cwd: root,
+    stdout: "piped",
+    stderr: "inherit",
+  }).output();
+  if (!zip.success) {
+    console.error(`gh api could not download artifact ${match.id}`);
+    Deno.exit(1);
+  }
+  await Deno.writeFile(zipPath, zip.stdout);
+  const unzip = await new Deno.Command("unzip", {
+    args: ["-o", zipPath, "-d", dir],
     cwd: root,
     stdout: "inherit",
     stderr: "inherit",
   }).output();
-  if (!result.success) {
-    console.error(`gh run download failed for run ${runId}`);
+  if (!unzip.success) {
+    console.error("unzip failed");
     Deno.exit(1);
   }
   deb = await findDeb(dir);

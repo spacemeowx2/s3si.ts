@@ -39,13 +39,16 @@ jobs:
 
       - name: Download the prepared .deb
         if: steps.prepared.outputs.present == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ steps.prepared.outputs.artifact }}
+          path: prepared
+          run-id: ${{ steps.prepared.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Verify the prepared .deb
+        if: steps.prepared.outputs.present == 'true'
         run: |
-          mkdir -p prepared
-          gh run download "${{ steps.prepared.outputs.run_id }}" \
-            -n "${{ steps.prepared.outputs.artifact }}" \
-            -D prepared
           deb="$(find prepared -name '*.deb' -print -quit)"
           if [ -z "$deb" ]; then
             echo "::error::the prepared artifact did not contain a .deb"
