@@ -42,6 +42,11 @@ export const RESPAWN: Box = { x1: 1570, y1: 952, x2: 1905, y2: 1042 };
 export const DEATH: Box = { x1: 745, y1: 285, x2: 1175, y2: 515 };
 export const KILLFEED: Box = { x1: 686, y1: 790, x2: 1285, y2: 1068 };
 export const KILLFEED_TEXT: Box = { x1: 855, y1: 790, x2: 1285, y2: 1068 };
+/**
+ * Localized (ja/en) feed text starts at x≈816 in the real 1920x1080
+ * recordings; 800 keeps a margin without reaching the weapon icon.
+ */
+export const KILLFEED_TEXT_LOCALIZED_X1 = 800 - KILLFEED.x1;
 
 const REF_W = 1920;
 const REF_H = 1080;
@@ -770,52 +775,16 @@ export const RESPAWN_CANDIDATES = Array.from(
  * Left edge of one kill-feed text row.
  *
  * `KILLFEED_TEXT.x1` (855 px) is the Chinese verb's measured left edge.  The
- * localized verbs are shorter, so `Splatted` / a Japanese name can start a few
- * pixels to its left; clipping at 855 cut the `S` and the first name glyph
- * (`plattedし!`).  For ja/en, find the gap between the icon block and the first
- * text run near the nominal boundary and start just left of that run.  Chinese
- * keeps the exact old column.
+ * localized kill card starts further left: the English `Splatted` line begins
+ * at x≈816 in the real recordings, so the old 855 column clipped `Sp`.  Keep
+ * Chinese at 855 and start ja/en at 800 (16 px safety margin before the
+ * measured 816).  The tight line box must not move this right again.
  */
-export function killfeedTextStart(
-  crop: Crop,
-  y1: number,
-  y2: number,
-  lang: UiLang,
-): number {
-  const nominal = KILLFEED_TEXT.x1 - KILLFEED.x1;
-  if (lang === "zh-Hans" || lang === "zh-Hant") return nominal;
-  const top = Math.max(0, Math.min(crop.height, Math.floor(y1)));
-  const bottom = Math.max(top, Math.min(crop.height, Math.ceil(y2)));
-  if (bottom <= top) return Math.max(0, nominal - 12);
-  const mask = whiteMask(crop, 215);
-  const columns = new Uint8Array(crop.width);
-  for (let y = top; y < bottom; y++) {
-    const offset = y * crop.width;
-    for (let x = 0; x < crop.width; x++) {
-      if (mask[offset + x]) columns[x] = 1;
-    }
+export function killfeedTextStart(lang: UiLang): number {
+  if (lang === "zh-Hans" || lang === "zh-Hant") {
+    return KILLFEED_TEXT.x1 - KILLFEED.x1;
   }
-  // The window only covers the icon/text boundary.  Pick the *first* wide gap
-  // after the icon and start at the first glyph after it: choosing the last gap
-  // would skip a short Japanese name (`あ`) because the space before `を` is
-  // also inside this window.
-  const lower = Math.max(0, nominal - 32);
-  const upper = Math.min(crop.width - 1, nominal + 24);
-  let gapStart = -1;
-  let textStart = -1;
-  for (let x = lower; x <= upper; x++) {
-    if (!columns[x]) {
-      if (gapStart < 0) gapStart = x;
-      continue;
-    }
-    if (gapStart >= 0 && x - gapStart >= 6) {
-      textStart = x;
-      break;
-    }
-    gapStart = -1;
-  }
-  if (textStart >= 0) return Math.max(0, textStart - 2);
-  return Math.max(0, nominal - 12);
+  return KILLFEED_TEXT_LOCALIZED_X1;
 }
 
 export type TimerReading = {
@@ -957,11 +926,35 @@ function victimFromJapanese(text: string): string | null {
 
 function victimFromEnglish(text: string): string | null {
   const spaced = text.normalize("NFKC").replace(/\s+/g, " ").trim();
-  let match = spaced.match(/\bs?platted\s+by\s*(.+?)\s*[!！?？]*$/i);
+  let match = spaced.match(/platted\s+by\s*(.+?)\s*[!！?？]*$/i);
   if (match) return cleanVictim(match[1]);
-  match = spaced.match(/\bs?platted\s*(.+?)\s*[!！?？]*$/i);
+  match = spaced.match(/platted\s*(.+?)\s*[!！?？]*$/i);
   if (match) return cleanVictim(match[1]);
   return null;
+}
+
+/**
+ * Is this death row the player's own death rather than a teammate's?
+ *
+ * Japanese team feeds put a subject before the killer (`<mate> が <killer> に
+ * やられた`); a personal death has no `が` before `に やられた`.  English
+ * personal deaths start with `Splatted by`; a teammate row starts with the
+ * teammate name.
+ */
+export function isPersonalDeath(text: string, lang: UiLang): boolean {
+  const normalized = text.normalize("NFKC").trim();
+  if (lang === "en") {
+    return /^[\s\p{P}\p{S}]*s?platted\s+by\b/iu.test(normalized);
+  }
+  if (lang === "ja") {
+    const compact = normalized.replace(/\s+/g, "");
+    if (/^やられた|^やられました/.test(compact)) return true;
+    const index = compact.search(/にやられた/);
+    if (index <= 0) return false;
+    const subject = compact.slice(0, index);
+    return !subject.includes("が");
+  }
+  return false;
 }
 
 /**
@@ -971,7 +964,7 @@ function victimFromEnglish(text: string): string | null {
  */
 export function detectUiLang(text: string): UiLang | null {
   const normalized = text.normalize("NFKC");
-  if (/\bs?platted\b/i.test(normalized)) return "en";
+  if (/platted/i.test(normalized)) return "en";
   if (/やられた|たおした|をおした|倒した|アシスト/.test(normalized)) {
     return "ja";
   }
@@ -1219,8 +1212,8 @@ export function marker(text: string, lang: UiLang = "zh-Hans"): string | null {
   }
   if (lang === "en") {
     if (/\bassist(?:ed)?\b/i.test(text)) return "assist";
-    if (/\bs?platted\s+by\b/i.test(text)) return "death";
-    if (/\bs?platted\b/i.test(text)) return "kill";
+    if (/platted\s+by/i.test(text)) return "death";
+    if (/platted/i.test(text)) return "kill";
     return null;
   }
   if (ASSIST_MARKERS.some((value) => text.includes(value))) return "assist";
@@ -1461,10 +1454,13 @@ export class SplatoonOCR {
       const absY1 = box.y1 + tight.y1;
       const absX2 = box.x1 + tight.x2;
       const absY2 = box.y1 + tight.y2;
-      const left = Math.max(
-        absX1,
-        killfeedTextStart(crop, absY1, absY2, this.#lang.resolved),
-      );
+      const lang = this.#lang.resolved;
+      const localized = lang === "ja" || lang === "en";
+      const textStart = killfeedTextStart(lang);
+      // The tight line box can start at the old Chinese column (169) even when
+      // the localized first glyph sits at 130.  For ja/en the measured 800 px
+      // column wins; Chinese keeps `max(tight, 855)` unchanged.
+      const left = localized ? textStart : Math.max(absX1, textStart);
       const x2 = Math.min(absX2, tx2);
       if (x2 - left < 40) {
         continue;
@@ -1485,10 +1481,10 @@ export class SplatoonOCR {
       const before = this.#lang.resolved;
       const resolved = this.#lang.observe(text);
       if (resolved !== before) {
-        const retryX1 = Math.max(
-          absX1,
-          killfeedTextStart(crop, absY1, absY2, resolved),
-        );
+        const retryStart = killfeedTextStart(resolved);
+        const retryX1 = resolved === "ja" || resolved === "en"
+          ? retryStart
+          : Math.max(absX1, retryStart);
         if (retryX1 < x1) {
           const retryLine = crop.sub(retryX1, absY1, x2, absY2);
           const retryPad = adaptivePad(retryLine.height);

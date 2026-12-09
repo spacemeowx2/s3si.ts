@@ -23,6 +23,7 @@ import {
 import { HudOffsetAggregator, type LayoutOffset } from "./layout.ts";
 import {
   HMMParams,
+  isDuplicateDeathStart,
   type Observation,
   OnlineFusion,
   type StepEvent,
@@ -31,6 +32,7 @@ import {
   Crop,
   hasDeathText,
   hasKillfeedCandidate,
+  isPersonalDeath,
   SplatoonOCR,
   type UiLang,
   type UiLangOption,
@@ -198,6 +200,12 @@ type OcrCache = {
 const FEED_STRIDE = 4;
 const TIMER_STRIDE = 5;
 const DEATH_STRIDE = 5;
+/**
+ * Hold a localized personal-death feed row as banner evidence for this long.
+ * The row itself can be unreadable for a tick or fade before the respawn, and
+ * letting the HMM drop out of `dead` re-counts the same death on re-entry.
+ */
+const FEED_DEATH_HOLD_SECONDS = 3.5;
 /** Same acceptance floor as the offline adapter: low-confidence timer reads
  * are loading-screen noise, not battle time. */
 const MIN_TIMER_CONFIDENCE = 0.8;
@@ -264,6 +272,8 @@ export class LivePipeline {
   #frames = 0;
   #feedSig = -1;
   #lastFeedOcrT = -Infinity;
+  /** Localized personal death row seen; banner evidence stays true until then. */
+  #feedDeathUntil = -Infinity;
   /** Bright-text signature of the last checked death banner. */
   #deathSig = -1;
   #names = new NameBook();
@@ -584,13 +594,22 @@ export class LivePipeline {
         //
         // The localized death banner (`やられた!` / `Splatted by ...!`) sits
         // outside the DEATH box, so its feed row is the only death evidence.
-        // Keep it in the HMM feed observation for ja/en; Chinese keeps the old
-        // banner-only path.
-        const localizedDeath = this.#ocr.uiLang === "ja" ||
-          this.#ocr.uiLang === "en";
+        // Only a personal death row may become banner evidence; a teammate
+        // death starts with a subject (`<mate> が ...` / `<mate> ... by`).
+        // Chinese keeps the old banner-only path.
+        const lang = this.#ocr.uiLang;
+        const localizedDeath = lang === "ja" || lang === "en";
+        const personalDeath = localizedDeath &&
+          rows.some((item) =>
+            item.marker === "death" && isPersonalDeath(item.text, lang)
+          );
+        if (personalDeath) {
+          this.#feedDeathUntil = frame.t + FEED_DEATH_HOLD_SECONDS;
+        }
         const marked = rows.filter((item) =>
           (item.marker === "kill" && item.victim) ||
-          (localizedDeath && item.marker === "death")
+          (localizedDeath && item.marker === "death" &&
+            isPersonalDeath(item.text, lang))
         );
         this.#cache.feed = marked.length
           ? {
@@ -627,6 +646,7 @@ export class LivePipeline {
       this.#cache.feed = null;
       this.#feedSig = -1;
       this.#lastFeedOcrT = -Infinity;
+      this.#feedDeathUntil = -Infinity;
     }
 
     if (
@@ -875,8 +895,10 @@ export class LivePipeline {
       timerObs = null;
     }
 
-    const feedDeath = feedFresh && active && result !== true && menu !== true &&
-      (feed?.rows.some((row) => row.marker === "death") ?? false);
+    const feedDeath = active && result !== true && menu !== true &&
+      (t <= this.#feedDeathUntil ||
+        (feedFresh &&
+          (feed?.rows.some((row) => row.marker === "death") ?? false)));
 
     let deathBanner: boolean | null = null;
     // The death card is also drawn over the X-map (and its frames often
@@ -958,6 +980,7 @@ export class LivePipeline {
         this.#cache.feed = null;
         this.#feedSig = -1;
         this.#lastFeedOcrT = -Infinity;
+        this.#feedDeathUntil = -Infinity;
         this.#cache.death = {
           t: -Infinity,
           visible: false,
@@ -983,6 +1006,11 @@ export class LivePipeline {
           deaths: this.#deaths,
         };
       case "death_start": {
+        if (isDuplicateDeathStart(this.#lastPersonalDeathT, event.t)) {
+          // Same death screen re-entered after a blind gap; do not count it
+          // twice.  The HMM episode may still close normally.
+          return null;
+        }
         this.#deaths++;
         this.#lastPersonalDeathT = event.t;
         for (let s = 0; s < 4; s++) {

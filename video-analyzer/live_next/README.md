@@ -62,12 +62,16 @@ The OCR head is multilingual; only the feed/death grammar is localized. Use
 `--ui-lang zh-Hans` (default, unchanged), `zh-Hant`, `ja`, `en`, or `auto` to
 let the first readable feed row choose. The localized feed verbs are
 `<name> を たおした!` / `やられた!` (ja) and `Splatted <name>!` /
-`Splatted by <name>!` (en); player names stay arbitrary. For ja/en the feed text
-is clipped at the measured icon/text gap instead of the Chinese 855 px column,
-so the first localized glyph is not lost. The localized personal-death banner
-(`やられた!` / `Splatted by ...!`) also sits outside the `DEATH` box, so its
-feed row is passed to the HMM as banner evidence; Chinese keeps the old
-banner-only path.
+`Splatted by <name>!` (en); player names stay arbitrary. ja/en feed text starts
+at x≈816 in the real recordings, so it is read from x=800 instead of the Chinese
+855 px column; the tight line box is not allowed to move it right again. The
+localized personal-death banner (`やられた!` / `Splatted by ...!`) also sits
+outside the `DEATH` box, so its feed row is passed to the HMM as banner
+evidence. Teammate death rows (`<mate> が ...` / `<mate> was splatted
+by ...`)
+are not personal evidence. A 3.5 s death-start dedupe applies to every language:
+if the HMM re-enters `dead` after a blink, the same death is not counted twice.
+Chinese keeps the old banner-only path.
 
 ## Commands
 

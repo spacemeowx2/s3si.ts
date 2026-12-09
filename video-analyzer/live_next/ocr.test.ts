@@ -5,6 +5,8 @@ import {
   ctcLogProb,
   detectUiLang,
   hasKillfeedCandidate,
+  isPersonalDeath,
+  KILLFEED_TEXT_LOCALIZED_X1,
   killfeedTextStart,
   marker,
   parseDeath,
@@ -231,22 +233,26 @@ Deno.test("UiLanguageTracker locks the first auto-detected language", () => {
   assertEquals(fixed.observe("Splatted X!"), "zh-Hans");
 });
 
+Deno.test("isPersonalDeath rejects teammate death rows", () => {
+  assertEquals(isPersonalDeath("やられた!", "ja"), true);
+  assertEquals(isPersonalDeath("くうん に やられた!", "ja"), true);
+  assertEquals(isPersonalDeath("A が B に やられた!", "ja"), false);
+  assertEquals(isPersonalDeath("Splatted by X!", "en"), true);
+  assertEquals(isPersonalDeath("Y was splatted by X!", "en"), false);
+  assertEquals(isPersonalDeath("Splatted X!", "en"), false);
+  assertEquals(isPersonalDeath("被玩家A击倒", "zh-Hans"), false);
+});
+
 Deno.test("killfeedTextStart keeps the localized first glyph", () => {
-  const crop = feedCrop((x, y) => {
-    const inRow = y >= 100 && y < 128;
-    const icon = x >= 20 && x < 110;
-    // A short first name run plus a word space before the verb: the icon/text
-    // gap must win, not the space inside the sentence.
-    const text = (x >= 160 && x < 185) || (x >= 195 && x < 300);
-    return (inRow && (icon || text)) ? [255, 255, 255] : [0, 0, 0];
-  });
   // Chinese keeps the measured 855 px column (169 px inside KILLFEED).
-  assertEquals(killfeedTextStart(crop, 100, 128, "zh-Hans"), 169);
-  const left = killfeedTextStart(crop, 100, 128, "ja");
-  assertEquals(left < 169, true);
-  assertEquals(left <= 160, true);
-  assertEquals(left >= 150, true);
-  assertEquals(killfeedTextStart(crop, 100, 128, "en"), left);
+  assertEquals(killfeedTextStart("zh-Hans"), 169);
+  assertEquals(killfeedTextStart("zh-Hant"), 169);
+  // Real English cards start at x≈816 (130 inside the crop); 800/114 must
+  // leave the whole `Splatted` word visible.
+  assertEquals(KILLFEED_TEXT_LOCALIZED_X1, 114);
+  assertEquals(killfeedTextStart("en"), 114);
+  assertEquals(killfeedTextStart("ja"), 114);
+  assertEquals(killfeedTextStart("en") <= 130, true);
 });
 
 Deno.test("ctcLogProb stays finite for long, very low-probability sequences", () => {

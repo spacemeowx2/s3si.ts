@@ -140,6 +140,17 @@ const FEED_GAP_SECONDS = 5.0;
  */
 const MIN_FEED_ROW_SECONDS = 0.25;
 const DEATH_GAP_SECONDS = 1.0;
+/**
+ * The HMM can leave `dead` for more than DEATH_GAP_SECONDS while one death
+ * screen blinks, then re-enter and emit a second `death_start`.  A normal
+ * personal respawn is ~5 s, so suppressing starts inside this window removes
+ * the duplicate without touching separate deaths.
+ */
+export const MIN_DEATH_START_INTERVAL_SECONDS = 3.5;
+
+export function isDuplicateDeathStart(lastStart: number, t: number): boolean {
+  return t - lastStart < MIN_DEATH_START_INTERVAL_SECONDS;
+}
 
 function compact(value: string): string {
   return normalizeName(value);
