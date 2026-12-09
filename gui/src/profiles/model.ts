@@ -4,10 +4,17 @@ import { t, tb } from "../i18n";
 
 export type Tab = "overview" | "settings" | "logs";
 
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
 export interface Toast {
   id: number;
   kind: "success" | "error" | "info";
   message: string;
+  /** Optional inline recovery, e.g. "Undo". */
+  action?: ToastAction;
 }
 
 export interface Status {

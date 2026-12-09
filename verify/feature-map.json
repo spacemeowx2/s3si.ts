@@ -89,7 +89,7 @@
         "gui/mygo.config.ts",
         ".github/workflows/gui.yaml"
       ],
-      "description": "Multi-profile desktop shell built with MyGo + React, managing Nintendo sign-in, scheduled uploads, runtime updates, logs, a beginner 3-step quick setup card, cancellable uploads, and trilingual i18n (zh-CN/en/ja). Settings stay editable and savable while an upload runs.",
+      "description": "Multi-profile desktop shell built with MyGo + React, managing Nintendo sign-in, scheduled uploads, runtime updates, logs, a beginner 3-step quick setup card, cancellable uploads, a context-aware ⌘K command palette, undo-first toasts, restored workspace/scroll state, and trilingual i18n (zh-CN/en/ja). Settings stay editable and savable while an upload runs.",
       "invariants": [
         "gui/src/ renderer must never import Node/Deno/video-analyzer modules",
         "Product code under gui/src/ must never call or import useEffect/useLayoutEffect (only gui/src/framework/ primitives may wrap effects with deterministic cleanup)",
@@ -100,13 +100,22 @@
         "Unconfigured profiles surface the 3-step quick setup card until Nintendo login and the stat.ink key are complete",
         "Profile Quick Setup saves the stat.ink key inline through S3SI.SaveProfile without leaving the Overview tab",
         "Cancel Upload stays reachable in the profile header and Overview hero whenever profile.running is true",
-        "Profile settings inputs and Save stay enabled while an upload runs; saving toasts that changes apply next run"
+        "Profile settings inputs and Save stay enabled while an upload runs; saving toasts that changes apply next run",
+        "⌘K / Ctrl+K opens a context-aware command palette with search, grouped intents, recent commands, and Escape dismissal; ? lists every shortcut",
+        "Pause/resume auto-upload applies optimistically, rolls back on RPC failure, and offers inline Undo instead of a confirmation dialog",
+        "The renderer restores the last workspace, tab, profile, and scroll position instead of resetting to the top"
       ],
       "uiSelectors": {
         "sidebar": "aside.sidebar",
         "profileList": ".profile-list",
+        "profileSkeleton": ".profile-skeleton",
         "main": "main.main",
         "liveEntry": ".live-entry",
+        "commandTrigger": ".command-trigger",
+        "commandPalette": ".palette",
+        "commandPaletteSearch": ".palette-search",
+        "shortcutSheet": ".shortcut-list",
+        "toastAction": ".toast-action",
         "quickSetup": ".quick-setup-card",
         "cancelUpload": ".status-hero .btn.danger",
         "runningSettingsBanner": ".settings-running-banner",
@@ -121,7 +130,8 @@
         "guardrail:CONTRACT-MYGO-RPC",
         "guardrail:I18N-PARITY",
         "guardrail:I18N-BACKEND-COVERAGE",
-        "runtime:gui-profiles-cdp"
+        "runtime:gui-profiles-cdp",
+        "runtime:gui-command-palette-cdp"
       ]
     },
     {

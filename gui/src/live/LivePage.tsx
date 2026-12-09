@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
 import {
   S3SI,
   events,
@@ -16,6 +16,7 @@ import {
   useStickToBottom,
 } from "../framework/hooks";
 import { cls, errText } from "../utils/format";
+import { type AppCommand, useCommands } from "../framework/commands";
 import { Icon } from "../components/icons";
 import { Spinner, StatCard, StatusDot, Toggle } from "../components/ui";
 import type { Toast } from "../profiles/model";
@@ -30,9 +31,11 @@ const MODELS_PROGRESS_LABELS = new Set(["ffmpeg", "ffmpeg-extract", "运行时�
 export function LivePage({
   status,
   notify,
+  scrollRef,
 }: {
   status: LiveStatus | null;
-  notify: (kind: Toast["kind"], message: string) => void;
+  notify: (kind: Toast["kind"], message: string, action?: Toast["action"]) => void;
+  scrollRef?: RefObject<HTMLDivElement | null>;
 }) {
   const [settings, setSettings] = useState<LiveSettings | null>(null);
   const [info, setInfo] = useState<LiveInfo | null>(null);
@@ -452,8 +455,96 @@ export function LivePage({
     },
   ];
 
+  // Live log clearing follows the same undo-first contract as profile logs:
+  // hide now, commit the file deletion after the toast window, restore on undo.
+  const clearTimer = useRef<number | null>(null);
+  const clearLogs = () => {
+    const snapshot = logs;
+    setLogs([]);
+    if (clearTimer.current !== null) window.clearTimeout(clearTimer.current);
+    clearTimer.current = window.setTimeout(() => {
+      clearTimer.current = null;
+      void S3SI.clearLiveLogs().catch((err) => {
+        setLogs(snapshot);
+        notify("error", errText(err));
+      });
+    }, 6000);
+    notify("info", t("live.logs.cleared"), {
+      label: t("common.undo"),
+      run: () => {
+        if (clearTimer.current !== null) {
+          window.clearTimeout(clearTimer.current);
+          clearTimer.current = null;
+        }
+        setLogs((list) => [...snapshot, ...list].slice(-600));
+      },
+    });
+  };
+
+  // The palette sees these only while the Live workspace is mounted, so ⌘K
+  // always offers the actions that make sense on the current screen.
+  const liveCommands = useMemo<AppCommand[]>(() => {
+    const group = t("command.groupLive");
+    const list: AppCommand[] = [];
+    if (running) {
+      list.push({
+        id: "live.stop",
+        label: t("live.stop"),
+        group,
+        icon: "pause",
+        keywords: ["stop", "live", "obs"],
+        disabled: busy !== null,
+        priority: 10,
+        run: () => void stop(),
+      });
+    } else {
+      list.push({
+        id: "live.start",
+        label: t("live.start"),
+        group,
+        icon: "play",
+        keywords: ["start", "live", "obs", "stream"],
+        disabled: busy !== null || !settings || state === "preparing",
+        priority: 10,
+        run: () => void start(),
+      });
+    }
+    list.push({
+      id: "live.copyUrl",
+      label: t("live.copyUrl"),
+      group,
+      icon: "copy",
+      keywords: ["url", "copy", "obs", "browser"],
+      priority: 10,
+      run: () => void copyUrl(),
+    });
+    list.push({
+      id: "live.openPreview",
+      label: t("live.openPreview"),
+      group,
+      icon: "external",
+      keywords: ["preview", "open", "browser"],
+      disabled: !running,
+      priority: 10,
+      run: () => void act(() => S3SI.openLiveURL()),
+    });
+    list.push({
+      id: "live.refresh",
+      label: t("live.refresh"),
+      group,
+      icon: "refresh",
+      keywords: ["refresh", "preflight", "status"],
+      disabled: busy !== null,
+      priority: 10,
+      run: () => void act(refreshInfo),
+    });
+    return list;
+  }, [running, busy, settings, state, url]);
+
+  useCommands(liveCommands);
+
   return (
-    <div className="live-page">
+    <div className="live-page" ref={scrollRef}>
       <section className={cls("live-hero", `tone-${tone}`)}>
         <div className="live-hero-text">
           <div className="live-segment live-mode-segment" role="group" aria-label={t("live.config.sourceKind")}>
@@ -817,11 +908,7 @@ export function LivePage({
         onToggleStick={() => setStick((v) => !v)}
         onScroll={setStick}
         onOpen={() => void act(() => S3SI.openLiveLog())}
-        onClear={() =>
-          void act(async () => {
-            await S3SI.clearLiveLogs();
-            setLogs([]);
-          }, t("live.logs.cleared"))}
+        onClear={clearLogs}
       />
     </div>
   );

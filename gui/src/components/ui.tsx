@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import { useWindowKey } from "../framework/hooks";
+import { useId, useRef, type ReactNode } from "react";
+import { useFocusTrap, useWindowKey } from "../framework/hooks";
 import { avatarLabel, cls, hashHue } from "../utils/format";
 import { t } from "../i18n";
 import { Icon } from "./icons";
@@ -79,6 +79,10 @@ export function Toggle({
   );
 }
 
+export function Kbd({ children }: { children: ReactNode }) {
+  return <kbd className="kbd">{children}</kbd>;
+}
+
 export function Modal({
   title,
   subtitle,
@@ -93,13 +97,23 @@ export function Modal({
   wide?: boolean;
 }) {
   useWindowKey("Escape", onClose);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const titleId = useId();
+  useFocusTrap(panelRef, true);
 
   return (
     <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={cls("modal", wide && "modal-wide")} role="dialog" aria-modal="true">
+      <div
+        ref={panelRef}
+        className={cls("modal", wide && "modal-wide")}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+      >
         <header className="modal-head">
           <div>
-            <h2>{title}</h2>
+            <h2 id={titleId}>{title}</h2>
             {subtitle ? <p>{subtitle}</p> : null}
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label={t("common.close")}>

@@ -89,3 +89,17 @@ export function maskKey(key: string): string {
   if (key.length <= 8) return t("overview.maskFilled");
   return `${key.slice(0, 4)}…${key.slice(-4)}`;
 }
+
+/** True on macOS, where the primary modifier renders as ⌘. */
+export function isMacPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /mac|iphone|ipad/i.test(`${navigator.platform} ${navigator.userAgent}`);
+}
+
+/**
+ * Human-readable shortcut for the current platform. Pass the key part only:
+ * `modLabel("K")` renders "⌘K" or "Ctrl+K".
+ */
+export function modLabel(key: string): string {
+  return isMacPlatform() ? `⌘${key}` : `Ctrl+${key}`;
+}

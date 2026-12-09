@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import type { GoEvent } from "mygo-runtime";
+import { type NavMemory, writeNav } from "../utils/store";
 
 // Vetted React effect primitives for the MyGo renderer.
 //
@@ -29,6 +30,123 @@ export function useWindowKey(key: string, handler: (event: KeyboardEvent) => voi
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [key]);
+}
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  const tag = target.tagName;
+  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target.isContentEditable;
+}
+
+/**
+ * Binds a global keyboard shortcut such as `mod+k`, `mod+shift+n`, `?` or
+ * `escape`. `mod` maps to ⌘ on macOS and Ctrl elsewhere. Plain-key shortcuts
+ * stay dormant while the user types so they never steal keystrokes from a
+ * field; modifier combinations keep working everywhere (handlers that should
+ * not fire in text fields check the event target themselves).
+ */
+export function useHotkey(
+  spec: string,
+  handler: (event: KeyboardEvent) => void,
+  options: { allowInEditable?: boolean } = {},
+): void {
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
+  const allowRef = useRef(options.allowInEditable === true);
+  allowRef.current = options.allowInEditable === true;
+
+  useEffect(() => {
+    const parts = spec.toLowerCase().split("+");
+    const key = parts.pop() ?? "";
+    const wantsMod = parts.includes("mod");
+    const wantsShift = parts.includes("shift");
+    const wantsAlt = parts.includes("alt");
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.repeat) return;
+      if (event.key.toLowerCase() !== key) return;
+      const hasMod = event.metaKey || event.ctrlKey;
+      if (wantsMod !== hasMod) return;
+      if (wantsAlt !== event.altKey) return;
+      // "?" already implies Shift on most layouts, so only enforce Shift for
+      // shortcuts that spell it out explicitly.
+      if (key !== "?" && wantsShift !== event.shiftKey) return;
+      if (!allowRef.current && !hasMod && isEditableTarget(event.target)) return;
+      event.preventDefault();
+      handlerRef.current(event);
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [spec]);
+}
+
+/**
+ * Keeps Tab focus inside `ref` while `active`, and returns focus to the
+ * element that opened the surface on cleanup. Dialogs and the command palette
+ * would otherwise leak focus into the page behind them.
+ */
+export function useFocusTrap(ref: RefObject<HTMLElement | null>, active: boolean): void {
+  useEffect(() => {
+    if (!active) return;
+    const node = ref.current;
+    if (!node) return;
+
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const selector = [
+      "a[href]",
+      "button:not([disabled])",
+      "input:not([disabled])",
+      "select:not([disabled])",
+      "textarea:not([disabled])",
+      "[tabindex]:not([tabindex='-1'])",
+    ].join(",");
+    const focusables = () =>
+      Array.from(node.querySelectorAll<HTMLElement>(selector)).filter(
+        (element) => element.getClientRects().length > 0,
+      );
+
+    if (!node.contains(document.activeElement)) {
+      const first = focusables()[0];
+      if (first) first.focus();
+      else {
+        node.tabIndex = -1;
+        node.focus();
+      }
+    }
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Tab") return;
+      const items = focusables();
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (!first || !last) return;
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    node.addEventListener("keydown", onKeyDown);
+    return () => {
+      node.removeEventListener("keydown", onKeyDown);
+      previous?.focus();
+    };
+  }, [ref, active]);
+}
+
+/** Remembers the last workspace/tab/profile without adding effects to callers. */
+export function usePersistedNav(nav: NavMemory): void {
+  const { view, tab, profileId } = nav;
+  useEffect(() => {
+    writeNav({ view, tab, profileId });
+  }, [view, tab, profileId]);
 }
 
 /** Toggles a class on `document.body` while `enabled` is true. */

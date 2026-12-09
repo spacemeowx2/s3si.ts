@@ -636,6 +636,193 @@ export async function runGuiRuntimeVerification(
       });
     }
 
+    // Scenario 1D: Command palette, shortcut sheet & undo-first toasts
+    {
+      const t0 = performance.now();
+      await page.eval(`window.__verifyBridge.clearCalls()`);
+
+      // ⌘K (or Ctrl+K) opens the palette with its search box focused.
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }))`,
+      );
+      await page.waitFor(
+        `Boolean(document.querySelector('.palette'))`,
+        3000,
+        "Command palette open",
+      );
+      await new Promise((r) => setTimeout(r, 150));
+
+      const palette = await page.eval<{
+        focused: boolean;
+        groups: number;
+        items: number;
+        hasUpload: boolean;
+      }>(`(() => {
+        const input = document.querySelector(".palette-search");
+        return {
+          focused: Boolean(input && document.activeElement === input),
+          groups: document.querySelectorAll(".palette [cmdk-group-heading]").length,
+          items: document.querySelectorAll(".palette [cmdk-item]").length,
+          hasUpload: (document.querySelector(".palette-list")?.innerText || "").includes("立即上传"),
+        };
+      })()`);
+
+      // Typing an intent, not a location, narrows the list.
+      await page.eval(`(() => {
+        const input = document.querySelector(".palette-search");
+        if (!input) return;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+        setter.call(input, "直播");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      await new Promise((r) => setTimeout(r, 180));
+      const filtered = await page.eval<{ text: string; items: number }>(
+        `(() => ({
+        text: document.querySelector(".palette-list")?.innerText || "",
+        items: document.querySelectorAll(".palette [cmdk-item]").length,
+      }))()`,
+      );
+
+      const paletteShot = join(screenshotsDir, "01d-command-palette-zh.png");
+      await page.screenshot(paletteShot);
+      screenshots.push({
+        name: "01d-command-palette-zh.png",
+        path: paletteShot,
+        caption:
+          "Command palette: grouped, context-aware intents with ⌘K search",
+      });
+
+      const paletteInv = await checkDomInvariants(page);
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await new Promise((r) => setTimeout(r, 150));
+      const paletteClosed = await page.eval<boolean>(
+        `!document.querySelector(".palette")`,
+      );
+
+      // "?" reveals every keyboard affordance without leaving the workspace.
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", shiftKey: true, bubbles: true }))`,
+      );
+      await page.waitFor(
+        `Boolean(document.querySelector(".shortcut-list"))`,
+        3000,
+        "Shortcut sheet open",
+      );
+      const shortcutRows = await page.eval<number>(
+        `document.querySelectorAll(".shortcut-row").length`,
+      );
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await new Promise((r) => setTimeout(r, 150));
+
+      // Pause must land instantly (optimistic) and offer Undo instead of a
+      // confirmation dialog; Undo flips the same state back.
+      const pausedOptimistically = await page.eval<boolean>(`(() => {
+        const button = Array.from(document.querySelectorAll(".status-hero .btn.ghost"))
+          .find((el) => (el.textContent || "").includes("暂停自动上传"));
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      await new Promise((r) => setTimeout(r, 120));
+      const afterPause = await page.eval<{
+        resumedButton: boolean;
+        undoToast: boolean;
+      }>(`(() => ({
+        resumedButton: Array.from(document.querySelectorAll(".status-hero .btn.ghost"))
+          .some((el) => (el.textContent || "").includes("恢复自动上传")),
+        undoToast: Boolean(document.querySelector(".toast-action")),
+      }))()`);
+      const undoShot = join(screenshotsDir, "01e-undo-toast-zh.png");
+      await page.screenshot(undoShot);
+      screenshots.push({
+        name: "01e-undo-toast-zh.png",
+        path: undoShot,
+        caption: "Optimistic pause with an inline Undo action in the toast",
+      });
+      await page.eval(`document.querySelector(".toast-action")?.click()`);
+      await new Promise((r) => setTimeout(r, 200));
+      const undoRestored = await page.eval<boolean>(
+        `Array.from(document.querySelectorAll(".status-hero .btn.ghost"))
+          .some((el) => (el.textContent || "").includes("暂停自动上传"))`,
+      );
+      const setEnabledCalls = await page.eval<number>(
+        `window.__verifyBridge.getCalls().filter((c) => c.method === "S3SI.SetEnabled").length`,
+      );
+
+      const assertions = [
+        {
+          name: "⌘K opens the palette with its search field focused",
+          passed: palette.focused && palette.items > 8,
+          detail: JSON.stringify(palette),
+        },
+        {
+          name:
+            "Palette groups commands by intent and includes profile actions",
+          passed: palette.groups >= 3 && palette.hasUpload,
+          detail: JSON.stringify(palette),
+        },
+        {
+          name: "Typing an intent filters the command list",
+          passed: filtered.items > 0 && filtered.items < palette.items &&
+            filtered.text.includes("直播"),
+          detail: JSON.stringify(filtered),
+        },
+        {
+          name: "Escape closes the palette",
+          passed: paletteClosed,
+        },
+        {
+          name: "Palette respects layout invariants while open",
+          passed: paletteInv.horizontalOverflowPx <= 2 &&
+            paletteInv.clippedControls.length === 0 &&
+            paletteInv.leakedPlaceholders.length === 0 &&
+            paletteInv.leakedRawKeys.length === 0,
+          detail: paletteInv.clippedControls.join("; "),
+        },
+        {
+          name: "? opens the keyboard shortcut sheet",
+          passed: shortcutRows >= 7,
+          detail: `rows=${shortcutRows}`,
+        },
+        {
+          name: "Pause auto-upload applies optimistically",
+          passed: pausedOptimistically && afterPause.resumedButton,
+          detail: JSON.stringify(afterPause),
+        },
+        {
+          name: "Pause offers an inline Undo instead of a confirmation dialog",
+          passed: afterPause.undoToast,
+        },
+        {
+          name: "Undo restores auto-upload through S3SI.SetEnabled",
+          passed: undoRestored && setEnabledCalls >= 2,
+          detail: `restored=${undoRestored}, calls=${setEnabledCalls}`,
+        },
+        {
+          name: "Zero console/page errors",
+          passed: page.consoleErrors.length === 0 &&
+            page.pageErrors.length === 0,
+          detail: [...page.pageErrors, ...page.consoleErrors.map((e) => e.text)]
+            .join("; "),
+        },
+      ];
+      scenarios.push({
+        id: "gui-command-palette-cdp",
+        name: "GUI Command Palette, Keyboard Shortcuts & Undo (CDP)",
+        featureId: "gui.profiles",
+        status: assertions.every((a) => a.passed) ? "pass" : "fail",
+        durationMs: Math.round(performance.now() - t0),
+        details:
+          "Verified ⌘K palette filtering and grouping, Escape dismissal, the ? shortcut sheet, optimistic pause, and undo-first recovery.",
+        screenshots: [paletteShot, undoShot],
+        assertions,
+      });
+    }
+
     // Check if Live Overlay workspace exists on this branch (e.g., PR #122).
     const hasLiveEntry = await page.eval<boolean>(
       `Boolean(document.querySelector(".live-entry"))`,
