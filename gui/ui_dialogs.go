@@ -13,6 +13,10 @@ func (a *AppUI) dialogs() {
 	a.loginDialog()
 	a.deleteDialog()
 	a.updateDialog()
+	a.diagnosticsDialog()
+	a.battleDetailDialog()
+	a.paletteDialog()
+	a.shortcutsDialog()
 }
 
 func dialogColumn(fn func()) {
@@ -79,7 +83,7 @@ func (a *AppUI) createProfile() {
 			a.newName.Set("")
 			a.createOpen.Set(false)
 			a.selectProfile(profile.ID)
-			a.tab.Set(tabSettings)
+			a.selectTab(tabSettings)
 			a.toast("success", T(a.lang, "nav.created", nil), "")
 		})
 	}()
@@ -400,7 +404,7 @@ func (a *AppUI) deleteDialog() {
 func (a *AppUI) updateDialog() {
 	ui.Dialog(a.updateOpen, func(panel ui.Element) {
 		panel.Label(T(a.lang, "update.title", nil))
-		panel.Style(s.Width(760), s.MaxHeight(760), s.Radius(20))
+		panel.Style(s.Width(760), s.MaxWidth(760), s.MaxHeight(680), s.Radius(20))
 		runtime := a.runtime.Peek()
 		repo := ui.NewSignal(runtime.Repo)
 		auto := ui.NewSignal(runtime.AutoCheckUpdate)

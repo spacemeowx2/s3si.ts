@@ -19,8 +19,8 @@ const (
 	viewLive     = "live"
 
 	tabOverview = "overview"
+	tabBattles  = "battles"
 	tabSettings = "settings"
-	tabLogs     = "logs"
 )
 
 // AppUI is the native UI of the main window. It owns the window's signals and
@@ -49,10 +49,24 @@ type AppUI struct {
 
 	logs       *ui.Signal[[]LogEntry]
 	logProfile string
-	logBody    ui.Element
+
+	history        *ui.Signal[*HistoryView]
+	historyLoading *ui.Signal[bool]
+	historyError   *ui.Signal[string]
+	historyFor     string
+	historyGen     int
+	detail         *ui.Signal[*BattleRecord]
+
+	diagnosticsOpen *ui.Signal[bool]
+	diagnosticsFor  string
+	paletteOpen     *ui.Signal[bool]
+	paletteQuery    *ui.Signal[string]
+	paletteIndex    *ui.Signal[int]
+	shortcutsOpen   *ui.Signal[bool]
 
 	dismissed      map[string]bool
 	dismissVersion *ui.Signal[int]
+	nav            uiState
 
 	// live state shared by the Live page and the sidebar entry
 	liveStatus   *ui.Signal[*LiveStatus]
@@ -102,6 +116,10 @@ type AppUI struct {
 
 type uiState struct {
 	DismissedQuickSetup []string `json:"dismissedQuickSetup,omitempty"`
+	View                string   `json:"view,omitempty"`
+	Tab                 string   `json:"tab,omitempty"`
+	ProfileID           string   `json:"profileId,omitempty"`
+	RecentCommands      []string `json:"recentCommands,omitempty"`
 }
 
 func NewAppUI(core *Core, svc *Service) *AppUI {
@@ -119,6 +137,17 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 		now:      ui.NewSignal(time.Now().UnixMilli()),
 
 		logs: ui.NewSignalFunc[[]LogEntry](nil, nil),
+
+		history:        ui.NewSignalFunc[*HistoryView](nil, nil),
+		historyLoading: ui.NewSignal(false),
+		historyError:   ui.NewSignal(""),
+		detail:         ui.NewSignalFunc[*BattleRecord](nil, nil),
+
+		diagnosticsOpen: ui.NewSignal(false),
+		paletteOpen:     ui.NewSignal(false),
+		paletteQuery:    ui.NewSignal(""),
+		paletteIndex:    ui.NewSignal(0),
+		shortcutsOpen:   ui.NewSignal(false),
 
 		dismissed:      map[string]bool{},
 		dismissVersion: ui.NewSignal(0),
@@ -168,9 +197,17 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 
 	views := svc.Profiles()
 	a.profiles.Set(views)
-	if len(views) > 0 {
-		a.selectProfile(views[0].ID)
+	navView, navTab, navProfile := a.loadedNav()
+	if navView != "" {
+		a.view.Set(navView)
 	}
+	if navTab != "" {
+		a.tab.Set(navTab)
+	}
+	if navProfile == "" && len(views) > 0 {
+		navProfile = views[0].ID
+	}
+	a.selectProfileInitial(navProfile)
 	return a
 }
 
@@ -283,7 +320,6 @@ func (a *AppUI) applyEvent(kind string, payload any) {
 				ls = ls[len(ls)-599:]
 			}
 			a.logs.Set(append(ls[:len(ls):len(ls)], entry))
-			a.revealLogs()
 		}
 	case "live":
 		if status, ok := payload.(LiveStatus); ok {
@@ -331,6 +367,10 @@ func (a *AppUI) applyProfiles(views []ProfileView) {
 			next = views[0].ID
 		}
 		a.selectProfile(next)
+		return
+	}
+	if current != "" {
+		a.loadHistory(current)
 	}
 }
 
@@ -403,30 +443,64 @@ func (a *AppUI) selectedProfile() (ProfileView, bool) {
 	return a.profileLive(a.selected.Peek())
 }
 
-func (a *AppUI) selectProfile(id string) {
+func (a *AppUI) selectProfileInitial(id string) {
 	a.selected.Set(id)
-	a.view.Set(viewProfiles)
-	a.tab.Set(tabOverview)
 	a.logProfile = id
+	a.historyFor = id
 	if id == "" {
 		a.logs.Set(nil)
+		a.history.Set(nil)
 		return
 	}
 	a.logs.Set(a.svc.Logs(id, 600))
+	a.loadHistory(id)
 }
+
+func (a *AppUI) selectProfile(id string) {
+	a.selectProfileInitial(id)
+	a.view.Set(viewProfiles)
+	a.rememberNav()
+}
+
+func (a *AppUI) selectTab(tab string) {
+	a.tab.Set(tab)
+	if tab == tabBattles {
+		a.loadHistory(a.selected.Peek())
+	}
+	a.rememberNav()
+}
+
+func (a *AppUI) loadHistory(id string) {
+	if id == "" {
+		a.history.Set(nil)
+		a.historyLoading.Set(false)
+		a.historyError.Set("")
+		return
+	}
+	a.historyGen++
+	gen := a.historyGen
+	a.historyFor = id
+	a.historyLoading.Set(true)
+	a.historyError.Set("")
+	go func() {
+		view, err := a.svc.History(id, 60)
+		a.post(func() {
+			if gen != a.historyGen || a.selected.Peek() != id {
+				return
+			}
+			a.historyLoading.Set(false)
+			if err != nil {
+				a.historyError.Set(err.Error())
+				return
+			}
+			a.history.Set(&view)
+		})
+	}()
+}
+
+func (a *AppUI) refreshHistory() { a.loadHistory(a.selected.Peek()) }
 
 func (a *AppUI) activeTab() string { return a.tab.Peek() }
-
-func (a *AppUI) revealLogs() {
-	if a.activeTab() != tabLogs || a.view.Peek() != viewProfiles {
-		return
-	}
-	body := a.logBody
-	if body.ID() == 0 {
-		return
-	}
-	a.after(0, func() { body.Reveal(ui.Rect{Y: body.Bounds().H - 1, H: 1}) })
-}
 
 func (a *AppUI) toast(kind, title, description string) {
 	typ := ""
@@ -446,6 +520,25 @@ func (a *AppUI) toast(kind, title, description string) {
 			Description: description,
 			Type:        typ,
 			Timeout:     timeout,
+		})
+	})
+}
+
+func (a *AppUI) toastAction(kind, title, label string, fn func()) {
+	typ := ""
+	if kind == "error" {
+		typ = "error"
+	}
+	if a.ctx == nil {
+		return
+	}
+	a.ctx.Post(func() {
+		a.ctx.AddToast(ui.Toast{
+			Title:    title,
+			Type:     typ,
+			Action:   label,
+			OnAction: fn,
+			Timeout:  9 * time.Second,
 		})
 	})
 }
@@ -470,9 +563,49 @@ func (a *AppUI) loadUIState() {
 	if err := json.Unmarshal(data, &state); err != nil {
 		return
 	}
+	a.nav = state
 	for _, id := range state.DismissedQuickSetup {
 		a.dismissed[id] = true
 	}
+}
+
+func (a *AppUI) loadedNav() (view, tab, profile string) {
+	switch a.nav.View {
+	case viewLive:
+		view = viewLive
+	case viewProfiles:
+		view = viewProfiles
+	}
+	switch a.nav.Tab {
+	case tabBattles:
+		tab = tabBattles
+	case tabSettings:
+		tab = tabSettings
+	case tabOverview:
+		tab = tabOverview
+	}
+	if a.nav.ProfileID != "" {
+		for _, p := range a.profiles.Peek() {
+			if p.ID == a.nav.ProfileID {
+				profile = p.ID
+				break
+			}
+		}
+	}
+	return
+}
+
+func (a *AppUI) rememberNav() {
+	a.nav.View = a.view.Peek()
+	a.nav.Tab = a.tab.Peek()
+	a.nav.ProfileID = a.selected.Peek()
+	ids := make([]string, 0, len(a.dismissed))
+	for key := range a.dismissed {
+		ids = append(ids, key)
+	}
+	sort.Strings(ids)
+	a.nav.DismissedQuickSetup = ids
+	_ = writeJSONAtomic(a.uiStatePath(), a.nav, 0o600)
 }
 
 func (a *AppUI) dismissQuickSetup(id string) {
@@ -483,7 +616,8 @@ func (a *AppUI) dismissQuickSetup(id string) {
 		ids = append(ids, key)
 	}
 	sort.Strings(ids)
-	_ = writeJSONAtomic(a.uiStatePath(), uiState{DismissedQuickSetup: ids}, 0o600)
+	a.nav.DismissedQuickSetup = ids
+	a.rememberNav()
 }
 
 func (a *AppUI) quickSetupVisible(p ProfileView) bool {
@@ -607,6 +741,7 @@ func (a *AppUI) viewRoot() {
 		})
 	})
 
+	a.installShortcuts()
 	a.dialogs()
 }
 
@@ -638,6 +773,17 @@ func (a *AppUI) titleBar() {
 		})
 		ui.Spacer()
 		ui.Row().Style(styleRow).Children(func() {
+			ui.Button("").Label(T(a.lang, "command.open", nil)).Style(
+				s.Height(26), s.Padding(0, 7, 0, 9), s.Radius(8), s.Gap(7),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+				s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.7), s.RGBA(20, 24, 33, 0.7))),
+				s.TextColor(s.Palette.TextMuted), s.FontSize(11.5), s.FontWeight(s.Medium),
+				s.Hover(s.BorderColor(s.Palette.BorderStrong), s.TextColor(s.Palette.Text), s.Background(s.Palette.Surface)),
+			).Tooltip(T(a.lang, "command.open", nil) + " (" + ui.ShortcutText(ui.Cmd, ui.KeyK) + ")").OnClick(a.openPalette).Children(func() {
+				ui.Icon(iconSearch).Style(icon15)
+				ui.Text(T(a.lang, "command.open", nil)).Style(s.FontSize(11.5), s.NoWrap(true))
+				kbd(ui.ShortcutText(ui.Cmd, ui.KeyK))
+			})
 			version := a.appInfo.Version
 			if version == "" {
 				version = a.runtime.Peek().ShellVersion
@@ -824,6 +970,7 @@ func (a *AppUI) mainPane() {
 
 func (a *AppUI) selectLive() {
 	a.view.Set(viewLive)
+	a.rememberNav()
 	go a.refreshLiveInfo()
 }
 
@@ -866,7 +1013,10 @@ func (a *AppUI) importProfile() {
 			})
 			return
 		}
-		a.post(func() { a.selectProfile(p.ID) })
+		a.post(func() {
+			a.selectProfile(p.ID)
+			a.selectTab(tabOverview)
+		})
 	}()
 }
 
@@ -981,4 +1131,50 @@ func sortedKeys[V any](m map[string]V) []string {
 	}
 	sort.Strings(keys)
 	return keys
+}
+
+func (a *AppUI) toggleProfileEnabled(id string) {
+	p, ok := a.profileLive(id)
+	if !ok {
+		return
+	}
+	a.setProfileEnabled(id, !p.Enabled, true)
+}
+
+func (a *AppUI) setProfileEnabled(id string, enabled bool, undo bool) {
+	views := a.profiles.Peek()
+	for i := range views {
+		if views[i].ID == id {
+			views[i].Enabled = enabled
+			break
+		}
+	}
+	a.profiles.Set(views)
+	go func() {
+		err := a.svc.SetEnabled(id, enabled)
+		a.post(func() {
+			if err != nil {
+				views := a.profiles.Peek()
+				for i := range views {
+					if views[i].ID == id {
+						views[i].Enabled = !enabled
+						break
+					}
+				}
+				a.profiles.Set(views)
+				a.report(err)
+				return
+			}
+			if !undo {
+				return
+			}
+			message := T(a.lang, "nav.pausedToast", nil)
+			if enabled {
+				message = T(a.lang, "nav.resumedToast", nil)
+			}
+			a.toastAction("success", message, T(a.lang, "common.undo", nil), func() {
+				a.setProfileEnabled(id, !enabled, false)
+			})
+		})
+	}()
 }

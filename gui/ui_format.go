@@ -46,6 +46,17 @@ func fmtDateTime(lang, iso string) string {
 	return t.Format("1月2日 15:04")
 }
 
+func fmtDay(lang, iso string) string {
+	t, ok := parseTime(iso)
+	if !ok {
+		return "—"
+	}
+	if lang == LanguageEn {
+		return t.Format("Mon, Jan 2")
+	}
+	return t.Format("2006年1月2日")
+}
+
 func fmtRelative(lang, iso string, now time.Time) string {
 	t, ok := parseTime(iso)
 	if !ok {

@@ -425,6 +425,24 @@ func (a *AppUI) liveHeadline() string {
 	return T(a.lang, "live.headline.liveIdle", nil)
 }
 
+func (a *AppUI) liveSourceLabel(name string) string {
+	for _, src := range a.liveSources.Peek() {
+		if src.Name == name {
+			return defaultString(src.Label, src.Name)
+		}
+	}
+	return name
+}
+
+func (a *AppUI) liveSourceName(label string) string {
+	for _, src := range a.liveSources.Peek() {
+		if defaultString(src.Label, src.Name) == label {
+			return src.Name
+		}
+	}
+	return label
+}
+
 func (a *AppUI) liveSourceValue() string {
 	kind := a.liveKind()
 	st := a.liveStatus.Get()
@@ -432,7 +450,7 @@ func (a *AppUI) liveSourceValue() string {
 		if kind == "file" {
 			return baseName(st.Source)
 		}
-		return st.Source
+		return a.liveSourceLabel(st.Source)
 	}
 	settings := a.liveSettings.Get()
 	if settings == nil {
@@ -441,7 +459,7 @@ func (a *AppUI) liveSourceValue() string {
 	if kind == "file" {
 		return baseName(settings.File)
 	}
-	return settings.Source
+	return a.liveSourceLabel(settings.Source)
 }
 
 func (a *AppUI) liveDependency() {
@@ -810,18 +828,18 @@ func (a *AppUI) liveGuide() {
 
 		info := a.liveInfo.Peek()
 		stepHeader(func() bool { return strings.TrimSpace(a.liveSourceValue()) != "" }, "2", T(a.lang, "live.guide.stepSource", nil), nil, func() {
-			source := ui.NewSignal(settings.Source)
+			source := ui.NewSignal(a.liveSourceLabel(settings.Source))
 			ui.Row().Style(styleInputRow).Children(func() {
 				ui.Combobox(source, func() []string {
 					names := make([]string, 0, len(a.liveSources.Get()))
 					for _, src := range a.liveSources.Get() {
-						names = append(names, src.Name)
+						names = append(names, defaultString(src.Label, src.Name))
 					}
 					return names
 				}).Placeholder(T(a.lang, "live.config.sourcePlaceholder", nil)).
 					Label(T(a.lang, "live.config.source", nil)).
 					OnChange(func() {
-						value := source.Peek()
+						value := a.liveSourceName(source.Peek())
 						a.updateLiveSetting(func(s *LiveSettings) { s.Source = value })
 					}).Style(s.Grow(1))
 				ui.Button("").Label(T(a.lang, "live.config.refreshSources", nil)).Style(styleToolbarButton).
@@ -847,6 +865,26 @@ func (a *AppUI) liveGuide() {
 				return strings.Contains(strings.ToLower(a.liveSourceValue()), "veyra")
 			}, func() {
 				ui.Text(T(a.lang, "live.guide.veyraTip", nil)).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
+			})
+			ui.Show(func() bool {
+				info := a.liveInfo.Get()
+				return info != nil && info.Platform == "darwin" && info.CameraPermission != "authorized"
+			}, func() {
+				info := a.liveInfo.Peek()
+				denied := info != nil && (info.CameraPermission == "denied" || info.CameraPermission == "restricted")
+				key := "live.guide.macPermission"
+				if denied {
+					key = "live.guide.macCameraDenied"
+				}
+				ui.Text(T(a.lang, key, nil)).Style(s.FontSize(11.5), s.TextColor(s.Palette.Warning), s.Wrap(true))
+				if denied {
+					ui.Button("").Label(T(a.lang, "live.guide.openCameraSettings", nil)).Style(styleSmallGhost).
+						OnClick(func() {
+							a.runProfileAction(func() error { return a.svc.OpenCameraSettings() }, "")
+						}).Children(func() {
+						ui.Text(T(a.lang, "live.guide.openCameraSettings", nil))
+					})
+				}
 			})
 			ui.Text(T(a.lang, "live.guide.startHint", nil)).Style(styleSmallMuted)
 		})
@@ -2034,18 +2072,28 @@ func (a *AppUI) liveLogsCard() {
 					ui.Button(T(a.lang, "live.logs.open", nil)).Style(styleToolbarButton).OnClick(func() {
 						a.runProfileAction(func() error { return a.svc.OpenLiveLog() }, "")
 					})
-					ui.Button(T(a.lang, "live.logs.clear", nil)).Style(styleToolbarButton).OnClick(func() {
-						go func() {
-							err := a.svc.ClearLiveLogs()
-							a.post(func() {
-								if err != nil {
-									a.report(err)
-									return
-								}
-								a.liveLogs.Set(nil)
-								a.toast("success", T(a.lang, "live.logs.cleared", nil), "")
-							})
-						}()
+					ui.Button(T(a.lang, "live.logs.clear", nil)).Style(styleSmallGhost).OnClick(func() {
+						snapshot := a.liveLogs.Peek()
+						a.liveLogs.Set(nil)
+						cancelled := false
+						a.after(6*time.Second, func() {
+							if cancelled {
+								return
+							}
+							go func() {
+								err := a.svc.ClearLiveLogs()
+								a.post(func() {
+									if err != nil {
+										a.liveLogs.Set(snapshot)
+										a.report(err)
+									}
+								})
+							}()
+						})
+						a.toastAction("info", T(a.lang, "live.logs.cleared", nil), T(a.lang, "common.undo", nil), func() {
+							cancelled = true
+							a.liveLogs.Set(snapshot)
+						})
 					})
 				})
 			})
