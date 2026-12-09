@@ -826,7 +826,6 @@ func (a *AppUI) liveGuide() {
 			})
 		})
 
-		info := a.liveInfo.Peek()
 		stepHeader(func() bool { return strings.TrimSpace(a.liveSourceValue()) != "" }, "2", T(a.lang, "live.guide.stepSource", nil), nil, func() {
 			source := ui.NewSignal(a.liveSourceLabel(settings.Source))
 			ui.Row().Style(styleInputRow).Children(func() {
@@ -844,6 +843,7 @@ func (a *AppUI) liveGuide() {
 					}).Style(s.Grow(1))
 				ui.Button("").Label(T(a.lang, "live.config.refreshSources", nil)).Style(styleToolbarButton).
 					Disabled(func() bool {
+						info := a.liveInfo.Get()
 						return a.sourcesBusy.Get() || info == nil || !info.Supported
 					}).OnClick(func() { a.loadLiveSources(true) }).Children(func() {
 					ui.Dynamic(func() {
@@ -856,11 +856,13 @@ func (a *AppUI) liveGuide() {
 					ui.Text(T(a.lang, "live.config.refreshSources", nil))
 				})
 			})
-			tip := T(a.lang, "live.guide.sourceTip", nil)
-			if info != nil && !info.Supported {
-				tip = T(a.lang, "live.config.unsupported", nil)
-			}
-			ui.Text(tip).Style(styleSmallMuted)
+			ui.Text(func() string {
+				info := a.liveInfo.Get()
+				if info != nil && !info.Supported {
+					return T(a.lang, "live.config.unsupported", nil)
+				}
+				return T(a.lang, "live.guide.sourceTip", nil)
+			}).Style(styleSmallMuted)
 			ui.Show(func() bool {
 				return strings.Contains(strings.ToLower(a.liveSourceValue()), "veyra")
 			}, func() {
