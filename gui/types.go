@@ -263,9 +263,13 @@ type LiveStatus struct {
 
 // LiveInfo is the preflight report shown before starting.
 type LiveInfo struct {
-	Platform            string `json:"platform"`
-	Supported           bool   `json:"supported"`
-	SupportedDetail     string `json:"supportedDetail"`
+	Platform        string `json:"platform"`
+	Supported       bool   `json:"supported"`
+	SupportedDetail string `json:"supportedDetail"`
+	// CameraPermission is macOS's AVFoundation camera grant ("authorized",
+	// "denied", "restricted", "notDetermined"), empty elsewhere. Live capture
+	// reads cameras and virtual cameras; no screen grant is requested.
+	CameraPermission    string `json:"cameraPermission"`
 	DenoPath            string `json:"denoPath"`
 	DenoVersion         string `json:"denoVersion"`
 	DenoError           string `json:"denoError"`

@@ -188,6 +188,13 @@ export type CameraOptions = {
   clockOriginMs?: number;
   /** Top-HUD calibration offset in nominal 1920x1080 space. */
   layoutOffset?: LayoutOffset;
+  /**
+   * Live mode: give up when ffmpeg produced no frame within this many ms
+   * (default 20 s, `0` disables). A camera that never starts, including a
+   * macOS camera whose privacy grant was denied, otherwise stalls forever and
+   * looks like a hung overlay instead of a permission problem.
+   */
+  firstFrameTimeoutMs?: number;
   log?: (line: string) => void;
   signal?: AbortSignal;
 };
@@ -697,6 +704,27 @@ export async function* readCameraFrames(
   };
   opts.signal?.addEventListener("abort", onAbort, { once: true });
 
+  // A camera that never starts never errors: ffmpeg keeps waiting on a
+  // stream that has no frames (a denied macOS camera grant included). Kill it
+  // after the first-frame deadline so the caller can report the problem
+  // instead of showing a frozen overlay.
+  const firstFrameTimeoutMs = opts.firstFrameTimeoutMs ??
+    (dropStale ? 20_000 : 0);
+  let sawFrame = false;
+  let firstFrameTimedOut = false;
+  const firstFrameTimer = firstFrameTimeoutMs > 0
+    ? setTimeout(() => {
+      if (sawFrame) return;
+      firstFrameTimedOut = true;
+      opts.log?.(`no frame within ${firstFrameTimeoutMs} ms; stopping ffmpeg`);
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+    }, firstFrameTimeoutMs)
+    : undefined;
+
   let index = 0;
   let status: Deno.CommandStatus | null = null;
   const fps = opts.fps ?? 10;
@@ -719,6 +747,7 @@ export async function* readCameraFrames(
           opts.signal,
         );
       for await (const { item, dropped, capturedAtMs, queueDepth } of frames) {
+        sawFrame = true;
         if (firstCapturedAt === null) firstCapturedAt = capturedAtMs;
         const t = Math.max(0, (capturedAtMs - firstCapturedAt) / 1000);
         yield {
@@ -731,12 +760,14 @@ export async function* readCameraFrames(
       }
     } else {
       for await (const data of raw) {
+        sawFrame = true;
         const t = (opts.start ?? 0) + index / fps;
         index++;
         yield { t, ...decodeFrame(data, includeTeam) };
       }
     }
   } finally {
+    if (firstFrameTimer !== undefined) clearTimeout(firstFrameTimer);
     opts.signal?.removeEventListener("abort", onAbort);
     if (!opts.signal?.aborted) {
       try {
@@ -750,6 +781,17 @@ export async function* readCameraFrames(
   }
 
   if (opts.signal?.aborted) return;
+  if (firstFrameTimedOut) {
+    const hint = Deno.build.os === "darwin"
+      ? " On macOS allow Camera access for s3si in System Settings → " +
+        "Privacy & Security → Camera, then start the live session again."
+      : "";
+    throw new Error(
+      `ffmpeg produced no video frames within ${
+        Math.round(firstFrameTimeoutMs / 1000)
+      } s.${hint}`,
+    );
+  }
   if (opts.file && status?.success) return;
 
   const tail = stderr.lines.slice(-6).join("\n");

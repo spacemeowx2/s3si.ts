@@ -50,7 +50,10 @@ func defaultLiveSource() string {
 	case "linux":
 		return "/dev/video0"
 	case "darwin":
-		return "0"
+		// Leave the picker empty: AVFoundation indices are opaque, and index 0
+		// is the desktop pseudo-device on Macs without a camera. The user picks
+		// a camera, capture card or OBS Virtual Camera from the enumerated list.
+		return ""
 	default:
 		return "OBS Virtual Camera"
 	}
@@ -618,6 +621,7 @@ func (m *LiveManager) Info() LiveInfo {
 		info.SupportedDetail = "V4L2 / X11"
 	case "darwin":
 		info.SupportedDetail = "AVFoundation"
+		info.CameraPermission = cameraPermissionStatus()
 	default:
 		info.SupportedDetail = "当前平台不支持实时采集；可用录像回放"
 	}
@@ -819,14 +823,15 @@ func ffmpegHasInput(ctx context.Context, ff, name string) bool {
 	return strings.Contains(string(out), name)
 }
 
-// darwinCaptureSources lists AVFoundation video devices.
-func darwinCaptureSources(ctx context.Context, ff string) ([]LiveSource, error) {
-	cmd := exec.CommandContext(ctx, ff, "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", "")
-	configureChildProcess(cmd)
-	out, _ := cmd.CombinedOutput()
-	text := string(out)
+// avfoundationDevices parses `ffmpeg -f avfoundation -list_devices true -i ""`.
+// Video devices sit between the video and audio headers. ffmpeg also lists
+// the desktop as a fake device ("Capture screen N"); live capture only reads
+// cameras and virtual cameras, so screen devices are dropped instead of
+// making the app ask for a Screen Recording grant it does not need.
+func avfoundationDevices(text string) []LiveSource {
 	re := regexp.MustCompile(`\[(\d+)\]\s+(.+?)\s*$`)
 	inVideo := false
+	seen := map[string]bool{}
 	var sources []LiveSource
 	for _, line := range strings.Split(text, "\n") {
 		if strings.Contains(line, "AVFoundation video devices:") {
@@ -844,13 +849,103 @@ func darwinCaptureSources(ctx context.Context, ff string) ([]LiveSource, error) 
 		if len(match) != 3 {
 			continue
 		}
-		sources = append(sources, LiveSource{
-			Name:  "avfoundation:" + match[1],
-			Label: strings.TrimSpace(match[2]),
-			Kind:  "video",
-		})
+		name := "avfoundation:" + match[1]
+		label := strings.TrimSpace(match[2])
+		if label == "" || strings.HasPrefix(label, "Capture screen") || seen[name] {
+			continue
+		}
+		seen[name] = true
+		sources = append(sources, LiveSource{Name: name, Label: label, Kind: "video"})
 	}
-	return sources, nil
+	return sources
+}
+
+// darwinCaptureSources lists AVFoundation cameras and virtual cameras.
+func darwinCaptureSources(ctx context.Context, ff string) ([]LiveSource, error) {
+	if !ffmpegHasInput(ctx, ff, "avfoundation") {
+		return nil, errors.New("ffmpeg 不支持 avfoundation，请使用带 AVFoundation 的 macOS 版本")
+	}
+	cmd := exec.CommandContext(ctx, ff, "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", "")
+	configureChildProcess(cmd)
+	out, _ := cmd.CombinedOutput()
+	return avfoundationDevices(string(out)), nil
+}
+
+// checkLiveSourceAvailable rejects an AVFoundation index that the filtered
+// device list does not contain. That catches the desktop pseudo-device (screen
+// capture needs a Screen Recording grant this app deliberately never asks for)
+// and a stale index left over from before OBS Virtual Camera started.
+func (m *LiveManager) checkLiveSourceAvailable(source string) error {
+	if runtime.GOOS != "darwin" || !strings.HasPrefix(source, "avfoundation:") {
+		return nil
+	}
+	found := func(list []LiveSource) bool {
+		for _, candidate := range list {
+			if candidate.Name == source {
+				return true
+			}
+		}
+		return false
+	}
+	sources, err := m.Sources(false)
+	if err != nil {
+		return nil
+	}
+	if !found(sources) {
+		// The list may predate OBS starting its virtual camera; refresh once
+		// before telling the user to pick another source.
+		sources, err = m.Sources(true)
+		if err != nil {
+			return nil
+		}
+	}
+	if found(sources) {
+		return nil
+	}
+	return sourceUnavailableError(sources)
+}
+
+// sourceUnavailableError explains why an enumerated source list cannot serve
+// the selected AVFoundation index.
+func sourceUnavailableError(sources []LiveSource) error {
+	if len(sources) == 0 {
+		return errors.New("未检测到摄像头、采集卡或 OBS 虚拟摄像头：请先在 OBS 中启动虚拟摄像头，或连接采集卡后点“刷新设备”")
+	}
+	return errors.New("所选采集源不可用：macOS 只读取摄像头、采集卡或 OBS 虚拟摄像头（不采集屏幕），请重新选择")
+}
+
+// checkCameraPermission makes macOS's camera grant explicit before ffmpeg
+// starts. The app, not the ffmpeg child, owns the TCC grant: without
+// NSCameraUsageDescription (mygo.config.ts) the request would be ignored, and
+// with the user's denial ffmpeg would produce no frames at all. request=true
+// asks the user (an explicit Start); StartOnLaunch and auto-restart only
+// report the state so they cannot pop a prompt at launch.
+func (m *LiveManager) checkCameraPermission(request bool) error {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	status := cameraPermissionStatus()
+	if request && status == "notDetermined" {
+		m.appendLog("run", "[live] 请求 macOS 相机权限")
+		if requestCameraAccess() {
+			return nil
+		}
+		status = cameraPermissionStatus()
+	}
+	return cameraPermissionError(status)
+}
+
+// cameraPermissionError maps an AVFoundation camera grant to the message the
+// user sees; a healthy grant has none.
+func cameraPermissionError(status string) error {
+	switch status {
+	case "authorized":
+		return nil
+	case "notDetermined":
+		return errors.New("macOS 正在等待相机权限：请在系统提示中允许 s3si 访问相机，然后重新启动实时识别")
+	default:
+		return errors.New("macOS 未允许 s3si 访问相机：请在 系统设置 → 隐私与安全性 → 相机 中开启（必要时重新打开应用）；直播识别需要读取 OBS 虚拟摄像头或采集卡画面")
+	}
 }
 
 // ---------------------------------------------------------------- scripts/models
@@ -1067,7 +1162,7 @@ func (m *LiveManager) runModels(ctx context.Context, force bool) error {
 	return nil
 }
 
-func (m *LiveManager) preflightStart(s LiveSettings) error {
+func (m *LiveManager) preflightStart(s LiveSettings, requestCamera bool) error {
 	if s.SourceKind == "file" {
 		if s.File == "" {
 			return errors.New("请选择录像文件")
@@ -1081,6 +1176,11 @@ func (m *LiveManager) preflightStart(s LiveSettings) error {
 	if !runtimeSupportedFor(s.SourceKind) {
 		return errors.New("当前平台不支持实时采集；请改用录像回放")
 	}
+	if s.SourceKind == "live" {
+		if err := m.checkLiveSourceAvailable(s.Source); err != nil {
+			return err
+		}
+	}
 	if !livePortAvailable(s.Port) {
 		return fmt.Errorf("端口 %d 已被占用，请换一个端口", s.Port)
 	}
@@ -1090,6 +1190,11 @@ func (m *LiveManager) preflightStart(s LiveSettings) error {
 	if _, _, err := resolveDeno(); err != nil {
 		return err
 	}
+	if s.SourceKind == "live" {
+		if err := m.checkCameraPermission(requestCamera); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -1098,7 +1203,7 @@ func (m *LiveManager) Start() error {
 }
 
 func (m *LiveManager) start(auto bool) error {
-	if err := m.preflightStart(m.Settings()); err != nil {
+	if err := m.preflightStart(m.Settings(), !auto); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -1183,6 +1288,11 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 	}
 	if !runtimeSupportedFor(s.SourceKind) {
 		return errors.New("当前平台不支持实时采集；请改用录像回放")
+	}
+	if s.SourceKind == "live" {
+		if err := m.checkCameraPermission(false); err != nil {
+			return err
+		}
 	}
 	if !livePortAvailable(s.Port) {
 		return fmt.Errorf("端口 %d 已被占用，请换一个端口", s.Port)
