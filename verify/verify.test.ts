@@ -23,7 +23,7 @@ Deno.test("feature map maps changed paths to impacted user features", async () =
       "gui/live.go",
       "video-analyzer/live_next/models.ts",
     ], fm),
-    ["analyzer.live-server", "gui.live-workspace"],
+    ["analyzer.live-server", "gui.live-layout", "gui.live-workspace"],
   );
   assertEquals(
     mapChangedFilesToFeatures(["src/RankTracker.ts"], fm),

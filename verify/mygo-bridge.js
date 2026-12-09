@@ -192,6 +192,26 @@
   let liveLogs = [];
   const copiedTexts = [];
 
+  const moduleDefaults = () => ({ x: 0, y: 0, scale: 1, visible: true });
+  let liveLayout = {
+    version: 1,
+    modules: {
+      score: moduleDefaults(),
+      team: moduleDefaults(),
+      victims: moduleDefaults(),
+      chart: moduleDefaults(),
+      multi: moduleDefaults(),
+    },
+  };
+  // The harness injects the real overlay.html before the bundle boots.
+  let liveOverlayHtml = "";
+  const cloneLiveLayout = () => ({
+    version: liveLayout.version,
+    modules: Object.fromEntries(
+      Object.entries(liveLayout.modules).map(([id, mod]) => [id, { ...mod }]),
+    ),
+  });
+
   // Shape of /healthz as consumed by the live page; patches may set only the
   // fields they care about, the rest stays at these safe defaults.
   const liveHealthDefaults = {
@@ -270,6 +290,20 @@
     },
     "S3SI.LiveStatus": () => ({ ...liveStatus }),
     "S3SI.LiveSettings": () => ({ ...liveSettings }),
+    "S3SI.LiveLayout": () => cloneLiveLayout(),
+    "S3SI.SaveLiveLayout": (input) => {
+      liveLayout = {
+        version: 1,
+        modules: Object.fromEntries(
+          Object.entries(input.modules || {}).map((
+            [id, mod],
+          ) => [id, { ...mod }]),
+        ),
+      };
+      return cloneLiveLayout();
+    },
+    "S3SI.LiveOverlayHTML": () =>
+      liveOverlayHtml || String(globalThis.__VERIFY_OVERLAY_HTML || ""),
     "S3SI.SaveLiveSettings": (input) => {
       liveSettings = { ...liveSettings, ...input };
       liveInfo = { ...liveInfo, port: liveSettings.port };
@@ -424,6 +458,22 @@
     },
     getCopiedTexts: () => copiedTexts.slice(),
     getLiveSettings: () => ({ ...liveSettings }),
+    getLiveStatus: () => ({ ...liveStatus }),
+    getLiveLayout: () => cloneLiveLayout(),
+    getLiveOverlayHtml: () => liveOverlayHtml,
+    setLiveLayout: (layout) => {
+      liveLayout = {
+        version: 1,
+        modules: Object.fromEntries(
+          Object.entries(layout.modules || {}).map((
+            [id, mod],
+          ) => [id, { ...mod }]),
+        ),
+      };
+    },
+    setLiveOverlayHtml: (html) => {
+      liveOverlayHtml = String(html);
+    },
     getProfiles: () => cloneProfiles(),
     setProfileRunning: (id, running) => {
       const profile = profiles.find((p) => p.id === id);

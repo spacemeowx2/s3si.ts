@@ -34,10 +34,11 @@ against the SHA-256 in `manifest.json`.
   pinned `ffmpeg-static` b6.0 GPL build into `<user data>/runtime/ffmpeg/` or
   use an installed binary. `onnxruntime-node` is fetched into
   `video-analyzer/node_modules` on first start.
-- **Overlay layout.** The live page's **悬浮层布局** card embeds the overlay in
-  edit mode, where each panel can be dragged, scaled with the wheel, hidden, or
-  reset. The layout lives in `<user data>/overlay-layout.json` and is polled by
-  the OBS browser source, so changes apply without refreshing OBS.
+- **Overlay layout.** The live page's **悬浮层布局** card runs the overlay
+  locally in edit mode, so panels can be dragged, scaled, hidden, compacted or
+  reset even while the live server is stopped. Layouts live in
+  `<user data>/overlay-layout.json`; an attached OBS browser source polls them,
+  so changes apply without refreshing OBS.
 - **One process per profile per run.** Each upload is
   `deno run -A --cached-only s3si.js -p <profile>/profile.json -e …`.
   A profile is never uploaded by two processes at once.

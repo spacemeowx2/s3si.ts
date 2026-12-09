@@ -156,6 +156,32 @@ export interface Notice {
   message: string;
 }
 
+/** OverlayLayout is the document the GUI editor writes and the overlay reads. */
+export interface OverlayLayout {
+  version: number;
+  modules: OverlayModules;
+}
+
+/**
+ * OverlayModuleLayout is one overlay panel's offset, scale and visibility.
+ * Offsets are relative to the CSS default in nominal 1920x1080 pixels.
+ */
+export interface OverlayModuleLayout {
+  x: number;
+  y: number;
+  scale: number;
+  visible: boolean;
+}
+
+/** OverlayModules holds every customizable panel of the OBS overlay. */
+export interface OverlayModules {
+  score: OverlayModuleLayout;
+  team: OverlayModuleLayout;
+  victims: OverlayModuleLayout;
+  chart: OverlayModuleLayout;
+  multi: OverlayModuleLayout;
+}
+
 /** ProfileInput carries the editable fields of a profile. */
 export interface ProfileInput {
   id: string;
@@ -260,7 +286,9 @@ export const S3SI = {
   importProfile: bind<[], ProfileView>("S3SI.ImportProfile", () => []),
   installS3siUpdate: bind<[], UpdateInfo>("S3SI.InstallS3siUpdate", () => []),
   liveInfo: bind<[], LiveInfo>("S3SI.LiveInfo", () => []),
+  liveLayout: bind<[], OverlayLayout>("S3SI.LiveLayout", () => []),
   liveLogs: bind<[number], LogEntry[]>("S3SI.LiveLogs", (limit: number) => [limit]),
+  liveOverlayHTML: bind<[], string>("S3SI.LiveOverlayHTML", () => []),
   liveSettings: bind<[], LiveSettings>("S3SI.LiveSettings", () => []),
   liveSources: bind<[boolean], LiveSource[]>("S3SI.LiveSources", (force: boolean) => [force]),
   liveStatus: bind<[], LiveStatus>("S3SI.LiveStatus", () => []),
@@ -284,6 +312,7 @@ export const S3SI = {
   runAll: bind<[], void>("S3SI.RunAll", () => []),
   runNow: bind<[string], void>("S3SI.RunNow", (id: string) => [id]),
   runtime: bind<[], RuntimeView>("S3SI.Runtime", () => []),
+  saveLiveLayout: bind<[OverlayLayout], OverlayLayout>("S3SI.SaveLiveLayout", (in_: OverlayLayout) => [in_]),
   saveLiveSettings: bind<[LiveSettings], LiveSettings>("S3SI.SaveLiveSettings", (in_: LiveSettings) => [in_]),
   saveProfile: bind<[ProfileInput], ProfileView>("S3SI.SaveProfile", (in_: ProfileInput) => [in_]),
   setAutoCheckUpdate: bind<[boolean], void>("S3SI.SetAutoCheckUpdate", (enabled: boolean) => [enabled]),

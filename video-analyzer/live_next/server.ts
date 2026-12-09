@@ -200,6 +200,9 @@ const replayHtml = await Deno.readTextFile(REPLAY_PATH);
 // overlay still supports live editing, it just cannot persist it.
 const layoutFile = args.layoutFile ? resolve(args.layoutFile) : null;
 let overlayLayout: OverlayLayout = defaultOverlayLayout();
+// A failed standalone-editor write must not be overwritten by the previous
+// on-disk copy on the next GET.
+let layoutVolatile = false;
 
 async function readLayoutFile(): Promise<OverlayLayout | null> {
   if (!layoutFile) return null;
@@ -210,8 +213,8 @@ async function readLayoutFile(): Promise<OverlayLayout | null> {
   }
 }
 
-async function writeLayoutFile(layout: OverlayLayout): Promise<void> {
-  if (!layoutFile) return;
+async function writeLayoutFile(layout: OverlayLayout): Promise<boolean> {
+  if (!layoutFile) return true;
   try {
     await Deno.mkdir(dirname(layoutFile), { recursive: true });
     const tmp = `${layoutFile}.${crypto.randomUUID()}.tmp`;
@@ -221,8 +224,10 @@ async function writeLayoutFile(layout: OverlayLayout): Promise<void> {
     } finally {
       await Deno.remove(tmp).catch(() => undefined);
     }
+    return true;
   } catch (error) {
     console.error(`layout write failed: ${error}`);
+    return false;
   }
 }
 
@@ -579,10 +584,24 @@ async function handler(request: Request): Promise<Response> {
         return Response.json({ error: "invalid JSON" }, { status: 400 });
       }
       overlayLayout = sanitizeOverlayLayout(parsed);
-      await writeLayoutFile(overlayLayout);
+      const saved = await writeLayoutFile(overlayLayout);
+      layoutVolatile = layoutFile != null && !saved;
+      if (!saved) {
+        return Response.json(
+          { error: "layout write failed", layout: overlayLayout },
+          { status: 500, headers: { "cache-control": "no-store" } },
+        );
+      }
       return Response.json(overlayLayout, {
         headers: { "cache-control": "no-store" },
       });
+    }
+    // The GUI owns the file while the server only reads it, so pick up edits
+    // made while the OBS source is already attached (and while the GUI editor
+    // works with the live server stopped, then started later).
+    if (!layoutVolatile) {
+      const fromFile = await readLayoutFile();
+      if (fromFile) overlayLayout = fromFile;
     }
     return Response.json(overlayLayout, {
       headers: { "cache-control": "no-store" },

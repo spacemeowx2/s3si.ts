@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"os"
@@ -182,9 +183,165 @@ func (m *LiveManager) runtimeRoot() string {
 }
 
 // layoutPath is the shared overlay layout document edited from the GUI. The
-// server owns writes; the GUI only embeds its editor.
+// GUI owns writes so editing works while the live server is stopped; an
+// attached server re-reads the file on every GET /layout.json.
 func (m *LiveManager) layoutPath() string {
 	return filepath.Join(m.core.DataDir(), "overlay-layout.json")
+}
+
+const (
+	overlayLayoutVersion = 1
+	overlayMinScale      = 0.4
+	overlayMaxScale      = 3
+	overlayOffsetLimitX  = 1920
+	overlayOffsetLimitY  = 1080
+)
+
+func defaultOverlayLayout() OverlayLayout {
+	return OverlayLayout{
+		Version: overlayLayoutVersion,
+		Modules: OverlayModules{
+			Score:   OverlayModuleLayout{Scale: 1, Visible: true},
+			Team:    OverlayModuleLayout{Scale: 1, Visible: true},
+			Victims: OverlayModuleLayout{Scale: 1, Visible: true},
+			Chart:   OverlayModuleLayout{Scale: 1, Visible: true},
+			Multi:   OverlayModuleLayout{Scale: 1, Visible: true},
+		},
+	}
+}
+
+func normalizeOverlayModule(in OverlayModuleLayout) OverlayModuleLayout {
+	// A zero value means the caller omitted the module; a real module always
+	// carries at least scale 1. Partial files keep the default visibility.
+	if in == (OverlayModuleLayout{}) {
+		return OverlayModuleLayout{Scale: 1, Visible: true}
+	}
+	if in.X < -overlayOffsetLimitX {
+		in.X = -overlayOffsetLimitX
+	}
+	if in.X > overlayOffsetLimitX {
+		in.X = overlayOffsetLimitX
+	}
+	if in.Y < -overlayOffsetLimitY {
+		in.Y = -overlayOffsetLimitY
+	}
+	if in.Y > overlayOffsetLimitY {
+		in.Y = overlayOffsetLimitY
+	}
+	if in.Scale == 0 {
+		in.Scale = 1
+	}
+	if in.Scale < overlayMinScale {
+		in.Scale = overlayMinScale
+	}
+	if in.Scale > overlayMaxScale {
+		in.Scale = overlayMaxScale
+	}
+	in.Scale = math.Round(in.Scale*100) / 100
+	return in
+}
+
+func normalizeOverlayLayout(in OverlayLayout) OverlayLayout {
+	out := defaultOverlayLayout()
+	out.Modules.Score = normalizeOverlayModule(in.Modules.Score)
+	out.Modules.Team = normalizeOverlayModule(in.Modules.Team)
+	out.Modules.Victims = normalizeOverlayModule(in.Modules.Victims)
+	out.Modules.Chart = normalizeOverlayModule(in.Modules.Chart)
+	out.Modules.Multi = normalizeOverlayModule(in.Modules.Multi)
+	return out
+}
+
+// overlayLayoutFile is the tolerant on-disk shape. Pointer fields distinguish
+// a missing key (keep the default) from an explicit false/zero.
+type overlayLayoutFile struct {
+	Version int                                `json:"version"`
+	Modules map[string]overlayLayoutFileModule `json:"modules"`
+}
+
+type overlayLayoutFileModule struct {
+	X       *int     `json:"x"`
+	Y       *int     `json:"y"`
+	Scale   *float64 `json:"scale"`
+	Visible *bool    `json:"visible"`
+}
+
+func overlayModuleRefs(layout *OverlayLayout) map[string]*OverlayModuleLayout {
+	return map[string]*OverlayModuleLayout{
+		"score":   &layout.Modules.Score,
+		"team":    &layout.Modules.Team,
+		"victims": &layout.Modules.Victims,
+		"chart":   &layout.Modules.Chart,
+		"multi":   &layout.Modules.Multi,
+	}
+}
+
+// Layout reads the overlay layout from disk, falling back to defaults when the
+// file is missing or unreadable.
+func (m *LiveManager) Layout() OverlayLayout {
+	return readOverlayLayout(m.layoutPath())
+}
+
+func readOverlayLayout(path string) OverlayLayout {
+	out := defaultOverlayLayout()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return out
+	}
+	var file overlayLayoutFile
+	if err := json.Unmarshal(data, &file); err != nil {
+		return out
+	}
+	refs := overlayModuleRefs(&out)
+	for id, raw := range file.Modules {
+		mod, ok := refs[id]
+		if !ok {
+			continue
+		}
+		if raw.X != nil {
+			mod.X = *raw.X
+		}
+		if raw.Y != nil {
+			mod.Y = *raw.Y
+		}
+		if raw.Scale != nil {
+			mod.Scale = *raw.Scale
+		}
+		if raw.Visible != nil {
+			mod.Visible = *raw.Visible
+		}
+		*mod = normalizeOverlayModule(*mod)
+	}
+	return out
+}
+
+// SaveLayout writes a normalized layout atomically so a stop/start or crash
+// never leaves a half-written document for the overlay to read.
+func (m *LiveManager) SaveLayout(in OverlayLayout) (OverlayLayout, error) {
+	out := normalizeOverlayLayout(in)
+	if err := writeJSONAtomic(m.layoutPath(), out, 0o600); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// OverlayHTML returns the real overlay page for the GUI's local preview. The
+// editor no longer needs the live server to be running.
+func (m *LiveManager) OverlayHTML() (string, error) {
+	candidates := []string{
+		filepath.Join(m.liveWorkingDir(), "live_next", "overlay.html"),
+	}
+	if res, err := mygo.App.Path(mygo.PathResources); err == nil {
+		candidates = append(
+			candidates,
+			filepath.Join(res, "live", "video-analyzer", "live_next", "overlay.html"),
+		)
+	}
+	for _, path := range candidates {
+		if data, err := os.ReadFile(path); err == nil {
+			return string(data), nil
+		}
+	}
+	return "", fmt.Errorf("实时识别脚本不完整: %s", candidates[0])
 }
 
 func (m *LiveManager) liveWorkingDir() string {

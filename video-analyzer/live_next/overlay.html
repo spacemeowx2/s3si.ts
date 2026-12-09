@@ -557,7 +557,12 @@
           local: "This session only",
         };
       })();
-      const editMode = new URLSearchParams(location.search).get("edit") === "1";
+      // When embedded in the GUI the parent owns persistence and live data is
+      // irrelevant: behave as a local editor preview, never dial /ws.
+      const embedded = window.self !== window.top;
+      const previewMode = embedded;
+      const editMode = new URLSearchParams(location.search).get("edit") ===
+          "1" || embedded;
       const OFFSET_LIMIT_X = 1920;
       const OFFSET_LIMIT_Y = 1080;
       const MIN_SCALE = 0.4;
@@ -674,8 +679,17 @@
         }
       }
 
+      function postLayout() {
+        if (!embedded) return;
+        window.parent?.postMessage(
+          { type: "s3si-overlay-layout", layout },
+          "*",
+        );
+      }
+
       async function saveLayout() {
         saveTimer = null;
+        if (previewMode) return;
         try {
           const res = await fetch("/layout.json", {
             method: "POST",
@@ -698,12 +712,19 @@
       function scheduleSave(delay = 350) {
         if (!editMode) return;
         lastLocalEditAt = Date.now();
+        // The GUI preview hands edits to the parent, which persists them
+        // through Go so no server process is required.
+        if (previewMode) {
+          postLayout();
+          return;
+        }
         setEditorStatus(EDIT_TEXT.saving);
         if (saveTimer != null) clearTimeout(saveTimer);
         saveTimer = setTimeout(saveLayout, delay);
       }
 
       async function loadLayout() {
+        if (previewMode) return;
         try {
           const res = await fetch("/layout.json", { cache: "no-store" });
           if (!res.ok) return;
@@ -780,10 +801,21 @@
       function buildEditor() {
         if (!editMode || editBuilt) return;
         editBuilt = true;
-        document.body.classList.add("layout-edit");
+        // The embedded GUI card renders the controls on its own surface; the
+        // preview canvas must contain only the overlay modules.
+        if (!embedded) document.body.classList.add("layout-edit");
         $("hud").classList.add("edit-mode");
         fitPreview();
         window.addEventListener("resize", fitPreview);
+        if (embedded) {
+          window.addEventListener("message", (event) => {
+            if (event.source !== window.parent) return;
+            const data = event.data;
+            if (!data || data.type !== "s3si-layout-set") return;
+            layout = normalizeLayout(data.layout);
+            applyLayout();
+          });
+        }
         const title = $("layout-editor-title");
         if (title) title.textContent = EDIT_TEXT.title;
         const reset = $("layout-reset");
@@ -1362,34 +1394,39 @@
 
       // Surface a stalled pipeline or a dead socket on the page itself; a
       // silent overlay would otherwise look like "the analyser is just slow".
-      setInterval(() => {
-        const silence = Date.now() - lastMsgAt;
-        const lag = Math.max(pipelineLag, silence - 1500);
-        const el = $("lag");
-        if (silence > 4000) {
-          el.textContent = `⚠ 数据中断 ${Math.round(silence / 1000)}s`;
-        } else if (lag > 900) {
-          el.textContent = `⚠ 延迟 ${(lag / 1000).toFixed(1)}s`;
-        } else {
-          el.classList.remove("show");
-          return;
-        }
-        el.classList.add("show");
-      }, 500);
+      // The embedded editor has no live data by design, so skip it there.
+      if (!previewMode) {
+        setInterval(() => {
+          const silence = Date.now() - lastMsgAt;
+          const lag = Math.max(pipelineLag, silence - 1500);
+          const el = $("lag");
+          if (silence > 4000) {
+            el.textContent = `⚠ 数据中断 ${Math.round(silence / 1000)}s`;
+          } else if (lag > 900) {
+            el.textContent = `⚠ 延迟 ${(lag / 1000).toFixed(1)}s`;
+          } else {
+            el.classList.remove("show");
+            return;
+          }
+          el.classList.add("show");
+        }, 500);
+      }
 
       renderVictims();
       drawChart();
       applyLayout();
       buildEditor();
-      void loadLayout();
-      setInterval(() => {
-        // While the user is dragging or a save is in flight, a poll could
-        // overwrite the edit with the previous server copy.
-        if (dragging || saveTimer != null) return;
-        if (editMode && Date.now() - lastLocalEditAt < 1500) return;
+      if (!previewMode) {
         void loadLayout();
-      }, 1500);
-      connect();
+        setInterval(() => {
+          // While the user is dragging or a save is in flight, a poll could
+          // overwrite the edit with the previous server copy.
+          if (dragging || saveTimer != null) return;
+          if (editMode && Date.now() - lastLocalEditAt < 1500) return;
+          void loadLayout();
+        }, 1500);
+        connect();
+      }
     })();
     </script>
   </body>

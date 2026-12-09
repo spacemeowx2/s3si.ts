@@ -2353,6 +2353,47 @@ input::placeholder {
   gap: 8px;
 }
 
+.live-layout-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel-2);
+}
+
+.live-layout-toggles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+
+.live-layout-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 560;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.live-layout-toggle input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--accent);
+}
+
+.live-layout-buttons {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+
 .live-layout-stage {
   position: relative;
   margin-top: 14px;
@@ -2361,6 +2402,15 @@ input::placeholder {
   border-radius: 12px;
   background: #0b0d12;
   aspect-ratio: 16 / 9;
+}
+
+.live-layout-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 100%;
+  color: var(--text-3);
 }
 
 .live-layout-frame {
