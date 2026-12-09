@@ -159,7 +159,7 @@
         "OBS running with zero browser-source clients is labelled as an unattached overlay and shows how to refresh the OBS Browser source",
         "The missing-ffmpeg banner with one-click download and pick actions sits directly below the hero",
         "Live mode shows a 3-step guide (environment, capture source, OBS address) with a combined environment status pill",
-        "The live layout card embeds the overlay's own ?edit=1 editor; dragging/scaling/hiding a module persists through the server and reaches OBS without a reload"
+        "The live layout card opens the dedicated offline layout editor feature (gui.live-layout) from the Live workspace"
       ],
       "uiSelectors": {
         "liveEntry": ".live-entry",
@@ -197,6 +197,49 @@
         "model:live-manager-bfs",
         "runtime:gui-live-cdp",
         "runtime:gui-property-fuzz",
+        "runtime:overlay-cdp"
+      ]
+    },
+    {
+      "id": "gui.live-layout",
+      "title": "MyGo Desktop GUI — Live Overlay Layout Editor",
+      "userFacingName": "Overlay Layout Card",
+      "area": "gui",
+      "ownerPaths": [
+        "gui/src/live/LiveLayoutCard.tsx",
+        "gui/src/framework/hooks.ts",
+        "gui/src/mygo.ts",
+        "gui/live.go",
+        "gui/types.go",
+        "gui/service.go",
+        "video-analyzer/live_next/overlay.html",
+        "video-analyzer/live_next/overlay-layout.ts",
+        "video-analyzer/live_next/overlay-layout.test.ts",
+        "video-analyzer/live_next/server.ts"
+      ],
+      "description": "Visual editor for the OBS overlay's K/D, team, victims, timeline and multi-kill modules: drag, wheel-scale, hide, compact and reset, persisted in overlay-layout.json.",
+      "invariants": [
+        "Editing works with the live server stopped: overlay.html runs in a local srcDoc preview and the GUI persists through Go",
+        "Layout controls live on the card surface, never inside the 1920x1080 preview canvas",
+        "Module offsets, scale and visibility are clamped in both Go and TypeScript and saved atomically",
+        "An attached OBS browser source picks up GUI writes through GET /layout.json without a refresh"
+      ],
+      "uiSelectors": {
+        "layoutCard": ".live-layout-card",
+        "layoutControls": ".live-layout-controls",
+        "layoutToggle": ".live-layout-toggle input",
+        "layoutStage": ".live-layout-stage",
+        "layoutFrame": ".live-layout-frame",
+        "layoutCompact": ".live-layout-compact",
+        "layoutReset": ".live-layout-reset"
+      },
+      "verifiers": [
+        "static:deno-test-analyzer",
+        "guardrail:CONTRACT-MYGO-RPC",
+        "guardrail:I18N-PARITY",
+        "guardrail:I18N-BACKEND-COVERAGE",
+        "guardrail:ANTI-SLOP-REACT-EFFECT",
+        "runtime:gui-live-layout-cdp",
         "runtime:overlay-cdp"
       ]
     },

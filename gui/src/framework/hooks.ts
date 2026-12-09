@@ -42,6 +42,20 @@ export function useBodyClass(className: string, enabled: boolean): void {
   }, [className, enabled]);
 }
 
+/** Subscribes to `window` messages with the latest handler and always unsubscribes. */
+export function useWindowMessage(handler: (event: MessageEvent) => void): void {
+  const handlerRef = useRef(handler);
+  handlerRef.current = handler;
+
+  useEffect(() => {
+    const listener = (event: MessageEvent) => handlerRef.current(event);
+    window.addEventListener("message", listener);
+    return () => {
+      window.removeEventListener("message", listener);
+    };
+  }, []);
+}
+
 /** Subscribes to a MyGo event with the latest handler and always unsubscribes. */
 export function useMyGoEvent<T>(event: GoEvent<T>, handler: (value: T) => void): void {
   const handlerRef = useRef(handler);

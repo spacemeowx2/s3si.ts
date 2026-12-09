@@ -73,6 +73,65 @@ func TestNormalizeLiveSettings(t *testing.T) {
 	}
 }
 
+func TestNormalizeOverlayLayout(t *testing.T) {
+	in := OverlayLayout{
+		Modules: OverlayModules{
+			Score: OverlayModuleLayout{X: -9999, Y: 9999, Scale: 9, Visible: false},
+			Team:  OverlayModuleLayout{X: 12, Y: -8, Scale: 1.234, Visible: true},
+		},
+	}
+	out := normalizeOverlayLayout(in)
+	if out.Version != overlayLayoutVersion {
+		t.Fatalf("version = %d", out.Version)
+	}
+	if out.Modules.Score.X != -overlayOffsetLimitX ||
+		out.Modules.Score.Y != overlayOffsetLimitY ||
+		out.Modules.Score.Scale != overlayMaxScale ||
+		out.Modules.Score.Visible {
+		t.Fatalf("score not clamped: %+v", out.Modules.Score)
+	}
+	if out.Modules.Team.X != 12 || out.Modules.Team.Y != -8 ||
+		out.Modules.Team.Scale != 1.23 || !out.Modules.Team.Visible {
+		t.Fatalf("team not normalized: %+v", out.Modules.Team)
+	}
+	if out.Modules.Victims.Scale != 1 || !out.Modules.Victims.Visible {
+		t.Fatalf("missing module not defaulted: %+v", out.Modules.Victims)
+	}
+}
+
+func TestReadOverlayLayoutToleratesPartialAndCorruptFiles(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "overlay-layout.json")
+	if err := os.WriteFile(
+		path,
+		[]byte(`{"modules":{"chart":{"x":12},"unknown":{"x":99}}}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	got := readOverlayLayout(path)
+	if got.Modules.Chart.X != 12 || got.Modules.Chart.Scale != 1 ||
+		!got.Modules.Chart.Visible {
+		t.Fatalf("partial chart not merged: %+v", got.Modules.Chart)
+	}
+	if !got.Modules.Score.Visible || got.Modules.Score.Scale != 1 {
+		t.Fatalf("missing score not defaulted: %+v", got.Modules.Score)
+	}
+	if got.Modules.Multi.X != 0 {
+		t.Fatalf("unknown module leaked: %+v", got.Modules.Multi)
+	}
+
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if corrupt := readOverlayLayout(path); !corrupt.Modules.Chart.Visible {
+		t.Fatalf("corrupt file did not fall back: %+v", corrupt)
+	}
+	if missing := readOverlayLayout(filepath.Join(dir, "missing.json")); !missing.Modules.Score.Visible {
+		t.Fatalf("missing file did not fall back: %+v", missing)
+	}
+}
+
 func TestSafeLivePath(t *testing.T) {
 	for _, ok := range []string{"video-analyzer/live_next/server.ts", "models.json"} {
 		if !safeLivePath(ok) {

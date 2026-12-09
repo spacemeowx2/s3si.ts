@@ -166,6 +166,30 @@ type LiveSettings struct {
 	AutoRestart   bool   `json:"autoRestart"`
 }
 
+// OverlayModuleLayout is one overlay panel's offset, scale and visibility.
+// Offsets are relative to the CSS default in nominal 1920x1080 pixels.
+type OverlayModuleLayout struct {
+	X       int     `json:"x"`
+	Y       int     `json:"y"`
+	Scale   float64 `json:"scale"`
+	Visible bool    `json:"visible"`
+}
+
+// OverlayModules holds every customizable panel of the OBS overlay.
+type OverlayModules struct {
+	Score   OverlayModuleLayout `json:"score"`
+	Team    OverlayModuleLayout `json:"team"`
+	Victims OverlayModuleLayout `json:"victims"`
+	Chart   OverlayModuleLayout `json:"chart"`
+	Multi   OverlayModuleLayout `json:"multi"`
+}
+
+// OverlayLayout is the document the GUI editor writes and the overlay reads.
+type OverlayLayout struct {
+	Version int            `json:"version"`
+	Modules OverlayModules `json:"modules"`
+}
+
 // LiveSource is one capture device reported by ffmpeg's DirectShow list.
 type LiveSource struct {
 	Name string `json:"name"`

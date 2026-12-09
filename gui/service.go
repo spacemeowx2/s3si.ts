@@ -162,6 +162,16 @@ func (s *Service) SaveLiveSettings(in LiveSettings) (LiveSettings, error) {
 	return s.core.live.SaveSettings(in)
 }
 
+func (s *Service) LiveLayout() OverlayLayout { return s.core.live.Layout() }
+
+func (s *Service) SaveLiveLayout(in OverlayLayout) (OverlayLayout, error) {
+	return s.core.live.SaveLayout(in)
+}
+
+func (s *Service) LiveOverlayHTML() (string, error) {
+	return s.core.live.OverlayHTML()
+}
+
 func (s *Service) LiveStatus() LiveStatus { return s.core.live.Status() }
 
 func (s *Service) LiveInfo() LiveInfo { return s.core.live.Info() }

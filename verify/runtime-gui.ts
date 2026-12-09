@@ -172,8 +172,17 @@ export async function runGuiRuntimeVerification(
     height: 860,
   });
 
+  const overlayHtml = await Deno.readTextFile(
+    join(resolve(targetDir), "video-analyzer", "live_next", "overlay.html"),
+  );
+
   try {
     await page.addInitScript(bridgeSource);
+    // The bridge exposes this to S3SI.LiveOverlayHTML so the layout card can
+    // render the real editor locally, without a live server.
+    await page.addInitScript(
+      `globalThis.__VERIFY_OVERLAY_HTML = ${JSON.stringify(overlayHtml)};`,
+    );
     await page.navigate(server.url);
     await page.waitFor(
       "Boolean(document.querySelector('aside.sidebar'))",
@@ -800,6 +809,224 @@ export async function runGuiRuntimeVerification(
         details:
           "Clicked sidebar live entry and verified preflight diagnostics and missing-ffmpeg banner.",
         screenshots: [shotPath, narrowShot, darkShot],
+        assertions,
+      });
+    }
+
+    // Scenario 2a: Layout editing must work while the live server is stopped.
+    // The real overlay.html runs in a local srcDoc iframe and the GUI persists
+    // through Go, so no capture process or model download is involved.
+    {
+      const t0 = performance.now();
+      const layoutModuleIds = [
+        "score",
+        "team",
+        "victims",
+        "chart",
+        "multi",
+      ] as const;
+      await page.eval(
+        `window.__verifyBridge.setLiveStatus({ state: "stopped", running: false, clients: 0, obsRunning: false, health: null })`,
+      );
+      await page.eval(
+        `document.querySelector(".live-layout-card")?.scrollIntoView({ block: "center" })`,
+      );
+      await page.waitFor(
+        `(() => { const b = document.querySelector(".live-layout-actions button.primary"); return Boolean(b && !b.disabled); })()`,
+        5000,
+        "layout card ready offline",
+      );
+      const opened = await page.eval<boolean>(`(() => {
+        const button = document.querySelector(".live-layout-actions button.primary");
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      await page.waitFor(
+        `Boolean(document.querySelector(".live-layout-stage iframe"))`,
+        5000,
+        "layout preview iframe",
+      );
+      await new Promise((r) => setTimeout(r, 500));
+
+      const structure = await page.eval<{
+        controlsOutsideStage: boolean;
+        stageChildren: number;
+        toolbarHidden: boolean;
+        bodyLayoutEdit: boolean;
+        hudEdit: boolean;
+        modules: number;
+        serverRunning: boolean;
+      }>(`(() => {
+        const controls = document.querySelector(".live-layout-controls");
+        const stage = document.querySelector(".live-layout-stage");
+        const frame = stage ? stage.querySelector("iframe") : null;
+        const doc = frame ? frame.contentDocument : null;
+        const toolbar = doc ? doc.querySelector("#layout-editor") : null;
+        return {
+          controlsOutsideStage: Boolean(controls && stage && !stage.contains(controls)),
+          stageChildren: stage ? stage.children.length : -1,
+          toolbarHidden: Boolean(toolbar && doc.defaultView.getComputedStyle(toolbar).display === "none"),
+          bodyLayoutEdit: Boolean(doc && doc.body.classList.contains("layout-edit")),
+          hudEdit: Boolean(doc && doc.querySelector("#hud.edit-mode")),
+          modules: doc ? doc.querySelectorAll(".ov-module").length : 0,
+          serverRunning: Boolean(window.__verifyBridge.getLiveStatus?.().running),
+        };
+      })()`);
+
+      const toggled = await page.eval<boolean>(`(() => {
+        const input = document.querySelector('.live-layout-toggle input[data-module="victims"]');
+        if (!input) return false;
+        input.click();
+        return true;
+      })()`);
+      await new Promise((r) => setTimeout(r, 450));
+      const afterToggle = await page.eval<{
+        saved: { modules?: { victims?: { visible?: boolean } } } | null;
+        iframeHidden: boolean;
+      }>(`(() => {
+        const calls = window.__verifyBridge.getCalls().filter((c) => c.method === "S3SI.SaveLiveLayout");
+        const frame = document.querySelector(".live-layout-stage iframe");
+        const victims = frame?.contentDocument?.querySelector("#victims");
+        return {
+          saved: calls.length ? calls[calls.length - 1].args[0] : null,
+          iframeHidden: Boolean(victims && victims.classList.contains("ov-hidden")),
+        };
+      })()`);
+
+      const compacted = await page.eval<boolean>(`(() => {
+        const button = document.querySelector(".live-layout-compact");
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      await new Promise((r) => setTimeout(r, 450));
+      const afterCompact = await page.eval<
+        | { modules?: Record<string, { visible?: boolean; scale?: number }> }
+        | null
+      >(`(() => {
+        const calls = window.__verifyBridge.getCalls().filter((c) => c.method === "S3SI.SaveLiveLayout");
+        return calls.length ? calls[calls.length - 1].args[0] : null;
+      })()`);
+
+      await page.eval(`document.querySelector(".live-layout-reset")?.click()`);
+      await new Promise((r) => setTimeout(r, 450));
+      const afterReset = await page.eval<
+        | { modules?: Record<string, { visible?: boolean; scale?: number }> }
+        | null
+      >(`(() => {
+        const calls = window.__verifyBridge.getCalls().filter((c) => c.method === "S3SI.SaveLiveLayout");
+        return calls.length ? calls[calls.length - 1].args[0] : null;
+      })()`);
+
+      // Dragging inside the real overlay must round-trip through postMessage
+      // into the GUI's SaveLiveLayout binding.
+      await page.eval(`(() => {
+        const frame = document.querySelector(".live-layout-stage iframe");
+        const doc = frame.contentDocument;
+        const win = frame.contentWindow;
+        const el = doc.querySelector("#score");
+        const base = { bubbles: true, pointerId: 9, pointerType: "mouse", button: 0, isPrimary: true };
+        el.dispatchEvent(new win.PointerEvent("pointerdown", { ...base, clientX: 200, clientY: 200 }));
+        el.dispatchEvent(new win.PointerEvent("pointermove", { ...base, clientX: 290, clientY: 250 }));
+        el.dispatchEvent(new win.PointerEvent("pointerup", { ...base, clientX: 290, clientY: 250 }));
+      })()`);
+      await new Promise((r) => setTimeout(r, 700));
+      const afterDrag = await page.eval<
+        { modules?: { score?: { x?: number; y?: number } } } | null
+      >(`(() => {
+        const calls = window.__verifyBridge.getCalls().filter((c) => c.method === "S3SI.SaveLiveLayout");
+        return calls.length ? calls[calls.length - 1].args[0] : null;
+      })()`);
+
+      // Leave the artifact showing the default layout, not the drag test's
+      // deliberately displaced K/D panel.
+      await page.eval(`document.querySelector(".live-layout-reset")?.click()`);
+      await new Promise((r) => setTimeout(r, 400));
+      await page.eval(
+        `document.querySelector(".live-layout-card")?.scrollIntoView({ block: "center" })`,
+      );
+      await new Promise((r) => setTimeout(r, 200));
+      const shotPath = join(screenshotsDir, "08-live-layout-offline.png");
+      await page.screenshot(shotPath);
+      screenshots.push({
+        name: "08-live-layout-offline.png",
+        path: shotPath,
+        caption:
+          "Live overlay layout editor with the server stopped: controls on the card, preview canvas clean",
+      });
+
+      const assertions = [
+        {
+          name: "Layout editor opens with the live server stopped",
+          passed: opened && !structure.serverRunning,
+          detail: JSON.stringify(structure),
+        },
+        {
+          name: "Controls live on the card, not inside the preview canvas",
+          passed: structure.controlsOutsideStage &&
+            structure.stageChildren === 1,
+          detail: JSON.stringify(structure),
+        },
+        {
+          name: "Preview canvas only shows overlay modules",
+          passed: structure.toolbarHidden &&
+            !structure.bodyLayoutEdit &&
+            structure.hudEdit &&
+            structure.modules === 5,
+          detail: JSON.stringify(structure),
+        },
+        {
+          name: "Module checkbox persists visibility through SaveLiveLayout",
+          passed: toggled &&
+            afterToggle.saved?.modules?.victims?.visible === false &&
+            afterToggle.iframeHidden,
+          detail: JSON.stringify(afterToggle.saved),
+        },
+        {
+          name: "Compact preset hides the timeline and shrinks panels",
+          passed: compacted &&
+            afterCompact?.modules?.chart?.visible === false &&
+            afterCompact?.modules?.score?.scale === 0.9,
+          detail: JSON.stringify(afterCompact),
+        },
+        {
+          name: "Reset restores every module",
+          passed: Boolean(
+            afterReset &&
+              layoutModuleIds.every((id) =>
+                afterReset.modules?.[id]?.visible === true &&
+                afterReset.modules?.[id]?.scale === 1
+              ),
+          ),
+          detail: JSON.stringify(afterReset),
+        },
+        {
+          name: "Dragging in the preview persists module offsets",
+          passed: Boolean(
+            afterDrag?.modules?.score &&
+              afterDrag.modules.score.x !== 0 &&
+              afterDrag.modules.score.y !== 0,
+          ),
+          detail: JSON.stringify(afterDrag),
+        },
+        {
+          name: "Zero console/page errors",
+          passed: page.consoleErrors.length === 0 &&
+            page.pageErrors.length === 0,
+          detail: [...page.pageErrors, ...page.consoleErrors.map((e) => e.text)]
+            .join("; "),
+        },
+      ];
+      scenarios.push({
+        id: "gui-live-layout-cdp",
+        name: "Offline Overlay Layout Editor & Persistence (CDP)",
+        featureId: "gui.live-layout",
+        status: assertions.every((a) => a.passed) ? "pass" : "fail",
+        durationMs: Math.round(performance.now() - t0),
+        details:
+          "Opened the layout editor with the live server stopped, verified controls stay outside the preview canvas, then toggled, compacted, reset and dragged a module through SaveLiveLayout.",
+        screenshots: [shotPath],
         assertions,
       });
     }
