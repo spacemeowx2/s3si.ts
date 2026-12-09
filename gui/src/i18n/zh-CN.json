@@ -461,6 +461,8 @@
   "live.layout.module.multi": "连杀提示",
   "live.layout.compact": "紧凑模式",
   "live.layout.reset": "全部重置",
+  "live.layout.postMatchLinger": "对局结束后保留",
+  "live.layout.postMatchLingerHint": "结算后继续显示本局面板的秒数；0 表示立即收起",
   "live.urlLabel": "OBS 浏览器源",
   "live.urlHint": "在 OBS 中添加“浏览器”来源，粘贴此地址，尺寸设为 1920×1080。",
   "live.uptime": "已运行 {{time}}",

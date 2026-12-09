@@ -570,10 +570,23 @@
 
       const clamp = (value, lo, hi) => value < lo ? lo : value > hi ? hi : value;
       const defaultModule = () => ({ x: 0, y: 0, scale: 1, visible: true });
+      const DEFAULT_POST_MATCH_LINGER_SEC = 15;
+      const MIN_POST_MATCH_LINGER_SEC = 0;
+      const MAX_POST_MATCH_LINGER_SEC = 60;
+      const normalizePostMatchLingerSec = (value) => {
+        const n = typeof value === "number" && isFinite(value)
+          ? Math.round(value)
+          : DEFAULT_POST_MATCH_LINGER_SEC;
+        return clamp(n, MIN_POST_MATCH_LINGER_SEC, MAX_POST_MATCH_LINGER_SEC);
+      };
       const defaultLayout = () => {
         const modules = {};
         for (const id of LAYOUT_IDS) modules[id] = defaultModule();
-        return { version: 1, modules };
+        return {
+          version: 1,
+          modules,
+          postMatchLingerSec: DEFAULT_POST_MATCH_LINGER_SEC,
+        };
       };
       const normalizeModule = (input) => {
         const raw = input && typeof input === "object" ? input : {};
@@ -589,6 +602,11 @@
       };
       const normalizeLayout = (input) => {
         const out = defaultLayout();
+        if (input && typeof input === "object") {
+          out.postMatchLingerSec = normalizePostMatchLingerSec(
+            input.postMatchLingerSec,
+          );
+        }
         const modules = input && typeof input === "object" ? input.modules : null;
         if (!modules || typeof modules !== "object") return out;
         for (const id of LAYOUT_IDS) {
@@ -833,8 +851,11 @@
           compact.textContent = EDIT_TEXT.compact;
           compact.addEventListener("click", () => {
             // One click for streamers who only want the counters and enemy
-            // list: drop the timeline and shrink the remaining panels.
+            // list: drop the timeline and shrink the remaining panels. Keep
+            // the post-match linger preference; it is behavior, not layout.
+            const lingerSec = layout.postMatchLingerSec;
             layout = defaultLayout();
+            layout.postMatchLingerSec = lingerSec;
             layout.modules.chart.visible = false;
             layout.modules.score.scale = 0.9;
             layout.modules.team.scale = 0.9;

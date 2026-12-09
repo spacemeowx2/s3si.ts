@@ -26,6 +26,7 @@ import {
   type MediaProbe,
   parseMediaProbe,
 } from "./media.ts";
+import { PostMatchLinger } from "./post-match-linger.ts";
 import {
   LivePipeline,
   type PipelineEvent,
@@ -245,6 +246,8 @@ const LAYOUT_BODY_LIMIT = 64 * 1024;
 const clients = new Set<WebSocket>();
 let state: PipelineState | null = null;
 let lastStateAt = -Infinity;
+/** Holds the finished battle's panel for the GUI-configured window. */
+const postMatchLinger = new PostMatchLinger(overlayLayout.postMatchLingerSec);
 
 /** Per-victim kill counts for the current battle, replayed on (re)connect. */
 type BattleVictim = {
@@ -738,11 +741,18 @@ Deno.serve(
 
 async function consumePipeline(): Promise<void> {
   for await (const update of pipeline.run()) {
-    state = update.state;
+    // Pick up GUI edits without restarting the server; the overlay page polls
+    // /layout.json, which also refreshes `overlayLayout` here.
+    postMatchLinger.setSeconds(overlayLayout.postMatchLingerSec);
     for (const event of update.events) {
       if (event.type === "session_start") {
+        postMatchLinger.startBattle();
         resetBattleHistory();
         broadcast({ type: "reset" });
+        continue;
+      }
+      if (event.type === "session_end") {
+        postMatchLinger.endBattle(event.battle_id, event.t);
         continue;
       }
       if (event.type !== "kill" && event.type !== "death") continue;
@@ -756,6 +766,8 @@ async function consumePipeline(): Promise<void> {
       );
       broadcast(withEvent(event, update.state));
     }
+    postMatchLinger.observe(update.state);
+    state = postMatchLinger.apply(update.state);
     if (update.state.t - lastStateAt >= 1 || update.events.length) {
       lastStateAt = update.state.t;
       if (update.state.active) {
@@ -767,7 +779,7 @@ async function consumePipeline(): Promise<void> {
           update.state.team_deaths,
         );
       }
-      broadcast(update.state);
+      broadcast(state);
     }
   }
 }

@@ -458,6 +458,8 @@
   "live.layout.module.multi": "Multi-kill",
   "live.layout.compact": "Compact",
   "live.layout.reset": "Reset all",
+  "live.layout.postMatchLinger": "Keep panel after match",
+  "live.layout.postMatchLingerHint": "Seconds to keep the final panel after a match; 0 hides it immediately",
   "live.urlLabel": "OBS browser source",
   "live.urlHint": "Add a Browser source in OBS, paste this URL, and set it to 1920×1080.",
   "live.uptime": "Running for {{time}}",

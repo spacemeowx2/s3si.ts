@@ -14,6 +14,20 @@ import type { Toast } from "../profiles/model";
 const MODULE_IDS = ["score", "team", "victims", "chart", "multi"] as const;
 type ModuleId = (typeof MODULE_IDS)[number];
 
+const DEFAULT_POST_MATCH_LINGER_SEC = 15;
+const MIN_POST_MATCH_LINGER_SEC = 0;
+const MAX_POST_MATCH_LINGER_SEC = 60;
+
+function normalizeLinger(value: unknown): number {
+  const seconds = typeof value === "number" && Number.isFinite(value)
+    ? Math.round(value)
+    : DEFAULT_POST_MATCH_LINGER_SEC;
+  return Math.max(
+    MIN_POST_MATCH_LINGER_SEC,
+    Math.min(MAX_POST_MATCH_LINGER_SEC, seconds),
+  );
+}
+
 const MODULE_LABELS: Record<ModuleId, TKey> = {
   score: "live.layout.module.score",
   team: "live.layout.module.team",
@@ -36,6 +50,7 @@ function defaultLayout(): OverlayLayout {
       chart: moduleAt(),
       multi: moduleAt(),
     },
+    postMatchLingerSec: DEFAULT_POST_MATCH_LINGER_SEC,
   };
 }
 
@@ -53,8 +68,8 @@ function withModule(
   };
 }
 
-function compactLayout(): OverlayLayout {
-  let next = defaultLayout();
+function compactLayout(lingerSec: number): OverlayLayout {
+  let next = { ...defaultLayout(), postMatchLingerSec: lingerSec };
   next = withModule(next, "chart", { visible: false });
   next = withModule(next, "score", { scale: 0.9 });
   next = withModule(next, "team", { scale: 0.9 });
@@ -100,7 +115,14 @@ export function LiveLayoutCard({
         S3SI.liveOverlayHTML(),
       ]);
       if (signal.aborted) return;
-      setLayout(isOverlayLayout(saved) ? saved : defaultLayout());
+      setLayout(
+        isOverlayLayout(saved)
+          ? {
+            ...saved,
+            postMatchLingerSec: normalizeLinger(saved.postMatchLingerSec),
+          }
+          : defaultLayout(),
+      );
       setOverlayHtml(html);
     } catch (err) {
       if (!signal.aborted) notify("error", errText(err));
@@ -214,7 +236,7 @@ export function LiveLayoutCard({
                 <button
                   type="button"
                   className="btn small live-layout-compact"
-                  onClick={() => commit(compactLayout(), true)}
+                  onClick={() => commit(compactLayout(layout.postMatchLingerSec), true)}
                 >
                   {t("live.layout.compact")}
                 </button>
@@ -226,6 +248,30 @@ export function LiveLayoutCard({
                   {t("live.layout.reset")}
                 </button>
               </div>
+              <label className="field live-layout-linger">
+                <span>{t("live.layout.postMatchLinger")}</span>
+                <input
+                  type="number"
+                  min={MIN_POST_MATCH_LINGER_SEC}
+                  max={MAX_POST_MATCH_LINGER_SEC}
+                  step={1}
+                  value={layout.postMatchLingerSec}
+                  onChange={(event) => {
+                    const raw = event.target.value;
+                    if (raw.trim() === "") return;
+                    const next = Number(raw);
+                    if (!Number.isFinite(next)) return;
+                    commit(
+                      {
+                        ...layout,
+                        postMatchLingerSec: normalizeLinger(next),
+                      },
+                      true,
+                    );
+                  }}
+                />
+                <small>{t("live.layout.postMatchLingerHint")}</small>
+              </label>
             </div>
           ) : null}
 

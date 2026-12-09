@@ -209,6 +209,10 @@ const (
 	overlayMaxScale      = 3
 	overlayOffsetLimitX  = 1920
 	overlayOffsetLimitY  = 1080
+
+	overlayDefaultPostMatchLingerSec = 15
+	overlayMinPostMatchLingerSec     = 0
+	overlayMaxPostMatchLingerSec     = 60
 )
 
 func defaultOverlayLayout() OverlayLayout {
@@ -221,7 +225,18 @@ func defaultOverlayLayout() OverlayLayout {
 			Chart:   OverlayModuleLayout{Scale: 1, Visible: true},
 			Multi:   OverlayModuleLayout{Scale: 1, Visible: true},
 		},
+		PostMatchLingerSec: overlayDefaultPostMatchLingerSec,
 	}
+}
+
+func normalizePostMatchLingerSec(value int) int {
+	if value < overlayMinPostMatchLingerSec {
+		return overlayMinPostMatchLingerSec
+	}
+	if value > overlayMaxPostMatchLingerSec {
+		return overlayMaxPostMatchLingerSec
+	}
+	return value
 }
 
 func normalizeOverlayModule(in OverlayModuleLayout) OverlayModuleLayout {
@@ -262,14 +277,16 @@ func normalizeOverlayLayout(in OverlayLayout) OverlayLayout {
 	out.Modules.Victims = normalizeOverlayModule(in.Modules.Victims)
 	out.Modules.Chart = normalizeOverlayModule(in.Modules.Chart)
 	out.Modules.Multi = normalizeOverlayModule(in.Modules.Multi)
+	out.PostMatchLingerSec = normalizePostMatchLingerSec(in.PostMatchLingerSec)
 	return out
 }
 
 // overlayLayoutFile is the tolerant on-disk shape. Pointer fields distinguish
 // a missing key (keep the default) from an explicit false/zero.
 type overlayLayoutFile struct {
-	Version int                                `json:"version"`
-	Modules map[string]overlayLayoutFileModule `json:"modules"`
+	Version            int                                `json:"version"`
+	Modules            map[string]overlayLayoutFileModule `json:"modules"`
+	PostMatchLingerSec *int                               `json:"postMatchLingerSec"`
 }
 
 type overlayLayoutFileModule struct {
@@ -305,6 +322,9 @@ func readOverlayLayout(path string) OverlayLayout {
 	if err := json.Unmarshal(data, &file); err != nil {
 		return out
 	}
+	if file.PostMatchLingerSec != nil {
+		out.PostMatchLingerSec = *file.PostMatchLingerSec
+	}
 	refs := overlayModuleRefs(&out)
 	for id, raw := range file.Modules {
 		mod, ok := refs[id]
@@ -325,6 +345,7 @@ func readOverlayLayout(path string) OverlayLayout {
 		}
 		*mod = normalizeOverlayModule(*mod)
 	}
+	out.PostMatchLingerSec = normalizePostMatchLingerSec(out.PostMatchLingerSec)
 	return out
 }
 

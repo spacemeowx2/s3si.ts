@@ -458,6 +458,8 @@
   "live.layout.module.multi": "連続撃破",
   "live.layout.compact": "コンパクト",
   "live.layout.reset": "すべてリセット",
+  "live.layout.postMatchLinger": "試合終了後の表示保持",
+  "live.layout.postMatchLingerHint": "試合終了後もパネルを表示する秒数。0 で即時に閉じます",
   "live.urlLabel": "OBS ブラウザーソース",
   "live.urlHint": "OBS で「ブラウザー」ソースを追加し、この URL を貼り付けて 1920×1080 に設定します。",
   "live.uptime": "{{time}} 実行中",
