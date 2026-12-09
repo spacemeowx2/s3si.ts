@@ -72,6 +72,92 @@ type LogEntry struct {
 	Text      string `json:"text"`
 }
 
+// BattlePlayer is one player line in a VS scoreboard.
+type BattlePlayer struct {
+	Name     string `json:"name"`
+	IsMyself bool   `json:"isMyself"`
+	Weapon   string `json:"weapon"`
+	WeaponID string `json:"weaponId"`
+	Kills    int    `json:"kills"`
+	Deaths   int    `json:"deaths"`
+	Assists  int    `json:"assists"`
+	Specials int    `json:"specials"`
+	Paint    int    `json:"paint"`
+}
+
+// BattleTeam is one team in a VS scoreboard.
+type BattleTeam struct {
+	Judgement  string         `json:"judgement"`
+	PaintRatio *float64       `json:"paintRatio"`
+	Score      *int           `json:"score"`
+	Players    []BattlePlayer `json:"players"`
+}
+
+// CoopMember is one Salmon Run player summary.
+type CoopMember struct {
+	Name       string `json:"name"`
+	Weapon     string `json:"weapon"`
+	GoldenEggs int    `json:"goldenEggs"`
+	PowerEggs  int    `json:"powerEggs"`
+	Rescues    int    `json:"rescues"`
+	Rescued    int    `json:"rescued"`
+	Defeated   int    `json:"defeated"`
+}
+
+// CoopWave is one wave in a Salmon Run run.
+type CoopWave struct {
+	Number    int    `json:"number"`
+	Event     string `json:"event"`
+	Water     int    `json:"water"`
+	Delivered int    `json:"delivered"`
+	Quota     int    `json:"quota"`
+	Golden    int    `json:"golden"`
+}
+
+// BattleRecord is one row in the local battle history. It is derived from the
+// JSON files the "file" exporter writes, so the GUI never has to scrape logs.
+type BattleRecord struct {
+	ID         string       `json:"id"`
+	Kind       string       `json:"kind"` // VS | COOP
+	PlayedAt   string       `json:"playedAt"`
+	Mode       string       `json:"mode"` // REGULAR | BANKARA | X_MATCH | LEAGUE | PRIVATE | FEST
+	Rule       string       `json:"rule"` // localized rule name from SplatNet
+	RuleID     string       `json:"ruleId"`
+	Stage      string       `json:"stage"`
+	StageID    string       `json:"stageId"`
+	Result     string       `json:"result"` // WIN | LOSE | DRAW | CLEARED | FAILED
+	Knockout   string       `json:"knockout"`
+	Duration   int          `json:"duration"`
+	Kills      int          `json:"kills"`
+	Deaths     int          `json:"deaths"`
+	Assists    int          `json:"assists"`
+	Specials   int          `json:"specials"`
+	Weapon     string       `json:"weapon"`
+	WeaponID   string       `json:"weaponId"`
+	Grade      string       `json:"grade"`
+	GoldenEggs int          `json:"goldenEggs"`
+	PowerEggs  int          `json:"powerEggs"`
+	Boss       string       `json:"boss"`
+	BossID     string       `json:"bossId"`
+	Cleared    bool         `json:"cleared"`
+	Waves      int          `json:"waves"`
+	Awards     []string     `json:"awards"`
+	MyTeam     BattleTeam   `json:"myTeam"`
+	OtherTeams []BattleTeam `json:"otherTeams"`
+	Members    []CoopMember `json:"members"`
+	CoopWaves  []CoopWave   `json:"coopWaves"`
+	DangerRate float64      `json:"dangerRate"`
+	JobScore   int          `json:"jobScore"`
+	JobRate    float64      `json:"jobRate"`
+}
+
+// HistoryView is the local battle history plus the directory it was read from.
+type HistoryView struct {
+	Items      []BattleRecord `json:"items"`
+	Total      int            `json:"total"`
+	ExportPath string         `json:"exportPath"`
+}
+
 // RuntimeView describes the bundled Deno and s3si runtime.
 type RuntimeView struct {
 	ShellVersion       string `json:"shellVersion"`

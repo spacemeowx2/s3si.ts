@@ -11,6 +11,98 @@ export interface AppInfo {
   dataDir: string;
 }
 
+/** BattlePlayer is one player line in a VS scoreboard. */
+export interface BattlePlayer {
+  name: string;
+  isMyself: boolean;
+  weapon: string;
+  weaponId: string;
+  kills: number;
+  deaths: number;
+  assists: number;
+  specials: number;
+  paint: number;
+}
+
+/**
+ * BattleRecord is one row in the local battle history. It is derived from the
+ * JSON files the "file" exporter writes, so the GUI never has to scrape logs.
+ */
+export interface BattleRecord {
+  id: string;
+  /** VS | COOP */
+  kind: string;
+  playedAt: string;
+  /** REGULAR | BANKARA | X_MATCH | LEAGUE | PRIVATE | FEST */
+  mode: string;
+  /** localized rule name from SplatNet */
+  rule: string;
+  ruleId: string;
+  stage: string;
+  stageId: string;
+  /** WIN | LOSE | DRAW | CLEARED | FAILED */
+  result: string;
+  knockout: string;
+  duration: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  specials: number;
+  weapon: string;
+  weaponId: string;
+  grade: string;
+  goldenEggs: number;
+  powerEggs: number;
+  boss: string;
+  bossId: string;
+  cleared: boolean;
+  waves: number;
+  awards: string[];
+  myTeam: BattleTeam;
+  otherTeams: BattleTeam[];
+  members: CoopMember[];
+  coopWaves: CoopWave[];
+  dangerRate: number;
+  jobScore: number;
+  jobRate: number;
+}
+
+/** BattleTeam is one team in a VS scoreboard. */
+export interface BattleTeam {
+  judgement: string;
+  paintRatio: number | null;
+  score: number | null;
+  players: BattlePlayer[];
+}
+
+/** CoopMember is one Salmon Run player summary. */
+export interface CoopMember {
+  name: string;
+  weapon: string;
+  goldenEggs: number;
+  powerEggs: number;
+  rescues: number;
+  rescued: number;
+  defeated: number;
+}
+
+/** CoopWave is one wave in a Salmon Run run. */
+export interface CoopWave {
+  number: number;
+  event: string;
+  water: number;
+  delivered: number;
+  quota: number;
+  golden: number;
+}
+
+/** HistoryView is the local battle history plus the directory it was read from. */
+export interface HistoryView {
+  items: BattleRecord[];
+  total: number;
+  exportPath: string;
+}
+
 /** LiveHealth is the slice of /healthz used by the live page. */
 export interface LiveHealth {
   active: boolean;
@@ -292,6 +384,7 @@ export const S3SI = {
   copyText: bind<[string], void>("S3SI.CopyText", (text: string) => [text]),
   createProfile: bind<[string], ProfileView>("S3SI.CreateProfile", (name: string) => [name]),
   deleteProfile: bind<[string], void>("S3SI.DeleteProfile", (id: string) => [id]),
+  history: bind<[string, number], HistoryView>("S3SI.History", (id: string, limit: number) => [id, limit]),
   importProfile: bind<[], ProfileView>("S3SI.ImportProfile", () => []),
   installS3siUpdate: bind<[], UpdateInfo>("S3SI.InstallS3siUpdate", () => []),
   liveInfo: bind<[], LiveInfo>("S3SI.LiveInfo", () => []),

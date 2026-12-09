@@ -257,13 +257,31 @@ export async function runGuiRuntimeVerification(
         `document.documentElement.lang`,
       );
 
-      // Switch to Logs tab and emit a real-time log entry via events.logAppended.
-      const clickedLogsTab = await page.eval<boolean>(`(() => {
-        const tabs = Array.from(document.querySelectorAll("nav.tabs button.tab"));
-        if (tabs.length < 3) return false;
-        tabs[2].click();
+      // Raw logs are intentionally hidden behind the profile menu now. Open
+      // diagnostics, stream one entry, and verify it surfaces there.
+      const openedMenu = await page.eval<boolean>(`(() => {
+        const more = document.querySelector(".profile-actions .menu-anchor > button");
+        if (!more) return false;
+        more.click();
         return true;
       })()`);
+      await page.waitFor(
+        `Boolean(document.querySelector(".menu .menu-item"))`,
+        3000,
+        "Profile menu open",
+      );
+      const openedDiagnostics = await page.eval<boolean>(`(() => {
+        const item = Array.from(document.querySelectorAll(".menu .menu-item"))
+          .find((el) => (el.textContent || "").includes("诊断"));
+        if (!item) return false;
+        item.click();
+        return true;
+      })()`);
+      await page.waitFor(
+        `Boolean(document.querySelector(".diagnostics"))`,
+        3000,
+        "Diagnostics dialog open",
+      );
       await new Promise((r) => setTimeout(r, 150));
       await page.eval(`window.__verifyBridge.emit("log:appended", {
         profileId: "prof-main",
@@ -274,6 +292,13 @@ export async function runGuiRuntimeVerification(
       await new Promise((r) => setTimeout(r, 150));
       const logVisible = await page.eval<boolean>(
         `document.body.innerText.includes("uploaded 3 battles cleanly")`,
+      );
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await new Promise((r) => setTimeout(r, 150));
+      const diagnosticsClosed = await page.eval<boolean>(
+        `!document.querySelector(".diagnostics")`,
       );
 
       // Open settings/update dialog, test Escape key close, and test runtime language sync.
@@ -314,12 +339,15 @@ export async function runGuiRuntimeVerification(
         `!document.querySelector('[role="dialog"]')`,
       );
 
-      const shotPath = join(screenshotsDir, "01b-gui-profiles-logs-en.png");
+      const shotPath = join(
+        screenshotsDir,
+        "01b-gui-profiles-diagnostics-en.png",
+      );
       await page.screenshot(shotPath);
       screenshots.push({
-        name: "01b-gui-profiles-logs-en.png",
+        name: "01b-gui-profiles-diagnostics-en.png",
         path: shotPath,
-        caption: "Profiles workspace: Logs tab with live event & English i18n",
+        caption: "Profiles workspace after diagnostics: English i18n",
       });
 
       // Restore zh-CN & Overview tab for subsequent scenarios.
@@ -341,8 +369,12 @@ export async function runGuiRuntimeVerification(
           detail: `init=${initLang}, afterEn=${enLang}`,
         },
         {
-          name: "Live log:appended event rendered in Logs tab",
-          passed: clickedLogsTab && logVisible,
+          name: "Raw log:appended event rendered inside the diagnostics dialog",
+          passed: openedMenu && openedDiagnostics && logVisible,
+        },
+        {
+          name: "Diagnostics dialog closes with Escape",
+          passed: diagnosticsClosed,
         },
         {
           name: "Escape key closes open modal dialog",
@@ -370,12 +402,13 @@ export async function runGuiRuntimeVerification(
       ];
       scenarios.push({
         id: "gui-profiles-interactions-cdp",
-        name: "GUI Profiles Lifecycle, Modal Escape, Logs & i18n Sync (CDP)",
+        name:
+          "GUI Profiles Lifecycle, Diagnostics, Modal Escape & i18n Sync (CDP)",
         featureId: "gui.profiles",
         status: assertions.every((a) => a.passed) ? "pass" : "fail",
         durationMs: Math.round(performance.now() - t0),
         details:
-          "Verified platform body class, lang sync, live log streaming, modal Escape dismissal, and login auto-clear.",
+          "Verified platform body class, lang sync, menu-hidden diagnostics with live log streaming, modal Escape dismissal, and login auto-clear.",
         screenshots: [shotPath],
         assertions,
       });
@@ -474,17 +507,15 @@ export async function runGuiRuntimeVerification(
       await new Promise((r) => setTimeout(r, 250));
 
       const cancelVisible = await page.eval<boolean>(`(() => {
-        const header = Array.from(document.querySelectorAll(".profile-actions .btn"))
+        return Array.from(document.querySelectorAll(".profile-actions .btn"))
           .some((el) => (el.textContent || "").includes("取消上传"));
-        const hero = Array.from(document.querySelectorAll(".status-hero .btn"))
-          .some((el) => (el.textContent || "").includes("取消上传"));
-        return header && hero;
       })()`);
 
       // Settings must stay editable and savable while the upload runs.
       await page.eval(`(() => {
         const tabs = Array.from(document.querySelectorAll("nav.tabs button.tab"));
-        if (tabs[1]) tabs[1].click();
+        const settings = tabs.find((tab) => (tab.textContent || "").includes("设置"));
+        if (settings) settings.click();
       })()`);
       await new Promise((r) => setTimeout(r, 250));
 
@@ -533,7 +564,7 @@ export async function runGuiRuntimeVerification(
       await new Promise((r) => setTimeout(r, 200));
       await page.eval(`window.__verifyBridge.clearCalls()`);
       const cancelClicked = await page.eval<boolean>(`(() => {
-        const button = Array.from(document.querySelectorAll(".status-hero .btn"))
+        const button = Array.from(document.querySelectorAll(".profile-actions .btn"))
           .find((el) => (el.textContent || "").includes("取消上传"));
         if (!button) return false;
         button.click();
@@ -550,7 +581,7 @@ export async function runGuiRuntimeVerification(
         return Boolean(profile && profile.running);
       })()`);
       const cancelGone = await page.eval<boolean>(
-        `!Array.from(document.querySelectorAll(".status-hero .btn"))
+        `!Array.from(document.querySelectorAll(".profile-actions .btn"))
           .some((el) => (el.textContent || "").includes("取消上传"))`,
       );
 
@@ -588,7 +619,8 @@ export async function runGuiRuntimeVerification(
           passed: skippedQuickSetup && quickSetupHiddenAfterSkip,
         },
         {
-          name: "Cancel Upload is visible in header and Overview while running",
+          name:
+            "Cancel Upload stays visible in the profile header while running",
           passed: pickedMain && cancelVisible,
         },
         {
@@ -632,6 +664,436 @@ export async function runGuiRuntimeVerification(
         details:
           "Verified the 3-step quick setup card, inline stat.ink key save, Upload Cancel RPC, and settings edits while a run is active.",
         screenshots: [quickShot],
+        assertions,
+      });
+    }
+
+    // Scenario 1D: Command palette, shortcut sheet & undo-first toasts
+    {
+      const t0 = performance.now();
+      await page.eval(`window.__verifyBridge.clearCalls()`);
+
+      // ⌘K (or Ctrl+K) opens the palette with its search box focused.
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true, bubbles: true }))`,
+      );
+      await page.waitFor(
+        `Boolean(document.querySelector('.palette'))`,
+        3000,
+        "Command palette open",
+      );
+      await new Promise((r) => setTimeout(r, 150));
+
+      const palette = await page.eval<{
+        focused: boolean;
+        groups: number;
+        items: number;
+        hasUpload: boolean;
+      }>(`(() => {
+        const input = document.querySelector(".palette-search");
+        return {
+          focused: Boolean(input && document.activeElement === input),
+          groups: document.querySelectorAll(".palette [cmdk-group-heading]").length,
+          items: document.querySelectorAll(".palette [cmdk-item]").length,
+          hasUpload: (document.querySelector(".palette-list")?.innerText || "").includes("立即上传"),
+        };
+      })()`);
+
+      // Typing an intent, not a location, narrows the list.
+      await page.eval(`(() => {
+        const input = document.querySelector(".palette-search");
+        if (!input) return;
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+        setter.call(input, "直播");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      })()`);
+      await new Promise((r) => setTimeout(r, 180));
+      const filtered = await page.eval<{ text: string; items: number }>(
+        `(() => ({
+        text: document.querySelector(".palette-list")?.innerText || "",
+        items: document.querySelectorAll(".palette [cmdk-item]").length,
+      }))()`,
+      );
+
+      const paletteShot = join(screenshotsDir, "01d-command-palette-zh.png");
+      await page.screenshot(paletteShot);
+      screenshots.push({
+        name: "01d-command-palette-zh.png",
+        path: paletteShot,
+        caption:
+          "Command palette: grouped, context-aware intents with ⌘K search",
+      });
+
+      const paletteInv = await checkDomInvariants(page);
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await new Promise((r) => setTimeout(r, 150));
+      const paletteClosed = await page.eval<boolean>(
+        `!document.querySelector(".palette")`,
+      );
+
+      // "?" reveals every keyboard affordance without leaving the workspace.
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "?", shiftKey: true, bubbles: true }))`,
+      );
+      await page.waitFor(
+        `Boolean(document.querySelector(".shortcut-list"))`,
+        3000,
+        "Shortcut sheet open",
+      );
+      const shortcutRows = await page.eval<number>(
+        `document.querySelectorAll(".shortcut-row").length`,
+      );
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await new Promise((r) => setTimeout(r, 150));
+
+      // Pause must land instantly (optimistic) and offer Undo instead of a
+      // confirmation dialog; Undo flips the same state back.
+      const pausedOptimistically = await page.eval<boolean>(`(() => {
+        const button = Array.from(document.querySelectorAll(".console-actions .btn"))
+          .find((el) => (el.textContent || "").includes("暂停自动上传"));
+        if (!button) return false;
+        button.click();
+        return true;
+      })()`);
+      await new Promise((r) => setTimeout(r, 120));
+      const afterPause = await page.eval<{
+        resumedButton: boolean;
+        undoToast: boolean;
+      }>(`(() => ({
+        resumedButton: Array.from(document.querySelectorAll(".console-actions .btn"))
+          .some((el) => (el.textContent || "").includes("恢复自动上传")),
+        undoToast: Boolean(document.querySelector(".toast-action")),
+      }))()`);
+      const undoShot = join(screenshotsDir, "01e-undo-toast-zh.png");
+      await page.screenshot(undoShot);
+      screenshots.push({
+        name: "01e-undo-toast-zh.png",
+        path: undoShot,
+        caption: "Optimistic pause with an inline Undo action in the toast",
+      });
+      await page.eval(`document.querySelector(".toast-action")?.click()`);
+      await new Promise((r) => setTimeout(r, 200));
+      const undoRestored = await page.eval<boolean>(
+        `Array.from(document.querySelectorAll(".console-actions .btn"))
+          .some((el) => (el.textContent || "").includes("暂停自动上传"))`,
+      );
+      const setEnabledCalls = await page.eval<number>(
+        `window.__verifyBridge.getCalls().filter((c) => c.method === "S3SI.SetEnabled").length`,
+      );
+
+      const assertions = [
+        {
+          name: "⌘K opens the palette with its search field focused",
+          passed: palette.focused && palette.items > 8,
+          detail: JSON.stringify(palette),
+        },
+        {
+          name:
+            "Palette groups commands by intent and includes profile actions",
+          passed: palette.groups >= 3 && palette.hasUpload,
+          detail: JSON.stringify(palette),
+        },
+        {
+          name: "Typing an intent filters the command list",
+          passed: filtered.items > 0 && filtered.items < palette.items &&
+            filtered.text.includes("直播"),
+          detail: JSON.stringify(filtered),
+        },
+        {
+          name: "Escape closes the palette",
+          passed: paletteClosed,
+        },
+        {
+          name: "Palette respects layout invariants while open",
+          passed: paletteInv.horizontalOverflowPx <= 2 &&
+            paletteInv.clippedControls.length === 0 &&
+            paletteInv.leakedPlaceholders.length === 0 &&
+            paletteInv.leakedRawKeys.length === 0,
+          detail: paletteInv.clippedControls.join("; "),
+        },
+        {
+          name: "? opens the keyboard shortcut sheet",
+          passed: shortcutRows >= 7,
+          detail: `rows=${shortcutRows}`,
+        },
+        {
+          name: "Pause auto-upload applies optimistically",
+          passed: pausedOptimistically && afterPause.resumedButton,
+          detail: JSON.stringify(afterPause),
+        },
+        {
+          name: "Pause offers an inline Undo instead of a confirmation dialog",
+          passed: afterPause.undoToast,
+        },
+        {
+          name: "Undo restores auto-upload through S3SI.SetEnabled",
+          passed: undoRestored && setEnabledCalls >= 2,
+          detail: `restored=${undoRestored}, calls=${setEnabledCalls}`,
+        },
+        {
+          name: "Zero console/page errors",
+          passed: page.consoleErrors.length === 0 &&
+            page.pageErrors.length === 0,
+          detail: [...page.pageErrors, ...page.consoleErrors.map((e) => e.text)]
+            .join("; "),
+        },
+      ];
+      scenarios.push({
+        id: "gui-command-palette-cdp",
+        name: "GUI Command Palette, Keyboard Shortcuts & Undo (CDP)",
+        featureId: "gui.profiles",
+        status: assertions.every((a) => a.passed) ? "pass" : "fail",
+        durationMs: Math.round(performance.now() - t0),
+        details:
+          "Verified ⌘K palette filtering and grouping, Escape dismissal, the ? shortcut sheet, optimistic pause, and undo-first recovery.",
+        screenshots: [paletteShot, undoShot],
+        assertions,
+      });
+    }
+
+    // Scenario 1E: Local battle history & one-click export enable
+    {
+      const t0 = performance.now();
+      const openedHistory = await page.eval<boolean>(`(() => {
+        const tab = Array.from(document.querySelectorAll("nav.tabs button.tab"))
+          .find((el) => (el.textContent || "").includes("战绩"));
+        if (!tab) return false;
+        tab.click();
+        return true;
+      })()`);
+      await page.waitFor(
+        `Boolean(document.querySelector(".battle-row"))`,
+        3000,
+        "Battle history rows",
+      );
+      await new Promise((r) => setTimeout(r, 200));
+
+      const history = await page.eval<{
+        rows: number;
+        summary: string;
+        hasCoop: boolean;
+        hasWin: boolean;
+        hasLoss: boolean;
+        badge: string;
+      }>(`(() => {
+        const rows = Array.from(document.querySelectorAll(".history-list .battle-row"));
+        const text = document.body.innerText;
+        return {
+          rows: rows.length,
+          summary: document.querySelector(".history-summary")?.innerText || "",
+          hasCoop: rows.some((row) => (row.textContent || "").includes("全清") || (row.textContent || "").includes("打工")),
+          hasWin: rows.some((row) => (row.textContent || "").includes("胜利")),
+          hasLoss: rows.some((row) => (row.textContent || "").includes("失败")),
+          badge: document.querySelector("nav.tabs .tab-count")?.textContent || "",
+        };
+      })()`);
+      const historyInv = await checkDomInvariants(page);
+      const historyShot = join(screenshotsDir, "01f-battle-history-zh.png");
+      await page.screenshot(historyShot);
+      screenshots.push({
+        name: "01f-battle-history-zh.png",
+        path: historyShot,
+        caption:
+          "Battle history read from local export files: result, mode, stage, K/D",
+      });
+
+      // Rows localize stage/rule names even though the export stores English.
+      const listText = await page.eval<string>(
+        `document.querySelector(".history-list")?.textContent || ""`,
+      );
+      const listLocalized = listText.includes("温泉花大峡谷") &&
+        listText.includes("真格区域") && listText.includes("斯普拉射击枪") &&
+        !listText.includes("Scorch Gorge") && !listText.includes("Splat Zones");
+
+      // Open the first battle: full scoreboard, localized names, awards.
+      await page.eval(
+        `document.querySelector(".history-list .battle-row")?.click()`,
+      );
+      await page.waitFor(
+        `Boolean(document.querySelector(".battle-detail"))`,
+        3000,
+        "Battle detail dialog",
+      );
+      await new Promise((r) => setTimeout(r, 150));
+      const detail = await page.eval<{
+        text: string;
+        players: number;
+        hasSelf: boolean;
+        hasAwards: boolean;
+        rawEnglish: boolean;
+      }>(`(() => {
+        const root = document.querySelector(".modal");
+        const text = root?.innerText || "";
+        return {
+          text,
+          players: root ? root.querySelectorAll(".battle-player:not(.battle-player-head)").length : 0,
+          hasSelf: Boolean(root?.querySelector(".battle-player-self")),
+          hasAwards: Boolean(root?.querySelector(".battle-detail-awards")),
+          rawEnglish: text.includes("Scorch Gorge") || text.includes("Splat Zones"),
+        };
+      })()`);
+      const detailShot = join(screenshotsDir, "01h-battle-detail-zh.png");
+      await page.screenshot(detailShot);
+      screenshots.push({
+        name: "01h-battle-detail-zh.png",
+        path: detailShot,
+        caption:
+          "Battle detail: localized stage/rule, scoreboard, K/D/A and awards",
+      });
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await new Promise((r) => setTimeout(r, 150));
+
+      // Salmon Run detail localizes its stage and boss too.
+      await page.eval(`(() => {
+        const row = Array.from(document.querySelectorAll(".history-list .battle-row"))
+          .find((el) => (el.textContent || "").includes("全清"));
+        row?.click();
+      })()`);
+      await page.waitFor(
+        `Boolean(document.querySelector(".battle-detail"))`,
+        3000,
+        "Coop detail dialog",
+      );
+      await new Promise((r) => setTimeout(r, 150));
+      const coopDetail = await page.eval<
+        { text: string; waves: number; members: number }
+      >(`(() => {
+        const root = document.querySelector(".modal");
+        return {
+          text: root?.innerText || "",
+          waves: root ? root.querySelectorAll(".battle-wave").length : 0,
+          members: root ? root.querySelectorAll(".battle-coop-member").length : 0,
+        };
+      })()`);
+      await page.screenshot(join(screenshotsDir, "01i-coop-detail-zh.png"));
+      await page.eval(
+        `window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))`,
+      );
+      await new Promise((r) => setTimeout(r, 150));
+
+      // A profile created before local export existed gets a one-click enable.
+      await page.eval(`(() => {
+        const target = Array.from(document.querySelectorAll(".profile-list .profile-item"))
+          .find((el) => (el.textContent || "").includes("Fresh Squid"));
+        target?.click();
+      })()`);
+      await new Promise((r) => setTimeout(r, 300));
+      await page.eval(`window.__verifyBridge.clearCalls()`);
+      const ctaVisible = await page.eval<boolean>(
+        `Boolean(document.querySelector(".history-empty")) &&
+         (document.querySelector(".history-empty")?.innerText || "").includes("开启本地导出")`,
+      );
+      const enableShot = join(screenshotsDir, "01g-enable-local-export-zh.png");
+      await page.screenshot(enableShot);
+      screenshots.push({
+        name: "01g-enable-local-export-zh.png",
+        path: enableShot,
+        caption:
+          "History offers a one-click local export enable for older profiles",
+      });
+      await page.eval(
+        `document.querySelector(".history-empty .btn.primary")?.click()`,
+      );
+      await page.waitFor(
+        `Boolean(document.querySelector(".history-list .battle-row"))`,
+        3000,
+        "Battle rows after enabling export",
+      );
+      const enabledSave = await page.eval<{ exporters?: string[] } | null>(
+        `(() => {
+        const calls = window.__verifyBridge.getCalls().filter((c) => c.method === "S3SI.SaveProfile");
+        return calls.length ? calls[calls.length - 1].args[0] : null;
+      })()`,
+      );
+
+      const assertions = [
+        {
+          name: "Battles tab renders outcome rows from local export",
+          passed: openedHistory && history.rows >= 5,
+          detail: `rows=${history.rows}`,
+        },
+        {
+          name: "History summary reports win rate and record",
+          passed: history.summary.includes("胜率") &&
+            history.summary.includes("胜") &&
+            history.summary.includes("负"),
+          detail: history.summary,
+        },
+        {
+          name: "VS wins/losses and a Salmon Run record are visible",
+          passed: history.hasWin && history.hasLoss && history.hasCoop,
+          detail: JSON.stringify(history),
+        },
+        {
+          name: "Tab badge shows the recorded battle count",
+          passed: Number(history.badge) >= 5,
+          detail: `badge=${history.badge}`,
+        },
+        {
+          name: "History layout invariants hold",
+          passed: historyInv.horizontalOverflowPx <= 2 &&
+            historyInv.clippedControls.length === 0 &&
+            historyInv.leakedPlaceholders.length === 0,
+          detail: historyInv.clippedControls.join("; "),
+        },
+        {
+          name: "History rows localize stage and rule names",
+          passed: listLocalized,
+          detail: listText.slice(0, 160),
+        },
+        {
+          name: "Battle detail shows a scoreboard with localized names",
+          passed: detail.players >= 8 && detail.hasSelf && detail.hasAwards &&
+            detail.text.includes("温泉花大峡谷") &&
+            detail.text.includes("真格区域") &&
+            !detail.rawEnglish,
+          detail: JSON.stringify({
+            players: detail.players,
+            hasSelf: detail.hasSelf,
+            hasAwards: detail.hasAwards,
+            rawEnglish: detail.rawEnglish,
+          }),
+        },
+        {
+          name: "Salmon Run detail localizes stage, boss and waves",
+          passed: coopDetail.members >= 4 && coopDetail.waves >= 3 &&
+            coopDetail.text.includes("鲑坝") &&
+            coopDetail.text.includes("横纲"),
+          detail: JSON.stringify(coopDetail),
+        },
+        {
+          name: "Older profiles get a local export call-to-action",
+          passed: ctaVisible,
+        },
+        {
+          name:
+            "Enabling local export saves the file exporter and loads battles",
+          passed: Boolean(enabledSave?.exporters?.includes("file")),
+          detail: JSON.stringify(enabledSave),
+        },
+        {
+          name: "Zero console/page errors",
+          passed: page.consoleErrors.length === 0 &&
+            page.pageErrors.length === 0,
+          detail: [...page.pageErrors, ...page.consoleErrors.map((e) => e.text)]
+            .join("; "),
+        },
+      ];
+      scenarios.push({
+        id: "gui-battle-history-cdp",
+        name: "GUI Battle History from Local Export (CDP)",
+        featureId: "gui.profiles",
+        status: assertions.every((a) => a.passed) ? "pass" : "fail",
+        durationMs: Math.round(performance.now() - t0),
+        details:
+          "Verified battle rows and summary from local export files, localized stage/rule/weapon names, full VS and Salmon Run detail dialogs, the tab count badge, and the one-click enable path for older profiles.",
+        screenshots: [historyShot, enableShot],
         assertions,
       });
     }

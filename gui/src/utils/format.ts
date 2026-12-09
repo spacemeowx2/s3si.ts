@@ -50,6 +50,17 @@ export function fmtDateTime(iso: string): string {
   });
 }
 
+/** Long day label used to group battle history (e.g. "1月2日 周二"). */
+export function fmtDay(iso: string): string {
+  const ts = parseTime(iso);
+  if (ts === null) return "—";
+  return new Date(ts).toLocaleDateString(uiLocale(getLanguage()), {
+    month: "long",
+    day: "numeric",
+    weekday: "short",
+  });
+}
+
 export function fmtDuration(seconds: number): string {
   if (seconds <= 0) return t("time.startingSoon");
   const s = Math.floor(seconds % 60);
@@ -88,4 +99,18 @@ export function shortVersion(version: string): string {
 export function maskKey(key: string): string {
   if (key.length <= 8) return t("overview.maskFilled");
   return `${key.slice(0, 4)}…${key.slice(-4)}`;
+}
+
+/** True on macOS, where the primary modifier renders as ⌘. */
+export function isMacPlatform(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return /mac|iphone|ipad/i.test(`${navigator.platform} ${navigator.userAgent}`);
+}
+
+/**
+ * Human-readable shortcut for the current platform. Pass the key part only:
+ * `modLabel("K")` renders "⌘K" or "Ctrl+K".
+ */
+export function modLabel(key: string): string {
+  return isMacPlatform() ? `⌘${key}` : `Ctrl+${key}`;
 }

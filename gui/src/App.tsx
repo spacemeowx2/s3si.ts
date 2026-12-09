@@ -1,8 +1,10 @@
-import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import {
   S3SI,
   events,
   type AppInfo,
+  type BattleRecord,
+  type HistoryView,
   type LiveStatus,
   type LogEntry,
   type LoginUpdate,
@@ -11,20 +13,30 @@ import {
 } from "./mygo";
 import { isLanguage, setLanguage, t, tb, tp, useI18n } from "./i18n";
 import {
+  useAsyncResource,
   useAsyncValue,
   useBodyClass,
+  useHotkey,
   useInterval,
   useMountTask,
   useMyGoEvent,
-  useStickToBottom,
+  usePersistedNav,
   useTimedCallback,
 } from "./framework/hooks";
-import { cls, errText, fmtClock, fmtRelative, shortVersion } from "./utils/format";
+import { useCommands } from "./framework/commands";
+import { cls, errText, fmtRelative, modLabel, shortVersion } from "./utils/format";
+import { readNav, type AppView } from "./utils/store";
 import { Icon } from "./components/icons";
-import { Avatar, Spinner, StatusDot } from "./components/ui";
+import { Avatar, Kbd, Spinner, StatusDot } from "./components/ui";
+import { CommandPalette } from "./components/CommandPalette";
+import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { EXPORTERS, profileStatus, type Tab, type Toast } from "./profiles/model";
 import { Overview } from "./profiles/Overview";
 import { ProfileSettings } from "./profiles/ProfileSettings";
+import { DiagnosticsDialog } from "./profiles/DiagnosticsDialog";
+import { BattleDetailDialog } from "./profiles/BattleDetailDialog";
+import { HistoryTab } from "./profiles/HistoryTab";
+import { buildAppCommands } from "./profiles/commands";
 import { UpdateDialog } from "./profiles/UpdateDialog";
 import {
   ConsentDialog,
@@ -39,15 +51,22 @@ import appIcon from "./assets/app-icon.png";
 const EMPTY_LOGS: LogEntry[] = [];
 
 export default function App() {
+  const initialNav = useMemo(readNav, []);
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [profiles, setProfiles] = useState<ProfileView[]>([]);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [profilesLoaded, setProfilesLoaded] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(initialNav.profileId);
   const [runtime, setRuntime] = useState<RuntimeView | null>(null);
-  const [view, setView] = useState<"profiles" | "live">("profiles");
+  const [view, setView] = useState<AppView>(initialNav.view);
   const [liveStatus, setLiveStatus] = useState<LiveStatus | null>(null);
-  const [tab, setTab] = useState<Tab>("overview");
+  const [tab, setTab] = useState<Tab>(initialNav.tab);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [now, setNow] = useState(() => Date.now());
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [diagnosticsFor, setDiagnosticsFor] = useState<ProfileView | null>(null);
+  const [detailFor, setDetailFor] = useState<BattleRecord | null>(null);
 
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
@@ -64,9 +83,10 @@ export default function App() {
   const [updateOpen, setUpdateOpen] = useState(false);
   const updateRef = useRef<HTMLDivElement | null>(null);
 
-  const logBoxRef = useRef<HTMLDivElement | null>(null);
-  const logStick = useRef(true);
   const contentRef = useRef<HTMLDivElement | null>(null);
+  const liveScrollRef = useRef<HTMLDivElement | null>(null);
+  const scrollMemory = useRef(new Map<string, number>());
+  const logClearTimers = useRef(new Map<string, number>());
   const selectedIdRef = useRef<string | null>(null);
 
   const toastSeq = useRef(0);
@@ -84,34 +104,75 @@ export default function App() {
     EMPTY_LOGS,
   );
 
-  const notify = useCallback((kind: Toast["kind"], message: string) => {
+  const history = useAsyncResource<HistoryView>(
+    selected?.id ?? null,
+    (id) => S3SI.history(id, 60),
+  );
+
+  const notify = useCallback((kind: Toast["kind"], message: string, action?: Toast["action"]) => {
     const id = ++toastSeq.current;
-    setToasts((list) => [...list.slice(-3), { id, kind, message }]);
+    setToasts((list) => [...list.slice(-3), { id, kind, message, action }]);
     window.setTimeout(() => {
       setToasts((list) => list.filter((toast) => toast.id !== id));
-    }, kind === "error" ? 7000 : 4200);
+    }, action ? 9000 : kind === "error" ? 7000 : 4200);
   }, []);
 
-  const resetContentScroll = useCallback(() => {
-    if (contentRef.current) contentRef.current.scrollTop = 0;
-  }, []);
+  const scrollKey = (targetView: AppView, profileId: string | null, targetTab: Tab) =>
+    `${targetView}:${profileId ?? ""}:${targetTab}`;
+  const scrollerFor = (targetView: AppView) =>
+    targetView === "live" ? liveScrollRef.current : contentRef.current;
+
+  /**
+   * Single entry point for every surface change: remember where the user was,
+   * switch, then restore the scroll position they left behind. Spatial
+   * continuity beats resetting to the top on every hop.
+   */
+  const navigate = useCallback(
+    (next: { view?: AppView; tab?: Tab; profileId?: string | null }) => {
+      const nextView = next.view ?? view;
+      const nextTab = next.tab ?? tab;
+      const nextId = next.profileId === undefined ? selectedId : next.profileId;
+      const current = scrollerFor(view);
+      if (current) scrollMemory.current.set(scrollKey(view, selectedId, tab), current.scrollTop);
+      if (nextView !== view) setView(nextView);
+      if (nextTab !== tab) setTab(nextTab);
+      if (nextId !== selectedId) {
+        selectedIdRef.current = nextId;
+        setSelectedId(nextId);
+      }
+      const target = scrollKey(nextView, nextId, nextTab);
+      requestAnimationFrame(() => {
+        const element = scrollerFor(nextView);
+        if (element) element.scrollTop = scrollMemory.current.get(target) ?? 0;
+      });
+    },
+    [view, tab, selectedId],
+  );
 
   const applyProfiles = useCallback((list: ProfileView[]) => {
     setProfiles(list);
+    setProfilesLoaded(true);
+    history.refresh();
     const current = selectedIdRef.current;
     const next = current && list.some((p) => p.id === current) ? current : list[0]?.id ?? null;
     if (next !== current) {
       selectedIdRef.current = next;
-      resetContentScroll();
+      setSelectedId(next);
+      requestAnimationFrame(() => {
+        if (contentRef.current) contentRef.current.scrollTop = 0;
+      });
     }
-    setSelectedId(next);
-  }, [resetContentScroll]);
+  }, [history.refresh]);
 
   const refreshProfiles = useCallback(async () => {
     try {
       applyProfiles(await S3SI.profiles());
     } catch (err) {
       notify("error", errText(err));
+    } finally {
+      // Even a failed load must stop showing skeletons: the error toast is the
+      // truthful empty state.
+      setProfilesLoaded(true);
     }
   }, [applyProfiles, notify]);
 
@@ -125,23 +186,16 @@ export default function App() {
     }
   }, []);
 
-  const selectProfile = (id: string) => {
-    selectedIdRef.current = id;
-    setSelectedId(id);
-    setView("profiles");
-    setTab("overview");
-    resetContentScroll();
-  };
+  const selectProfile = (id: string) => navigate({ view: "profiles", profileId: id });
 
   const selectLive = () => {
-    setView("live");
-    resetContentScroll();
+    navigate({ view: "live" });
     void S3SI.liveStatus().then(setLiveStatus).catch(() => undefined);
   };
 
   const selectTab = (nextTab: Tab) => {
-    setTab(nextTab);
-    resetContentScroll();
+    if (nextTab === "battles") history.refresh();
+    navigate({ tab: nextTab });
   };
 
   useMountTask(async () => {
@@ -186,14 +240,11 @@ export default function App() {
 
   useInterval(() => setNow(Date.now()), 1000);
   useBodyClass("platform-macos", appInfo?.platform === "darwin");
-  useStickToBottom(logBoxRef, tab === "logs" && logStick.current, logs);
   useTimedCallback(
     loginState?.state === "success" || loginState?.state === "canceled",
     loginState?.state === "canceled" ? 600 : 1400,
     () => setLoginState(null),
   );
-
-  const selectedStatus = selected ? profileStatus(selected) : null;
 
   const createProfile = async (e: FormEvent) => {
     e.preventDefault();
@@ -204,12 +255,9 @@ export default function App() {
       // The backend also broadcasts the new list through profilesChanged;
       // don't append optimistically or the profile can appear twice.
       await refreshProfiles();
-      selectedIdRef.current = profile.id;
-      setSelectedId(profile.id);
-      setView("profiles");
+      navigate({ view: "profiles", profileId: profile.id, tab: "settings" });
       setCreating(false);
       setNewName("");
-      selectTab("settings");
       notify("success", t("nav.created"));
     } catch (err) {
       notify("error", errText(err));
@@ -222,10 +270,7 @@ export default function App() {
     try {
       const profile = await S3SI.importProfile();
       await refreshProfiles();
-      selectedIdRef.current = profile.id;
-      setSelectedId(profile.id);
-      setView("profiles");
-      selectTab("overview");
+      navigate({ view: "profiles", profileId: profile.id, tab: "overview" });
     } catch (err) {
       const message = errText(err);
       if (!/取消|cancel/i.test(message)) notify("error", message);
@@ -291,11 +336,78 @@ export default function App() {
     }
   };
 
+  /**
+   * Optimistic pause/resume: flip the row immediately, roll back if the
+   * backend rejects it, and offer a one-click undo from the toast.
+   */
+  const setProfileEnabled = useCallback(
+    async (id: string, enabled: boolean, options: { toast?: string; undo?: boolean } = {}) => {
+      setProfiles((list) => list.map((p) => (p.id === id ? { ...p, enabled } : p)));
+      try {
+        await S3SI.setEnabled(id, enabled);
+        if (options.toast) {
+          notify(
+            "success",
+            options.toast,
+            options.undo === false ? undefined : {
+              label: t("common.undo"),
+              run: () => {
+                void setProfileEnabled(id, !enabled, {
+                  toast: enabled ? t("nav.pausedToast") : t("nav.resumedToast"),
+                  undo: false,
+                });
+              },
+            },
+          );
+        }
+      } catch (err) {
+        setProfiles((list) => list.map((p) => (p.id === id ? { ...p, enabled: !enabled } : p)));
+        notify("error", errText(err));
+      }
+    },
+    [notify],
+  );
+
   const toggleEnabled = (profile: ProfileView) =>
-    runAction(
-      () => S3SI.setEnabled(profile.id, !profile.enabled),
-      profile.enabled ? t("nav.pausedToast") : t("nav.resumedToast"),
+    void setProfileEnabled(profile.id, !profile.enabled, {
+      toast: profile.enabled ? t("nav.pausedToast") : t("nav.resumedToast"),
+    });
+
+  /**
+   * Clearing logs is destructive but reversible until the undo window closes:
+   * hide the entries now, commit the file deletion later, and let "Undo"
+   * cancel the commit instead of asking for confirmation up front.
+   */
+  const clearProfileLogs = (profile: ProfileView) => {
+    const snapshot = logs;
+    const timers = logClearTimers.current;
+    const pending = timers.get(profile.id);
+    if (pending !== undefined) window.clearTimeout(pending);
+    setLogs([]);
+    timers.set(
+      profile.id,
+      window.setTimeout(() => {
+        timers.delete(profile.id);
+        void S3SI.clearLogs(profile.id).catch((err) => {
+          if (selectedIdRef.current === profile.id) setLogs(snapshot);
+          notify("error", errText(err));
+        });
+      }, 6000),
     );
+    notify("info", t("logs.cleared"), {
+      label: t("common.undo"),
+      run: () => {
+        const timer = timers.get(profile.id);
+        if (timer !== undefined) {
+          window.clearTimeout(timer);
+          timers.delete(profile.id);
+        }
+        if (selectedIdRef.current === profile.id) {
+          setLogs((list) => [...snapshot, ...list].slice(-600));
+        }
+      },
+    });
+  };
 
   const confirmDelete = async () => {
     if (!deleteFor || deleteBusy) return;
@@ -315,6 +427,91 @@ export default function App() {
   const loginProfile = loginState
     ? profiles.find((p) => p.id === loginState.profileId) ?? null
     : null;
+
+  // A dialog (other than the palette itself) owns the keyboard while it is
+  // open; global shortcuts stay quiet so they never fight the dialog.
+  const secondaryModalOpen =
+    creating || !!consentFor || !!loginState || !!deleteFor || updateOpen || shortcutsOpen ||
+    !!diagnosticsFor || !!detailFor || menuOpen;
+
+  usePersistedNav({ view, tab, profileId: selectedId });
+
+  const commands = buildAppCommands(selected, profiles, {
+    upload: (profile) => {
+      if (profile.running) {
+        void runAction(() => S3SI.cancelRun(profile.id), t("profile.canceledToast"));
+      } else if (!profile.setupError) {
+        void runAction(() => S3SI.runNow(profile.id));
+      }
+    },
+    toggleEnabled,
+    login: startLogin,
+    openSplatnet: (profile) => void runAction(() => S3SI.openSplatnet(profile.id)),
+    openFolder: (profile) => void runAction(() => S3SI.openProfileDir(profile.id)),
+    openDiagnostics: (profile) => setDiagnosticsFor(profile),
+    deleteProfile: (profile) => setDeleteFor(profile),
+    selectLive,
+    selectProfile,
+    selectTab,
+    newProfile: () => setCreating(true),
+    importProfile: () => void importProfile(),
+    openDataDir: () => void runAction(() => S3SI.openDataDir()),
+    openSettings: () => setUpdateOpen(true),
+    openShortcuts: () => setShortcutsOpen(true),
+  });
+  useCommands(commands);
+
+  useHotkey("mod+k", () => {
+    if (secondaryModalOpen) return;
+    setPaletteOpen((open) => !open);
+  }, { allowInEditable: true });
+
+  useHotkey("mod+n", () => {
+    if (secondaryModalOpen || paletteOpen) return;
+    setCreating(true);
+  }, { allowInEditable: true });
+
+  useHotkey("mod+l", () => {
+    if (secondaryModalOpen || paletteOpen) return;
+    selectLive();
+  }, { allowInEditable: true });
+
+  useHotkey("mod+1", () => {
+    if (secondaryModalOpen || paletteOpen || !selected) return;
+    selectTab("overview");
+  }, { allowInEditable: true });
+
+  useHotkey("mod+2", () => {
+    if (secondaryModalOpen || paletteOpen || !selected) return;
+    selectTab("battles");
+  }, { allowInEditable: true });
+
+  useHotkey("mod+3", () => {
+    if (secondaryModalOpen || paletteOpen || !selected) return;
+    selectTab("settings");
+  }, { allowInEditable: true });
+
+  // Escape dismisses the header overflow menu.
+  useHotkey("escape", () => setMenuOpen(false), { allowInEditable: true });
+
+  // ⌘↵ is a text-field submit gesture in logins and dialogs, so it stays off
+  // there and only fires on the workspace itself.
+  useHotkey("mod+enter", (event) => {
+    const target = event.target;
+    const typing = target instanceof HTMLElement &&
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable);
+    if (typing || secondaryModalOpen || paletteOpen || !selected) return;
+    if (selected.running) {
+      void runAction(() => S3SI.cancelRun(selected.id), t("profile.canceledToast"));
+    } else if (!selected.setupError) {
+      void runAction(() => S3SI.runNow(selected.id));
+    }
+  });
+
+  useHotkey("?", () => {
+    if (secondaryModalOpen || paletteOpen) return;
+    setShortcutsOpen(true);
+  });
 
   const liveNavSubtitle = liveStatus
     ? liveStatus.health?.active
@@ -336,6 +533,28 @@ export default function App() {
     runtime?.languagePreference ?? "",
   ].join("|");
 
+  const onProfileListKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (profiles.length === 0) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp" && event.key !== "Home" && event.key !== "End") {
+      return;
+    }
+    event.preventDefault();
+    const current = Math.max(0, profiles.findIndex((profile) => profile.id === selectedId));
+    const nextIndex = event.key === "ArrowDown"
+      ? Math.min(profiles.length - 1, current + 1)
+      : event.key === "ArrowUp"
+        ? Math.max(0, current - 1)
+        : event.key === "Home"
+          ? 0
+          : profiles.length - 1;
+    const target = profiles[nextIndex];
+    if (!target) return;
+    selectProfile(target.id);
+    requestAnimationFrame(() => {
+      document.querySelectorAll<HTMLElement>(".profile-list .profile-item")[nextIndex]?.focus();
+    });
+  };
+
   return (
     <div className="app">
       <header className="titlebar">
@@ -345,6 +564,17 @@ export default function App() {
           <span className="brand-sub">{t("app.brandSub")}</span>
         </div>
         <div className="titlebar-actions">
+          <button
+            type="button"
+            className="command-trigger"
+            onClick={() => setPaletteOpen(true)}
+            title={`${t("command.open")} (${modLabel("K")})`}
+            aria-label={`${t("command.open")} (${modLabel("K")})`}
+          >
+            <Icon name="search" size={15} />
+            <span className="command-trigger-label">{t("command.open")}</span>
+            <Kbd>{modLabel("K")}</Kbd>
+          </button>
           <button
             type="button"
             className="runtime-pill"
@@ -375,7 +605,9 @@ export default function App() {
           <div className="sidebar-head">
             <div>
               <h1>{t("nav.profiles")}</h1>
-              <span className="sidebar-count">{tp("profiles.accountCount", profiles.length)}</span>
+              <span className="sidebar-count">
+                {profilesLoaded ? tp("profiles.accountCount", profiles.length) : "…"}
+              </span>
             </div>
             <div className="sidebar-head-actions">
               <button
@@ -404,14 +636,17 @@ export default function App() {
             <StatusDot tone={liveTone(liveStatus?.state ?? "stopped")} />
           </button>
 
-          <div className="profile-list">
+          <div className="profile-list" onKeyDown={onProfileListKeyDown}>
             {profiles.map((profile) => {
               const status = profileStatus(profile);
               return (
                 <button
                   type="button"
                   key={profile.id}
+                  data-profile-id={profile.id}
                   className={cls("profile-item", profile.id === selectedId && "active")}
+                  aria-current={profile.id === selectedId ? "page" : undefined}
+                  title={profile.name}
                   onClick={() => selectProfile(profile.id)}
                 >
                   <Avatar id={profile.id} name={profile.name} />
@@ -435,7 +670,21 @@ export default function App() {
               );
             })}
 
-            {profiles.length === 0 ? (
+            {!profilesLoaded && profiles.length === 0 ? (
+              <div className="profile-skeletons" aria-hidden="true">
+                {[0, 1, 2].map((row) => (
+                  <div key={row} className="profile-skeleton">
+                    <span className="skeleton skeleton-avatar" />
+                    <span className="profile-skeleton-text">
+                      <span className="skeleton skeleton-line" />
+                      <span className="skeleton skeleton-line short" />
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {profilesLoaded && profiles.length === 0 ? (
               <div className="sidebar-empty">
                 <p>{t("nav.noProfilesTitle")}</p>
                 <p>{t("nav.noProfilesHint")}</p>
@@ -465,7 +714,12 @@ export default function App() {
 
         <main className="main">
           {view === "live" ? (
-            <LivePage status={liveStatus} notify={notify} />
+            <LivePage status={liveStatus} notify={notify} scrollRef={liveScrollRef} />
+          ) : !profilesLoaded ? (
+            <div className="empty-state loading-state">
+              <Spinner size={24} />
+              <h2>{t("nav.loading")}</h2>
+            </div>
           ) : !selected ? (
             <div className="empty-state">
               <div className="empty-illustration" aria-hidden="true">
@@ -485,6 +739,7 @@ export default function App() {
                   {t("nav.importConfig")}
                 </button>
               </div>
+              <p className="empty-shortcut">{t("nav.emptyShortcut", { key: modLabel("K") })}</p>
             </div>
           ) : (
             <>
@@ -494,10 +749,6 @@ export default function App() {
                   <div>
                     <div className="profile-title-row">
                       <h2>{selected.name}</h2>
-                      <span className={cls("status-badge", `tone-${selectedStatus?.tone}`)}>
-                        <StatusDot tone={selectedStatus?.tone ?? "idle"} />
-                        {selectedStatus?.label}
-                      </span>
                     </div>
                     <p className="profile-sub">
                       {t("profile.everyInterval", { count: selected.intervalMinutes })}
@@ -520,17 +771,8 @@ export default function App() {
                   </button>
                   <button
                     type="button"
-                    className="btn"
-                    onClick={() => void runAction(() => S3SI.openSplatnet(selected.id))}
-                    disabled={!selected.hasGToken}
-                    title={selected.hasGToken ? t("profile.openSplatnetTitle") : t("profile.loginFirstTitle")}
-                  >
-                    <Icon name="external" />
-                    {t("profile.splatnet")}
-                  </button>
-                  <button
-                    type="button"
                     className={cls("btn", selected.running ? "danger" : "primary")}
+                    title={`${selected.running ? t("profile.cancelUpload") : t("profile.uploadNow")} (${modLabel("↵")})`}
                     onClick={() =>
                       void runAction(
                         () => (selected.running ? S3SI.cancelRun(selected.id) : S3SI.runNow(selected.id)),
@@ -540,15 +782,76 @@ export default function App() {
                     {selected.running ? <Icon name="x" /> : <Icon name="upload" />}
                     {selected.running ? t("profile.cancelUpload") : t("profile.uploadNow")}
                   </button>
-                  <button
-                    type="button"
-                    className="icon-btn danger-hover"
-                    onClick={() => setDeleteFor(selected)}
-                    title={t("profile.deleteTitle")}
-                    aria-label={t("profile.deleteAria")}
-                  >
-                    <Icon name="trash" />
-                  </button>
+                  <div className="menu-anchor">
+                    <button
+                      type="button"
+                      className={cls("icon-btn", menuOpen && "active")}
+                      onClick={() => setMenuOpen((open) => !open)}
+                      aria-haspopup="menu"
+                      aria-expanded={menuOpen}
+                      title={t("common.more")}
+                      aria-label={t("common.more")}
+                    >
+                      <Icon name="more" />
+                    </button>
+                    {menuOpen ? (
+                      <>
+                        <div className="menu-scrim" onMouseDown={() => setMenuOpen(false)} />
+                        <div className="menu" role="menu">
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="menu-item"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              setDiagnosticsFor(selected);
+                            }}
+                          >
+                            <Icon name="terminal" size={15} />
+                            {t("diagnostics.open")}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="menu-item"
+                            disabled={!selected.hasGToken}
+                            onClick={() => {
+                              setMenuOpen(false);
+                              void runAction(() => S3SI.openSplatnet(selected.id));
+                            }}
+                          >
+                            <Icon name="external" size={15} />
+                            {t("profile.splatnet")}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="menu-item"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              void runAction(() => S3SI.openProfileDir(selected.id));
+                            }}
+                          >
+                            <Icon name="folder" size={15} />
+                            {t("command.openFolder")}
+                          </button>
+                          <div className="menu-sep" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            className="menu-item danger"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              setDeleteFor(selected);
+                            }}
+                          >
+                            <Icon name="trash" size={15} />
+                            {t("profile.deleteTitle")}
+                          </button>
+                        </div>
+                      </>
+                    ) : null}
+                  </div>
                 </div>
               </div>
 
@@ -562,18 +865,20 @@ export default function App() {
                 </button>
                 <button
                   type="button"
+                  className={cls("tab", tab === "battles" && "active")}
+                  onClick={() => selectTab("battles")}
+                >
+                  {t("tabs.battles")}
+                  {history.value && history.value.total > 0 ? (
+                    <span className="tab-count">{history.value.total}</span>
+                  ) : null}
+                </button>
+                <button
+                  type="button"
                   className={cls("tab", tab === "settings" && "active")}
                   onClick={() => selectTab("settings")}
                 >
                   {t("tabs.settings")}
-                </button>
-                <button
-                  type="button"
-                  className={cls("tab", tab === "logs" && "active")}
-                  onClick={() => selectTab("logs")}
-                >
-                  {t("tabs.logs")}
-                  {logs.length > 0 ? <span className="tab-count">{logs.length}</span> : null}
                 </button>
               </nav>
 
@@ -582,18 +887,35 @@ export default function App() {
                   <Overview
                     profile={selected}
                     now={now}
-                    logs={logs}
+                    battles={history.value?.items.slice(0, 3) ?? []}
+                    battlesLoading={history.loading}
+                    localExport={selected.exporters.includes("file")}
                     onLogin={() => startLogin(selected)}
                     onSplatnet={() => void runAction(() => S3SI.openSplatnet(selected.id))}
                     onRun={() => void runAction(() => S3SI.runNow(selected.id))}
                     onToggle={() => void toggleEnabled(selected)}
-                    onCancel={() =>
-                      void runAction(
-                        () => S3SI.cancelRun(selected.id),
-                        t("profile.canceledToast"),
-                      )}
                     onOpenFolder={() => void runAction(() => S3SI.openProfileDir(selected.id))}
-                    onLogs={() => selectTab("logs")}
+                    onBattles={() => selectTab("battles")}
+                    onOpenBattle={setDetailFor}
+                    onDiagnostics={() => setDiagnosticsFor(selected)}
+                    notify={notify}
+                  />
+                ) : null}
+
+                {tab === "battles" ? (
+                  <HistoryTab
+                    key={selected.id}
+                    profile={selected}
+                    history={history.value}
+                    loading={history.loading}
+                    error={history.error}
+                    onRefresh={history.refresh}
+                    onSaved={(profile) => {
+                      setProfiles((list) => list.map((x) => (x.id === profile.id ? profile : x)));
+                    }}
+                    onOpenFolder={() => void runAction(() => S3SI.openProfileDir(selected.id))}
+                    onRun={() => void runAction(() => S3SI.runNow(selected.id))}
+                    onOpenBattle={setDetailFor}
                     notify={notify}
                   />
                 ) : null}
@@ -603,65 +925,12 @@ export default function App() {
                     key={selected.id}
                     profile={selected}
                     notify={notify}
+                    onDiagnostics={() => setDiagnosticsFor(selected)}
                     onError={(message) => notify("error", message)}
                     onSaved={(profile) => {
                       setProfiles((list) => list.map((x) => (x.id === profile.id ? profile : x)));
                     }}
                   />
-                ) : null}
-
-                {tab === "logs" ? (
-                  <section className="card logs-card">
-                    <div className="logs-toolbar">
-                      <div>
-                        <h3>{t("logs.title")}</h3>
-                        <p className="card-hint">{t("logs.hint")}</p>
-                      </div>
-                      <div className="logs-actions">
-                        <button
-                          type="button"
-                          className="btn small ghost"
-                          onClick={() => void runAction(() => S3SI.openLogFile(selected.id))}
-                        >
-                          <Icon name="external" size={15} />
-                          {t("logs.openFile")}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn small ghost"
-                          onClick={() =>
-                            void runAction(async () => {
-                              await S3SI.clearLogs(selected.id);
-                              setLogs([]);
-                            }, t("logs.cleared"))
-                          }
-                        >
-                          <Icon name="trash" size={15} />
-                          {t("logs.clear")}
-                        </button>
-                      </div>
-                    </div>
-                    <div
-                      className="log-box"
-                      ref={logBoxRef}
-                      onScroll={(e) => {
-                        const element = e.currentTarget;
-                        logStick.current =
-                          element.scrollHeight - element.scrollTop - element.clientHeight < 60;
-                      }}
-                    >
-                      {logs.length === 0 ? (
-                        <div className="log-empty">{t("logs.empty")}</div>
-                      ) : (
-                        logs.map((entry, i) => (
-                          <div key={`${entry.at}-${i}`} className={cls("log-line", `stream-${entry.stream}`)}>
-                            <span className="log-time">{fmtClock(entry.at)}</span>
-                            <span className="log-text">{tb(entry.text)}</span>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </section>
                 ) : null}
               </div>
             </>
@@ -731,6 +1000,23 @@ export default function App() {
         />
       ) : null}
 
+      {detailFor ? (
+        <BattleDetailDialog record={detailFor} onClose={() => setDetailFor(null)} />
+      ) : null}
+
+      {diagnosticsFor ? (
+        <DiagnosticsDialog
+          profile={diagnosticsFor}
+          logs={logs}
+          now={now}
+          appInfo={appInfo}
+          runtime={runtime}
+          onClose={() => setDiagnosticsFor(null)}
+          onClear={() => clearProfileLogs(diagnosticsFor)}
+          notify={notify}
+        />
+      ) : null}
+
       {updateOpen ? (
         <UpdateDialog
           key={updateKey}
@@ -743,15 +1029,35 @@ export default function App() {
         />
       ) : null}
 
+      {paletteOpen ? <CommandPalette onClose={() => setPaletteOpen(false)} /> : null}
+
+      {shortcutsOpen ? <ShortcutsDialog onClose={() => setShortcutsOpen(false)} /> : null}
+
       <div className="toasts" aria-live="polite">
         {toasts.map((toast) => (
-          <div key={toast.id} className={cls("toast", `toast-${toast.kind}`)}>
+          <div
+            key={toast.id}
+            className={cls("toast", `toast-${toast.kind}`)}
+            role={toast.kind === "error" ? "alert" : "status"}
+          >
             <span className="toast-icon">
               {toast.kind === "success" ? <Icon name="check" size={16} /> : null}
               {toast.kind === "error" ? <Icon name="alert" size={16} /> : null}
               {toast.kind === "info" ? <Icon name="info" size={16} /> : null}
             </span>
             <span>{toast.message}</span>
+            {toast.action ? (
+              <button
+                type="button"
+                className="toast-action"
+                onClick={() => {
+                  toast.action?.run();
+                  setToasts((list) => list.filter((x) => x.id !== toast.id));
+                }}
+              >
+                {toast.action.label}
+              </button>
+            ) : null}
             <button
               type="button"
               className="toast-close"

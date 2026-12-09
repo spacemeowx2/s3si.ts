@@ -1,13 +1,20 @@
-import type { ProfileView } from "../mygo";
+import type { ProfileInput, ProfileView } from "../mygo";
 import type { TKey } from "../i18n";
 import { t, tb } from "../i18n";
 
-export type Tab = "overview" | "settings" | "logs";
+export type Tab = "overview" | "battles" | "settings";
+
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
 
 export interface Toast {
   id: number;
   kind: "success" | "error" | "info";
   message: string;
+  /** Optional inline recovery, e.g. "Undo". */
+  action?: ToastAction;
 }
 
 export interface Status {
@@ -71,4 +78,26 @@ export function profileStatus(profile: ProfileView): Status {
     return { tone: "ok", label: t("status.ok.label"), detail: t("status.ok.detail") };
   }
   return { tone: "idle", label: t("status.ready.label"), detail: t("status.ready.detail") };
+}
+
+/** Builds a full ProfileInput from a view so focused actions can save one field. */
+export function toProfileInput(
+  profile: ProfileView,
+  overrides: Partial<ProfileInput> = {},
+): ProfileInput {
+  return {
+    id: profile.id,
+    name: profile.name,
+    enabled: profile.enabled,
+    intervalMinutes: profile.intervalMinutes,
+    exporters: profile.exporters.slice(),
+    userLang: profile.userLang || "zh-CN",
+    nxapiClientId: profile.nxapiClientId || "",
+    statInkApiKey: profile.statInkApiKey || "",
+    splashcatApiKey: profile.splashcatApiKey || "",
+    tokenFile: profile.tokenFile || "",
+    fileExportPath: profile.fileExportPath || "./export",
+    cacheDir: profile.cacheDir || "./cache",
+    ...overrides,
+  };
 }

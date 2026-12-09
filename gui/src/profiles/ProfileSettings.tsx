@@ -12,11 +12,13 @@ export function ProfileSettings({
   onSaved,
   onError,
   notify,
+  onDiagnostics,
 }: {
   profile: ProfileView;
   onSaved: (profile: ProfileView) => void;
   onError: (message: string) => void;
   notify: (kind: Toast["kind"], message: string) => void;
+  onDiagnostics: () => void;
 }) {
   const [form, setForm] = useState<ProfileInput>(() => ({
     id: profile.id,
@@ -265,6 +267,16 @@ export function ProfileSettings({
             />
             <small>{t("settings.nxapiHint")}</small>
           </label>
+        </div>
+        <div className="settings-diagnostics">
+          <div>
+            <strong>{t("diagnostics.title")}</strong>
+            <p>{t("diagnostics.subtitle")}</p>
+          </div>
+          <button type="button" className="btn small ghost" onClick={onDiagnostics}>
+            <Icon name="terminal" size={15} />
+            {t("diagnostics.open")}
+          </button>
         </div>
       </details>
 
