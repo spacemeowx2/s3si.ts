@@ -189,6 +189,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      pull-requests: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -225,8 +226,11 @@ jobs:
       - name: Build the Nix package
         run: nix build .#s3si-gui --print-build-logs
       - name: Commit the updated package
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           version="${GITHUB_REF_NAME#shell-v}"
+          branch="nix/s3si-gui-${version}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add nix/s3si-gui.nix
@@ -235,8 +239,16 @@ jobs:
             echo "nix/s3si-gui.nix already at ${version}"
             exit 0
           fi
+          git checkout -B "$branch"
           git commit -m "chore(nix): s3si-gui ${version}"
-          branch="${{ github.event.repository.default_branch }}"
-          git fetch origin "$branch"
-          git rebase "origin/$branch"
-          git push origin "HEAD:$branch"
+          git push --force -u origin "$branch"
+          # main is protected: land the update through a PR. Auto-merge it
+          # when the repository allows it; otherwise the PR stays for review.
+          if ! gh pr view "$branch" --json number >/dev/null 2>&1; then
+            gh pr create \
+              --base "${{ github.event.repository.default_branch }}" \
+              --head "$branch" \
+              --title "chore(nix): s3si-gui ${version}" \
+              --body "Automated Nix package bump for \`shell-v${version}\`. The derivation was rebuilt from the published .deb before this PR was opened."
+          fi
+          gh pr merge "$branch" --auto --squash || true
