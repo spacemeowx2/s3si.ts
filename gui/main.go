@@ -23,7 +23,9 @@ func main() {
 	}
 
 	core := NewCore()
-	mygo.BindAs("S3SI", &Service{core: core})
+	// The only page left is the overlay editor preview; it reports edits
+	// through this one bridge.
+	mygo.BindAs("LiveLayoutBridge", &LiveLayoutBridge{core: core})
 
 	mygo.App.OnSecondInstance(func(args []string, workingDir string) {
 		core.ShowMain()

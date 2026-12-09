@@ -150,11 +150,11 @@ export function renderMarkdownReport(report: AcceptanceReport): string {
     }
   }
 
-  // Layer 3B: Runtime CDP, Live Harness & Property Fuzzing
+  // Layer 3B: Native UI views, live harness and the OBS browser source
   if (report.runtimeReport) {
     const rr = report.runtimeReport;
     lines.push(
-      `## 3. Runtime Verification, CDP E2E & Property-Based Fuzzing (${
+      `## 3. Runtime Verification, Native Views & Browser Source (${
         badge(rr.status)
       }, ${rr.durationMs}ms)`,
     );
@@ -385,7 +385,7 @@ export function renderHtmlViewer(report: AcceptanceReport): string {
   }
 
   <section class="card">
-    <h2>4. Runtime Verification &amp; Property Fuzzing</h2>
+    <h2>4. Runtime Verification, Native Views &amp; Browser Source</h2>
     <table><thead><tr><th>Scenario</th><th>Feature</th><th>Status</th><th>Time</th><th>Details</th></tr></thead><tbody>${scenariosHtml}</tbody></table>
   </section>
 

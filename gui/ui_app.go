@@ -1,0 +1,942 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+const (
+	viewProfiles = "profiles"
+	viewLive     = "live"
+
+	tabOverview = "overview"
+	tabSettings = "settings"
+	tabLogs     = "logs"
+)
+
+// AppUI is the native UI of the main window. It owns the window's signals and
+// the actions that call the Service; the Core pushes changes through a sink
+// that AppUI applies on the main thread.
+type AppUI struct {
+	core *Core
+	svc  *Service
+
+	mu  sync.Mutex
+	win *mygo.Window
+	ctx *ui.Context
+	// lang is the language this build of the view was made in. Changing it
+	// rebuilds the window, which is simpler and cheaper than binding every
+	// label to a language signal.
+	lang string
+
+	appInfo AppInfo
+
+	profiles *ui.Signal[[]ProfileView]
+	selected *ui.Signal[string]
+	runtime  *ui.Signal[RuntimeView]
+	view     *ui.Signal[string]
+	tab      *ui.Signal[string]
+	now      *ui.Signal[int64]
+
+	logs       *ui.Signal[[]LogEntry]
+	logProfile string
+	logBody    ui.Element
+
+	dismissed      map[string]bool
+	dismissVersion *ui.Signal[int]
+
+	// live state shared by the Live page and the sidebar entry
+	liveStatus   *ui.Signal[*LiveStatus]
+	liveInfo     *ui.Signal[*LiveInfo]
+	liveSettings *ui.Signal[*LiveSettings]
+	liveSources  *ui.Signal[[]LiveSource]
+	liveLogs     *ui.Signal[[]LogEntry]
+	liveBusy     *ui.Signal[string]
+	sourcesBusy  *ui.Signal[bool]
+	layout       *ui.Signal[OverlayLayout]
+	overlayHTML  string
+	layoutEdit   *ui.Signal[bool]
+	layoutGen    *ui.Signal[int]
+	layoutTries  int
+	layoutWeb    *mygo.WebView
+	replayWeb    *mygo.WebView
+	replayURL    string
+	portDraft    *ui.Signal[string]
+	offsetXDraft *ui.Signal[string]
+	offsetYDraft *ui.Signal[string]
+	saveGen      int
+
+	// dialogs
+	createOpen  *ui.Signal[bool]
+	newName     *ui.Signal[string]
+	createBusy  *ui.Signal[bool]
+	consentOpen *ui.Signal[bool]
+	consentFor  *ProfileView
+
+	loginOpen  *ui.Signal[bool]
+	loginState *ui.Signal[*LoginUpdate]
+	loginFor   string
+	manualURL  *ui.Signal[string]
+	manualBusy *ui.Signal[bool]
+
+	deleteOpen *ui.Signal[bool]
+	deleteFor  *ProfileView
+	deleteBusy *ui.Signal[bool]
+	updateOpen *ui.Signal[bool]
+	updateInfo *ui.Signal[*UpdateInfo]
+	updateBusy *ui.Signal[string]
+
+	started  bool
+	stopCh   chan struct{}
+	stopOnce sync.Once
+}
+
+type uiState struct {
+	DismissedQuickSetup []string `json:"dismissedQuickSetup,omitempty"`
+}
+
+func NewAppUI(core *Core, svc *Service) *AppUI {
+	a := &AppUI{
+		core:    core,
+		svc:     svc,
+		appInfo: svc.AppInfo(),
+		lang:    core.Language(),
+
+		profiles: ui.NewSignalFunc[[]ProfileView](nil, nil),
+		selected: ui.NewSignal(""),
+		runtime:  ui.NewSignal(svc.Runtime()),
+		view:     ui.NewSignal(viewProfiles),
+		tab:      ui.NewSignal(tabOverview),
+		now:      ui.NewSignal(time.Now().UnixMilli()),
+
+		logs: ui.NewSignalFunc[[]LogEntry](nil, nil),
+
+		dismissed:      map[string]bool{},
+		dismissVersion: ui.NewSignal(0),
+
+		liveStatus:   ui.NewSignalFunc[*LiveStatus](nil, nil),
+		liveInfo:     ui.NewSignalFunc[*LiveInfo](nil, nil),
+		liveSettings: ui.NewSignalFunc[*LiveSettings](nil, nil),
+		liveSources:  ui.NewSignalFunc[[]LiveSource](nil, nil),
+		liveLogs:     ui.NewSignalFunc[[]LogEntry](nil, nil),
+		liveBusy:     ui.NewSignal(""),
+		sourcesBusy:  ui.NewSignal(false),
+		layout:       ui.NewSignal(OverlayLayout{Version: 1}),
+		layoutEdit:   ui.NewSignal(false),
+		layoutGen:    ui.NewSignal(0),
+		portDraft:    ui.NewSignal("8765"),
+		offsetXDraft: ui.NewSignal("0"),
+		offsetYDraft: ui.NewSignal("0"),
+
+		createOpen:  ui.NewSignal(false),
+		newName:     ui.NewSignal(""),
+		createBusy:  ui.NewSignal(false),
+		consentOpen: ui.NewSignal(false),
+
+		loginOpen:  ui.NewSignal(false),
+		loginState: ui.NewSignalFunc[*LoginUpdate](nil, nil),
+		manualURL:  ui.NewSignal(""),
+		manualBusy: ui.NewSignal(false),
+
+		deleteOpen: ui.NewSignal(false),
+		deleteBusy: ui.NewSignal(false),
+		updateOpen: ui.NewSignal(false),
+		updateInfo: ui.NewSignalFunc[*UpdateInfo](nil, nil),
+		updateBusy: ui.NewSignal(""),
+
+		stopCh: make(chan struct{}),
+	}
+
+	a.loadUIState()
+	settings := svc.LiveSettings()
+	a.liveSettings.Set(&settings)
+	a.portDraft.Set(intString(settings.Port))
+	a.offsetXDraft.Set(intString(settings.OffsetX))
+	a.offsetYDraft.Set(intString(settings.OffsetY))
+	layout := svc.LiveLayout()
+	a.layout.Set(normalizeLayout(layout))
+	a.overlayHTML, _ = svc.LiveOverlayHTML()
+
+	views := svc.Profiles()
+	a.profiles.Set(views)
+	if len(views) > 0 {
+		a.selectProfile(views[0].ID)
+	}
+	return a
+}
+
+func (a *AppUI) attach(win *mygo.Window) {
+	a.mu.Lock()
+	a.win = win
+	a.mu.Unlock()
+}
+
+// Start loads the slower state off the first frame and starts the clock that
+// keeps relative times and the live uptime fresh.
+func (a *AppUI) Start() {
+	a.started = true
+	status := a.svc.LiveStatus()
+	a.liveStatus.Set(&status)
+	go a.loadLiveState()
+	go a.tick()
+
+}
+
+func (a *AppUI) Stop() {
+	a.stopOnce.Do(func() { close(a.stopCh) })
+}
+
+func (a *AppUI) tick() {
+	t := time.NewTicker(time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-a.stopCh:
+			return
+		case now := <-t.C:
+			a.post(func() { a.now.Set(now.UnixMilli()) })
+		}
+	}
+}
+
+func (a *AppUI) loadLiveState() {
+	settings := a.svc.LiveSettings()
+	info := a.svc.LiveInfo()
+	logs := a.svc.LiveLogs(600)
+	layout := a.svc.LiveLayout()
+	html, _ := a.svc.LiveOverlayHTML()
+	var sources []LiveSource
+	if info.Supported && info.FFmpegPath != "" {
+		if list, err := a.svc.LiveSources(false); err == nil {
+			sources = list
+		}
+	}
+	a.post(func() {
+		a.liveSettings.Set(&settings)
+		a.liveInfo.Set(&info)
+		a.liveLogs.Set(logs)
+		a.layout.Set(normalizeLayout(layout))
+		a.overlayHTML = html
+		a.layoutGen.Set(a.layoutGen.Peek() + 1)
+		a.liveSources.Set(sources)
+		a.portDraft.Set(intString(settings.Port))
+		a.offsetXDraft.Set(intString(settings.OffsetX))
+		a.offsetYDraft.Set(intString(settings.OffsetY))
+	})
+}
+
+func (a *AppUI) post(fn func()) {
+	a.mu.Lock()
+	w := a.win
+	a.mu.Unlock()
+	if w == nil || w.IsDestroyed() {
+		return
+	}
+	w.Update(fn)
+}
+
+// ------------------------------------------------------------------ events
+
+// Receive applies a Core change on the main thread. Core calls it from any
+// goroutine.
+func (a *AppUI) Receive(kind string, payload any) {
+	if !a.started {
+		// Tests apply changes at once, with no window to post to.
+		a.applyEvent(kind, payload)
+		return
+	}
+	a.mu.Lock()
+	w := a.win
+	a.mu.Unlock()
+	if w == nil || w.IsDestroyed() {
+		return
+	}
+	a.post(func() { a.applyEvent(kind, payload) })
+}
+
+func (a *AppUI) applyEvent(kind string, payload any) {
+	switch kind {
+	case "profiles":
+		views, _ := payload.([]ProfileView)
+		a.applyProfiles(views)
+	case "runtime":
+		if v, ok := payload.(RuntimeView); ok {
+			a.runtime.Set(v)
+		}
+	case "notice":
+		if n, ok := payload.(Notice); ok {
+			a.toast(n.Kind, TB(a.lang, n.Message), "")
+		}
+	case "log":
+		if entry, ok := payload.(LogEntry); ok && entry.ProfileID == a.logProfile {
+			ls := a.logs.Peek()
+			if len(ls) >= 600 {
+				ls = ls[len(ls)-599:]
+			}
+			a.logs.Set(append(ls[:len(ls):len(ls)], entry))
+			a.revealLogs()
+		}
+	case "live":
+		if status, ok := payload.(LiveStatus); ok {
+			prev := a.liveStatus.Peek()
+			a.liveStatus.Set(&status)
+			if prev == nil || prev.State != status.State {
+				go a.refreshLiveInfo()
+			}
+			if status.State == "running" {
+				a.syncReplayWeb()
+			}
+		}
+	case "liveLog":
+		if entry, ok := payload.(LogEntry); ok {
+			ls := a.liveLogs.Peek()
+			if len(ls) >= 600 {
+				ls = ls[len(ls)-599:]
+			}
+			a.liveLogs.Set(append(ls[:len(ls):len(ls)], entry))
+		}
+	case "login":
+		if update, ok := payload.(LoginUpdate); ok {
+			a.applyLogin(update)
+		}
+	case "update":
+		if info, ok := payload.(UpdateInfo); ok {
+			a.updateInfo.Set(&info)
+		}
+	}
+}
+
+func (a *AppUI) applyProfiles(views []ProfileView) {
+	a.profiles.Set(views)
+	current := a.selected.Peek()
+	found := false
+	for _, p := range views {
+		if p.ID == current {
+			found = true
+			break
+		}
+	}
+	if !found {
+		next := ""
+		if len(views) > 0 {
+			next = views[0].ID
+		}
+		a.selectProfile(next)
+	}
+}
+
+func (a *AppUI) applyLogin(update LoginUpdate) {
+	a.loginState.Set(&update)
+	switch update.State {
+	case "waiting":
+		a.loginFor = update.ProfileID
+		a.loginOpen.Set(true)
+	case "success":
+		a.loginFor = update.ProfileID
+		a.manualURL.Set("")
+		a.loginOpen.Set(true)
+		a.toast("success", T(a.lang, "login.successToast", nil), "")
+		a.after(1400*time.Millisecond, func() {
+			if st := a.loginState.Peek(); st != nil && st.State == "success" {
+				a.loginOpen.Set(false)
+			}
+		})
+	case "canceled":
+		a.toast("info", TB(a.lang, update.Message), "")
+		a.after(600*time.Millisecond, func() {
+			if st := a.loginState.Peek(); st != nil && st.State == "canceled" {
+				a.loginOpen.Set(false)
+			}
+		})
+	case "error":
+		a.loginOpen.Set(true)
+		a.toast("error", TB(a.lang, update.Message), "")
+	}
+}
+
+func (a *AppUI) after(d time.Duration, fn func()) {
+	if a.ctx != nil {
+		a.ctx.After(d, fn)
+	}
+}
+
+// ------------------------------------------------------------------ helpers
+
+func (a *AppUI) profileByID(id string) (ProfileView, bool) {
+	if id == "" {
+		return ProfileView{}, false
+	}
+	for _, p := range a.profiles.Peek() {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return ProfileView{}, false
+}
+
+func (a *AppUI) profilePeek(id string) (ProfileView, bool) { return a.profileByID(id) }
+
+// profileLive finds a profile while reading the profiles signal, for property
+// bindings and Show conditions that must follow a run's progress.
+func (a *AppUI) profileLive(id string) (ProfileView, bool) {
+	if id == "" {
+		return ProfileView{}, false
+	}
+	for _, p := range a.profiles.Get() {
+		if p.ID == id {
+			return p, true
+		}
+	}
+	return ProfileView{}, false
+}
+
+func (a *AppUI) selectedProfile() (ProfileView, bool) {
+	return a.profileLive(a.selected.Peek())
+}
+
+func (a *AppUI) selectProfile(id string) {
+	a.selected.Set(id)
+	a.view.Set(viewProfiles)
+	a.tab.Set(tabOverview)
+	a.logProfile = id
+	if id == "" {
+		a.logs.Set(nil)
+		return
+	}
+	a.logs.Set(a.svc.Logs(id, 600))
+}
+
+func (a *AppUI) activeTab() string { return a.tab.Peek() }
+
+func (a *AppUI) revealLogs() {
+	if a.activeTab() != tabLogs || a.view.Peek() != viewProfiles {
+		return
+	}
+	body := a.logBody
+	if body.ID() == 0 {
+		return
+	}
+	a.after(0, func() { body.Reveal(ui.Rect{Y: body.Bounds().H - 1, H: 1}) })
+}
+
+func (a *AppUI) toast(kind, title, description string) {
+	typ := ""
+	if kind == "error" {
+		typ = "error"
+	}
+	timeout := 4200 * time.Millisecond
+	if kind == "error" {
+		timeout = 7000 * time.Millisecond
+	}
+	if a.ctx == nil {
+		return
+	}
+	a.ctx.Post(func() {
+		a.ctx.AddToast(ui.Toast{
+			Title:       title,
+			Description: description,
+			Type:        typ,
+			Timeout:     timeout,
+		})
+	})
+}
+
+func (a *AppUI) report(err error) {
+	if err == nil {
+		return
+	}
+	a.toast("error", TB(a.lang, err.Error()), "")
+}
+
+func (a *AppUI) uiStatePath() string {
+	return filepath.Join(a.core.DataDir(), "ui-state.json")
+}
+
+func (a *AppUI) loadUIState() {
+	data, err := os.ReadFile(a.uiStatePath())
+	if err != nil {
+		return
+	}
+	var state uiState
+	if err := json.Unmarshal(data, &state); err != nil {
+		return
+	}
+	for _, id := range state.DismissedQuickSetup {
+		a.dismissed[id] = true
+	}
+}
+
+func (a *AppUI) dismissQuickSetup(id string) {
+	a.dismissed[id] = true
+	a.dismissVersion.Set(a.dismissVersion.Peek() + 1)
+	ids := make([]string, 0, len(a.dismissed))
+	for key := range a.dismissed {
+		ids = append(ids, key)
+	}
+	sort.Strings(ids)
+	_ = writeJSONAtomic(a.uiStatePath(), uiState{DismissedQuickSetup: ids}, 0o600)
+}
+
+func (a *AppUI) quickSetupVisible(p ProfileView) bool {
+	a.dismissVersion.Get()
+	if a.dismissed[p.ID] {
+		return false
+	}
+	return !p.HasGToken || p.SetupError != ""
+}
+
+// profileStatus is the web UI's status ladder, in Go.
+type profileStatusInfo struct {
+	Tone   string
+	Label  string
+	Detail string
+}
+
+func (a *AppUI) profileStatus(p ProfileView) profileStatusInfo {
+	switch {
+	case p.Running:
+		return profileStatusInfo{"run", T(a.lang, "status.uploading.label", nil), T(a.lang, "status.uploading.detail", nil)}
+	case !p.Enabled:
+		return profileStatusInfo{"idle", T(a.lang, "status.paused.label", nil), T(a.lang, "status.paused.detail", nil)}
+	case !p.HasGToken && !p.HasSessionToken:
+		return profileStatusInfo{"warn", T(a.lang, "status.notLoggedIn.label", nil), T(a.lang, "status.notLoggedIn.detail", nil)}
+	case !p.HasGToken:
+		return profileStatusInfo{"warn", T(a.lang, "status.waitingToken.label", nil), T(a.lang, "status.waitingToken.detail", nil)}
+	case p.SetupError != "":
+		return profileStatusInfo{"warn", T(a.lang, "status.waitingSetup.label", nil), TB(a.lang, p.SetupError)}
+	case p.LastError != "":
+		return profileStatusInfo{"error", T(a.lang, "status.lastFailed.label", nil), TB(a.lang, p.LastError)}
+	case p.LastSuccessAt != "":
+		return profileStatusInfo{"ok", T(a.lang, "status.ok.label", nil), T(a.lang, "status.ok.detail", nil)}
+	default:
+		return profileStatusInfo{"idle", T(a.lang, "status.ready.label", nil), T(a.lang, "status.ready.detail", nil)}
+	}
+}
+
+func (a *AppUI) profileSubtitle(p ProfileView) string {
+	status := a.profileStatus(p)
+	now := time.UnixMilli(a.now.Get())
+	switch {
+	case status.Tone == "run":
+		return T(a.lang, "nav.uploading", nil)
+	case p.SetupError != "":
+		return T(a.lang, "nav.waitingSetup", nil)
+	case p.LastSuccessAt != "":
+		return T(a.lang, "nav.lastUploadRelative", map[string]any{"time": fmtRelative(a.lang, p.LastSuccessAt, now)})
+	default:
+		return status.Label
+	}
+}
+
+func (a *AppUI) liveNavSubtitle() string {
+	status := a.liveStatus.Get()
+	if status == nil {
+		return T(a.lang, "live.navSubtitleIdle", nil)
+	}
+	if status.Health != nil && status.Health.Active {
+		return T(a.lang, "live.navSubtitleActive", map[string]any{"kills": status.Health.Kills, "deaths": status.Health.Deaths})
+	}
+	if status.State == livePreparing || status.State == liveStarting {
+		return a.liveStateLabel(status.State)
+	}
+	if status.Running {
+		return T(a.lang, "live.navSubtitleRunning", map[string]any{"time": fmtLiveDuration(float64(status.UptimeSeconds))})
+	}
+	return a.liveStateLabel(status.State)
+}
+
+func (a *AppUI) liveStateLabel(state string) string {
+	switch state {
+	case livePreparing:
+		return T(a.lang, "live.state.preparing", nil)
+	case liveStarting:
+		return T(a.lang, "live.state.starting", nil)
+	case liveRunning:
+		return T(a.lang, "live.state.running", nil)
+	case liveReconnecting:
+		return T(a.lang, "live.state.reconnecting", nil)
+	case liveError:
+		return T(a.lang, "live.state.error", nil)
+	default:
+		return T(a.lang, "live.state.stopped", nil)
+	}
+}
+
+func (a *AppUI) liveTone(state string) string {
+	switch state {
+	case liveRunning:
+		return "ok"
+	case livePreparing, liveStarting:
+		return "run"
+	case liveReconnecting:
+		return "warn"
+	case liveError:
+		return "error"
+	default:
+		return "idle"
+	}
+}
+
+// ------------------------------------------------------------------ view
+
+func (a *AppUI) viewRoot() {
+	a.mu.Lock()
+	a.lang = a.core.Language()
+	a.ctx = ui.Current()
+	ctx := a.ctx
+	a.mu.Unlock()
+
+	ctx.SetThemes(appLightTheme(), appDarkTheme())
+	ctx.Root().Style(s.Background(s.Palette.Background))
+
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		a.titleBar()
+		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Align(s.Stretch)).Children(func() {
+			a.sidebar()
+			ui.Box().Style(styleMain).Children(func() { a.mainPane() })
+		})
+	})
+
+	a.dialogs()
+}
+
+func (a *AppUI) titleBar() {
+	bar := ui.Current().TitleBar()
+	ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
+		b := bar.Get()
+		return s.Of(
+			s.Width(s.Fill), s.Height(46), s.NoShrink(true),
+			s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(10),
+			s.Padding(0, 16, 0, b.Left+16),
+			s.Background(s.Palette.Background),
+			s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+		)
+	})).Children(func() {
+		ui.Row().Style(styleRow).Children(func() {
+			if src := loadAppIcon(); src != nil {
+				ui.Image(src).Style(s.Width(24), s.Height(24), s.Radius(6))
+			}
+			ui.Text("s3si").Style(s.FontSize(15), s.FontWeight(s.Bold))
+			ui.Text(T(a.lang, "app.brandSub", nil)).Style(styleSmallMuted)
+		})
+		ui.Spacer()
+		ui.Row().Style(styleRow).Children(func() {
+			version := a.appInfo.Version
+			if version == "" {
+				version = a.runtime.Peek().ShellVersion
+			}
+			label := "s3si"
+			if version != "" {
+				label = "v" + shortVersion(version)
+			}
+			ui.Button("").Style(
+				styleToolbarButton, s.Gap(7), s.Radius(999), s.Padding(4, 10),
+			).Tooltip(T(a.lang, "app.runtimeTitle", nil)).OnClick(func() { a.openUpdate() }).Children(func() {
+				statusDotFunc(func() string {
+					if a.runtime.Get().UpdateAvailable {
+						return "warn"
+					}
+					return "ok"
+				})
+				ui.Text(label).Style(s.FontSize(12))
+			})
+			iconButton(T(a.lang, "app.settingsTitle", nil), iconSettings, a.openUpdate)
+		})
+	})
+}
+
+func (a *AppUI) sidebar() {
+	ui.Column().Style(styleSidebar).Children(func() {
+		// header
+		ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Column().Style(s.Gap(2)).Children(func() {
+				ui.Text(T(a.lang, "nav.profiles", nil)).Style(styleH2)
+				ui.Text(func() string {
+					return TP(a.lang, "profiles.accountCount", len(a.profiles.Get()), nil)
+				}).Style(styleSmallMuted)
+			})
+			iconButton(T(a.lang, "nav.importTitle", nil), iconDownload, a.importProfile)
+		})
+
+		// live entry
+		ui.Box().Style(
+			s.Width(s.Fill), s.Padding(10), s.Radius(10), s.Gap(10),
+			s.Direction(s.Horizontal), s.Align(s.Center), s.Cursor(s.CursorPointer),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.Dynamic(func() s.Attr {
+				if a.view.Get() == viewLive {
+					return s.Background(s.Palette.SurfaceHover)
+				}
+				return s.Background(s.Palette.Background)
+			}),
+			s.Hover(s.Background(s.Palette.SurfaceHover)),
+		).OnClick(a.selectLive).Children(func() {
+			ui.Box().Style(
+				s.Width(30), s.Height(30), s.Radius(8), s.Align(s.Center), s.Justify(s.Center),
+				s.Background(s.RGBA(79, 110, 247, 0.14)),
+			).Children(func() {
+				ui.Icon(iconBroadcast).Style(icon16, s.TextColor(s.Palette.Accent))
+			})
+			ui.Column().Style(s.Gap(1), s.Grow(1)).Children(func() {
+				ui.Text(T(a.lang, "live.navTitle", nil)).Style(styleBold)
+				ui.Text(func() string { return a.liveNavSubtitle() }).Style(styleSmallMuted, s.NoWrap(true))
+			})
+			statusDotFunc(func() string {
+				st := a.liveStatus.Peek()
+				if st == nil {
+					return "idle"
+				}
+				return a.liveTone(st.State)
+			})
+		})
+
+		// profile list
+		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.Radius(8)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+				ui.For(a.profiles, func(p ProfileView) string { return p.ID }, func(p ProfileView) {
+					a.profileRow(p)
+				})
+				ui.Show(func() bool { return len(a.profiles.Get()) == 0 }, func() {
+					ui.Column().Style(s.Padding(12), s.Gap(4)).Children(func() {
+						ui.Text(T(a.lang, "nav.noProfilesTitle", nil)).Style(styleBold)
+						ui.Text(T(a.lang, "nav.noProfilesHint", nil)).Style(styleSmallMuted)
+					})
+				})
+			})
+		})
+
+		ui.Button("").Label(T(a.lang, "nav.newProfile", nil)).Style(
+			s.Width(s.Fill), s.Height(38), s.Radius(9),
+			s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.Hover(s.Background(s.Palette.SurfaceHover)),
+		).OnClick(func() {
+			a.newName.Set("")
+			a.createOpen.Set(true)
+		}).Children(func() {
+			ui.Icon(iconPlus).Style(icon15)
+			ui.Text(T(a.lang, "nav.newProfile", nil))
+		})
+
+		ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+			ui.Button("").Label(T(a.lang, "nav.dataDir", nil)).Style(styleTextButton).OnClick(func() {
+				go func() {
+					if err := a.svc.OpenDataDir(); err != nil {
+						a.post(func() { a.report(err) })
+					}
+				}()
+			}).Children(func() {
+				ui.Icon(iconFolder).Style(icon14)
+				ui.Text(T(a.lang, "nav.dataDir", nil))
+			})
+			if a.appInfo.Version != "" {
+				ui.Text("v" + a.appInfo.Version).Style(styleTiny)
+			}
+		})
+	})
+}
+
+func (a *AppUI) profileRow(p ProfileView) {
+	status := a.profileStatus(p)
+	ui.Row().Style(
+		s.Width(s.Fill), s.Padding(6, 8), s.Radius(9), s.Gap(9),
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Dynamic(func() s.Attr {
+			if a.selected.Get() == p.ID {
+				return s.Of(s.Background(s.Palette.SurfacePressed), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+			}
+			return s.Of(s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Transparent))
+		}),
+		s.Hover(s.Background(s.Palette.SurfaceHover)),
+	).OnClick(func() { a.selectProfile(p.ID) }).Children(func() {
+		avatarFor(p)
+		ui.Column().Style(s.Gap(1), s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6)).Children(func() {
+				ui.Text(p.Name).Style(styleBold, s.NoWrap(true), s.Grow(1))
+				statusDot(status.Tone)
+			})
+			ui.Text(func() string { return a.profileSubtitle(p) }).Style(styleSmallMuted, s.NoWrap(true))
+		})
+		if p.Running {
+			ui.Spinner().Style(s.Width(14), s.Height(14), s.NoShrink(true))
+		}
+	})
+}
+
+func (a *AppUI) mainPane() {
+	ui.Show(func() bool { return a.view.Get() == viewLive }, a.livePage, func() {
+		ui.Dynamic(func() {
+			id := a.selected.Get()
+			p, ok := a.profileByID(id)
+			if !ok {
+				a.emptyState()
+				return
+			}
+			a.profileWorkspace(p)
+		})
+	})
+}
+
+func (a *AppUI) selectLive() {
+	a.view.Set(viewLive)
+	go a.refreshLiveInfo()
+}
+
+func (a *AppUI) emptyState() {
+	ui.Column().Style(styleScroll, s.Align(s.Center), s.Justify(s.Center), s.Gap(12), s.Padding(32)).Children(func() {
+		emptyIllustration()
+		ui.Text(T(a.lang, "nav.emptyTitle", nil)).Style(styleH1)
+		ui.Text(T(a.lang, "nav.emptyHint", nil)).Style(styleSmallMuted)
+		ui.Row().Style(styleRow).Children(func() {
+			ui.PrimaryButton("").Label(T(a.lang, "nav.newProfile", nil)).OnClick(func() {
+				a.newName.Set("")
+				a.createOpen.Set(true)
+			}).Children(func() {
+				ui.Icon(iconPlus).Style(icon16)
+				ui.Text(T(a.lang, "nav.newProfile", nil))
+			})
+			ui.Button("").Label(T(a.lang, "nav.importConfig", nil)).OnClick(a.importProfile).Children(func() {
+				ui.Icon(iconDownload).Style(icon16)
+				ui.Text(T(a.lang, "nav.importConfig", nil))
+			})
+		})
+	})
+}
+
+// ------------------------------------------------------------------ actions
+
+func (a *AppUI) importProfile() {
+	go func() {
+		p, err := a.svc.ImportProfile()
+		if err != nil {
+			a.post(func() {
+				if !isCancelError(err) {
+					a.report(err)
+				}
+			})
+			return
+		}
+		a.post(func() { a.selectProfile(p.ID) })
+	}()
+}
+
+func isCancelError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return errors.Is(err, errLiveCanceled) || containsCancel(msg)
+}
+
+func containsCancel(msg string) bool {
+	low := make([]rune, 0, len(msg))
+	for _, r := range msg {
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		}
+		low = append(low, r)
+	}
+	s := string(low)
+	return containsFold(s, "cancel") || containsFold(s, "取消")
+}
+
+func containsFold(s, sub string) bool {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *AppUI) openUpdate() {
+	r := a.runtime.Peek()
+	_ = r
+	a.updateInfo.Set(nil)
+	a.updateOpen.Set(true)
+}
+
+func (a *AppUI) changeLanguage(pref string) {
+	if !isLanguagePreference(pref) {
+		return
+	}
+	go func() {
+		err := a.svc.SetLanguage(pref)
+		if err != nil {
+			a.post(func() { a.report(err) })
+			return
+		}
+		a.post(func() {
+			a.toast("success", T(a.lang, "update.languageUpdated", nil), "")
+			a.after(0, func() {
+				if a.core != nil {
+					a.core.rebuildWindow()
+				}
+			})
+		})
+	}()
+}
+
+func (a *AppUI) changeLoginMode(mode string) {
+	go func() {
+		if err := a.svc.SetLoginMode(mode); err != nil {
+			a.post(func() { a.report(err) })
+		} else {
+			a.post(func() { a.toast("success", T(a.lang, "update.settingsSaved", nil), "") })
+		}
+	}()
+}
+
+func (a *AppUI) runProfileAction(fn func() error, success string) {
+	go func() {
+		err := fn()
+		a.post(func() {
+			if err != nil {
+				a.report(err)
+				return
+			}
+			if success != "" {
+				a.toast("success", success, "")
+			}
+		})
+	}()
+}
+
+func intString(v int) string {
+	if v == 0 {
+		return "0"
+	}
+	neg := v < 0
+	if neg {
+		v = -v
+	}
+	var buf [20]byte
+	i := len(buf)
+	for v > 0 {
+		i--
+		buf[i] = byte('0' + v%10)
+		v /= 10
+	}
+	if neg {
+		i--
+		buf[i] = '-'
+	}
+	return string(buf[i:])
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
+}

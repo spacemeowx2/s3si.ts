@@ -6,14 +6,13 @@ function assert(cond: boolean, msg?: string): void {
 }
 import {
   auditModelLoadingSource,
-  auditReactEffects,
   buildBackendTranslator,
   checkArchitectureBoundaries,
   checkCiCjkFonts,
   checkCiMacosPrIsolation,
   checkFixedPartTempFiles,
   checkMyGoContractParity,
-  forbidProductUseEffect,
+  checkNativeUIArchitecture,
   isSafeLivePath,
 } from "./guardrails.ts";
 import { runLiveManagerModelCheck } from "./state-machine.ts";
@@ -57,23 +56,27 @@ Deno.test("buildBackendTranslator matches exact and parameterized Chinese backen
   assert(!tr.matches("未知的未翻译错误"));
 });
 
-Deno.test("auditReactEffects catches uncleaned timers/subscriptions and accepts cleaned ones", () => {
-  const bad = `
-    useEffect(() => {
-      window.setTimeout(() => console.log("leak"), 100);
-    }, []);
-  `;
-  const badFindings = auditReactEffects("gui/src/Leaky.tsx", bad);
-  assertEquals(badFindings.length, 1);
-  assertEquals(badFindings[0].ruleId, "ANTI-SLOP-REACT-EFFECT");
-
-  const good = `
-    useEffect(() => {
-      const t = window.setTimeout(() => console.log("ok"), 100);
-      return () => window.clearTimeout(t);
-    }, []);
-  `;
-  assertEquals(auditReactEffects("gui/src/Clean.tsx", good).length, 0);
+Deno.test("checkNativeUIArchitecture rejects a second web frontend", async () => {
+  const tmp = await Deno.makeTempDir({ prefix: "s3si-native-ui-test-" });
+  try {
+    await Deno.mkdir(join(tmp, "gui", "src"), { recursive: true });
+    await Deno.writeTextFile(
+      join(tmp, "gui", "src", "App.tsx"),
+      "export const App = () => null;\n",
+    );
+    await Deno.writeTextFile(
+      join(tmp, "gui", "package.json"),
+      JSON.stringify({ dependencies: { react: "19.0.0" } }),
+    );
+    const findings = await checkNativeUIArchitecture(tmp);
+    const ids = findings.map((f) => f.ruleId);
+    assert(ids.includes("NATIVE-UI-NO-WEB-FRONTEND"));
+    assert(ids.includes("NATIVE-UI-NO-WEB-DEPS"));
+    assert(ids.includes("NATIVE-UI-NO-TSX"));
+    assert(ids.includes("NATIVE-UI-TESTS"));
+  } finally {
+    await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
+  }
 });
 
 Deno.test("checkArchitectureBoundaries detects renderer -> node/backend boundary escapes", async () => {
@@ -137,26 +140,6 @@ Deno.test("LiveManager BFS model check proves all 7 formal safety invariants", (
   for (const inv of res.invariants) {
     assert(inv.passed, `${inv.id} failed: ${inv.detail}`);
   }
-});
-
-Deno.test("forbidProductUseEffect bans useEffect/useLayoutEffect outside gui/src/framework/", () => {
-  const bad = `
-    import { useEffect, useState } from "react";
-    export function Demo() {
-      useEffect(() => { console.log("hi"); }, []);
-      return null;
-    }
-  `;
-  const findings = forbidProductUseEffect("gui/src/App.tsx", bad);
-  assert(findings.length >= 2);
-  assertEquals(findings[0].ruleId, "NO-REACT-USE-EFFECT");
-
-  const commentOnly =
-    `// Never use useEffect() in product code\nexport const x = 1;\n`;
-  assertEquals(
-    forbidProductUseEffect("gui/src/App.tsx", commentOnly).length,
-    0,
-  );
 });
 
 Deno.test("checkFixedPartTempFiles flags static .part paths and allows unique ones", async () => {

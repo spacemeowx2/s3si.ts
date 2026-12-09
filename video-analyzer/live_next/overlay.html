@@ -641,7 +641,8 @@
       })();
       // When embedded in the GUI the parent owns persistence and live data is
       // irrelevant: behave as a local editor preview, never dial /ws.
-      const embedded = window.self !== window.top;
+      const embedded = window.self !== window.top ||
+        window.__S3SI_LAYOUT_EDIT__ === true;
       const previewMode = embedded;
       const editMode = new URLSearchParams(location.search).get("edit") ===
           "1" || embedded;

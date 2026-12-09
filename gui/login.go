@@ -341,7 +341,7 @@ func (a *loginAttempt) deliver(raw string) {
 }
 
 func (f *LoginFlow) broadcast(a *loginAttempt, state, msg, link string) {
-	LoginStateEvent.Broadcast(LoginUpdate{
+	f.core.emit("login", LoginUpdate{
 		ProfileID: a.profileID,
 		State:     state,
 		Message:   msg,

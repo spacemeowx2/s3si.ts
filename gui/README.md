@@ -1,7 +1,7 @@
 # s3si GUI
 
 A desktop shell for [s3si.ts](../README.md), built with
-[MyGo](https://mygo.run/). It keeps several Nintendo profiles signed in at
+[MyGo](https://mygo.run/) and its native UI. It keeps several Nintendo profiles signed in at
 once, uploads on a per-profile interval, and opens SplatNet 3 ("鱿鱼圈") for
 each account in its own window.
 
@@ -91,7 +91,7 @@ recording replay works everywhere.
   either way the session token is written to `profile.json` before
   `--login-only` refreshes the SplatNet tokens.
 - **Interface language.** Simplified Chinese, Japanese and English live in
-  `src/i18n/{zh-CN,ja,en}.json`. The app-wide choice is under
+  `i18n/{zh-CN,ja,en}.json`. The app-wide choice is under
   **设置与更新 → 界面语言**; **跟随系统** picks the first supported system
   language, falling back to English. It is separate from each profile's
   SplatNet `userLang` data language.
@@ -115,14 +115,13 @@ npm install
 npm run fetch:deno     # downloads runtime for this machine into resources/
 npm run bundle:s3si    # bundles s3si.ts + src/daemon.ts into resources/bundle/
 npm run bundle:live    # copies live_next scripts into resources/live/
-npm run dev            # MyGo dev server + Vite at http://localhost:5173
+npm run dev            # mygo dev: rebuild and relaunch on Go changes
 ```
 
-`npm run dev` runs `mygo dev`, which starts Vite with `devUrl` from
-`mygo.config.ts`. Changes to Go rebuild the app; changes to React hot-reload.
-
-Type-check the frontend with `npm run typecheck`. `npm run build:web` writes
-`dist/`, which MyGo embeds into the executable.
+The window is native UI drawn by MyGo from Go, so there is no Vite server,
+frontend build or webview for the main window. Run the view tests with
+`go test ./...`; they render the profiles and live pages, switch tabs and open
+the dialogs in `ui.Tester` without opening a window.
 
 ## Building installers
 
@@ -181,9 +180,15 @@ gui/
   runtime.go         bundled Deno/s3si resolution and update downloads
   live.go            live overlay process, models, ffmpeg and health polling
   lan.go             private LAN IPv4 discovery, companion token and bind host
-  service.go         bindings exposed to the frontend as `S3SI`
+  service.go         the app actions the native UI calls
   types.go           payloads shared with TypeScript
   resources/         icon, tray icon, bundled Deno, s3si and live scripts
   scripts/           fetch-deno.ts, build-s3si.ts, build-live.ts
-  src/               React frontend; src/mygo.ts is generated
+  ui_app.go          native window shell, sidebar, events and toasts
+  ui_profiles.go     profile header, overview, settings and logs
+  ui_live.go         live overlay workspace, layout editor and replay
+  ui_dialogs.go      create, consent, login, delete and update dialogs
+  ui_theme.go        cards, stat tiles, status dots and spacing
+  ui_i18n.go         embedded dictionaries and backend message translation
+  i18n/              zh-CN, en and ja interface dictionaries
 ```
