@@ -29,6 +29,15 @@
   screen: the last K/D and team panel stay for a configurable 15 seconds by
   default (0–60 s in the live layout card, 0 restores the old behaviour), and a
   new battle clears the hold immediately so stale stats never carry over.
+- Replace the React + Vite web frontend with MyGo's native UI. The main
+  window, profiles workspace, battle history, live overlay controls and every
+  dialog are now Go views drawn by MyGo: no React, no webview for the app
+  shell, no Vite build and no generated `S3SI` TypeScript client. The overlay
+  layout editor keeps a web view only for the real `overlay.html` preview,
+  whose edits go through one small Go bridge.
+- Native UI tests render the profiles, battles and live pages, switch tabs,
+  open every dialog, follow a status update and fuzz the views without
+  opening a window.
 
 ## 0.8.0
 

@@ -1,0 +1,2045 @@
+package main
+
+import (
+	"encoding/json"
+	"strings"
+	"time"
+
+	"github.com/egoist/mygo"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+var layoutEditPreload = `
+window.__S3SI_LAYOUT_EDIT__ = true;
+window.addEventListener("message", function (event) {
+  var data = event.data;
+  if (!data || data.type !== "s3si-overlay-layout" || !data.layout) return;
+  try {
+    if (window.mygo && window.mygo.call) {
+      window.mygo.call("LiveLayoutBridge.Save", data.layout);
+    }
+  } catch (err) {}
+});
+`
+
+// LiveLayoutBridge is the one bound service left: the overlay editor's page
+// reports drags and scales through it, while all other UI is native Go.
+type LiveLayoutBridge struct {
+	core *Core
+}
+
+// Save persists a layout the overlay editor changed.
+func (b *LiveLayoutBridge) Save(layout OverlayLayout) error {
+	saved, err := b.core.live.SaveLayout(layout)
+	if err != nil {
+		return err
+	}
+	if ui := b.core.ui; ui != nil {
+		ui.post(func() {
+			ui.layout.Set(normalizeLayout(saved))
+			ui.pushLayout()
+		})
+	}
+	return nil
+}
+
+// ------------------------------------------------------------------ helpers
+
+func normalizeLayout(in OverlayLayout) OverlayLayout {
+	if in.Version == 0 {
+		in.Version = 1
+	}
+	one := func(m *OverlayModuleLayout) {
+		if m.Scale <= 0 {
+			m.Scale = 1
+		}
+	}
+	one(&in.Modules.Score)
+	one(&in.Modules.Team)
+	one(&in.Modules.Victims)
+	one(&in.Modules.Chart)
+	one(&in.Modules.Multi)
+	return in
+}
+
+func (a *AppUI) liveStatusValue() LiveStatus {
+	if st := a.liveStatus.Get(); st != nil {
+		return *st
+	}
+	return LiveStatus{State: liveStopped}
+}
+
+func (a *AppUI) liveRunning() bool {
+	st := a.liveStatus.Get()
+	return st != nil && st.Running
+}
+
+func (a *AppUI) liveKind() string {
+	if st := a.liveStatus.Get(); st != nil && st.Running && st.SourceKind != "" {
+		return st.SourceKind
+	}
+	if s := a.liveSettings.Get(); s != nil && s.SourceKind != "" {
+		return s.SourceKind
+	}
+	return "live"
+}
+
+func (a *AppUI) refreshLiveInfo() {
+	info := a.svc.LiveInfo()
+	a.post(func() { a.liveInfo.Set(&info) })
+}
+
+func (a *AppUI) refreshLiveSettings() {
+	settings := a.svc.LiveSettings()
+	a.post(func() {
+		a.liveSettings.Set(&settings)
+		a.portDraft.Set(intString(settings.Port))
+		a.offsetXDraft.Set(intString(settings.OffsetX))
+		a.offsetYDraft.Set(intString(settings.OffsetY))
+	})
+}
+
+func (a *AppUI) updateLiveSetting(mut func(*LiveSettings)) {
+	cur := a.liveSettings.Peek()
+	if cur == nil {
+		return
+	}
+	next := *cur
+	mut(&next)
+	a.liveSettings.Set(&next)
+	a.scheduleLiveSave()
+}
+
+func (a *AppUI) scheduleLiveSave() {
+	a.saveGen++
+	gen := a.saveGen
+	a.after(350*time.Millisecond, func() {
+		if gen != a.saveGen {
+			return
+		}
+		cur := a.liveSettings.Peek()
+		if cur == nil {
+			return
+		}
+		saved, err := a.svc.SaveLiveSettings(*cur)
+		if err == nil {
+			a.liveSettings.Set(&saved)
+		}
+	})
+}
+
+func (a *AppUI) loadLiveSources(force bool) {
+	if a.sourcesBusy.Peek() {
+		return
+	}
+	a.sourcesBusy.Set(true)
+	go func() {
+		list, err := a.svc.LiveSources(force)
+		a.post(func() {
+			a.sourcesBusy.Set(false)
+			if err != nil {
+				if force {
+					a.report(err)
+				}
+				return
+			}
+			a.liveSources.Set(list)
+		})
+	}()
+}
+
+func (a *AppUI) syncReplayWeb() {
+	st := a.liveStatus.Peek()
+	if st == nil || st.ReplayURL == "" {
+		return
+	}
+	if a.replayWeb != nil && !a.replayWeb.IsDestroyed() {
+		if a.replayURL != st.ReplayURL {
+			a.replayWeb.Page().LoadURL(st.ReplayURL)
+			a.replayURL = st.ReplayURL
+		}
+		return
+	}
+	a.mu.Lock()
+	win := a.win
+	a.mu.Unlock()
+	if win == nil {
+		return
+	}
+	web, err := win.NewWebView(mygo.WebViewOptions{URL: st.ReplayURL})
+	if err != nil {
+		return
+	}
+	a.replayWeb = web
+	a.replayURL = st.ReplayURL
+}
+
+func (a *AppUI) ensureLayoutWeb() *mygo.WebView {
+	if a.layoutWeb != nil && !a.layoutWeb.IsDestroyed() {
+		return a.layoutWeb
+	}
+	if a.overlayHTML == "" {
+		// The live scripts are extracted after the first frame, so a user
+		// can press 编辑布局 before they exist. Try again here; the card
+		// retries while it shows a spinner.
+		a.overlayHTML, _ = a.svc.LiveOverlayHTML()
+	}
+	if a.overlayHTML == "" {
+		return nil
+	}
+	a.mu.Lock()
+	win := a.win
+	a.mu.Unlock()
+	if win == nil {
+		return nil
+	}
+	web, err := win.NewWebView(mygo.WebViewOptions{
+		Page: mygo.PageOptions{PreloadScript: layoutEditPreload},
+	})
+	if err != nil {
+		return nil
+	}
+	web.Page().OnDidFinishLoad(func() { a.pushLayout() })
+	web.Page().LoadHTML(a.overlayHTML, "about:blank")
+	web.Page().SetZoomFactor(0.33)
+	a.layoutWeb = web
+	a.layoutTries = 0
+	return web
+}
+
+func (a *AppUI) pushLayout() {
+	if a.layoutWeb == nil || a.layoutWeb.IsDestroyed() {
+		return
+	}
+	layout := normalizeLayout(a.layout.Peek())
+	data, err := json.Marshal(layout)
+	if err != nil {
+		return
+	}
+	_, _ = a.layoutWeb.Page().Eval("window.postMessage({type:'s3si-layout-set', layout: " + string(data) + "}, '*')")
+}
+
+// ------------------------------------------------------------------ page
+
+func (a *AppUI) livePage() {
+	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+		ui.Column().Style(s.Padding(16, 22, 24, 22), s.Gap(12)).Children(func() {
+			a.liveHero()
+			a.liveDependency()
+			a.liveProgressCard()
+			a.liveStats()
+			a.liveHealthStrip()
+			a.liveConfig()
+			a.liveLayoutCard()
+			a.liveAdvanced()
+			a.liveLogsCard()
+		})
+	})
+}
+
+func (a *AppUI) liveHero() {
+	tone := func() string {
+		st := a.liveStatus.Get()
+		if st == nil {
+			return "idle"
+		}
+		if st.Health != nil && st.Health.Error != "" {
+			return "warn"
+		}
+		return a.liveTone(st.State)
+	}
+	ui.Row().Style(
+		styleHero,
+		s.Dynamic(func() s.Attr { return s.Background(heroTint(tone())) }),
+	).Children(func() {
+		ui.Column().Style(s.Gap(8), s.Grow(1)).Children(func() {
+			ui.DynamicOn(func() string {
+				if st := a.liveStatus.Get(); st != nil && st.Running && st.SourceKind != "" {
+					return st.SourceKind
+				}
+				if st := a.liveSettings.Get(); st != nil && st.SourceKind != "" {
+					return st.SourceKind
+				}
+				return "live"
+			}, func(mode string) {
+				ui.Row().Style(
+					s.Direction(s.Horizontal), s.Padding(3), s.Radius(9), s.Gap(3),
+					s.Background(s.RGBA(0, 0, 0, 0.06)), s.AlignSelf(s.Start),
+				).Children(func() {
+					segment(T(a.lang, "live.mode.live", nil), mode == "live", func() { a.switchLiveKind("live") })
+					segment(T(a.lang, "live.mode.file", nil), mode == "file", func() { a.switchLiveKind("file") })
+				})
+			})
+			ui.Row().Style(styleRow).Children(func() {
+				statusDotFunc(tone)
+				ui.Text(func() string { return a.liveStateLabel(a.liveStatusValue().State) }).
+					Style(s.FontSize(12), s.FontWeight(s.Medium))
+			})
+			ui.Text(func() string { return a.liveHeadline() }).
+				Style(s.FontSize(21), s.FontWeight(s.Bold), s.Wrap(true))
+			ui.Text(func() string {
+				kind := a.liveKind()
+				source := a.liveSourceValue()
+				port := a.liveStatusValue().Port
+				if port == 0 {
+					if st := a.liveSettings.Get(); st != nil {
+						port = st.Port
+					}
+				}
+				modeLabel := T(a.lang, "live.mode.live", nil)
+				if kind == "file" {
+					modeLabel = T(a.lang, "live.mode.file", nil)
+				}
+				if source == "" {
+					source = "—"
+				}
+				return modeLabel + " · " + T(a.lang, "live.sourceLine", map[string]any{"source": source, "port": port})
+			}).Style(styleSmallMuted)
+		})
+		ui.Column().Style(s.Gap(8)).Children(func() {
+			ui.Show(func() bool { return a.liveRunning() }, func() {
+				ui.Button("").Label(func() string {
+					if a.liveBusy.Get() == "stop" {
+						return T(a.lang, "live.stopping", nil)
+					}
+					return T(a.lang, "live.stop", nil)
+				}).Style(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText)).
+					Disabled(func() bool { return a.liveBusy.Get() != "" }).
+					OnClick(a.stopLive).Children(func() {
+					ui.Dynamic(func() {
+						if a.liveBusy.Get() == "stop" {
+							spinner(16)
+						} else {
+							ui.Icon(iconPause).Style(icon16)
+						}
+					})
+					ui.Text(func() string {
+						if a.liveBusy.Get() == "stop" {
+							return T(a.lang, "live.stopping", nil)
+						}
+						return T(a.lang, "live.stop", nil)
+					})
+				})
+			}, func() {
+				ui.Button("").Label(func() string {
+					if a.liveBusy.Get() == "start" || a.liveStatusValue().State == livePreparing {
+						return T(a.lang, "live.starting", nil)
+					}
+					return T(a.lang, "live.start", nil)
+				}).Style(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText)).
+					Disabled(func() bool {
+						if a.liveBusy.Get() != "" {
+							return true
+						}
+						st := a.liveStatus.Get()
+						if st != nil && st.State == livePreparing {
+							return true
+						}
+						if a.liveKind() == "live" {
+							info := a.liveInfo.Get()
+							return info != nil && !info.Supported
+						}
+						return false
+					}).Tooltip(func() string {
+					info := a.liveInfo.Get()
+					if a.liveKind() == "live" && info != nil && !info.Supported {
+						return T(a.lang, "live.config.unsupported", nil)
+					}
+					return ""
+				}).OnClick(a.startLive).Children(func() {
+					ui.Dynamic(func() {
+						if a.liveBusy.Get() == "start" || a.liveStatusValue().State == livePreparing {
+							spinner(16)
+						} else {
+							ui.Icon(iconPlay).Style(icon16)
+						}
+					})
+					ui.Text(func() string {
+						if a.liveBusy.Get() == "start" || a.liveStatusValue().State == livePreparing {
+							return T(a.lang, "live.starting", nil)
+						}
+						return T(a.lang, "live.start", nil)
+					})
+				})
+			})
+			ui.Button("").Label(T(a.lang, "live.refresh", nil)).Style(styleToolbarButton).Disabled(func() bool {
+				return a.liveBusy.Get() != ""
+			}).OnClick(func() { go a.refreshLiveInfo() }).Children(func() {
+				ui.Icon(iconRefresh).Style(icon15)
+				ui.Text(T(a.lang, "live.refresh", nil))
+			})
+		})
+	})
+}
+
+func segment(label string, active bool, fn func()) ui.Element {
+	style := s.Of(s.Padding(4, 12), s.Radius(7), s.Background(s.Transparent), s.Cursor(s.CursorPointer), s.FontSize(13))
+	if active {
+		style = s.Of(style, s.Background(s.Palette.Surface), s.FontWeight(s.Medium))
+	}
+	return ui.Button(label).Style(style).OnClick(fn)
+}
+
+func (a *AppUI) liveHeadline() string {
+	st := a.liveStatus.Get()
+	if st != nil {
+		if st.Health != nil && st.Health.Error != "" {
+			return TB(a.lang, st.Health.Error)
+		}
+		if st.Error != "" {
+			return TB(a.lang, st.Error)
+		}
+		switch st.State {
+		case liveRunning:
+			if st.Health != nil && st.Health.Active {
+				return T(a.lang, "live.headline.active", map[string]any{"kills": st.Health.Kills, "deaths": st.Health.Deaths})
+			}
+			if a.liveKind() == "file" {
+				return T(a.lang, "live.headline.fileIdle", nil)
+			}
+			return T(a.lang, "live.headline.liveIdle", nil)
+		case livePreparing:
+			return T(a.lang, "live.headline.preparing", nil)
+		case liveStarting:
+			return T(a.lang, "live.headline.starting", nil)
+		case liveReconnecting:
+			return T(a.lang, "live.headline.reconnecting", nil)
+		case liveError:
+			return T(a.lang, "live.headline.error", nil)
+		}
+	}
+	if a.liveKind() == "file" {
+		return T(a.lang, "live.headline.fileIdle", nil)
+	}
+	return T(a.lang, "live.headline.liveIdle", nil)
+}
+
+func (a *AppUI) liveSourceValue() string {
+	kind := a.liveKind()
+	st := a.liveStatus.Get()
+	if st != nil && st.Running && st.Source != "" {
+		if kind == "file" {
+			return baseName(st.Source)
+		}
+		return st.Source
+	}
+	settings := a.liveSettings.Get()
+	if settings == nil {
+		return ""
+	}
+	if kind == "file" {
+		return baseName(settings.File)
+	}
+	return settings.Source
+}
+
+func (a *AppUI) liveDependency() {
+	ui.Show(func() bool {
+		info := a.liveInfo.Get()
+		return info != nil && info.FFmpegPath == ""
+	}, func() {
+		info := a.liveInfo.Peek()
+		if info == nil {
+			return
+		}
+		ui.Row().Style(
+			styleCardStyle,
+			s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(12),
+			s.Background(s.LightDark(s.Hex("#fff7e6"), s.Hex("#261f0d"))),
+			s.BorderColor(s.LightDark(s.Hex("#f0d9a8"), s.Hex("#4a3b17"))),
+		).Children(func() {
+			ui.Icon(iconDownload).Style(icon18, s.TextColor(s.Palette.Warning))
+			ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
+				ui.Text(T(a.lang, "live.ffmpeg.missingTitle", nil)).Style(styleBold)
+				ui.Text(func() string {
+					if info.FFmpegDownloadable {
+						return T(a.lang, "live.ffmpeg.missingHint", map[string]any{"size": fmtBytes(info.FFmpegDownloadSize)})
+					}
+					return TB(a.lang, defaultString(info.FFmpegDownloadError, info.FFmpegError))
+				}).Style(styleSmallMuted)
+				ui.Text(T(a.lang, "live.ffmpeg.license", nil)).Style(styleTiny)
+			})
+			ui.Row().Style(styleRow).Children(func() {
+				if info.FFmpegDownloadable {
+					ui.PrimaryButton("").Label(T(a.lang, "live.ffmpeg.download", nil)).
+						Disabled(func() bool { return a.liveBusy.Get() != "" || a.liveRunning() }).
+						OnClick(func() { a.downloadFFmpeg(false) }).Children(func() {
+						ui.Dynamic(func() {
+							if a.liveBusy.Get() == "ffmpeg" {
+								spinner(14)
+							} else {
+								ui.Icon(iconDownload).Style(icon15)
+							}
+						})
+						ui.Text(T(a.lang, "live.ffmpeg.download", nil))
+					})
+				}
+				ui.Button("").Label(T(a.lang, "live.ffmpeg.pick", nil)).Style(styleToolbarButton).OnClick(a.pickFFmpeg).Children(func() {
+					ui.Icon(iconFolder).Style(icon15)
+					ui.Text(T(a.lang, "live.ffmpeg.pick", nil))
+				})
+			})
+		})
+	})
+}
+
+func (a *AppUI) liveProgressCard() {
+	ui.Show(func() bool {
+		st := a.liveStatus.Get()
+		return st != nil && st.Progress != nil
+	}, func() {
+		st := a.liveStatus.Peek()
+		if st == nil || st.Progress == nil {
+			return
+		}
+		progress := st.Progress
+		label := a.progressLabel(progress.Label)
+		pct := 0.0
+		if progress.Total > 0 {
+			pct = float64(progress.Done) / float64(progress.Total)
+			if pct > 1 {
+				pct = 1
+			}
+		}
+		card(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Text(func() string {
+					text := label
+					if progress.Total > 0 {
+						text += " · " + T(a.lang, "live.progress.bytes", map[string]any{
+							"done": fmtBytes(progress.Done), "total": fmtBytes(progress.Total),
+						})
+					}
+					return text
+				}).Style(s.FontSize(13))
+				ui.Text(func() string {
+					if progress.Total > 0 {
+						return intString(int(pct*100)) + "%"
+					}
+					return ""
+				}).Style(s.FontSize(13), s.FontWeight(s.Bold))
+			})
+			ui.ProgressBar(func() float64 { return pct }).Style(s.Width(s.Fill))
+		})
+	})
+}
+
+func (a *AppUI) progressLabel(label string) string {
+	switch label {
+	case "运行时组件":
+		return T(a.lang, "live.progress.runtime", nil)
+	case "ffmpeg":
+		return T(a.lang, "live.progress.ffmpeg", nil)
+	case "ffmpeg-extract":
+		return T(a.lang, "live.progress.ffmpeg-extract", nil)
+	case "":
+		return T(a.lang, "live.progress.preparing", nil)
+	default:
+		return label
+	}
+}
+
+func (a *AppUI) liveStats() {
+	ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true)).Children(func() {
+		wrapStat(func() {
+			statCard(T(a.lang, "live.stat.kd", nil),
+				func() string {
+					if h := a.liveHealth(); h != nil {
+						return intString(h.Kills) + "/" + intString(h.Deaths)
+					}
+					return T(a.lang, "live.stat.none", nil)
+				},
+				func() string {
+					if h := a.liveHealth(); h != nil && h.Active {
+						return T(a.lang, "live.stat.battleHint", map[string]any{
+							"context": defaultString(h.Context, "—"), "hmm": defaultString(h.HMM, "—"),
+						})
+					}
+					return T(a.lang, "live.stat.waitingBattle", nil)
+				}, "ok")
+		})
+		wrapStat(func() {
+			statCard(T(a.lang, "live.stat.teamKd", nil),
+				func() string {
+					if h := a.liveHealth(); h != nil {
+						return intString(h.TeamKills) + "/" + intString(h.TeamDeaths)
+					}
+					return T(a.lang, "live.stat.none", nil)
+				},
+				func() string {
+					if st := a.liveSettings.Get(); st != nil && st.Team {
+						return T(a.lang, "live.config.teamHint", nil)
+					}
+					return T(a.lang, "live.stat.teamKdOff", nil)
+				}, "info")
+		})
+		wrapStat(func() {
+			statCard(T(a.lang, "live.stat.alive", nil),
+				func() string {
+					if h := a.liveHealth(); h != nil {
+						return intString(h.AliveSelf) + " / " + intString(h.AliveEnemy)
+					}
+					return T(a.lang, "live.stat.none", nil)
+				},
+				func() string {
+					if h := a.liveHealth(); h != nil {
+						return defaultString(h.Scene, T(a.lang, "live.stat.waitingBattle", nil))
+					}
+					return T(a.lang, "live.stat.waitingBattle", nil)
+				}, "idle")
+		})
+		wrapStat(func() {
+			statCard(T(a.lang, "live.stat.battleTime", nil),
+				func() string {
+					h := a.liveHealth()
+					if h == nil || !h.Active {
+						return T(a.lang, "live.stat.waitingBattle", nil)
+					}
+					if h.HasTimer {
+						return fmtLiveDuration(h.Timer)
+					}
+					return fmtLiveDuration(h.BattleT)
+				},
+				func() string {
+					h := a.liveHealth()
+					if h == nil || !h.Active {
+						return ""
+					}
+					text := fmtLiveDuration(h.BattleT)
+					if h.Scene != "" {
+						text += " · " + h.Scene
+					}
+					return text
+				}, "info")
+		})
+	})
+}
+
+func (a *AppUI) liveHealth() *LiveHealth {
+	st := a.liveStatus.Get()
+	if st == nil {
+		return nil
+	}
+	return st.Health
+}
+
+func (a *AppUI) liveHealthStrip() {
+	ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(12), s.Wrap(true)).Children(func() {
+		ui.Row().Style(
+			styleChip,
+			s.Dynamic(func() s.Attr {
+				tone := a.healthTone()
+				switch tone {
+				case "ok":
+					return s.Of(s.Background(s.RGBA(31, 157, 97, 0.12)), s.BorderColor(s.RGBA(31, 157, 97, 0.3)))
+				case "warn":
+					return s.Of(s.Background(s.RGBA(201, 138, 18, 0.13)), s.BorderColor(s.RGBA(201, 138, 18, 0.32)))
+				case "error":
+					return s.Of(s.Background(s.RGBA(214, 69, 69, 0.12)), s.BorderColor(s.RGBA(214, 69, 69, 0.3)))
+				default:
+					return s.Of(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.Border))
+				}
+			}),
+		).Children(func() {
+			statusDotFunc(a.healthTone)
+			ui.Text(func() string { return a.healthLabel() }).Style(s.FontSize(12))
+		})
+		ui.Text(func() string {
+			st := a.liveStatus.Get()
+			if st == nil {
+				return ""
+			}
+			clients := st.Clients
+			if clients > 0 {
+				return T(a.lang, "live.health.obsConnected", map[string]any{"count": clients})
+			}
+			if st.Running && st.OBSRunning {
+				return T(a.lang, "live.health.obsRunning", nil)
+			}
+			return T(a.lang, "live.health.obsIdle", nil)
+		}).Style(styleSmallMuted)
+		ui.Text(func() string {
+			st := a.liveStatus.Get()
+			if st == nil || st.State != liveRunning {
+				return ""
+			}
+			return T(a.lang, "live.uptime", map[string]any{"time": fmtLiveDuration(float64(st.UptimeSeconds))})
+		}).Style(styleTiny)
+	})
+}
+
+func (a *AppUI) healthTone() string {
+	st := a.liveStatus.Get()
+	if st == nil || !st.Running {
+		return "idle"
+	}
+	h := st.Health
+	if h != nil && h.Error != "" {
+		return "warn"
+	}
+	if h == nil {
+		if st.State == liveReconnecting {
+			return "warn"
+		}
+		return "run"
+	}
+	if h.QueueMs > 300 || h.DroppedFrames > 0 {
+		return "warn"
+	}
+	return "ok"
+}
+
+func (a *AppUI) healthLabel() string {
+	st := a.liveStatus.Get()
+	if st == nil || !st.Running {
+		return T(a.lang, "live.health.idle", nil)
+	}
+	if st.Health == nil {
+		return a.liveStateLabel(st.State)
+	}
+	h := st.Health
+	switch {
+	case h.Error != "":
+		return TB(a.lang, h.Error)
+	case h.QueueMs > 300:
+		return T(a.lang, "live.health.buffering", map[string]any{"seconds": strings.TrimSuffix(fmtLiveDuration(h.QueueMs/1000), ":00")})
+	case h.DroppedFrames > 0:
+		return T(a.lang, "live.health.dropped", map[string]any{"count": h.DroppedFrames})
+	default:
+		return T(a.lang, "live.health.smooth", nil)
+	}
+}
+
+// ------------------------------------------------------------------ config
+
+func (a *AppUI) liveConfig() {
+	ui.Column().Style(styleCardStyle).Children(func() {
+		ui.Column().Style(s.Gap(3)).Children(func() {
+			ui.Text(func() string {
+				if a.liveKind() == "file" {
+					return T(a.lang, "live.guide.fileTitle", nil)
+				}
+				return T(a.lang, "live.guide.liveTitle", nil)
+			}).Style(styleH3)
+			ui.Text(func() string {
+				if a.liveKind() == "file" {
+					return T(a.lang, "live.guide.fileHint", nil)
+				}
+				return T(a.lang, "live.guide.liveHint", nil)
+			}).Style(styleSmallMuted)
+		})
+		ui.Show(func() bool { return a.liveSettings.Get() == nil }, func() {
+			ui.Row().Style(styleRow, s.Padding(12)).Children(func() {
+				spinner(20)
+				ui.Text(T(a.lang, "live.progress.preparing", nil)).Style(styleSmallMuted)
+			})
+		})
+		ui.Show(func() bool {
+			settings := a.liveSettings.Get()
+			return settings != nil && a.liveKind() == "live"
+		}, a.liveGuide)
+		ui.Show(func() bool {
+			settings := a.liveSettings.Get()
+			return settings != nil && a.liveKind() == "file"
+		}, a.liveFileGuide)
+	})
+}
+
+func (a *AppUI) liveGuide() {
+	settings := a.liveSettings.Peek()
+	if settings == nil {
+		return
+	}
+	ui.Column().Style(s.Gap(14)).Children(func() {
+		ui.DynamicOn(func() string {
+			return strings.Join(a.envMissing(), "|")
+		}, func(string) {
+			missing := a.envMissing()
+			envReady := len(missing) == 0
+			stepHeader("1", T(a.lang, "live.guide.stepEnv", nil), func() ui.Element {
+				if envReady {
+					return pill(T(a.lang, "live.guide.envReady", nil), "ok")
+				}
+				return pill(T(a.lang, "live.guide.envMissing", map[string]any{"items": strings.Join(missing, T(a.lang, "live.guide.listSeparator", nil))}), "warn")
+			}, func() {
+				if !envReady {
+					ui.PrimaryButton("").Label(T(a.lang, "live.guide.prepare", nil)).Disabled(func() bool {
+						return a.liveBusy.Get() != "" || a.liveRunning()
+					}).OnClick(func() {
+						info := a.liveInfo.Peek()
+						if info != nil && info.FFmpegPath == "" && info.FFmpegDownloadable {
+							a.downloadFFmpeg(false)
+							return
+						}
+						a.prepareLive(false)
+					}).Children(func() {
+						ui.Dynamic(func() {
+							if a.liveBusy.Get() == "ffmpeg" || a.liveBusy.Get() == "prepare" {
+								spinner(14)
+							} else {
+								ui.Icon(iconDownload).Style(icon15)
+							}
+						})
+						ui.Text(T(a.lang, "live.guide.prepare", nil))
+					})
+				}
+			})
+		})
+
+		info := a.liveInfo.Peek()
+		stepHeader("2", T(a.lang, "live.guide.stepSource", nil), nil, func() {
+			source := ui.NewSignal(settings.Source)
+			ui.Row().Style(styleInputRow).Children(func() {
+				ui.Combobox(source, func() []string {
+					names := make([]string, 0, len(a.liveSources.Get()))
+					for _, src := range a.liveSources.Get() {
+						names = append(names, src.Name)
+					}
+					return names
+				}).Placeholder(T(a.lang, "live.config.sourcePlaceholder", nil)).
+					Label(T(a.lang, "live.config.source", nil)).
+					OnChange(func() {
+						value := source.Peek()
+						a.updateLiveSetting(func(s *LiveSettings) { s.Source = value })
+					}).Style(s.Grow(1))
+				ui.Button("").Label(T(a.lang, "live.config.refreshSources", nil)).Style(styleToolbarButton).
+					Disabled(func() bool {
+						return a.sourcesBusy.Get() || info == nil || !info.Supported
+					}).OnClick(func() { a.loadLiveSources(true) }).Children(func() {
+					ui.Dynamic(func() {
+						if a.sourcesBusy.Get() {
+							spinner(14)
+						} else {
+							ui.Icon(iconRefresh).Style(icon15)
+						}
+					})
+					ui.Text(T(a.lang, "live.config.refreshSources", nil))
+				})
+			})
+			tip := T(a.lang, "live.guide.sourceTip", nil)
+			if info != nil && !info.Supported {
+				tip = T(a.lang, "live.config.unsupported", nil)
+			}
+			ui.Text(tip).Style(styleSmallMuted)
+			ui.Show(func() bool {
+				return strings.Contains(strings.ToLower(a.liveSourceValue()), "veyra")
+			}, func() {
+				ui.Text(T(a.lang, "live.guide.veyraTip", nil)).Style(s.FontSize(12), s.TextColor(s.Palette.Warning))
+			})
+			ui.Text(T(a.lang, "live.guide.startHint", nil)).Style(styleSmallMuted)
+		})
+
+		stepHeader("3", T(a.lang, "live.guide.stepObs", nil), func() ui.Element {
+			return pill(func() string {
+				st := a.liveStatus.Get()
+				if st == nil {
+					return T(a.lang, "live.health.obsIdle", nil)
+				}
+				if st.Clients > 0 {
+					return T(a.lang, "live.health.obsConnected", map[string]any{"count": st.Clients})
+				}
+				if st.State == liveRunning && st.OBSRunning {
+					return T(a.lang, "live.health.obsRunning", nil)
+				}
+				return T(a.lang, "live.health.obsIdle", nil)
+			}(), func() string {
+				st := a.liveStatus.Get()
+				if st != nil && st.Clients > 0 {
+					return "ok"
+				}
+				if st != nil && st.State == liveRunning && st.OBSRunning {
+					return "warn"
+				}
+				return "idle"
+			}())
+		}, func() {
+			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Wrap(true)).Children(func() {
+				ui.Text(func() string { return a.liveURL() }).Style(styleMono)
+				ui.Button("").Label(T(a.lang, "live.copyUrl", nil)).Style(styleToolbarButton).OnClick(a.copyLiveURL).Children(func() {
+					ui.Icon(iconCopy).Style(icon15)
+					ui.Text(T(a.lang, "live.copyUrl", nil))
+				})
+				ui.Button("").Label(T(a.lang, "live.openPreview", nil)).Style(styleToolbarButton).
+					Disabled(func() bool { return !a.liveRunning() }).
+					OnClick(func() { a.runProfileAction(func() error { return a.svc.OpenLiveURL() }, "") }).Children(func() {
+					ui.Icon(iconExternal).Style(icon15)
+					ui.Text(T(a.lang, "live.openPreview", nil))
+				})
+			})
+			ui.Text(T(a.lang, "live.guide.obsInstruction", nil)).Style(styleSmallMuted)
+			ui.Show(func() bool {
+				st := a.liveStatus.Get()
+				return st != nil && st.State == liveRunning && st.Clients == 0
+			}, func() {
+				st := a.liveStatus.Peek()
+				if st == nil {
+					return
+				}
+				ui.Row().Style(
+					s.Width(s.Fill), s.Padding(10, 12), s.Radius(8), s.Gap(8), s.Align(s.Start),
+					s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+				).Children(func() {
+					ui.Icon(iconBroadcast).Style(icon16, s.TextColor(s.Palette.Warning))
+					ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+						if st.OBSRunning {
+							ui.Text(T(a.lang, "live.obs.detectedTitle", nil)).Style(styleBold)
+							ui.Text(T(a.lang, "live.obs.detectedHint", nil)).Style(styleSmallMuted)
+						} else {
+							ui.Text(T(a.lang, "live.obs.missingTitle", nil)).Style(styleBold)
+							ui.Text(T(a.lang, "live.obs.missingHint", nil)).Style(styleSmallMuted)
+						}
+					})
+				})
+			})
+		})
+	})
+}
+
+func stepHeader(index, title string, status func() ui.Element, body func()) ui.Element {
+	return ui.Row().Style(s.Direction(s.Horizontal), s.Gap(12), s.Align(s.Start)).Children(func() {
+		ui.Box().Style(
+			s.Width(26), s.Height(26), s.Radius(13), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Background(s.Palette.SurfaceHover),
+		).Children(func() {
+			ui.Text(index).Style(s.FontSize(12), s.FontWeight(s.Bold))
+		})
+		ui.Column().Style(s.Gap(6), s.Grow(1)).Children(func() {
+			ui.Row().Style(styleRow).Children(func() {
+				ui.Text(title).Style(styleBold)
+				if status != nil {
+					ui.Dynamic(func() { status() })
+				}
+			})
+			body()
+		})
+	})
+}
+
+func pill(text, tone string) ui.Element {
+	return ui.Row().Style(styleChip, s.Dynamic(func() s.Attr {
+		switch tone {
+		case "ok":
+			return s.Of(s.Background(s.RGBA(31, 157, 97, 0.12)), s.BorderColor(s.RGBA(31, 157, 97, 0.3)))
+		case "warn":
+			return s.Of(s.Background(s.RGBA(201, 138, 18, 0.13)), s.BorderColor(s.RGBA(201, 138, 18, 0.32)))
+		default:
+			return s.Of()
+		}
+	})).Children(func() {
+		statusDot(tone)
+		ui.Text(text).Style(s.FontSize(12))
+	})
+}
+
+func (a *AppUI) envMissing() []string {
+	info := a.liveInfo.Peek()
+	status := a.liveStatus.Peek()
+	modelsReady := false
+	if status != nil {
+		modelsReady = status.ModelsReady
+	}
+	if !modelsReady && info != nil {
+		modelsReady = info.ModelsReady
+	}
+	var missing []string
+	if info == nil || info.DenoPath == "" || info.DenoError != "" {
+		missing = append(missing, T(a.lang, "live.guide.envDeno", nil))
+	}
+	if info == nil || info.FFmpegPath == "" {
+		missing = append(missing, T(a.lang, "live.guide.envFfmpeg", nil))
+	}
+	if !modelsReady {
+		missing = append(missing, T(a.lang, "live.guide.envModels", nil))
+	}
+	if info == nil || info.ScriptVersion == "" || info.ScriptError != "" {
+		missing = append(missing, T(a.lang, "live.guide.envScript", nil))
+	}
+	return missing
+}
+
+func (a *AppUI) liveURL() string {
+	st := a.liveStatus.Get()
+	if st != nil && st.URL != "" {
+		return st.URL
+	}
+	port := 8765
+	if s := a.liveSettings.Get(); s != nil && s.Port > 0 {
+		port = s.Port
+	}
+	return "http://127.0.0.1:" + intString(port) + "/"
+}
+
+func (a *AppUI) liveFileGuide() {
+	settings := a.liveSettings.Peek()
+	if settings == nil {
+		return
+	}
+	file := ui.NewSignal(settings.File)
+	loop := ui.NewSignal(settings.Loop)
+	realtime := ui.NewSignal(settings.Realtime)
+	ui.Column().Style(s.Gap(12)).Children(func() {
+		stepHeader("1", T(a.lang, "live.config.file", nil), nil, func() {
+			ui.Row().Style(styleInputRow).Children(func() {
+				ui.TextInput(file).Placeholder(`C:\recordings\battle.mkv`).
+					Label(T(a.lang, "live.config.file", nil)).
+					OnChange(func() {
+						value := file.Peek()
+						a.updateLiveSetting(func(s *LiveSettings) { s.File = value })
+					})
+				ui.Button("").Label(T(a.lang, "live.config.pickFile", nil)).Style(styleToolbarButton).OnClick(a.pickLiveFile).Children(func() {
+					ui.Icon(iconFolder).Style(icon15)
+					ui.Text(T(a.lang, "live.config.pickFile", nil))
+				})
+			})
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Wrap(true)).Children(func() {
+			ui.Row().Style(styleRow).Children(func() {
+				ui.Switch(loop, T(a.lang, "live.config.loop", nil)).OnChange(func() {
+					value := loop.Peek()
+					a.updateLiveSetting(func(s *LiveSettings) { s.Loop = value })
+				})
+				ui.Text(T(a.lang, "live.config.loop", nil)).Style(styleSmallMuted)
+			})
+			ui.Row().Style(styleRow).Children(func() {
+				ui.Switch(realtime, T(a.lang, "live.config.realtime", nil)).OnChange(func() {
+					value := realtime.Peek()
+					a.updateLiveSetting(func(s *LiveSettings) { s.Realtime = value })
+				})
+				ui.Text(T(a.lang, "live.config.realtime", nil)).Style(styleSmallMuted)
+			})
+		})
+		a.replayCard()
+	})
+}
+
+func (a *AppUI) replayCard() {
+	ui.Show(func() bool {
+		st := a.liveStatus.Get()
+		return st != nil && (st.State == livePreparing || st.State == liveStarting)
+	}, func() {
+		card(func() {
+			ui.Row().Style(styleRow).Children(func() {
+				spinner(22)
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					ui.Text(func() string {
+						if a.liveStatusValue().State == livePreparing {
+							return T(a.lang, "live.replay.preparing", nil)
+						}
+						return T(a.lang, "live.replay.starting", nil)
+					}).Style(styleBold)
+					ui.Text(func() string {
+						st := a.liveStatus.Get()
+						if st != nil && st.Progress != nil {
+							return st.Progress.Label + " · " + fmtBytes(st.Progress.Done) + " / " + fmtBytes(st.Progress.Total)
+						}
+						return T(a.lang, "live.replay.preparingHint", nil)
+					}).Style(styleSmallMuted)
+				})
+			})
+		})
+	})
+	ui.Show(func() bool {
+		st := a.liveStatus.Get()
+		return st != nil && st.Running && st.ReplayURL != "" && st.SourceKind == "file"
+	}, func() {
+		st := a.liveStatus.Peek()
+		if st == nil {
+			return
+		}
+		a.syncReplayWeb()
+		ui.Column().Style(styleCardStyle).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					ui.Text(T(a.lang, "live.replay.title", nil)).Style(styleBold)
+					ui.Text(st.ReplayURL).Style(styleTiny)
+				})
+				ui.Button("").Label(T(a.lang, "live.replay.openInBrowser", nil)).Style(styleToolbarButton).OnClick(func() {
+					a.runProfileAction(func() error { return a.svc.OpenReplayURL() }, "")
+				}).Children(func() {
+					ui.Icon(iconExternal).Style(icon15)
+					ui.Text(T(a.lang, "live.replay.openInBrowser", nil))
+				})
+			})
+			ui.Box().Style(
+				s.Width(s.Fill), s.Height(380), s.Radius(10), s.Overflow(s.Clip),
+				s.Background(s.RGBA(0, 0, 0, 0.9)),
+			).Children(func() {
+				if a.replayWeb != nil && !a.replayWeb.IsDestroyed() {
+					ui.WebView(a.replayWeb).Style(s.Width(s.Fill), s.Height(s.Fill))
+				}
+			})
+		})
+	})
+	ui.Show(func() bool {
+		st := a.liveStatus.Get()
+		return st != nil && st.State == liveError && (st.Error != "" || st.Message != "")
+	}, func() {
+		st := a.liveStatus.Peek()
+		if st == nil {
+			return
+		}
+		card(func() {
+			ui.Row().Style(styleRow).Children(func() {
+				ui.Icon(iconAlert).Style(icon18, s.TextColor(s.Palette.Danger))
+				ui.Text(T(a.lang, "live.replay.errorTitle", nil)).Style(styleBold)
+			})
+			ui.Text(TB(a.lang, defaultString(st.Error, st.Message))).Style(styleSmallMuted)
+			ui.Row().Style(styleRow).Children(func() {
+				ui.PrimaryButton("").Label(T(a.lang, "live.replay.retry", nil)).OnClick(a.startLive).Children(func() {
+					ui.Icon(iconPlay).Style(icon15)
+					ui.Text(T(a.lang, "live.replay.retry", nil))
+				})
+				ui.Button(T(a.lang, "live.replay.change", nil)).Style(styleToolbarButton).OnClick(a.pickLiveFile)
+			})
+		})
+	})
+	ui.Show(func() bool {
+		st := a.liveStatus.Get()
+		settings := a.liveSettings.Get()
+		if settings == nil {
+			return false
+		}
+		if st == nil || !st.Running {
+			return st == nil || st.State != livePreparing && st.State != liveStarting
+		}
+		return false
+	}, func() {
+		settings := a.liveSettings.Peek()
+		if settings == nil {
+			return
+		}
+		hasFile := strings.TrimSpace(settings.File) != ""
+		card(func() {
+			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(12), s.Align(s.Center)).Children(func() {
+				ui.Box().Style(
+					s.Width(48), s.Height(48), s.Radius(24), s.Align(s.Center), s.Justify(s.Center),
+					s.Background(s.RGBA(79, 110, 247, 0.14)),
+				).OnClick(func() {
+					if hasFile {
+						a.startLive()
+					} else {
+						a.pickLiveFile()
+					}
+				}).Children(func() {
+					if hasFile {
+						ui.Icon(iconPlay).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.Accent))
+					} else {
+						ui.Icon(iconFolder).Style(s.Width(22), s.Height(22), s.TextColor(s.Palette.Accent))
+					}
+				})
+				ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+					if hasFile {
+						ui.Text(T(a.lang, "live.replay.readyTitle", nil)).Style(styleBold)
+						ui.Text(T(a.lang, "live.replay.readyHint", map[string]any{"name": baseName(settings.File)})).Style(styleSmallMuted)
+					} else {
+						ui.Text(T(a.lang, "live.replay.emptyTitle", nil)).Style(styleBold)
+						ui.Text(T(a.lang, "live.replay.emptyHint", nil)).Style(styleSmallMuted)
+					}
+					ui.Row().Style(styleRow).Children(func() {
+						if hasFile {
+							ui.PrimaryButton("").Label(T(a.lang, "live.replay.start", nil)).Disabled(func() bool {
+								return a.liveBusy.Get() != ""
+							}).OnClick(a.startLive).Children(func() {
+								ui.Icon(iconPlay).Style(icon15)
+								ui.Text(T(a.lang, "live.replay.start", nil))
+							})
+						}
+						ui.Button("").Label(func() string {
+							if hasFile {
+								return T(a.lang, "live.replay.change", nil)
+							}
+							return T(a.lang, "live.replay.pick", nil)
+						}).Style(styleToolbarButton).OnClick(a.pickLiveFile).Children(func() {
+							ui.Icon(iconFolder).Style(icon15)
+							ui.Text(func() string {
+								if hasFile {
+									return T(a.lang, "live.replay.change", nil)
+								}
+								return T(a.lang, "live.replay.pick", nil)
+							})
+						})
+					})
+					ui.Text(T(a.lang, "live.replay.remuxHint", nil)).Style(styleTiny)
+				})
+			})
+		})
+	})
+}
+
+// ------------------------------------------------------------------ layout
+
+func (a *AppUI) liveLayoutCard() {
+	layoutCard := ui.Column().Style(styleCardStyle)
+	layoutCard.Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween), s.Wrap(true)).Children(func() {
+			ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
+				ui.Text(T(a.lang, "live.layout.title", nil)).Style(styleH3)
+				ui.Text(T(a.lang, "live.layout.hint", nil)).Style(styleSmallMuted)
+			})
+			ui.Row().Style(styleRow).Children(func() {
+				ui.Show(func() bool { return a.liveRunning() }, func() {
+					ui.Button("").Label(T(a.lang, "live.layout.openWindow", nil)).Style(styleToolbarButton).OnClick(func() {
+						url := a.liveURL()
+						go func() {
+							_ = a.svc.OpenURL(url + "?edit=1")
+						}()
+					}).Children(func() {
+						ui.Icon(iconExternal).Style(icon15)
+						ui.Text(T(a.lang, "live.layout.openWindow", nil))
+					})
+				})
+				ui.Button(func() string {
+					if a.layoutEdit.Get() {
+						return T(a.lang, "live.layout.collapse", nil)
+					}
+					return T(a.lang, "live.layout.edit", nil)
+				}).Style(s.Dynamic(func() s.Attr {
+					if a.layoutEdit.Get() {
+						return styleToolbarButton
+					}
+					return s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+				})).Disabled(func() bool { return a.overlayHTML == "" }).OnClick(func() {
+					a.layoutEdit.Set(!a.layoutEdit.Get())
+					a.layoutTries = 0
+					if a.layoutEdit.Peek() {
+						a.after(0, func() {
+							a.ensureLayoutWeb()
+							a.pushLayout()
+							layoutCard.Reveal(ui.Rect{H: layoutCard.Bounds().H})
+						})
+					}
+				})
+			})
+		})
+		ui.Show(func() bool { return a.layoutEdit.Get() }, func() {
+			layout := a.layout.Peek()
+			score := ui.NewSignal(layout.Modules.Score.Visible)
+			team := ui.NewSignal(layout.Modules.Team.Visible)
+			victims := ui.NewSignal(layout.Modules.Victims.Visible)
+			chart := ui.NewSignal(layout.Modules.Chart.Visible)
+			multi := ui.NewSignal(layout.Modules.Multi.Visible)
+			ui.Watch(func() OverlayLayout { return a.layout.Get() }, func(next, _ OverlayLayout) {
+				score.Set(next.Modules.Score.Visible)
+				team.Set(next.Modules.Team.Visible)
+				victims.Set(next.Modules.Victims.Visible)
+				chart.Set(next.Modules.Chart.Visible)
+				multi.Set(next.Modules.Multi.Visible)
+			})
+			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(12), s.Wrap(true), s.Align(s.Center)).Children(func() {
+				layoutToggle(score, T(a.lang, "live.layout.module.score", nil), func(v bool) { a.setModuleVisible("score", v) })
+				layoutToggle(team, T(a.lang, "live.layout.module.team", nil), func(v bool) { a.setModuleVisible("team", v) })
+				layoutToggle(victims, T(a.lang, "live.layout.module.victims", nil), func(v bool) { a.setModuleVisible("victims", v) })
+				layoutToggle(chart, T(a.lang, "live.layout.module.chart", nil), func(v bool) { a.setModuleVisible("chart", v) })
+				layoutToggle(multi, T(a.lang, "live.layout.module.multi", nil), func(v bool) { a.setModuleVisible("multi", v) })
+				ui.Spacer()
+				ui.Button(T(a.lang, "live.layout.compact", nil)).Style(styleToolbarButton).OnClick(func() {
+					next := compactLayout()
+					a.layout.Set(next)
+					score.Set(next.Modules.Score.Visible)
+					team.Set(next.Modules.Team.Visible)
+					victims.Set(next.Modules.Victims.Visible)
+					chart.Set(next.Modules.Chart.Visible)
+					multi.Set(next.Modules.Multi.Visible)
+					a.commitLayout(next)
+				})
+				ui.Button(T(a.lang, "live.layout.reset", nil)).Style(styleToolbarButton).OnClick(func() {
+					next := defaultLayout()
+					a.layout.Set(next)
+					score.Set(next.Modules.Score.Visible)
+					team.Set(next.Modules.Team.Visible)
+					victims.Set(next.Modules.Victims.Visible)
+					chart.Set(next.Modules.Chart.Visible)
+					multi.Set(next.Modules.Multi.Visible)
+					a.commitLayout(next)
+				})
+			})
+			ui.Box().Style(
+				s.Width(s.Fill), s.Height(380), s.Radius(10), s.Overflow(s.Clip),
+				s.Background(s.Hex("#000000")), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			).Children(func() {
+				ui.DynamicOn(func() int { return a.layoutGen.Get() }, func(int) {
+					if web := a.ensureLayoutWeb(); web != nil {
+						ui.WebView(web).Style(s.Width(s.Fill), s.Height(s.Fill))
+						return
+					}
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+						spinner(22)
+					})
+					if a.layoutTries < 10 {
+						a.layoutTries++
+						a.after(700*time.Millisecond, func() {
+							if a.layoutEdit.Peek() {
+								a.layoutGen.Set(a.layoutGen.Peek() + 1)
+							}
+						})
+					}
+				})
+			})
+			ui.Text(T(a.lang, "live.layout.tip", nil)).Style(styleTiny)
+		})
+		ui.Show(func() bool { return !a.layoutEdit.Get() }, func() {
+			ui.Row().Style(styleRow).Children(func() {
+				ui.Icon(iconSettings).Style(icon18, s.TextColor(s.Palette.TextMuted))
+				ui.Text(T(a.lang, "live.layout.emptyIdle", nil)).Style(styleSmallMuted)
+			})
+		})
+	})
+}
+
+func layoutToggle(sig *ui.Signal[bool], label string, fn func(bool)) ui.Element {
+	return ui.Checkbox(sig, label).OnChange(func() { fn(sig.Peek()) })
+}
+
+func defaultLayout() OverlayLayout {
+	return normalizeLayout(OverlayLayout{Version: 1})
+}
+
+func compactLayout() OverlayLayout {
+	next := defaultLayout()
+	next.Modules.Chart.Visible = false
+	next.Modules.Score.Scale = 0.9
+	next.Modules.Team.Scale = 0.9
+	next.Modules.Victims.Scale = 0.85
+	return next
+}
+
+func (a *AppUI) setModuleVisible(id string, visible bool) {
+	next := a.layout.Peek()
+	switch id {
+	case "score":
+		next.Modules.Score.Visible = visible
+	case "team":
+		next.Modules.Team.Visible = visible
+	case "victims":
+		next.Modules.Victims.Visible = visible
+	case "chart":
+		next.Modules.Chart.Visible = visible
+	case "multi":
+		next.Modules.Multi.Visible = visible
+	}
+	a.layout.Set(next)
+	a.commitLayout(next)
+}
+
+func (a *AppUI) commitLayout(layout OverlayLayout) {
+	a.pushLayout()
+	go func() {
+		_, err := a.svc.SaveLiveLayout(layout)
+		if err != nil {
+			a.post(func() { a.report(err) })
+		}
+	}()
+}
+
+// ------------------------------------------------------------------ advanced
+
+func (a *AppUI) liveAdvanced() {
+	open := ui.NewSignal(false)
+	ui.Collapsible(T(a.lang, "live.advanced.title", nil), open, func() {
+		ui.Column().Style(styleCardStyle).Children(func() {
+			ui.Text(T(a.lang, "live.advanced.hint", nil)).Style(styleSmallMuted)
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true)).Children(func() {
+				a.metric(T(a.lang, "live.advanced.metricLag", nil), func() string {
+					if h := a.liveHealth(); h != nil {
+						return intString(int(h.LagMs)) + " ms"
+					}
+					return "—"
+				})
+				a.metric(T(a.lang, "live.advanced.metricProcess", nil), func() string {
+					if h := a.liveHealth(); h != nil {
+						return intString(int(h.ProcessMs)) + " ms"
+					}
+					return "—"
+				})
+				a.metric(T(a.lang, "live.advanced.queue", nil), func() string {
+					if h := a.liveHealth(); h != nil {
+						return intString(h.QueueDepth) + " · " + intString(int(h.QueueMs)) + " ms"
+					}
+					return "—"
+				})
+				a.metric(T(a.lang, "live.stat.dropped", nil), func() string {
+					if h := a.liveHealth(); h != nil {
+						return intString(h.DroppedFrames)
+					}
+					return "—"
+				})
+				a.metric(T(a.lang, "live.stat.clients", nil), func() string {
+					st := a.liveStatus.Get()
+					if st == nil {
+						return "0"
+					}
+					return intString(st.Clients)
+				})
+				a.metric(T(a.lang, "live.advanced.models", nil), func() string {
+					if h := a.liveHealth(); h != nil {
+						return defaultString(h.Context, "—") + " · " + defaultString(h.HMM, "—")
+					}
+					return "—"
+				})
+			})
+
+			divider()
+			sectionHeading(T(a.lang, "live.advanced.preflight", nil), "")
+			ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true)).Children(func() {
+				a.checkCard(T(a.lang, "live.checks.deno", nil), func() bool {
+					info := a.liveInfo.Get()
+					return info != nil && info.DenoPath != "" && info.DenoError == ""
+				}, func() string {
+					info := a.liveInfo.Get()
+					if info == nil {
+						return "—"
+					}
+					if info.DenoError != "" {
+						return TB(a.lang, info.DenoError)
+					}
+					return defaultString(info.DenoVersion, "—")
+				})
+				a.checkCard(T(a.lang, "live.checks.ffmpeg", nil), func() bool {
+					info := a.liveInfo.Get()
+					return info != nil && info.FFmpegPath != ""
+				}, func() string {
+					info := a.liveInfo.Get()
+					if info == nil {
+						return "—"
+					}
+					if info.FFmpegError != "" {
+						return TB(a.lang, info.FFmpegError)
+					}
+					return defaultString(info.FFmpegVersion, "—")
+				})
+				a.checkCard(T(a.lang, "live.checks.models", nil), func() bool {
+					return a.modelsReady()
+				}, func() string {
+					if a.modelsReady() {
+						return T(a.lang, "live.checks.modelsReady", nil)
+					}
+					done, total := a.modelsBytes()
+					return T(a.lang, "live.checks.modelsValue", map[string]any{"done": fmtBytes(done), "total": fmtBytes(total)})
+				})
+				a.checkCard(T(a.lang, "live.checks.source", nil), func() bool {
+					return strings.TrimSpace(a.liveSourceValue()) != ""
+				}, func() string {
+					if value := a.liveSourceValue(); value != "" {
+						return value
+					}
+					return T(a.lang, "live.checks.missing", nil)
+				})
+				a.checkCard(T(a.lang, "live.checks.port", nil), func() bool {
+					if a.liveRunning() {
+						return true
+					}
+					info := a.liveInfo.Get()
+					return info != nil && info.PortAvailable
+				}, func() string {
+					if a.liveRunning() {
+						return T(a.lang, "live.checks.ok", nil)
+					}
+					info := a.liveInfo.Get()
+					if info != nil && info.PortAvailable {
+						return T(a.lang, "live.checks.free", nil)
+					}
+					return T(a.lang, "live.checks.busy", nil)
+				})
+				a.checkCard(T(a.lang, "live.checks.script", nil), func() bool {
+					info := a.liveInfo.Get()
+					return info != nil && info.ScriptVersion != "" && info.ScriptError == ""
+				}, func() string {
+					info := a.liveInfo.Get()
+					if info == nil {
+						return "—"
+					}
+					if info.ScriptError != "" {
+						return TB(a.lang, info.ScriptError)
+					}
+					return defaultString(info.ScriptVersion, "—")
+				})
+			})
+
+			divider()
+			sectionHeading(T(a.lang, "live.advanced.settings", nil), "")
+			ui.Show(func() bool { return a.liveSettings.Get() != nil }, a.liveAdvancedSettings)
+			ui.Column().Style(s.Gap(4)).Children(func() {
+				kvRow(T(a.lang, "live.config.runtimeRoot", nil), func() string {
+					info := a.liveInfo.Get()
+					if info == nil {
+						return "—"
+					}
+					return defaultString(info.RuntimeRoot, "—")
+				})
+				kvRow(T(a.lang, "live.config.scriptVersion", nil), func() string {
+					info := a.liveInfo.Get()
+					if info == nil {
+						return "—"
+					}
+					return defaultString(info.ScriptVersion, "—")
+				})
+				kvRow(T(a.lang, "live.config.logPath", nil), func() string {
+					st := a.liveStatus.Get()
+					if st != nil && st.LogPath != "" {
+						return st.LogPath
+					}
+					info := a.liveInfo.Get()
+					if info != nil {
+						return defaultString(info.LogPath, "—")
+					}
+					return "—"
+				})
+			})
+			ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
+				ui.Button(T(a.lang, "live.config.prepare", nil)).Style(styleToolbarButton).
+					Disabled(func() bool { return a.liveBusy.Get() != "" || a.liveRunning() }).
+					OnClick(func() { a.prepareLive(false) })
+				ui.Button(T(a.lang, "live.config.prepareForce", nil)).Style(styleToolbarButton).
+					Disabled(func() bool { return a.liveBusy.Get() != "" || a.liveRunning() }).
+					OnClick(func() { a.prepareLive(true) })
+				ui.Show(func() bool {
+					info := a.liveInfo.Get()
+					return info != nil && info.FFmpegDownloadable
+				}, func() {
+					ui.Button(T(a.lang, "live.ffmpeg.redownload", nil)).Style(styleToolbarButton).
+						Disabled(func() bool { return a.liveBusy.Get() != "" || a.liveRunning() }).
+						OnClick(func() { a.downloadFFmpeg(true) })
+				})
+			})
+		})
+	})
+}
+
+func (a *AppUI) metric(label string, value func() string) ui.Element {
+	return ui.Column().Style(
+		s.Gap(2), s.Padding(8, 10), s.Radius(8), s.Basis(120), s.Grow(1),
+		s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	).Children(func() {
+		ui.Text(label).Style(styleTiny)
+		ui.Text(value).Style(s.FontSize(13), s.FontWeight(s.Medium), s.NoWrap(true)).Tooltip(value())
+	})
+}
+
+func (a *AppUI) checkCard(label string, ok func() bool, value func() string) ui.Element {
+	return ui.Row().Style(
+		s.Gap(8), s.Padding(8, 10), s.Radius(8), s.Basis(150), s.Grow(1), s.Align(s.Start),
+		s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+	).Children(func() {
+		statusDotFunc(func() string {
+			if ok() {
+				return "ok"
+			}
+			return "warn"
+		})
+		ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+			ui.Text(label).Style(styleTiny)
+			ui.Text(value).Style(s.FontSize(12), s.NoWrap(true)).Tooltip(value())
+		})
+	})
+}
+
+func (a *AppUI) modelsReady() bool {
+	if st := a.liveStatus.Get(); st != nil && st.ModelsReady {
+		return true
+	}
+	info := a.liveInfo.Get()
+	return info != nil && info.ModelsReady
+}
+
+func (a *AppUI) modelsBytes() (int64, int64) {
+	if st := a.liveStatus.Get(); st != nil {
+		if st.Progress != nil && st.Progress.Total > 0 && st.State == livePreparing {
+			return st.Progress.Done, st.Progress.Total
+		}
+		if st.ModelsTotal > 0 {
+			return st.ModelsBytes, st.ModelsTotal
+		}
+	}
+	info := a.liveInfo.Get()
+	if info != nil {
+		return info.ModelsBytes, info.ModelsTotal
+	}
+	return 0, 0
+}
+
+func (a *AppUI) liveAdvancedSettings() {
+	settings := a.liveSettings.Peek()
+	if settings == nil {
+		return
+	}
+	fps := ui.NewSignal(intString(settings.FPS))
+	autoLayout := ui.NewSignal(settings.AutoLayout)
+	team := ui.NewSignal(settings.Team)
+	llm := ui.NewSignal(settings.LLM)
+	startOnLaunch := ui.NewSignal(settings.StartOnLaunch)
+	autoRestart := ui.NewSignal(settings.AutoRestart)
+	modelsBase := ui.NewSignal(settings.ModelsBaseURL)
+	ffmpegBase := ui.NewSignal(settings.FFmpegBaseURL)
+	ffmpegPath := ui.NewSignal(settings.FFmpegPath)
+	llmURL := ui.NewSignal(settings.LLMUrl)
+	llmModel := ui.NewSignal(settings.LLMModel)
+	ui.Column().Style(s.Gap(10)).Children(func() {
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Wrap(true)).Children(func() {
+			formField(T(a.lang, "live.config.port", nil), 160, func() {
+				ui.TextInput(a.portDraft).Placeholder("8765").
+					OnChange(func() {
+						value := strings.TrimSpace(a.portDraft.Peek())
+						if port, err := parsePort(value); err == nil {
+							a.updateLiveSetting(func(s *LiveSettings) { s.Port = port })
+						}
+					}).
+					OnSubmit(a.commitPort).
+					OnFocus(func(focused bool) {
+						if !focused {
+							a.commitPort()
+						}
+					})
+			})
+			formField(T(a.lang, "live.config.fps", nil), 140, func() {
+				ui.Select(fps, []string{"5", "10", "15", "20"}).OnChange(func() {
+					a.updateLiveSetting(func(s *LiveSettings) { s.FPS = atoiDefault(fps.Peek(), 10) })
+				})
+			})
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Wrap(true)).Children(func() {
+			ui.Switch(autoLayout, T(a.lang, "live.config.autoLayout", nil)).OnChange(func() {
+				a.updateLiveSetting(func(s *LiveSettings) { s.AutoLayout = autoLayout.Peek() })
+			})
+			ui.Switch(team, T(a.lang, "live.config.team", nil)).OnChange(func() {
+				a.updateLiveSetting(func(s *LiveSettings) { s.Team = team.Peek() })
+			})
+			ui.Switch(llm, T(a.lang, "live.config.llm", nil)).OnChange(func() {
+				a.updateLiveSetting(func(s *LiveSettings) { s.LLM = llm.Peek() })
+			})
+		})
+		ui.Show(func() bool { return !autoLayout.Get() }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Wrap(true)).Children(func() {
+				formField(T(a.lang, "live.config.offset", nil)+" dx", 150, func() {
+					ui.TextInput(a.offsetXDraft).Placeholder("0").
+						OnChange(func() { a.offsetChanged("x") }).
+						OnSubmit(func() { a.commitOffset("x") }).
+						OnFocus(func(focused bool) {
+							if !focused {
+								a.commitOffset("x")
+							}
+						})
+				})
+				formField(T(a.lang, "live.config.offset", nil)+" dy", 150, func() {
+					ui.TextInput(a.offsetYDraft).Placeholder("0").
+						OnChange(func() { a.offsetChanged("y") }).
+						OnSubmit(func() { a.commitOffset("y") }).
+						OnFocus(func(focused bool) {
+							if !focused {
+								a.commitOffset("y")
+							}
+						})
+				})
+			})
+		})
+		ui.Show(func() bool { return llm.Get() }, func() {
+			ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Wrap(true)).Children(func() {
+				formField(T(a.lang, "live.config.llmUrl", nil), 300, func() {
+					ui.TextInput(llmURL).OnChange(func() {
+						value := llmURL.Peek()
+						a.updateLiveSetting(func(s *LiveSettings) { s.LLMUrl = value })
+					})
+				})
+				formField(T(a.lang, "live.config.llmModel", nil), 240, func() {
+					ui.TextInput(llmModel).OnChange(func() {
+						value := llmModel.Peek()
+						a.updateLiveSetting(func(s *LiveSettings) { s.LLMModel = value })
+					})
+				})
+			})
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Wrap(true)).Children(func() {
+			formField(T(a.lang, "live.config.modelsBaseUrl", nil), 260, func() {
+				ui.TextInput(modelsBase).OnChange(func() {
+					value := modelsBase.Peek()
+					a.updateLiveSetting(func(s *LiveSettings) { s.ModelsBaseURL = value })
+				})
+			})
+			formField(T(a.lang, "live.config.ffmpegBaseUrl", nil), 260, func() {
+				ui.TextInput(ffmpegBase).OnChange(func() {
+					value := ffmpegBase.Peek()
+					a.updateLiveSetting(func(s *LiveSettings) { s.FFmpegBaseURL = value })
+				})
+			})
+			formField(T(a.lang, "live.config.ffmpegPath", nil), 220, func() {
+				ui.TextInput(ffmpegPath).OnChange(func() {
+					value := ffmpegPath.Peek()
+					a.updateLiveSetting(func(s *LiveSettings) { s.FFmpegPath = value })
+				})
+			})
+		})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Wrap(true)).Children(func() {
+			ui.Switch(startOnLaunch, T(a.lang, "live.config.startOnLaunch", nil)).OnChange(func() {
+				a.updateLiveSetting(func(s *LiveSettings) { s.StartOnLaunch = startOnLaunch.Peek() })
+			})
+			ui.Switch(autoRestart, T(a.lang, "live.config.autoRestart", nil)).OnChange(func() {
+				a.updateLiveSetting(func(s *LiveSettings) { s.AutoRestart = autoRestart.Peek() })
+			})
+		})
+	})
+}
+
+func parsePort(text string) (int, error) {
+	value := 0
+	if text == "" {
+		return 0, errBadNumber
+	}
+	for _, r := range text {
+		if r < '0' || r > '9' {
+			return 0, errBadNumber
+		}
+		value = value*10 + int(r-'0')
+	}
+	if value < 1024 || value > 65535 {
+		return 0, errBadNumber
+	}
+	return value, nil
+}
+
+func atoiDefault(text string, fallback int) int {
+	value := 0
+	if text == "" {
+		return fallback
+	}
+	for _, r := range text {
+		if r < '0' || r > '9' {
+			return fallback
+		}
+		value = value*10 + int(r-'0')
+	}
+	return value
+}
+
+var errBadNumber = &numberError{}
+
+type numberError struct{}
+
+func (*numberError) Error() string { return "not a number" }
+
+// ------------------------------------------------------------------ card actions
+
+func (a *AppUI) commitPort() {
+	value := strings.TrimSpace(a.portDraft.Peek())
+	port, err := parsePort(value)
+	if err != nil {
+		if s := a.liveSettings.Peek(); s != nil {
+			a.portDraft.Set(intString(s.Port))
+		}
+		return
+	}
+	a.portDraft.Set(intString(port))
+	a.updateLiveSetting(func(s *LiveSettings) { s.Port = port })
+}
+
+func (a *AppUI) offsetChanged(axis string) {
+	value := strings.TrimSpace(a.offsetXDraft.Peek())
+	if axis == "y" {
+		value = strings.TrimSpace(a.offsetYDraft.Peek())
+	}
+	if value == "" || value == "-" {
+		return
+	}
+	n := 0
+	neg := false
+	for i, r := range value {
+		if i == 0 && r == '-' {
+			neg = true
+			continue
+		}
+		if r < '0' || r > '9' {
+			return
+		}
+		n = n*10 + int(r-'0')
+	}
+	if neg {
+		n = -n
+	}
+	a.updateLiveSetting(func(s *LiveSettings) {
+		if axis == "y" {
+			s.OffsetY = clampInt(n, -400, 400)
+		} else {
+			s.OffsetX = clampInt(n, -400, 400)
+		}
+	})
+}
+
+func (a *AppUI) commitOffset(axis string) {
+	value := strings.TrimSpace(a.offsetXDraft.Peek())
+	if axis == "y" {
+		value = strings.TrimSpace(a.offsetYDraft.Peek())
+	}
+	n := 0
+	if value != "" && value != "-" {
+		neg := false
+		for i, r := range value {
+			if i == 0 && r == '-' {
+				neg = true
+				continue
+			}
+			if r < '0' || r > '9' {
+				n = 0
+				break
+			}
+			n = n*10 + int(r-'0')
+		}
+		if neg {
+			n = -n
+		}
+	}
+	n = clampInt(n, -400, 400)
+	if axis == "y" {
+		a.offsetYDraft.Set(intString(n))
+		a.updateLiveSetting(func(s *LiveSettings) { s.OffsetY = n })
+	} else {
+		a.offsetXDraft.Set(intString(n))
+		a.updateLiveSetting(func(s *LiveSettings) { s.OffsetX = n })
+	}
+}
+
+func clampInt(v, lo, hi int) int {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func (a *AppUI) switchLiveKind(kind string) {
+	settings := a.liveSettings.Peek()
+	if settings == nil || settings.SourceKind == kind {
+		return
+	}
+	a.updateLiveSetting(func(s *LiveSettings) { s.SourceKind = kind })
+	if a.liveRunning() {
+		a.toast("info", T(a.lang, "live.mode.switchStops", nil), "")
+		a.stopLive()
+	}
+}
+
+func (a *AppUI) startLive() {
+	if a.liveBusy.Peek() != "" {
+		return
+	}
+	settings := a.liveSettings.Peek()
+	if settings == nil {
+		return
+	}
+	if settings.SourceKind == "live" && strings.TrimSpace(settings.Source) == "" {
+		a.toast("error", T(a.lang, "live.config.sourceRequired", nil), "")
+		return
+	}
+	if settings.SourceKind == "file" && strings.TrimSpace(settings.File) == "" {
+		a.toast("error", T(a.lang, "live.config.fileRequired", nil), "")
+		return
+	}
+	a.saveGen++
+	a.liveBusy.Set("start")
+	go func() {
+		saved, err := a.svc.SaveLiveSettings(*settings)
+		if err == nil {
+			err = a.svc.StartLive()
+		}
+		a.post(func() {
+			a.liveBusy.Set("")
+			if err != nil {
+				a.report(err)
+				return
+			}
+			a.liveSettings.Set(&saved)
+			a.refreshLiveInfo()
+		})
+	}()
+}
+
+func (a *AppUI) stopLive() {
+	if a.liveBusy.Peek() != "" {
+		return
+	}
+	a.liveBusy.Set("stop")
+	go func() {
+		err := a.svc.StopLive()
+		a.post(func() {
+			a.liveBusy.Set("")
+			if err != nil {
+				a.report(err)
+			}
+			a.refreshLiveInfo()
+		})
+	}()
+}
+
+func (a *AppUI) prepareLive(force bool) {
+	if a.liveBusy.Peek() != "" || a.liveRunning() {
+		return
+	}
+	settings := a.liveSettings.Peek()
+	if settings == nil {
+		return
+	}
+	a.saveGen++
+	a.liveBusy.Set("prepare")
+	go func() {
+		_, err := a.svc.SaveLiveSettings(*settings)
+		if err == nil {
+			err = a.svc.PrepareLive(force)
+		}
+		a.post(func() {
+			a.liveBusy.Set("")
+			if err != nil {
+				a.report(err)
+			}
+			a.refreshLiveInfo()
+		})
+	}()
+}
+
+func (a *AppUI) downloadFFmpeg(force bool) {
+	if a.liveBusy.Peek() != "" || a.liveRunning() {
+		return
+	}
+	settings := a.liveSettings.Peek()
+	if settings == nil {
+		return
+	}
+	a.saveGen++
+	a.liveBusy.Set("ffmpeg")
+	go func() {
+		_, err := a.svc.SaveLiveSettings(*settings)
+		if err == nil {
+			err = a.svc.PrepareFFmpeg(force)
+		}
+		a.post(func() {
+			a.liveBusy.Set("")
+			if err != nil {
+				a.report(err)
+			}
+			a.refreshLiveSettings()
+			a.refreshLiveInfo()
+			a.loadLiveSources(false)
+		})
+	}()
+}
+
+func (a *AppUI) pickFFmpeg() {
+	go func() {
+		path, err := a.svc.PickFFmpegFile()
+		a.post(func() {
+			if err != nil {
+				if !isCancelError(err) {
+					a.report(err)
+				}
+				return
+			}
+			if path == "" {
+				return
+			}
+			a.updateLiveSetting(func(s *LiveSettings) { s.FFmpegPath = path })
+			a.refreshLiveInfo()
+		})
+	}()
+}
+
+func (a *AppUI) pickLiveFile() {
+	go func() {
+		path, err := a.svc.PickLiveFile()
+		a.post(func() {
+			if err != nil {
+				if !isCancelError(err) {
+					a.report(err)
+				}
+				return
+			}
+			if path == "" {
+				return
+			}
+			a.updateLiveSetting(func(s *LiveSettings) { s.File = path })
+			a.toast("success", T(a.lang, "live.file.picked", map[string]any{"name": baseName(path)}), "")
+		})
+	}()
+}
+
+func (a *AppUI) copyLiveURL() {
+	url := a.liveURL()
+	go func() {
+		err := a.svc.CopyText(url)
+		a.post(func() {
+			if err != nil {
+				a.report(err)
+				return
+			}
+			a.toast("success", T(a.lang, "live.copied", nil), "")
+		})
+	}()
+}
+
+// ------------------------------------------------------------------ logs
+
+func (a *AppUI) liveLogsCard() {
+	open := ui.NewSignal(false)
+	stick := ui.NewSignal(true)
+	ui.Collapsible(T(a.lang, "live.logs.title", nil), open, func() {
+		ui.Column().Style(styleCardStyle).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween)).Children(func() {
+				ui.Column().Style(s.Gap(2)).Children(func() {
+					ui.Text(T(a.lang, "live.logs.title", nil)).Style(styleH3)
+					ui.Text(T(a.lang, "live.logs.hint", nil)).Style(styleSmallMuted)
+				})
+				ui.Row().Style(styleRow).Children(func() {
+					ui.Button(func() string {
+						if stick.Get() {
+							return T(a.lang, "live.logs.pause", nil)
+						}
+						return T(a.lang, "live.logs.resume", nil)
+					}).Style(styleToolbarButton).OnClick(func() { stick.Set(!stick.Peek()) })
+					ui.Button(T(a.lang, "live.logs.open", nil)).Style(styleToolbarButton).OnClick(func() {
+						a.runProfileAction(func() error { return a.svc.OpenLiveLog() }, "")
+					})
+					ui.Button(T(a.lang, "live.logs.clear", nil)).Style(styleToolbarButton).OnClick(func() {
+						go func() {
+							err := a.svc.ClearLiveLogs()
+							a.post(func() {
+								if err != nil {
+									a.report(err)
+									return
+								}
+								a.liveLogs.Set(nil)
+								a.toast("success", T(a.lang, "live.logs.cleared", nil), "")
+							})
+						}()
+					})
+				})
+			})
+			var body ui.Element
+			ui.ScrollView().Style(styleLogBox).Children(func() {
+				body = ui.Column().Style(s.Width(s.Fill), s.Gap(3)).Children(func() {
+					ui.Show(func() bool { return len(a.liveLogs.Get()) == 0 }, func() {
+						ui.Text(T(a.lang, "live.logs.empty", nil)).Style(styleSmallMuted)
+					})
+					ui.For(func() []LogEntry {
+						out := make([]LogEntry, 0, len(a.liveLogs.Get()))
+						for _, entry := range a.liveLogs.Get() {
+							if strings.HasPrefix(entry.Text, "[models] progress ") {
+								continue
+							}
+							out = append(out, entry)
+						}
+						return out
+					}, logKey, func(entry LogEntry) {
+						ui.Row().Style(s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Start)).Children(func() {
+							ui.Text(fmtClock(a.lang, entry.At)).Style(styleTiny, s.NoShrink(true))
+							ui.Text(TB(a.lang, entry.Text)).Style(logTextStyle(entry))
+						})
+					})
+				})
+			})
+			ui.Watch(func() int { return len(a.liveLogs.Get()) }, func(int, int) {
+				if !stick.Peek() || body.ID() == 0 {
+					return
+				}
+				a.after(0, func() { body.Reveal(ui.Rect{Y: body.Bounds().H - 1, H: 1}) })
+			})
+		})
+	})
+}

@@ -10,8 +10,6 @@ import { auditEvalReport } from "../video-analyzer/eval/eval_report.ts";
 // work, and the capture-drop counter plus the health verdict add ~13 KB, so
 // keep a small headroom while still guaranteeing a sub-1 MB install.
 const LIVE_BUNDLE_MAX_BYTES = 680 * 1024;
-const REACT_FILE_MAX_LINES = 1200;
-const REACT_FRAMEWORK_PREFIX = "gui/src/framework/";
 
 async function exists(path: string): Promise<boolean> {
   try {
@@ -84,7 +82,7 @@ async function execCheck(
 
 export async function runToolchainChecks(
   targetDir: string,
-  opts: { skipBuild?: boolean } = {},
+  _opts: { skipBuild?: boolean } = {},
 ): Promise<CommandCheckResult[]> {
   const results: CommandCheckResult[] = [];
   const root = resolve(targetDir);
@@ -180,29 +178,6 @@ export async function runToolchainChecks(
         ),
       );
     }
-    if (scripts["typecheck"]) {
-      results.push(
-        await execCheck(
-          "gui-typecheck",
-          "GUI TypeScript check",
-          "npm",
-          ["run", "typecheck"],
-          guiDir,
-        ),
-      );
-    }
-    if (!opts.skipBuild && scripts["build:web"]) {
-      results.push(
-        await execCheck(
-          "gui-build-web",
-          "GUI Vite production build",
-          "npm",
-          ["run", "build:web"],
-          guiDir,
-        ),
-      );
-    }
-
     results.push(
       await execCheck(
         "gui-go-vet",
@@ -279,26 +254,6 @@ export async function checkArchitectureBoundaries(
         return null;
       },
     },
-    {
-      dir: join(root, "gui", "src"),
-      name: "gui-renderer",
-      forbid: (spec, resolvedPosix) => {
-        if (
-          spec.startsWith("node:") ||
-          spec.startsWith("jsr:") ||
-          spec.startsWith("npm:")
-        ) {
-          return `Browser renderer (gui/src/) cannot import host runtime specifier "${spec}".`;
-        }
-        if (
-          spec.startsWith(".") &&
-          !resolvedPosix.startsWith("gui/src/")
-        ) {
-          return `Browser renderer (gui/src/) escaped boundary to "${resolvedPosix}".`;
-        }
-        return null;
-      },
-    },
   ];
 
   for (const layer of layers) {
@@ -334,118 +289,162 @@ export async function checkArchitectureBoundaries(
   return findings;
 }
 
-export async function checkMyGoContractParity(
+/**
+ * The main window is native Go UI now. These checks keep the web frontend
+ * from creeping back: no React/Vite source tree, no generated RPC client, and
+ * no web-only build settings in mygo.config.ts. The one web view left is the
+ * overlay editor preview, which loads overlay.html and reports edits through
+ * LiveLayoutBridge.
+ */
+export async function checkNativeUIArchitecture(
   targetDir: string,
 ): Promise<Finding[]> {
   const findings: Finding[] = [];
   const root = resolve(targetDir);
-  const serviceGoPath = join(root, "gui", "service.go");
-  const mygoTsPath = join(root, "gui", "src", "mygo.ts");
-  if (!(await exists(serviceGoPath)) || !(await exists(mygoTsPath))) {
-    return findings;
-  }
+  const guiDir = join(root, "gui");
+  if (!(await exists(guiDir))) return findings;
 
-  const serviceGo = await Deno.readTextFile(serviceGoPath);
-  const mygoTs = await Deno.readTextFile(mygoTsPath);
-
-  const goMethods = new Map<string, number>();
-  const goMethodRe =
-    /^func\s+\(\w+\s+\*Service\)\s+([A-Z][A-Za-z0-9_]*)\s*\(/gm;
-  for (const m of serviceGo.matchAll(goMethodRe)) {
-    const line = serviceGo.slice(0, m.index ?? 0).split("\n").length;
-    goMethods.set(m[1], line);
-  }
-
-  const tsMethods = new Map<string, number>();
-  const tsMethodRe = /bind<[^>]*>\(\s*"S3SI\.([A-Za-z0-9_]+)"/g;
-  for (const m of mygoTs.matchAll(tsMethodRe)) {
-    const line = mygoTs.slice(0, m.index ?? 0).split("\n").length;
-    tsMethods.set(m[1], line);
-  }
-
-  for (const [method, line] of goMethods) {
-    if (!tsMethods.has(method)) {
+  const forbiddenPaths = [
+    "src",
+    "index.html",
+    "vite.config.ts",
+    "tsconfig.json",
+  ];
+  for (const name of forbiddenPaths) {
+    const path = join(guiDir, name);
+    if (await exists(path)) {
       findings.push({
-        ruleId: "CONTRACT-MYGO-RPC",
+        ruleId: "NATIVE-UI-NO-WEB-FRONTEND",
         severity: "error",
-        file: "gui/service.go",
-        line,
-        message:
-          `Go Service method S3SI.${method} is missing from gui/src/mygo.ts.`,
+        file: `gui/${name}`,
+        message: `Web frontend artifact gui/${name} still exists.`,
         why:
-          "Stale or missing TypeScript bindings cause runtime RPC mismatches between the Go backend and React frontend.",
+          "The main window is MyGo native UI written in Go. A React/Vite tree alongside it makes two renderers, two state models and two build paths that drift apart.",
         fix:
-          "Run `cd gui && npm run generate` (or update gui/src/mygo.ts) so Go Service methods and TS bindings stay 1:1.",
+          "Delete the web frontend and port what it showed into gui/ui_*.go. Only overlay.html may load in a web view, for the OBS layout preview.",
       });
     }
   }
 
-  for (const [method, line] of tsMethods) {
-    if (!goMethods.has(method)) {
+  const pkgPath = join(guiDir, "package.json");
+  if (await exists(pkgPath)) {
+    const pkg = JSON.parse(await Deno.readTextFile(pkgPath)) as {
+      dependencies?: Record<string, string>;
+      devDependencies?: Record<string, string>;
+    };
+    const webDeps = [
+      "react",
+      "react-dom",
+      "@types/react",
+      "@types/react-dom",
+      "vite",
+      "@vitejs/plugin-react",
+      "mygo-runtime",
+      "@radix-ui/react-select",
+      "@radix-ui/react-popover",
+      "cmdk",
+    ];
+    for (const dep of webDeps) {
+      if (pkg.dependencies?.[dep] || pkg.devDependencies?.[dep]) {
+        findings.push({
+          ruleId: "NATIVE-UI-NO-WEB-DEPS",
+          severity: "error",
+          file: "gui/package.json",
+          message: `Web frontend dependency "${dep}" is still declared.`,
+          why:
+            "The native window has no page to mount: React, Radix, cmdk, Vite and the JS runtime are dead weight and invite a second UI.",
+          fix:
+            "Remove the dependency; package.json should only carry mygo-cli for packaging and mygo dev.",
+        });
+      }
+    }
+  }
+
+  const configPath = join(guiDir, "mygo.config.ts");
+  if (await exists(configPath)) {
+    const cfg = await Deno.readTextFile(configPath);
+    for (
+      const token of [
+        "devUrl",
+        "devCommand",
+        "buildCommand",
+        "frontendDist",
+        "bindings",
+      ]
+    ) {
+      if (cfg.includes(token)) {
+        findings.push({
+          ruleId: "NATIVE-UI-NO-WEB-BUILD",
+          severity: "error",
+          file: "gui/mygo.config.ts",
+          message:
+            `mygo.config.ts still configures the web frontend ("${token}").`,
+          why:
+            "A native UI window needs no dev server, frontend build or generated TypeScript client; leaving these set makes `mygo dev` and `mygo build` expect a page.",
+          fix:
+            "Remove the web-only settings and keep `out`, resources, signing and updater configuration.",
+        });
+      }
+    }
+  }
+
+  const corePath = join(guiDir, "core.go");
+  if (await exists(corePath)) {
+    const core = await Deno.readTextFile(corePath);
+    if (!core.includes("Content:") || !core.includes("ui.View(")) {
       findings.push({
-        ruleId: "CONTRACT-MYGO-RPC",
+        ruleId: "NATIVE-UI-WINDOW",
         severity: "error",
-        file: "gui/src/mygo.ts",
-        line,
-        message:
-          `TypeScript binding S3SI.${method} has no matching Go method in gui/service.go.`,
+        file: "gui/core.go",
+        message: "The main window is not created with ui.View content.",
         why:
-          "Calling an unimplemented MyGo RPC throws a runtime CallError when triggered in the desktop app.",
-        fix:
-          "Implement the method on `*Service` in gui/service.go or regenerate gui/src/mygo.ts to remove the dead binding.",
+          "Without Content the window falls back to a web page, which no longer exists.",
+        fix: "Create the window with Content: ui.View(c.ui.viewRoot).",
       });
     }
   }
 
-  // Also check Go events (`mygo.NewEvent[T]("name")`, including slice types like `[]ProfileView`).
-  const goEvents = new Map<string, { file: string; line: number }>();
-  const guiFiles = await walkFiles(join(root, "gui"));
-  const goEventRe = /mygo\.NewEvent\[(?:\[\])?[^\]]+\]\(\s*"([^"]+)"\s*\)/g;
-  for (const file of guiFiles) {
-    if (!file.endsWith(".go") || file.endsWith("_test.go")) continue;
-    const text = await Deno.readTextFile(file);
-    const rel = relative(root, file).replaceAll("\\", "/");
-    for (const m of text.matchAll(goEventRe)) {
-      const line = text.slice(0, m.index ?? 0).split("\n").length;
-      goEvents.set(m[1], { file: rel, line });
-    }
-  }
-
-  const tsEvents = new Map<string, number>();
-  const tsEventRe = /event<[^>]+>\(\s*"([^"]+)"\s*\)/g;
-  for (const m of mygoTs.matchAll(tsEventRe)) {
-    const line = mygoTs.slice(0, m.index ?? 0).split("\n").length;
-    tsEvents.set(m[1], line);
-  }
-
-  for (const [ev, loc] of goEvents) {
-    if (!tsEvents.has(ev)) {
+  const mainPath = join(guiDir, "main.go");
+  if (await exists(mainPath)) {
+    const main = await Deno.readTextFile(mainPath);
+    if (main.includes('BindAs("S3SI"')) {
       findings.push({
-        ruleId: "CONTRACT-MYGO-EVENT",
+        ruleId: "NATIVE-UI-NO-RPC-CLIENT",
         severity: "error",
-        file: loc.file,
-        line: loc.line,
-        message: `Go event "${ev}" is not declared in gui/src/mygo.ts.`,
-        why: "Frontend subscribers cannot receive undocumented backend events.",
+        file: "gui/main.go",
+        message: "The removed S3SI web client is still bound.",
+        why:
+          "Native UI calls Service methods directly; a bound S3SI client has no caller and implies a page that does not exist.",
         fix:
-          "Regenerate gui/src/mygo.ts so every Go mygo.NewEvent has a typed frontend binding.",
+          "Delete the bind; keep LiveLayoutBridge for the overlay preview only.",
       });
     }
   }
-  for (const [ev, line] of tsEvents) {
-    if (!goEvents.has(ev)) {
-      findings.push({
-        ruleId: "CONTRACT-MYGO-EVENT",
-        severity: "error",
-        file: "gui/src/mygo.ts",
-        line,
-        message:
-          `TypeScript event "${ev}" has no matching mygo.NewEvent in gui/*.go.`,
-        why: "Subscribing to a nonexistent event channel silently never fires.",
-        fix:
-          "Remove the stale event binding or add the corresponding mygo.NewEvent in Go.",
-      });
-    }
+
+  const testPath = join(guiDir, "ui_native_test.go");
+  if (!(await exists(testPath))) {
+    findings.push({
+      ruleId: "NATIVE-UI-TESTS",
+      severity: "error",
+      file: "gui/ui_native_test.go",
+      message: "Native UI view tests are missing.",
+      why:
+        "ui.Tester is the deterministic replacement for the old DOM/CDP checks: it renders the real views without a window.",
+      fix:
+        "Add ui_native_test.go with ui.NewTester tests for profiles, live, dialogs and status updates.",
+    });
+  }
+
+  const guiFiles = await walkFiles(guiDir);
+  if (guiFiles.some((file) => file.endsWith(".tsx"))) {
+    findings.push({
+      ruleId: "NATIVE-UI-NO-TSX",
+      severity: "error",
+      file: "gui/",
+      message: "A .tsx file exists under gui/.",
+      why: "JSX means a second, web renderer; the desktop shell is native Go.",
+      fix: "Port the component to gui/ui_*.go and delete the .tsx file.",
+    });
   }
 
   return findings;
@@ -740,7 +739,7 @@ export async function checkI18nInvariants(
 ): Promise<Finding[]> {
   const findings: Finding[] = [];
   const root = resolve(targetDir);
-  const i18nDir = join(root, "gui", "src", "i18n");
+  const i18nDir = join(root, "gui", "i18n");
   if (!(await exists(i18nDir))) return findings;
 
   const langs = ["zh-CN", "en", "ja"];
@@ -748,7 +747,7 @@ export async function checkI18nInvariants(
 
   for (const lang of langs) {
     const filePath = join(i18nDir, `${lang}.json`);
-    const rel = `gui/src/i18n/${lang}.json`;
+    const rel = `gui/i18n/${lang}.json`;
     if (!(await exists(filePath))) {
       findings.push({
         ruleId: "I18N-PARITY",
@@ -798,7 +797,7 @@ export async function checkI18nInvariants(
   for (const lang of langs) {
     const dict = dicts[lang];
     if (!dict) continue;
-    const rel = `gui/src/i18n/${lang}.json`;
+    const rel = `gui/i18n/${lang}.json`;
     for (const [key, val] of Object.entries(dict)) {
       if (lang !== "en" && val.includes("?")) {
         findings.push({
@@ -906,7 +905,7 @@ export async function checkI18nInvariants(
           message:
             `Go user-facing string (${pat.name}) has no matching backend.*/setup.*/log.* key in zh-CN.json: "${raw}"`,
           why:
-            "gui/src/i18n/index.ts translates backend Go strings via tb() pattern lookup; unmatched strings leak untranslated Chinese into English and Japanese UIs.",
+            "gui/ui_i18n.go translates backend Go strings through the backend.* rules; unmatched strings leak untranslated Chinese into English and Japanese UIs.",
           fix:
             "Add a matching `backend.*` entry (with {{placeholders}} for format verbs) to zh-CN.json, en.json, and ja.json.",
         });
@@ -930,7 +929,6 @@ export async function checkAntiSlopRules(
   const scanDirs = [
     join(root, "src"),
     join(root, "video-analyzer", "live_next"),
-    join(root, "gui", "src"),
     join(root, "gui", "scripts"),
   ];
 
@@ -972,78 +970,12 @@ export async function checkAntiSlopRules(
             "Fix the lint issue at the root cause, or name the exact rule if strictly unavoidable.",
         });
       }
-
-      // Enforce strict React architecture in gui/src/:
-      // 1) Keep UI component files modular (no mega-files > REACT_FILE_MAX_LINES).
-      // 2) Forbid direct useEffect / useLayoutEffect in product code — only vetted
-      //    framework primitives under gui/src/framework/ may wrap React effects.
-      // 3) Inside gui/src/framework/, enforce cleanup on timers/listeners/events.
-      if (rel.startsWith("gui/src/")) {
-        if (rel.endsWith(".tsx")) {
-          const lines = text.split("\n");
-          if (lines.length > REACT_FILE_MAX_LINES) {
-            findings.push({
-              ruleId: "ANTI-SLOP-MONOLITH",
-              severity: "error",
-              file: rel,
-              line: 1,
-              message:
-                `${rel} has ${lines.length} lines (max allowed: ${REACT_FILE_MAX_LINES}).`,
-              why:
-                "Mega-files weaken architectural boundaries and cause agents to copy local ad-hoc patterns instead of reusable modules.",
-              fix:
-                "Split self-contained components and workspaces (e.g., gui/src/components/, gui/src/profiles/, gui/src/live/) so each TSX module stays concise.",
-            });
-          }
-        }
-        if (rel.startsWith(REACT_FRAMEWORK_PREFIX)) {
-          findings.push(...auditReactEffects(rel, text));
-        } else {
-          findings.push(...forbidProductUseEffect(rel, text));
-        }
-      }
     }
   }
 
   // Flag static `.part` temporary download paths that can collide under concurrent restarts.
   findings.push(...(await checkFixedPartTempFiles(root)));
 
-  return findings;
-}
-
-function stripJsComments(source: string): string {
-  // Replace comments with equal-length spaces/newlines so line numbers stay exact.
-  return source
-    .replaceAll(/\/\*[\s\S]*?\*\//g, (m) => m.replaceAll(/[^\n]/g, " "))
-    .replaceAll(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
-}
-
-export function forbidProductUseEffect(
-  relFile: string,
-  source: string,
-): Finding[] {
-  const findings: Finding[] = [];
-  const cleaned = stripJsComments(source);
-  const re =
-    /\b(?:React\.)?use(?:Layout)?Effect\s*\(|import\s+(?!type\b)[\s\S]*?\buse(?:Layout)?Effect\b[\s\S]*?from\s*["']react["']/g;
-
-  for (const m of cleaned.matchAll(re)) {
-    const line = cleaned.slice(0, m.index ?? 0).split("\n").length;
-    const isImport = m[0].startsWith("import");
-    findings.push({
-      ruleId: "NO-REACT-USE-EFFECT",
-      severity: "error",
-      file: relFile,
-      line,
-      message: isImport
-        ? "Direct import of useEffect / useLayoutEffect is forbidden in product code."
-        : "Direct call to useEffect / useLayoutEffect is forbidden in product code.",
-      why:
-        "Product-level useEffect chains create stale-state races, duplicated synchronization logic, and leaked timers/subscriptions. Only vetted framework primitives in gui/src/framework/ may wrap React effects.",
-      fix:
-        "Eliminate the effect (derive values during render, sync inside event handlers, or key-reset dialogs) or use/add a clean reusable primitive under gui/src/framework/. Do not alias or bypass this rule.",
-    });
-  }
   return findings;
 }
 
@@ -1439,7 +1371,7 @@ export async function runStaticGuardrails(
 
   const findings: Finding[] = [
     ...(await checkArchitectureBoundaries(root)),
-    ...(await checkMyGoContractParity(root)),
+    ...(await checkNativeUIArchitecture(root)),
     ...(await checkLivePackagingInvariants(root)),
     ...(await checkI18nInvariants(root)),
     ...(await checkAntiSlopRules(root)),

@@ -1,6 +1,6 @@
 ---
 name: pr-acceptance
-description: Run fully automated end-to-end PR acceptance for s3si.ts using the executable verification harness (static guardrails, formal state-machine verification, real Chromium CDP E2E, property-based UI fuzzing, and visual verification artifacts).
+description: Run fully automated end-to-end PR acceptance for s3si.ts using the executable verification harness (static guardrails, formal state-machine verification, native UI view/fuzz tests, Chromium CDP checks for the OBS browser source, and visual verification artifacts).
 ---
 
 # Automated PR Acceptance Workflow
@@ -33,17 +33,16 @@ Read the generated artifacts under `.accept/runs/pr-<PR_NUMBER>-*/`:
 
 1. `report.md` and `report.json`:
    - Layer 1 & 2 (**Toolchains & Guardrails**): `deno fmt/lint/check/test`,
-     `video-analyzer` tests, `gui` `bundle:s3si`, `bundle:live`, `typecheck`,
-     `build:web`, `go vet`, `go test -race`, `go build`, plus custom checks
-     (`ARCH-BOUNDARY`, `CONTRACT-MYGO-RPC`, `PACKAGING-LIVE-BUNDLE`,
-     `I18N-PARITY`, `I18N-BACKEND-COVERAGE`, `ANTI-SLOP-*`).
+     `video-analyzer` tests, `gui` `bundle:s3si`, `bundle:live`, `go vet`,
+     `go test -race`, `go build`, plus custom checks (`ARCH-BOUNDARY`,
+     `NATIVE-UI-*`, `PACKAGING-LIVE-BUNDLE`, `I18N-PARITY`,
+     `I18N-BACKEND-COVERAGE`, `ANTI-SLOP-*`).
    - Layer 3A (**Formal State-Machine & Code Audit**): BFS invariant proof
      (`INV-1`..`INV-7`), Go concurrency/lifecycle audits, and `state-chart.mmd`.
-   - Layer 3B (**Runtime CDP & Property Fuzzing**): `models.ts` local
-     mirror/SHA-256 check, synthetic `ffmpeg` `camera.ts` check, headless
-     Chromium GUI E2E walkthrough across states & locales (`zh-CN`, `en`, `ja`),
-     40-step seeded property-based UI fuzzing, and 1920x1080 `overlay.html`
-     WebSocket CDP test.
+   - Layer 3B (**Runtime Views & Browser Source**): `models.ts` local
+     mirror/SHA-256 check, synthetic `ffmpeg` `camera.ts` check, native
+     `ui.Tester` view walkthrough plus a 200-step seeded view fuzz, and the
+     1920x1080 `overlay.html` WebSocket CDP test.
 2. `screenshots/*.png`: inspect visual artifacts (or verify their
    dimensions/integrity) for layout regressions, clipped text, or broken
    translations.
@@ -70,8 +69,8 @@ Return a concise, evidence-backed Acceptance Report containing:
 
 1. **Verdict**: `APPROVE` / `APPROVE WITH FOLLOW-UPS` / `REQUEST CHANGES`.
 2. **Automated Verification Summary**: pass/fail/warn counts across Layer 1-2
-   (Static), Layer 3A (State Machine), and Layer 3B (Runtime CDP + Property
-   Fuzzing), with clickable links to `report.md`, `viewer.html`,
+   (Static), Layer 3A (State Machine), and Layer 3B (Runtime Views + Browser
+   Source), with clickable links to `report.md`, `viewer.html`,
    `state-chart.mmd`, and key screenshots.
 3. **Verified Findings**: concrete bugs or warnings confirmed in the PR code
    (with exact `file:line`), clearly distinguishing blocking issues vs
