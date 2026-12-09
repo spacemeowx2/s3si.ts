@@ -1,5 +1,23 @@
 # s3si GUI
 
+## 0.5.0
+
+- Replace every native select and the capture-source datalist with Radix-based
+  dropdowns: Radix Select for the fixed choices (live fps, SplatNet language,
+  update login mode and update language), and Popover + cmdk for the searchable
+  capture picker. One implementation now renders the same panel in WebView2 and
+  WKWebView, with keyboard navigation, collision handling and a shared style.
+- The capture picker opens with an empty search and lists every enumerated
+  DirectShow device. Chromium filtered the old datalist by the text already in
+  the field, so a prefilled value hid every other device and "refresh devices"
+  appeared to do nothing. A device name that was not enumerated can still be
+  applied from the "use ..." row.
+- Stop using `OBS Virtual Camera` as the capture-source placeholder; an empty
+  field looked like an already selected OBS device.
+- Note Veyra virtual cameras on the Live page: Veyra switches its virtual
+  camera off after playback or a source change, freezing the picture while the
+  session still reports running.
+
 ## 0.4.0
 
 - Add a live overlay layout editor. Drag, wheel-scale, hide or reset the K/D,
