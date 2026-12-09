@@ -13,7 +13,8 @@
     "prepare:runtime": "deno run -A ./scripts/fetch-deno.ts && deno run -A ./scripts/build-s3si.ts && deno run -A ./scripts/build-live.ts",
     "fetch:deno": "deno run -A ./scripts/fetch-deno.ts",
     "bundle:s3si": "deno run -A ./scripts/build-s3si.ts",
-    "bundle:live": "deno run -A ./scripts/build-live.ts"
+    "bundle:live": "deno run -A ./scripts/build-live.ts",
+    "generate:game-data": "deno run -A ./scripts/generate-game-data.ts"
   },
   "dependencies": {
     "@radix-ui/react-popover": "^1.3.4",
