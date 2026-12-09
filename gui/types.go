@@ -276,10 +276,13 @@ type OverlayLayout struct {
 	Modules OverlayModules `json:"modules"`
 }
 
-// LiveSource is one capture device reported by ffmpeg's DirectShow list.
+// LiveSource is one capture device reported by the platform backend.
 type LiveSource struct {
+	// Name is the canonical value persisted in settings, e.g. "v4l2:/dev/video0".
 	Name string `json:"name"`
-	Kind string `json:"kind"`
+	// Label is the human-readable device name; falls back to Name in the UI.
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
 }
 
 // LiveModel progress is shown while models download on demand.
@@ -346,9 +349,13 @@ type LiveStatus struct {
 
 // LiveInfo is the preflight report shown before starting.
 type LiveInfo struct {
-	Platform            string `json:"platform"`
-	Supported           bool   `json:"supported"`
-	SupportedDetail     string `json:"supportedDetail"`
+	Platform        string `json:"platform"`
+	Supported       bool   `json:"supported"`
+	SupportedDetail string `json:"supportedDetail"`
+	// CameraPermission is macOS's AVFoundation camera grant ("authorized",
+	// "denied", "restricted", "notDetermined"), empty elsewhere. Live capture
+	// reads cameras and virtual cameras; no screen grant is requested.
+	CameraPermission    string `json:"cameraPermission"`
 	DenoPath            string `json:"denoPath"`
 	DenoVersion         string `json:"denoVersion"`
 	DenoError           string `json:"denoError"`

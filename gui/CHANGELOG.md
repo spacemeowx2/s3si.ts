@@ -1,5 +1,29 @@
 # s3si GUI
 
+## 0.7.0
+
+- Live capture now works on macOS. AVFoundation lists cameras, capture cards
+  and OBS Virtual Camera, and ffmpeg's desktop pseudo-device is filtered out,
+  so the app asks only for the Camera privacy grant it actually needs. Before
+  Start it checks that grant (the app owns it, not the ffmpeg child), requests
+  it when undecided, and a denied grant shows a one-click
+  System Settings → Privacy & Security → Camera button. The source picker
+  starts empty instead of pointing at an opaque index, and the app declares
+  `NSCameraUsageDescription` plus Continuity Camera enumeration.
+- A capture that produces no frames for 20 s now fails with an actionable
+  message instead of showing a running-but-frozen overlay.
+
+## 0.6.0
+
+- Live capture now works outside Windows: Linux lists V4L2 capture devices
+  (`/dev/video*`, including OBS Virtual Camera) and an X11 display when the
+  selected ffmpeg has `x11grab`; macOS lists AVFoundation devices. DirectShow
+  behaviour on Windows is unchanged, and recording replay still works on every
+  platform.
+- Ship a Nix flake and `s3si-gui` derivation built from the released `.deb`.
+  The release workflow pins the new version and hash and verifies the package
+  with `nix build` before committing it.
+
 ## 0.5.1
 
 - Fix the live overlay layout editor: module toggles, compact and reset now sit

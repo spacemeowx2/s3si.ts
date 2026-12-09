@@ -1,9 +1,133 @@
-import { assertEquals } from "../../dev_deps.ts";
+import { assertEquals, fail } from "../../dev_deps.ts";
 import {
   bufferedFrameStream,
+  cameraArgs,
   cameraFilterGraph,
   latestFrameStream,
+  parseCaptureSource,
+  readCameraFrames,
 } from "./camera.ts";
+
+Deno.test("parseCaptureSource keeps DirectShow names on Windows", () => {
+  assertEquals(parseCaptureSource("OBS Virtual Camera", "windows"), {
+    backend: "dshow",
+    input: "OBS Virtual Camera",
+  });
+});
+
+Deno.test("parseCaptureSource maps Linux devices and displays", () => {
+  assertEquals(parseCaptureSource("v4l2:/dev/video2", "linux"), {
+    backend: "v4l2",
+    input: "/dev/video2",
+  });
+  assertEquals(parseCaptureSource("/dev/video0", "linux"), {
+    backend: "v4l2",
+    input: "/dev/video0",
+  });
+  assertEquals(parseCaptureSource("x11grab::0.0@1920x1080", "linux"), {
+    backend: "x11grab",
+    input: ":0.0",
+    size: "1920x1080",
+  });
+  assertEquals(parseCaptureSource(":99", "linux"), {
+    backend: "x11grab",
+    input: ":99",
+  });
+});
+
+Deno.test("cameraArgs uses V4L2 for a Linux capture card", () => {
+  const args = cameraArgs({ device: "v4l2:/dev/video2", platform: "linux" });
+  const at = args.indexOf("-i");
+  assertEquals(args.slice(at - 3, at + 2), [
+    "512",
+    "-f",
+    "v4l2",
+    "-i",
+    "/dev/video2",
+  ]);
+  assertEquals(args.includes("dshow"), false);
+});
+
+Deno.test("cameraArgs uses x11grab for a Linux display", () => {
+  const args = cameraArgs({
+    device: "x11grab::99@1920x1080",
+    platform: "linux",
+  });
+  const at = args.indexOf("-i");
+  assertEquals(args[at + 1], ":99");
+  assertEquals(args.includes("x11grab"), true);
+  assertEquals(args.includes("1920x1080"), true);
+  assertEquals(args.includes("dshow"), false);
+});
+
+Deno.test("parseCaptureSource maps macOS AVFoundation indices", () => {
+  assertEquals(parseCaptureSource("avfoundation:0", "darwin"), {
+    backend: "avfoundation",
+    input: "0:none",
+  });
+  assertEquals(parseCaptureSource("avfoundation:2:1", "darwin"), {
+    backend: "avfoundation",
+    input: "2:1",
+  });
+  assertEquals(parseCaptureSource("1", "darwin"), {
+    backend: "avfoundation",
+    input: "1:none",
+  });
+});
+
+Deno.test("cameraArgs uses AVFoundation for a macOS capture device", () => {
+  const args = cameraArgs({ device: "avfoundation:1", platform: "darwin" });
+  const at = args.indexOf("-i");
+  assertEquals(args.slice(at - 6, at + 2), [
+    "-thread_queue_size",
+    "512",
+    "-f",
+    "avfoundation",
+    "-framerate",
+    "30",
+    "-i",
+    "1:none",
+  ]);
+  assertEquals(args.includes("dshow"), false);
+  assertEquals(args.includes("v4l2"), false);
+});
+
+Deno.test("readCameraFrames fails fast when ffmpeg never emits a frame", async () => {
+  // A camera that never starts (or a denied macOS camera grant) leaves
+  // ffmpeg waiting on a stream with no frames. A fake ffmpeg that sleeps and
+  // prints nothing must trip firstFrameTimeoutMs instead of hanging the
+  // overlay. Shell scripts are not executable on Windows; skip there.
+  if (Deno.build.os === "windows") return;
+  const dir = await Deno.makeTempDir({ prefix: "s3si-noframe-" });
+  const fake = `${dir}/ffmpeg`;
+  await Deno.writeTextFile(fake, "#!/bin/sh\nexec sleep 30\n");
+  await Deno.chmod(fake, 0o755);
+  const previous = Deno.env.get("S3SI_FFMPEG");
+  Deno.env.set("S3SI_FFMPEG", fake);
+  let error: Error | null = null;
+  try {
+    for await (
+      const _frame of readCameraFrames({
+        device: "avfoundation:0",
+        platform: "darwin",
+        firstFrameTimeoutMs: 250,
+      })
+    ) {
+      fail("a fake ffmpeg cannot produce a frame");
+    }
+  } catch (caught) {
+    error = caught instanceof Error ? caught : new Error(String(caught));
+  } finally {
+    if (previous === undefined) Deno.env.delete("S3SI_FFMPEG");
+    else Deno.env.set("S3SI_FFMPEG", previous);
+    await Deno.remove(dir, { recursive: true }).catch(() => undefined);
+  }
+  if (!error) {
+    fail("readCameraFrames should reject after the first-frame timeout");
+  }
+  assertEquals(error.message.includes("produced no video frames"), true);
+  assertEquals(error.message.includes("firstFrameTimeoutMs"), false);
+});
 
 Deno.test("cameraFilterGraph keeps the 8-region composite with team crops", () => {
   const graph = cameraFilterGraph(10, true);

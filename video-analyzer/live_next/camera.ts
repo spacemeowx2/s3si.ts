@@ -79,9 +79,80 @@ export type CameraFrame = {
   queueDepth?: number;
 };
 
+/** Host platforms with a native capture backend. */
+export type CameraPlatform = "windows" | "darwin" | "linux";
+
+/**
+ * A parsed capture source.  The GUI stores the canonical form
+ * (`v4l2:/dev/video0`, `x11grab::0.0`, `avfoundation:0`) so the same settings
+ * survive a restart; a raw Windows DirectShow name keeps its old meaning.
+ */
+export type CaptureSource =
+  | { backend: "dshow"; input: string }
+  | { backend: "v4l2"; input: string }
+  | { backend: "x11grab"; input: string; size?: string }
+  | { backend: "avfoundation"; input: string };
+
+/**
+ * Resolve a source string to the ffmpeg input backend for this platform.
+ *
+ * Windows names are kept verbatim for compatibility with existing profiles.
+ * Linux accepts `/dev/videoN` (V4L2 capture cards and OBS Virtual Camera) and
+ * an X11 display such as `:0.0` (Xvfb in CI, X11 desktops); macOS uses the
+ * AVFoundation device index.  Unknown Linux sources fall back to V4L2, which
+ * is what a capture-card user on NixOS needs.
+ */
+export function parseCaptureSource(
+  raw: string,
+  platform: CameraPlatform = Deno.build.os as CameraPlatform,
+): CaptureSource {
+  const source = raw.trim().replace(/^"|"$/g, "");
+  if (source.startsWith("v4l2:")) {
+    return {
+      backend: "v4l2",
+      input: source.slice("v4l2:".length).trim() || "/dev/video0",
+    };
+  }
+  if (source.startsWith("x11grab:")) {
+    let display = source.slice("x11grab:".length).trim() || ":0.0";
+    let size: string | undefined;
+    const at = display.lastIndexOf("@");
+    if (at > 0) {
+      size = display.slice(at + 1).trim() || undefined;
+      display = display.slice(0, at);
+    }
+    return { backend: "x11grab", input: display || ":0.0", size };
+  }
+  if (source.startsWith("avfoundation:")) {
+    const device = source.slice("avfoundation:".length).trim();
+    return {
+      backend: "avfoundation",
+      input: device.includes(":") ? device : `${device}:none`,
+    };
+  }
+  if (/^\/dev\/video\d+$/.test(source)) {
+    return { backend: "v4l2", input: source };
+  }
+  if (/^:\d+(?:\.\d+)?$/.test(source)) {
+    return { backend: "x11grab", input: source };
+  }
+  if (platform === "linux") {
+    return { backend: "v4l2", input: source || "/dev/video0" };
+  }
+  if (platform === "darwin") {
+    return {
+      backend: "avfoundation",
+      input: source.includes(":") ? source : `${source || "0"}:none`,
+    };
+  }
+  return { backend: "dshow", input: source };
+}
+
 export type CameraOptions = {
-  /** DirectShow device name, for example "OBS Virtual Camera". */
+  /** Capture source; see parseCaptureSource. */
   device?: string;
+  /** Override the host backend (tests run every platform's code path). */
+  platform?: CameraPlatform;
   /** Debug source: read a recording instead of the camera. */
   file?: string;
   fps?: number;
@@ -117,6 +188,13 @@ export type CameraOptions = {
   clockOriginMs?: number;
   /** Top-HUD calibration offset in nominal 1920x1080 space. */
   layoutOffset?: LayoutOffset;
+  /**
+   * Live mode: give up when ffmpeg produced no frame within this many ms
+   * (default 20 s, `0` disables). A camera that never starts, including a
+   * macOS camera whose privacy grant was denied, otherwise stalls forever and
+   * looks like a hung overlay instead of a permission problem.
+   */
+  firstFrameTimeoutMs?: number;
   log?: (line: string) => void;
   signal?: AbortSignal;
 };
@@ -185,22 +263,67 @@ function inputArgs(opts: CameraOptions): string[] {
     ];
   }
 
-  const device = (opts.device ?? "OBS Virtual Camera").replace(/^"|"$/g, "");
-  return [
-    "-f",
-    "dshow",
-    // dshow must hold enough raw 1080p60 video to ride out a transient
-    // 150-500 ms CPU spike in the ONNX stack.  The old 256M held about a
-    // second at 60 fps and replayed it late (the lag we chased); 32M only
-    // held ~130 ms and dropped frames on the first hitch.  The bounded FIFO
-    // in readCameraFrames (default 8 s at the analyzer fps) is what prevents
-    // a backlog from ever reaching the decoders, so the capture queue can
-    // safely absorb multi-second spikes here.
-    "-rtbufsize",
-    "256M",
-    "-i",
-    `video=${device}`,
-  ];
+  const platform = opts.platform ?? Deno.build.os as CameraPlatform;
+  const fallback = platform === "windows"
+    ? "OBS Virtual Camera"
+    : platform === "darwin"
+    ? "0"
+    : "/dev/video0";
+  const source = parseCaptureSource(opts.device ?? fallback, platform);
+
+  switch (source.backend) {
+    case "v4l2":
+      return [
+        "-thread_queue_size",
+        "512",
+        "-f",
+        "v4l2",
+        "-i",
+        source.input,
+      ];
+    case "x11grab": {
+      const args = [
+        "-thread_queue_size",
+        "512",
+        "-f",
+        "x11grab",
+        "-framerate",
+        "30",
+        "-draw_mouse",
+        "0",
+      ];
+      if (source.size) args.push("-video_size", source.size);
+      args.push("-i", source.input);
+      return args;
+    }
+    case "avfoundation":
+      return [
+        "-thread_queue_size",
+        "512",
+        "-f",
+        "avfoundation",
+        "-framerate",
+        "30",
+        "-i",
+        source.input,
+      ];
+    default:
+      return [
+        "-f",
+        "dshow",
+        // dshow must hold enough raw 1080p60 video to ride out a transient
+        // 150-500 ms CPU spike in the ONNX stack.  The old 256M held about a
+        // second at 60 fps and replayed it late (the lag we chased); 32M only
+        // held ~130 ms and dropped frames on the first hitch.  The bounded FIFO
+        // in readCameraFrames (default 8 s at the analyzer fps) is what prevents
+        // a backlog from ever reaching the decoders, so the capture queue can
+        // safely absorb multi-second spikes here.
+        "-rtbufsize",
+        "256M",
+        "-i",
+        `video=${source.input}`,
+      ];
+  }
 }
 
 export function cameraArgs(opts: CameraOptions): string[] {
@@ -581,6 +704,27 @@ export async function* readCameraFrames(
   };
   opts.signal?.addEventListener("abort", onAbort, { once: true });
 
+  // A camera that never starts never errors: ffmpeg keeps waiting on a
+  // stream that has no frames (a denied macOS camera grant included). Kill it
+  // after the first-frame deadline so the caller can report the problem
+  // instead of showing a frozen overlay.
+  const firstFrameTimeoutMs = opts.firstFrameTimeoutMs ??
+    (dropStale ? 20_000 : 0);
+  let sawFrame = false;
+  let firstFrameTimedOut = false;
+  const firstFrameTimer = firstFrameTimeoutMs > 0
+    ? setTimeout(() => {
+      if (sawFrame) return;
+      firstFrameTimedOut = true;
+      opts.log?.(`no frame within ${firstFrameTimeoutMs} ms; stopping ffmpeg`);
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+    }, firstFrameTimeoutMs)
+    : undefined;
+
   let index = 0;
   let status: Deno.CommandStatus | null = null;
   const fps = opts.fps ?? 10;
@@ -603,6 +747,7 @@ export async function* readCameraFrames(
           opts.signal,
         );
       for await (const { item, dropped, capturedAtMs, queueDepth } of frames) {
+        sawFrame = true;
         if (firstCapturedAt === null) firstCapturedAt = capturedAtMs;
         const t = Math.max(0, (capturedAtMs - firstCapturedAt) / 1000);
         yield {
@@ -615,12 +760,14 @@ export async function* readCameraFrames(
       }
     } else {
       for await (const data of raw) {
+        sawFrame = true;
         const t = (opts.start ?? 0) + index / fps;
         index++;
         yield { t, ...decodeFrame(data, includeTeam) };
       }
     }
   } finally {
+    if (firstFrameTimer !== undefined) clearTimeout(firstFrameTimer);
     opts.signal?.removeEventListener("abort", onAbort);
     if (!opts.signal?.aborted) {
       try {
@@ -634,6 +781,17 @@ export async function* readCameraFrames(
   }
 
   if (opts.signal?.aborted) return;
+  if (firstFrameTimedOut) {
+    const hint = Deno.build.os === "darwin"
+      ? " On macOS allow Camera access for s3si in System Settings → " +
+        "Privacy & Security → Camera, then start the live session again."
+      : "";
+    throw new Error(
+      `ffmpeg produced no video frames within ${
+        Math.round(firstFrameTimeoutMs / 1000)
+      } s.${hint}`,
+    );
+  }
   if (opts.file && status?.success) return;
 
   const tail = stderr.lines.slice(-6).join("\n");

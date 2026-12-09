@@ -351,6 +351,13 @@ export function LivePage({
   // change; the picture freezes while the pipeline keeps reporting running.
   const veyraSource = /veyra/i.test(sourceValue) ||
     sources.some((source) => /veyra/i.test(source.name));
+  // Live capture reads cameras and virtual cameras, so macOS only needs its
+  // Camera grant; a denied one would make ffmpeg produce no frames at all.
+  const macCameraDenied = info?.platform === "darwin" &&
+    (info.cameraPermission === "denied" ||
+      info.cameraPermission === "restricted");
+  const macCameraNote = info?.platform === "darwin" &&
+    info.cameraPermission !== "authorized";
 
   const envMissing: string[] = [];
   if (!info || !info.denoPath || !!info.denoError) envMissing.push(t("live.guide.envDeno"));
@@ -755,7 +762,7 @@ export function LivePage({
                 <div className="live-input-row">
                   <Combobox
                     value={settings.source}
-                    options={sources.map((source) => ({ value: source.name, label: source.name }))}
+                    options={sources.map((source) => ({ value: source.name, label: source.label || source.name }))}
                     onChange={(next) => update("source", next)}
                     placeholder={t("live.config.sourcePlaceholder")}
                     ariaLabel={t("live.config.source")}
@@ -777,6 +784,24 @@ export function LivePage({
                   {info && !info.supported ? t("live.config.unsupported") : t("live.guide.sourceTip")}
                 </small>
                 {veyraSource ? <small className="live-source-note">{t("live.guide.veyraTip")}</small> : null}
+                {info?.platform === "darwin" && macCameraNote ? (
+                  <small className="live-source-note">
+                    {macCameraDenied
+                      ? t("live.guide.macCameraDenied")
+                      : t("live.guide.macPermission")}
+                  </small>
+                ) : null}
+                {macCameraDenied ? (
+                  <small>
+                    <button
+                      type="button"
+                      className="btn small"
+                      onClick={() => void act(() => S3SI.openCameraSettings())}
+                    >
+                      {t("live.guide.openCameraSettings")}
+                    </button>
+                  </small>
+                ) : null}
                 <small>{t("live.guide.startHint")}</small>
               </div>
             </div>
