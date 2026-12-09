@@ -664,7 +664,7 @@ export function LivePage({
                 <div className="live-input-row">
                   <Combobox
                     value={settings.source}
-                    options={sources.map((source) => ({ value: source.name, label: source.name }))}
+                    options={sources.map((source) => ({ value: source.name, label: source.label || source.name }))}
                     onChange={(next) => update("source", next)}
                     placeholder={t("live.config.sourcePlaceholder")}
                     ariaLabel={t("live.config.source")}

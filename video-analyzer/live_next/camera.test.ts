@@ -1,9 +1,63 @@
 import { assertEquals } from "../../dev_deps.ts";
 import {
   bufferedFrameStream,
+  cameraArgs,
   cameraFilterGraph,
   latestFrameStream,
+  parseCaptureSource,
 } from "./camera.ts";
+
+Deno.test("parseCaptureSource keeps DirectShow names on Windows", () => {
+  assertEquals(parseCaptureSource("OBS Virtual Camera", "windows"), {
+    backend: "dshow",
+    input: "OBS Virtual Camera",
+  });
+});
+
+Deno.test("parseCaptureSource maps Linux devices and displays", () => {
+  assertEquals(parseCaptureSource("v4l2:/dev/video2", "linux"), {
+    backend: "v4l2",
+    input: "/dev/video2",
+  });
+  assertEquals(parseCaptureSource("/dev/video0", "linux"), {
+    backend: "v4l2",
+    input: "/dev/video0",
+  });
+  assertEquals(parseCaptureSource("x11grab::0.0@1920x1080", "linux"), {
+    backend: "x11grab",
+    input: ":0.0",
+    size: "1920x1080",
+  });
+  assertEquals(parseCaptureSource(":99", "linux"), {
+    backend: "x11grab",
+    input: ":99",
+  });
+});
+
+Deno.test("cameraArgs uses V4L2 for a Linux capture card", () => {
+  const args = cameraArgs({ device: "v4l2:/dev/video2", platform: "linux" });
+  const at = args.indexOf("-i");
+  assertEquals(args.slice(at - 3, at + 2), [
+    "512",
+    "-f",
+    "v4l2",
+    "-i",
+    "/dev/video2",
+  ]);
+  assertEquals(args.includes("dshow"), false);
+});
+
+Deno.test("cameraArgs uses x11grab for a Linux display", () => {
+  const args = cameraArgs({
+    device: "x11grab::99@1920x1080",
+    platform: "linux",
+  });
+  const at = args.indexOf("-i");
+  assertEquals(args[at + 1], ":99");
+  assertEquals(args.includes("x11grab"), true);
+  assertEquals(args.includes("1920x1080"), true);
+  assertEquals(args.includes("dshow"), false);
+});
 
 Deno.test("cameraFilterGraph keeps the 8-region composite with team crops", () => {
   const graph = cameraFilterGraph(10, true);

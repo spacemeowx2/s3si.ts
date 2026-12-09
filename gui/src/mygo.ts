@@ -101,9 +101,10 @@ export interface LiveSettings {
   autoRestart: boolean;
 }
 
-/** LiveSource is one capture device reported by ffmpeg's DirectShow list. */
+/** LiveSource is one capture device reported by the platform backend. */
 export interface LiveSource {
   name: string;
+  label: string;
   kind: string;
 }
 
