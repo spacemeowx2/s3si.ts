@@ -20,6 +20,7 @@ import {
   type CameraOptions,
   readCameraFrames,
 } from "./camera.ts";
+import { detectFeedCards } from "./feed_cards.ts";
 import { HudOffsetAggregator, type LayoutOffset } from "./layout.ts";
 import {
   HMMParams,
@@ -31,7 +32,6 @@ import {
 import {
   Crop,
   hasDeathText,
-  hasKillfeedCandidate,
   isPersonalDeath,
   SplatoonOCR,
   type UiLang,
@@ -191,6 +191,8 @@ type OcrCache = {
       confidence: number;
       /** Top edge of the row inside the feed crop; disambiguates stacked cards. */
       y: number;
+      /** Visual card signature from `feed_cards.ts`; identifies the card. */
+      hash?: number;
       /** Full-width row image for the vision LLM. */
       card: Crop;
     }>;
@@ -571,10 +573,13 @@ export class LivePipeline {
       // must be read as soon as the text column changes; unchanged frames only
       // need a 0.4 s refresh.  The 0.1 s floor caps an animated feed.
       const due = frame.t - this.#lastFeedOcrT >= 0.4;
-      if (!hasKillfeedCandidate(frame.feed)) {
-        // No bright text band in the feed column at all (<0.5 ms): no row can
-        // exist, so skip PP-OCRv5 entirely.  Bright ink splashes behind the
-        // feed used to trigger a full recogniser sweep several times a second.
+      // The visual card detector is the gate: a capsule with the squid icon
+      // and a bright text line is the only thing that can be a kill row.  It
+      // also rejects the X-map's 开始地点 label and bright gameplay ink, and
+      // it hands the recogniser a dynamic text ROI (no fixed 855/800 column).
+      const cards = detectFeedCards(frame.feed);
+      if (!cards.length) {
+        // No notification card on screen: skip PP-OCRv5 entirely (<1 ms).
         this.#cache.feed = null;
         this.#feedSig = signature;
         this.#lastFeedOcrT = frame.t;
@@ -584,13 +589,14 @@ export class LivePipeline {
         const rows = await this.#ocr.killfeedCrop(
           frame.feed,
           this.#opts.roster ?? null,
+          false,
+          cards,
         );
         // Assists are deliberately not a live signal; death rows must never
-        // count as kills.  Keep every decoded kill row: a second row can push
-        // the first out of view between two OCR ticks.  A row partially
-        // clipped by the crop edge still decodes the outgoing or incoming
-        // name; the row tracker's identity window drops the one already
-        // counted, so the clipped row that is genuinely new still counts.
+        // count as kills.  A kill is counted from the card even when the OCR
+        // dropped the victim name: the icon + verb are the evidence, and the
+        // tracker aggregates names across the card's lifetime.  A missing name
+        // must never discard the kill.
         //
         // The Japanese death banner (`やられた!`) sits outside the DEATH box,
         // so its personal feed row is the only death evidence.  English deaths
@@ -608,7 +614,7 @@ export class LivePipeline {
           this.#feedDeathUntil = frame.t + FEED_DEATH_HOLD_SECONDS;
         }
         const marked = rows.filter((item) =>
-          (item.marker === "kill" && item.victim) ||
+          item.marker === "kill" ||
           (feedDeathLanguage && item.marker === "death" &&
             isPersonalDeath(item.text, lang))
         );
@@ -620,7 +626,8 @@ export class LivePipeline {
               victim: item.victim,
               key: item.rawVictim,
               confidence: item.confidence,
-              y: Math.round((item.box.y1 + item.box.y2) / 2),
+              y: Math.round(item.card?.yc ?? (item.box.y1 + item.box.y2) / 2),
+              ...(item.card ? { hash: item.card.hash } : {}),
               card: frame.feed.sub(
                 0,
                 Math.max(0, item.box.y1 - 8),
@@ -922,6 +929,7 @@ export class LivePipeline {
         key: row.key,
         confidence: row.confidence,
         y: row.y,
+        hash: row.hash,
       }))
       : [];
 
@@ -1057,23 +1065,25 @@ export class LivePipeline {
           duration: event.duration ?? 0,
         };
       case "kill_feed": {
-        // Assists are out of scope; only a direct kill increments K.
-        if (event.marker !== "kill" || !event.victim) return null;
-        const identity = this.#names.observe(
-          event.victim,
-          event.confidence ?? 1,
-          event.t,
-        );
+        // Assists are out of scope; only a direct kill increments K.  A null
+        // victim is not grounds to drop the kill: the visual card plus the
+        // verb are the evidence, and the name is best-effort enrichment.
+        if (event.marker !== "kill") return null;
+        const victim = event.victim?.trim() || null;
+        const identity = victim
+          ? this.#names.observe(victim, event.confidence ?? 1, event.t)
+          : null;
         const rows = (this.#cache.feed?.rows ?? []).filter((row) =>
           row.marker === "kill"
         );
-        const card = rows.find((row) => row.victim === event.victim) ??
-          rows[rows.length - 1];
-        if (card) {
+        const card =
+          (victim ? rows.find((row) => row.victim === victim) : undefined) ??
+            rows[rows.length - 1];
+        if (card && victim && identity) {
           this.#enqueueName(
             identity.id,
             card.card,
-            event.victim,
+            victim,
             this.#battleId,
           );
         }
@@ -1083,9 +1093,9 @@ export class LivePipeline {
           t: event.t,
           session_id: event.session_id ?? null,
           battle_id: this.#battleId,
-          victim: identity.name,
-          victim_id: identity.id,
-          victim_meaning: identity.meaning,
+          victim: identity?.name ?? null,
+          victim_id: identity?.id ?? -1,
+          victim_meaning: identity?.meaning ?? null,
           marker: "kill",
           kills: this.#kills,
         };

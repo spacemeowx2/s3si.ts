@@ -140,6 +140,34 @@ Deno.test("marker recognises the English kill and death grammar", () => {
   assertEquals(marker("plattedし!", "en"), "kill");
 });
 
+Deno.test("marker keeps the Chinese kill grammar under a clipped verb", () => {
+  // The dynamic feed-card ROI fixes the geometry, but the aliases stay as
+  // insurance for degraded captures that still drop the leading 击.
+  assertEquals(marker("击倒了Now or Never Seven!"), "kill");
+  assertEquals(marker("到了NoworNeverSeven!"), "kill");
+  assertEquals(marker("击倒了A！"), "kill");
+  assertEquals(marker("击倒了！"), "kill");
+  assertEquals(marker("击了！"), "kill");
+  // Assist and death win over the kill prefix.
+  assertEquals(marker("协助击倒了Now or Never Seven!"), "assist");
+  assertEquals(marker("被评审击倒了"), "death");
+  assertEquals(marker("阵亡！"), "death");
+  // Objective broadcasts and map labels are not kills.
+  assertEquals(marker("我方确保了真格区域!"), null);
+  assertEquals(marker("敌方停止了敌方的计数!"), null);
+  assertEquals(marker("开始地点"), null);
+});
+
+Deno.test("victimFromText keeps a long Latin name whose verb was clipped", () => {
+  assertEquals(
+    victimFromText("到了NoworNeverSeven!", null),
+    "NoworNeverSeven",
+  );
+  assertEquals(victimFromText("击倒了A！", null), "A");
+  // A card with no readable name must not invent one.
+  assertEquals(victimFromText("击倒了！", null), null);
+});
+
 Deno.test("victimFromText extracts Japanese names before the verb", () => {
   assertEquals(
     victimFromText("しかいちょうソリース を たおした!", null, "ja"),

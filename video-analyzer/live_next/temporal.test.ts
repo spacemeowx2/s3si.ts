@@ -140,7 +140,7 @@ Deno.test("same-frame double kill with overlapping names stays two kills", () =>
   const rows = [killRow("ken", 10), killRow("kenji", 70)];
   fusion.step(feedFrame(0.3, rows));
   assertEquals(fusion.kills.length, 0);
-  fusion.step(feedFrame(0.6, rows));
+  fusion.step(feedFrame(0.9, rows));
 
   assertEquals(fusion.kills.length, 2);
   assertEquals(
@@ -158,7 +158,7 @@ Deno.test("same-frame double kill with one-glyph names stays two kills", () => {
   const rows = [killRow("あ", 10), killRow("あいう", 70)];
   fusion.step(feedFrame(0.3, rows));
   assertEquals(fusion.kills.length, 0);
-  fusion.step(feedFrame(0.6, rows));
+  fusion.step(feedFrame(0.9, rows));
 
   assertEquals(fusion.kills.length, 2);
   assertEquals(
@@ -180,6 +180,7 @@ Deno.test("one persistent card with noisy OCR variants is one kill", () => {
   for (let i = 0; i < variants.length; i++) {
     fusion.step(feedFrame(0.2 + i * 0.1, [killRow(variants[i], 10)]));
   }
+  fusion.step(feedFrame(0.8, [killRow(variants[0], 10)]));
 
   assertEquals(fusion.kills.length, 1);
   assertEquals(fusion.kills[0].marker, "kill");
@@ -202,6 +203,161 @@ Deno.test("same-y card whose OCR expands from truncated to full stays one kill",
   }
   assertEquals(fusion.kills.length, 1);
   assertEquals(fusion.kills[0].t, 1.0);
+});
+
+/** One feed-card reading: amount of name is optional (seen in real runs). */
+function killCard(
+  victim: string | null,
+  y: number,
+  hash?: number,
+): FeedObservation {
+  return {
+    marker: "kill",
+    victim,
+    key: victim,
+    confidence: 0.9,
+    y,
+    hash,
+  };
+}
+
+Deno.test("a nameless kill card still counts once", () => {
+  const fusion = new OnlineFusion(params);
+  for (let i = 0; i < 3; i++) fusion.step(liveFrame(i * 0.1));
+
+  // `击倒了！` — PP-OCRv5 dropped the single-glyph name on almost every frame.
+  const row = killCard(null, 208, 0x1234);
+  for (let i = 0; i < 14; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [row]));
+  }
+  assertEquals(fusion.kills.length, 1);
+  assertEquals(fusion.kills[0].victim, null);
+});
+
+Deno.test("a nameless card adopts a name that arrives later", () => {
+  const fusion = new OnlineFusion(params);
+  for (let i = 0; i < 3; i++) fusion.step(liveFrame(i * 0.1));
+
+  fusion.step(feedFrame(0.3, [killCard(null, 208, 42)]));
+  fusion.step(feedFrame(0.6, [killCard(null, 208, 42)]));
+  fusion.step(feedFrame(0.9, [killCard("A", 208, 42)]));
+  assertEquals(fusion.kills.length, 1);
+  assertEquals(fusion.kills[0].victim, "A");
+});
+
+Deno.test("two stacked cards one pitch apart stay two kills", () => {
+  const fusion = new OnlineFusion(params);
+  for (let i = 0; i < 3; i++) fusion.step(liveFrame(i * 0.1));
+
+  const rows = [killCard("上", 143, 1), killCard("下", 208, 2)];
+  fusion.step(feedFrame(0.3, rows));
+  fusion.step(feedFrame(0.9, rows));
+  assertEquals(fusion.kills.length, 2);
+  assertEquals(fusion.kills.map((kill) => kill.victim).sort(), ["上", "下"]);
+});
+
+Deno.test("a card shifting up one pitch keeps its identity", () => {
+  const fusion = new OnlineFusion(params);
+  for (let i = 0; i < 3; i++) fusion.step(liveFrame(i * 0.1));
+
+  // The old card sits at the lower slot...
+  fusion.step(feedFrame(0.3, [killCard("A", 208, 100)]));
+  // ...then a new card arrives below: A moves up 65 px, B takes the slot.
+  const shifted = [killCard("A", 143, 100), killCard("B", 208, 200)];
+  fusion.step(feedFrame(0.6, shifted));
+  fusion.step(feedFrame(0.9, shifted));
+  fusion.step(feedFrame(1.2, shifted));
+  assertEquals(fusion.kills.length, 2);
+  assertEquals(
+    fusion.kills.map((kill) => kill.victim).sort(),
+    ["A", "B"],
+  );
+});
+
+Deno.test("a one-frame garbled name does not mint a kill", () => {
+  const fusion = new OnlineFusion(params);
+  for (let i = 0; i < 3; i++) fusion.step(liveFrame(i * 0.1));
+
+  for (let i = 0; i < 12; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("A", 225, 11)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // One frame misreads the victim as a different glyph, then the card returns
+  // to its real name for the rest of its life.
+  fusion.step(feedFrame(1.6, [killCard("日", 225, 22)]));
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(1.7 + i * 0.1, [killCard("A", 225, 11)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+});
+
+Deno.test("a new card after a fade at the same slot is a second kill", () => {
+  const fusion = new OnlineFusion(params);
+  for (let i = 0; i < 3; i++) fusion.step(liveFrame(i * 0.1));
+
+  // First card (long Latin name) is read and emitted.
+  for (let i = 0; i < 12; i++) {
+    fusion.step(
+      feedFrame(0.3 + i * 0.1, [killCard("NoworNeverSeven", 225, 11)]),
+    );
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // It fades and a different victim appears at the exact same slot.  The
+  // pipeline cache kept the old row alive for a beat, so slot continuity
+  // alone must not merge the two cards (B 20:49.5).
+  for (let i = 0; i < 12; i++) {
+    fusion.step(feedFrame(1.6 + i * 0.1, [killCard("帽子", 225, 22)]));
+  }
+  assertEquals(fusion.kills.length, 2);
+  assertEquals(
+    fusion.kills.map((kill) => kill.victim),
+    ["NoworNeverSeven", "帽子"],
+  );
+});
+
+Deno.test("the visual hash keeps one card across a position change", () => {
+  const fusion = new OnlineFusion(params);
+  for (let i = 0; i < 3; i++) fusion.step(liveFrame(i * 0.1));
+
+  fusion.step(feedFrame(0.3, [killCard("A", 208, 777)]));
+  fusion.step(feedFrame(0.9, [killCard("A", 143, 777)]));
+  assertEquals(fusion.kills.length, 1);
+});
+
+Deno.test("map-open frames do not change K/D or session boundaries", () => {
+  const build = (withMap: boolean) => {
+    const fusion = new OnlineFusion(params);
+    for (let i = 0; i < 60; i++) {
+      const t = i * 0.1;
+      const base = liveFrame(t);
+      const mapOpen = withMap && i >= 20 && i < 30;
+      const frame = mapOpen
+        ? { ...base, map: true, hud: false, timer: null }
+        : base;
+      const rows = i >= 18 && i < 40 ? [killCard("评审", 208, 5)] : [];
+      fusion.step({
+        ...frame,
+        feed: rows.length ? rows[rows.length - 1] : null,
+        feedRows: rows,
+      });
+    }
+    return fusion;
+  };
+  const plain = build(false);
+  const mapped = build(true);
+  assertEquals(mapped.sessions.length, plain.sessions.length);
+  assertEquals(
+    mapped.sessions.map((s) => s.id),
+    plain.sessions.map((s) => s.id),
+  );
+  assertEquals(mapped.kills.length, plain.kills.length);
+  assertEquals(
+    mapped.kills.map((kill) => kill.victim),
+    plain.kills.map((kill) => kill.victim),
+  );
+  assertEquals(mapped.deaths.length, plain.deaths.length);
 });
 
 Deno.test("a death screen re-entered inside 3.5 s is the same death", () => {
