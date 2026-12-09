@@ -3896,8 +3896,8 @@ input::placeholder {
 }
 
 .profile-item.active {
-  border-color: var(--border);
-  box-shadow: inset 2px 0 0 var(--accent), var(--shadow);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow);
 }
 
 .new-profile {
@@ -3962,27 +3962,26 @@ input::placeholder {
 
 .console {
   border: 1px solid var(--border);
-  border-top: 3px solid var(--border-strong);
   border-radius: var(--radius);
   background: var(--panel);
   box-shadow: 0 1px 2px rgba(18, 24, 40, 0.03);
   overflow: hidden;
 }
 
-.console.tone-ok {
-  border-top-color: var(--ok);
+.console.tone-ok .eyebrow {
+  color: var(--ok);
 }
 
-.console.tone-run {
-  border-top-color: var(--accent-2);
+.console.tone-run .eyebrow {
+  color: var(--accent-2);
 }
 
-.console.tone-warn {
-  border-top-color: var(--warn);
+.console.tone-warn .eyebrow {
+  color: var(--warn);
 }
 
-.console.tone-error {
-  border-top-color: var(--err);
+.console.tone-error .eyebrow {
+  color: var(--err);
 }
 
 .console-head {
