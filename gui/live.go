@@ -45,10 +45,21 @@ const (
 
 var errLiveCanceled = errors.New("已取消")
 
+func defaultLiveSource() string {
+	switch runtime.GOOS {
+	case "linux":
+		return "/dev/video0"
+	case "darwin":
+		return "0"
+	default:
+		return "OBS Virtual Camera"
+	}
+}
+
 func defaultLiveSettings() LiveSettings {
 	return LiveSettings{
 		SourceKind: "live",
-		Source:     "OBS Virtual Camera",
+		Source:     defaultLiveSource(),
 		Port:       liveDefaultPort,
 		FPS:        liveDefaultFPS,
 		AutoLayout: true,
@@ -593,17 +604,22 @@ func (m *LiveManager) Info() LiveInfo {
 	s := m.Settings()
 	info := LiveInfo{
 		Platform:         runtime.GOOS,
-		Supported:        runtime.GOOS == "windows",
+		Supported:        runtime.GOOS == "windows" || runtime.GOOS == "linux" || runtime.GOOS == "darwin",
 		RuntimeRoot:      m.runtimeRoot(),
 		LogPath:          m.logPath,
 		Port:             s.Port,
 		PortAvailable:    livePortAvailable(s.Port),
 		ConfiguredSource: s.Source,
 	}
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		info.SupportedDetail = "DirectShow"
-	} else {
-		info.SupportedDetail = "实时采集仅支持 Windows（DirectShow）；可用录像回放"
+	case "linux":
+		info.SupportedDetail = "V4L2 / X11"
+	case "darwin":
+		info.SupportedDetail = "AVFoundation"
+	default:
+		info.SupportedDetail = "当前平台不支持实时采集；可用录像回放"
 	}
 
 	// The overlay only needs Deno itself, not the uploader bundle. Resolve the
@@ -689,8 +705,8 @@ func (m *LiveManager) resolveFFmpeg() (string, string, error) {
 }
 
 func (m *LiveManager) Sources(force bool) ([]LiveSource, error) {
-	if runtime.GOOS != "windows" {
-		return []LiveSource{}, errors.New("实时采集仅支持 Windows（DirectShow）")
+	if runtime.GOOS != "windows" && runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
+		return []LiveSource{}, errors.New("当前平台不支持实时采集")
 	}
 	m.cacheMu.Lock()
 	if !force && time.Since(m.sourceAt) < 10*time.Second {
@@ -706,6 +722,29 @@ func (m *LiveManager) Sources(force bool) ([]LiveSource, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
+
+	var sources []LiveSource
+	switch runtime.GOOS {
+	case "windows":
+		sources, err = windowsCaptureSources(ctx, ff)
+	case "linux":
+		sources, err = linuxCaptureSources(ctx, ff)
+	case "darwin":
+		sources, err = darwinCaptureSources(ctx, ff)
+	}
+	if err != nil {
+		return nil, err
+	}
+	m.cacheMu.Lock()
+	m.sources = append([]LiveSource(nil), sources...)
+	m.sourceAt = time.Now()
+	m.cacheMu.Unlock()
+	return sources, nil
+}
+
+// windowsCaptureSources lists DirectShow video devices.  Kept separate so the
+// dshow-specific diagnostics stay byte-for-byte identical.
+func windowsCaptureSources(ctx context.Context, ff string) ([]LiveSource, error) {
 	cmd := exec.CommandContext(ctx, ff, "-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy")
 	configureChildProcess(cmd)
 	out, _ := cmd.CombinedOutput()
@@ -722,12 +761,95 @@ func (m *LiveManager) Sources(force bool) ([]LiveSource, error) {
 			continue
 		}
 		seen[name] = true
-		sources = append(sources, LiveSource{Name: name, Kind: "video"})
+		sources = append(sources, LiveSource{Name: name, Label: name, Kind: "video"})
 	}
-	m.cacheMu.Lock()
-	m.sources = append([]LiveSource(nil), sources...)
-	m.sourceAt = time.Now()
-	m.cacheMu.Unlock()
+	return sources, nil
+}
+
+// linuxCaptureSources lists V4L2 devices (capture cards, OBS Virtual Camera,
+// webcams) and, when an X server is present, the X11 display for CI/Xvfb
+// screen capture.  It reads sysfs instead of parsing ffmpeg output because
+// v4l2 device names are not exposed by `ffmpeg -list_devices`.
+func linuxCaptureSources(ctx context.Context, ff string) ([]LiveSource, error) {
+	var sources []LiveSource
+	entries, err := os.ReadDir("/sys/class/video4linux")
+	if err == nil {
+		for _, entry := range entries {
+			name := entry.Name()
+			if !strings.HasPrefix(name, "video") {
+				continue
+			}
+			device := filepath.Join("/dev", name)
+			if fi, err := os.Stat(device); err != nil || fi.IsDir() {
+				continue
+			}
+			label := ""
+			if data, err := os.ReadFile(filepath.Join("/sys/class/video4linux", name, "name")); err == nil {
+				label = strings.TrimSpace(string(data))
+			}
+			sources = append(sources, LiveSource{
+				Name:  "v4l2:" + device,
+				Label: label,
+				Kind:  "video",
+			})
+		}
+	}
+	// Nix's ffmpeg is built without libxcb, so x11grab is absent there. Only
+	// advertise the screen source when the selected ffmpeg can actually read
+	// it; capture cards keep working through V4L2.
+	if display := strings.TrimSpace(os.Getenv("DISPLAY")); display != "" && ffmpegHasInput(ctx, ff, "x11grab") {
+		sources = append(sources, LiveSource{
+			Name:  "x11grab:" + display,
+			Label: "Screen (" + display + ")",
+			Kind:  "screen",
+		})
+	}
+	return sources, nil
+}
+
+func ffmpegHasInput(ctx context.Context, ff, name string) bool {
+	listCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(listCtx, ff, "-hide_banner", "-devices")
+	configureChildProcess(cmd)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return false
+	}
+	return strings.Contains(string(out), name)
+}
+
+// darwinCaptureSources lists AVFoundation video devices.
+func darwinCaptureSources(ctx context.Context, ff string) ([]LiveSource, error) {
+	cmd := exec.CommandContext(ctx, ff, "-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", "")
+	configureChildProcess(cmd)
+	out, _ := cmd.CombinedOutput()
+	text := string(out)
+	re := regexp.MustCompile(`\[(\d+)\]\s+(.+?)\s*$`)
+	inVideo := false
+	var sources []LiveSource
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "AVFoundation video devices:") {
+			inVideo = true
+			continue
+		}
+		if strings.Contains(line, "AVFoundation audio devices:") {
+			inVideo = false
+			continue
+		}
+		if !inVideo {
+			continue
+		}
+		match := re.FindStringSubmatch(line)
+		if len(match) != 3 {
+			continue
+		}
+		sources = append(sources, LiveSource{
+			Name:  "avfoundation:" + match[1],
+			Label: strings.TrimSpace(match[2]),
+			Kind:  "video",
+		})
+	}
 	return sources, nil
 }
 
@@ -957,7 +1079,7 @@ func (m *LiveManager) preflightStart(s LiveSettings) error {
 		return errors.New("请选择采集源")
 	}
 	if !runtimeSupportedFor(s.SourceKind) {
-		return errors.New("实时采集仅支持 Windows（DirectShow）；请改用录像回放")
+		return errors.New("当前平台不支持实时采集；请改用录像回放")
 	}
 	if !livePortAvailable(s.Port) {
 		return fmt.Errorf("端口 %d 已被占用，请换一个端口", s.Port)
@@ -1060,7 +1182,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		return errors.New("请选择采集源")
 	}
 	if !runtimeSupportedFor(s.SourceKind) {
-		return errors.New("实时采集仅支持 Windows（DirectShow）；请改用录像回放")
+		return errors.New("当前平台不支持实时采集；请改用录像回放")
 	}
 	if !livePortAvailable(s.Port) {
 		return fmt.Errorf("端口 %d 已被占用，请换一个端口", s.Port)
@@ -1163,10 +1285,12 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 }
 
 func runtimeSupportedFor(kind string) bool {
-	if kind == "file" {
-		return runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "linux"
+	if kind != "live" && kind != "file" {
+		return false
 	}
-	return runtime.GOOS == "windows"
+	// Live capture uses DirectShow, V4L2/X11 or AVFoundation; file replay is
+	// plain ffmpeg and works on every supported desktop platform.
+	return runtime.GOOS == "windows" || runtime.GOOS == "darwin" || runtime.GOOS == "linux"
 }
 
 func (m *LiveManager) Stop() error {

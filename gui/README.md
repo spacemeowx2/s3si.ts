@@ -19,6 +19,29 @@ for newer `s3si-bundle-*` releases in the repository configured under
 **设置与更新** (default `spacemeowx2/s3si.ts`) and verifies every download
 against the SHA-256 in `manifest.json`.
 
+### NixOS
+
+The GUI is packaged from the same `.deb` that the release job publishes. A
+release tag rebuilds the derivation and commits the new version/hash, so the
+flake always points at a published installer:
+
+```sh
+# run without installing
+nix run github:spacemeowx2/s3si.ts
+
+# install into the user profile
+nix profile install github:spacemeowx2/s3si.ts
+
+# or, from a flake, add `inputs.s3si.url = "github:spacemeowx2/s3si.ts"` and
+# use `nixpkgs.overlays = [ inputs.s3si.overlays.default ];`
+```
+
+The wrapper supplies GTK 4, WebKitGTK 6.0, `glib-networking`, Deno, ffmpeg and
+`xdg-utils`, and patches the bundled Go binary with `autoPatchelfHook`. On
+NixOS live capture lists `/dev/video*` (V4L2 capture cards and OBS Virtual
+Camera) plus the X11 display when the selected ffmpeg has `x11grab`;
+recording replay works everywhere.
+
 ## How it works
 
 - **Deno is bundled.** `resources/<goos>-<goarch>/bin/deno(.exe)` is the
@@ -29,8 +52,8 @@ against the SHA-256 in `manifest.json`.
   browser source at `http://127.0.0.1:8765/`. The ~0.35 MB script tree ships in
   the installer; the ~24 MB ONNX models download on first use into
   `<user data>/runtime/live/` and are verified against the release manifest.
-  Live capture uses ffmpeg + DirectShow (Windows); other platforms can use the
-  recording replay mode. ffmpeg is not bundled: the live page can download the
+  Live capture uses ffmpeg + DirectShow (Windows), V4L2 or X11 (Linux) and
+  AVFoundation (macOS); every platform can also use the recording replay mode. ffmpeg is not bundled: the live page can download the
   pinned `ffmpeg-static` b6.0 GPL build into `<user data>/runtime/ffmpeg/` or
   use an installed binary. `onnxruntime-node` is fetched into
   `video-analyzer/node_modules` on first start.

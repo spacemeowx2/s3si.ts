@@ -1,5 +1,16 @@
 # s3si GUI
 
+## Unreleased
+
+- Live capture now works outside Windows: Linux lists V4L2 capture devices
+  (`/dev/video*`, including OBS Virtual Camera) and an X11 display when the
+  selected ffmpeg has `x11grab`; macOS lists AVFoundation devices. DirectShow
+  behaviour on Windows is unchanged, and recording replay still works on every
+  platform.
+- Ship a Nix flake and `s3si-gui` derivation built from the released `.deb`.
+  The release workflow pins the new version and hash and verifies the package
+  with `nix build` before committing it.
+
 ## 0.5.1
 
 - Fix the live overlay layout editor: module toggles, compact and reset now sit

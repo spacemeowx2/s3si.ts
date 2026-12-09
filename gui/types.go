@@ -190,10 +190,13 @@ type OverlayLayout struct {
 	Modules OverlayModules `json:"modules"`
 }
 
-// LiveSource is one capture device reported by ffmpeg's DirectShow list.
+// LiveSource is one capture device reported by the platform backend.
 type LiveSource struct {
+	// Name is the canonical value persisted in settings, e.g. "v4l2:/dev/video0".
 	Name string `json:"name"`
-	Kind string `json:"kind"`
+	// Label is the human-readable device name; falls back to Name in the UI.
+	Label string `json:"label"`
+	Kind  string `json:"kind"`
 }
 
 // LiveModel progress is shown while models download on demand.
