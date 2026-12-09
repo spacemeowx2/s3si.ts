@@ -120,8 +120,10 @@ npm run dev            # mygo dev: rebuild and relaunch on Go changes
 
 The window is native UI drawn by MyGo from Go, so there is no Vite server,
 frontend build or webview for the main window. Run the view tests with
-`go test ./...`; they render the profiles and live pages, switch tabs and open
-the dialogs in `ui.Tester` without opening a window.
+`go test ./...`; they render the profiles, battles and live pages, switch tabs,
+open every dialog and fuzz the views in `ui.Tester` without opening a window.
+`npm run generate:game-data` refreshes `game-data.json` from the public
+SplatNet locale files when the game adds stages or weapons.
 
 ## Building installers
 
@@ -185,8 +187,12 @@ gui/
   resources/         icon, tray icon, bundled Deno, s3si and live scripts
   scripts/           fetch-deno.ts, build-s3si.ts, build-live.ts
   ui_app.go          native window shell, sidebar, events and toasts
-  ui_profiles.go     profile header, overview, settings and logs
+  ui_profiles.go     profile header, status console, settings and quick setup
+  ui_battles.go      battle history, localization and battle detail dialog
+  ui_diagnostics.go  diagnostics dialog and issue filtering
+  ui_palette.go      ⌘K command palette, shortcuts and hotkeys
   ui_live.go         live overlay workspace, layout editor and replay
+  game-data.json     localized stages, rules, weapons and bosses
   ui_dialogs.go      create, consent, login, delete and update dialogs
   ui_theme.go        cards, stat tiles, status dots and spacing
   ui_i18n.go         embedded dictionaries and backend message translation

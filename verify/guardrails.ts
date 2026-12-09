@@ -421,6 +421,21 @@ export async function checkNativeUIArchitecture(
     }
   }
 
+  for (const required of ["game-data.json", "history.go"]) {
+    if (!(await exists(join(guiDir, required)))) {
+      findings.push({
+        ruleId: "NATIVE-UI-BATTLE-DATA",
+        severity: "error",
+        file: `gui/${required}`,
+        message: `Native battle UI data is missing: gui/${required}.`,
+        why:
+          "The battles tab localizes SplatNet IDs from game-data.json and reads records through history.go. Without them the tab cannot render real battles.",
+        fix:
+          "Restore gui/history.go and run `cd gui && npm run generate:game-data` for gui/game-data.json.",
+      });
+    }
+  }
+
   const testPath = join(guiDir, "ui_native_test.go");
   if (!(await exists(testPath))) {
     findings.push({

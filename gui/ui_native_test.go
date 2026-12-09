@@ -44,6 +44,8 @@ func TestNativeProfilesViewRenders(t *testing.T) {
 	if _, err := c.CreateProfile("Ada"); err != nil {
 		t.Fatal(err)
 	}
+	c.ui.history.Set(syntheticHistory())
+	c.ui.historyLoading.Set(false)
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 760)
 	if !tt.HasText("Profiles") {
 		t.Fatal("profiles heading is missing")
@@ -71,6 +73,58 @@ func TestNativeLiveViewRenders(t *testing.T) {
 
 // TestNativeRenderScreenshot writes a PNG so a reviewer can look at the
 // window without running the app.
+func syntheticHistory() *HistoryView {
+	now := time.Now().UTC().Format(time.RFC3339)
+	ratio := 0.5245
+	score := 100
+	return &HistoryView{
+		Total: 3,
+		Items: []BattleRecord{
+			{
+				ID: "a", Kind: "VS", PlayedAt: now, Mode: "BANKARA",
+				Rule: "Splat Zones", Stage: "Scorch Gorge", Result: "WIN",
+				Duration: 185, Kills: 9, Deaths: 3, Assists: 2, Specials: 4,
+				Weapon: "Splattershot", WeaponID: "", Awards: []string{"Splatfest"},
+				MyTeam: BattleTeam{Judgement: "WIN", PaintRatio: &ratio, Players: []BattlePlayer{
+					{Name: "Ada", IsMyself: true, Weapon: "Splattershot", Kills: 9, Deaths: 3, Assists: 2, Specials: 4, Paint: 980},
+				}},
+				OtherTeams: []BattleTeam{{Judgement: "LOSE", PaintRatio: &ratio, Players: []BattlePlayer{
+					{Name: "Rival", Weapon: "Splat Roller", Kills: 4, Deaths: 6, Paint: 720},
+				}}},
+			},
+			{ID: "b", Kind: "VS", PlayedAt: now, Mode: "X_MATCH", Rule: "Tower Control",
+				Stage: "Museum d'Alfonsino", Result: "LOSE", Duration: 210, Kills: 4, Deaths: 7,
+				Weapon: "Splash-o-matic", MyTeam: BattleTeam{Judgement: "LOSE", Score: &score}},
+			{ID: "c", Kind: "COOP", PlayedAt: now, Mode: "REGULAR", Result: "CLEARED",
+				Cleared: true, GoldenEggs: 42, PowerEggs: 1200, Grade: "Eggsecutive VP",
+				Boss: "Horrorboros", Waves: 3, MyTeam: BattleTeam{},
+				Members: []CoopMember{{Name: "Ada", Weapon: "Splattershot", GoldenEggs: 18, PowerEggs: 500, Rescues: 2, Defeated: 30}}},
+		},
+	}
+}
+
+func TestNativeHistoryRowsAndDetail(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	c.ui.history.Set(syntheticHistory())
+	c.ui.historyLoading.Set(false)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if err := tt.Click("战绩"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("真格区域") && !tt.HasText("真格塔楼") {
+		t.Fatalf("battle rows missing: %q", tt.Texts())
+	}
+	if err := tt.Click("真格区域"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("击杀") || !tt.HasText("斯普拉射击枪") {
+		t.Fatalf("battle detail missing: %q", tt.Texts())
+	}
+}
+
 func TestNativeRenderScreenshot(t *testing.T) {
 	if os.Getenv("S3SI_NATIVE_SHOT") == "" {
 		t.Skip("set S3SI_NATIVE_SHOT=dir to write screenshots")
@@ -84,6 +138,8 @@ func TestNativeRenderScreenshot(t *testing.T) {
 	if _, err := c.CreateProfile("Ada"); err != nil {
 		t.Fatal(err)
 	}
+	c.ui.history.Set(syntheticHistory())
+	c.ui.historyLoading.Set(false)
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 760)
 	if err := writePNG(filepath.Join(dir, "profiles.png"), tt.Image()); err != nil {
 		t.Fatal(err)
@@ -96,6 +152,13 @@ func TestNativeRenderScreenshot(t *testing.T) {
 	dark.SetDark(true)
 	dark.Frame()
 	if err := writePNG(filepath.Join(dir, "profiles-dark.png"), dark.Image()); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := c.ui.selectedProfile(); ok {
+		c.ui.dismissQuickSetup(p.ID)
+	}
+	console := ui.NewTester(c.ui.viewRoot, 1120, 760)
+	if err := writePNG(filepath.Join(dir, "console.png"), console.Image()); err != nil {
 		t.Fatal(err)
 	}
 	settings := defaultLiveSettings()
@@ -127,12 +190,38 @@ func TestNativeRenderScreenshot(t *testing.T) {
 	if err := writePNG(filepath.Join(dir, "settings.png"), tt3.Image()); err != nil {
 		t.Fatal(err)
 	}
-	if err := tt3.Click("日志"); err != nil {
+	c.ui.history.Set(syntheticHistory())
+	c.ui.historyLoading.Set(false)
+	if err := tt3.Click("战绩"); err != nil {
 		t.Fatal(err)
 	}
-	if err := writePNG(filepath.Join(dir, "logs.png"), tt3.Image()); err != nil {
+	tt3.Frame()
+	if err := writePNG(filepath.Join(dir, "battles.png"), tt3.Image()); err != nil {
 		t.Fatal(err)
 	}
+	if err := tt3.Click("概览"); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := c.ui.selectedProfile(); ok {
+		c.ui.openDiagnostics(p.ID)
+	}
+	tt3.Frame()
+	if err := writePNG(filepath.Join(dir, "diagnostics.png"), tt3.Image()); err != nil {
+		t.Fatal(err)
+	}
+	c.ui.diagnosticsOpen.Set(false)
+	c.ui.paletteOpen.Set(true)
+	tt3.Frame()
+	if err := writePNG(filepath.Join(dir, "palette.png"), tt3.Image()); err != nil {
+		t.Fatal(err)
+	}
+	c.ui.paletteOpen.Set(false)
+	c.ui.shortcutsOpen.Set(true)
+	tt3.Frame()
+	if err := writePNG(filepath.Join(dir, "shortcuts.png"), tt3.Image()); err != nil {
+		t.Fatal(err)
+	}
+	c.ui.shortcutsOpen.Set(false)
 	if err := tt3.Click("设置与更新"); err != nil {
 		t.Fatal(err)
 	}
@@ -197,9 +286,10 @@ func TestNativeProfileStatusUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	c.ui.dismissQuickSetup(profile.ID)
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 760)
 	if !tt.HasText("尚未登录") {
-		t.Fatalf("initial status missing: %q", tt.Texts())
+		t.Fatalf("status console missing: %q", tt.Texts())
 	}
 	if err := c.SetEnabled(profile.ID, false); err != nil {
 		t.Fatal(err)
@@ -215,6 +305,8 @@ func TestNativeTabsAndDialogs(t *testing.T) {
 	if _, err := c.CreateProfile("Ada"); err != nil {
 		t.Fatal(err)
 	}
+	c.ui.history.Set(syntheticHistory())
+	c.ui.historyLoading.Set(false)
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 760)
 
 	if err := tt.Click("新建 Profile"); err != nil {
@@ -234,11 +326,11 @@ func TestNativeTabsAndDialogs(t *testing.T) {
 		t.Fatalf("settings tab did not render: %q", tt.Texts())
 	}
 
-	if err := tt.Click("日志"); err != nil {
+	if err := tt.Click("战绩"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("运行日志") {
-		t.Fatalf("logs tab did not render: %q", tt.Texts())
+	if !tt.HasText("来自本机导出的对战文件") {
+		t.Fatalf("battles tab did not render: %q", tt.Texts())
 	}
 
 	if err := tt.Click("实时识别"); err != nil {
@@ -272,6 +364,8 @@ func TestNativeViewFuzz(t *testing.T) {
 	if _, err := c.CreateProfile("Ada"); err != nil {
 		t.Fatal(err)
 	}
+	c.ui.history.Set(syntheticHistory())
+	c.ui.historyLoading.Set(false)
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 760)
 	rng := rand.New(rand.NewSource(7))
 	widths := []float32{880, 960, 1120, 1280}
@@ -334,5 +428,29 @@ func TestNativeQuickSetupDismissPersists(t *testing.T) {
 	again := NewAppUI(c, &Service{core: c})
 	if !again.dismissed[profile.ID] {
 		t.Fatal("dismissal did not load from disk")
+	}
+}
+
+func TestNativePaletteAndShortcuts(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 760)
+	if err := tt.Click("命令"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("前往战绩") || !tt.HasText("新建 Profile") {
+		t.Fatalf("palette commands missing: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
+	if tt.HasText("前往战绩") {
+		t.Fatal("palette did not close on escape")
+	}
+	tt.Key(ui.Shift, ui.KeySlash)
+	tt.Frame()
+	if !tt.HasText("键盘快捷键") {
+		t.Fatalf("shortcut sheet missing: %q", tt.Texts())
 	}
 }
