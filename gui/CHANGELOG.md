@@ -1,6 +1,6 @@
 # s3si GUI
 
-## Unreleased
+## 0.6.0
 
 - Live capture now works outside Windows: Linux lists V4L2 capture devices
   (`/dev/video*`, including OBS Virtual Camera) and an X11 display when the
