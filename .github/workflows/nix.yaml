@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   build:
@@ -21,7 +22,51 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
+
+      - name: Read prepared release metadata
+        id: prepared
+        run: |
+          if [ -f nix/release-artifact.json ]; then
+            if [ "$(jq -r .runId nix/release-artifact.json)" = "null" ]; then
+              echo "::error::nix/release-artifact.json has no runId; run the Prepare release workflow and re-run prepare:release."
+              exit 1
+            fi
+            echo "present=true" >> "$GITHUB_OUTPUT"
+            echo "run_id=$(jq -r .runId nix/release-artifact.json)" >> "$GITHUB_OUTPUT"
+            echo "artifact=$(jq -r .artifact nix/release-artifact.json)" >> "$GITHUB_OUTPUT"
+            echo "sha256=$(jq -r .sha256 nix/release-artifact.json)" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download the prepared .deb
+        if: steps.prepared.outputs.present == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p prepared
+          gh run download "${{ steps.prepared.outputs.run_id }}" \
+            -n "${{ steps.prepared.outputs.artifact }}" \
+            -D prepared
+          deb="$(find prepared -name '*.deb' -print -quit)"
+          if [ -z "$deb" ]; then
+            echo "::error::the prepared artifact did not contain a .deb"
+            exit 1
+          fi
+          echo "${{ steps.prepared.outputs.sha256 }}  $deb" | sha256sum -c -
+          echo "S3SI_DEB=$PWD/$deb" >> "$GITHUB_ENV"
+
       - name: Build the NixOS package
-        run: nix build .#s3si-gui --print-build-logs
+        run: |
+          if [ -n "${S3SI_DEB:-}" ]; then
+            nix build --impure --expr "
+              let
+                flake = builtins.getFlake (toString $PWD);
+                pkgs = flake.inputs.nixpkgs.legacyPackages.x86_64-linux;
+                debSrc = builtins.path { path = $S3SI_DEB; name = \"s3si.deb\"; };
+              in pkgs.callPackage $PWD/nix/s3si-gui.nix { inherit debSrc; }
+            " --print-build-logs
+          else
+            nix build .#s3si-gui --print-build-logs
+          fi
+
       - name: Check the flake
         run: nix flake check --no-build

@@ -21,9 +21,10 @@ against the SHA-256 in `manifest.json`.
 
 ### NixOS
 
-The GUI is packaged from the same `.deb` that the release job publishes. A
-release tag rebuilds the derivation and commits the new version/hash, so the
-flake always points at a published installer:
+The Nix package pins the `.deb` that the release publishes. The release PR
+prebuilds that exact `.deb`, pins its SHA-256 in `nix/s3si-gui.nix`, and the tag
+workflow reuses the same bytes instead of rebuilding, so the flake and the
+published installer always match:
 
 ```sh
 # run without installing
@@ -137,8 +138,27 @@ signed with `deno.entitlements` so V8 can JIT under the hardened runtime; set
 
 Releases are built by `.github/workflows/gui.yaml`:
 
-- Push a `shell-v*` tag to build all platforms and attach them to one GitHub
-  release.
+- Open one release PR with the code and `CHANGELOG.md` changes.
+- Run the **Prepare release** workflow on that branch:
+
+  ```sh
+  gh workflow run prepare-release.yaml -f version=0.9.0 --ref <branch>
+  ```
+
+- Download the prepared `.deb`, pin its hash, and record the artifact in the
+  same PR:
+
+  ```sh
+  cd gui
+  npm run prepare:release -- --version 0.9.0 --run-id <run-id>
+  git add ../nix/s3si-gui.nix ../nix/release-artifact.json
+  git commit -m "chore(gui): release shell-v0.9.0"
+  ```
+
+  The Nix check builds that exact `.deb`; no separate Nix PR is opened.
+- Merge the PR and push the `shell-v*` tag. The tag workflow builds the other
+  platforms, reuses the prepared `.deb` (verifying its SHA-256), and publishes
+  one GitHub release.
 - Push an `s3si-bundle-*` tag to bundle and publish the uploader only.
 
 ## Project layout
