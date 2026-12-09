@@ -188,7 +188,7 @@ var (
 	)
 	// Buttons follow .btn: 34 high, 13 of side padding, 10 corner radius.
 	styleButton = s.Of(
-		s.AlignSelf(s.Start),
+		s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center),
 		s.Height(34), s.Padding(0, 13), s.Radius(10), s.FontSize(12.5),
 		s.FontWeight(s.Semibold),
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
@@ -341,19 +341,26 @@ func chip(label string, accent bool) ui.Element {
 	if accent {
 		style = styleChipAccent
 	}
-	return ui.Text(label).Style(style)
+	return ui.Row().Style(style, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(label)
+	})
 }
 
 func chipMuted(label string) ui.Element {
-	return ui.Text(label).Style(styleChipMuted)
+	return ui.Row().Style(styleChipMuted, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+		ui.Text(label)
+	})
 }
 
 func chipOK(label string) ui.Element {
-	return ui.Text(label).Style(
+	return ui.Row().Style(
 		styleChip,
 		s.Background(okSoft()),
 		s.TextColor(s.Palette.Success),
-	)
+		s.Align(s.Center), s.Justify(s.Center),
+	).Children(func() {
+		ui.Text(label)
+	})
 }
 
 func textButton(label string, fn func()) ui.Element {

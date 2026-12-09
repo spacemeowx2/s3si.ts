@@ -774,7 +774,7 @@ func (a *AppUI) titleBar() {
 		ui.Spacer()
 		ui.Row().Style(styleRow).Children(func() {
 			ui.Button("").Label(T(a.lang, "command.open", nil)).Style(
-				s.Height(26), s.Padding(0, 7, 0, 9), s.Radius(8), s.Gap(7),
+				s.Height(26), s.Padding(0, 7, 0, 9), s.Radius(8), s.Gap(7), s.Align(s.Center), s.Justify(s.Center),
 				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 				s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.7), s.RGBA(20, 24, 33, 0.7))),
 				s.TextColor(s.Palette.TextMuted), s.FontSize(11.5), s.FontWeight(s.Medium),
@@ -884,7 +884,7 @@ func (a *AppUI) sidebar() {
 		})
 
 		ui.Button("").Label(T(a.lang, "nav.newProfile", nil)).Style(
-			s.Width(s.Fill), s.Height(40), s.Radius(12),
+			s.Width(s.Fill), s.Height(40), s.Radius(12), s.Align(s.Center), s.Justify(s.Center),
 			s.Background(s.Transparent), s.BorderWidth(1), s.BorderStyle(s.Dashed),
 			s.BorderColor(s.Palette.BorderStrong),
 			s.TextColor(s.Palette.TextMuted), s.FontSize(13), s.FontWeight(s.Semibold),

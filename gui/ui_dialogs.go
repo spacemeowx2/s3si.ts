@@ -432,12 +432,14 @@ func (a *AppUI) updateDialog() {
 								return TB(a.lang, source)
 							}).Style(styleSmallMuted)
 						})
-						ui.Text(func() string {
-							if a.runtime.Get().UpdateAvailable {
-								return T(a.lang, "update.hasUpdate", nil)
-							}
-							return T(a.lang, "update.ready", nil)
-						}).Style(styleBadge)
+						ui.Row().Style(styleBadge, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+							ui.Text(func() string {
+								if a.runtime.Get().UpdateAvailable {
+									return T(a.lang, "update.hasUpdate", nil)
+								}
+								return T(a.lang, "update.ready", nil)
+							}).Style(s.FontSize(11), s.FontWeight(s.Semibold))
+						})
 					})
 					kvRow("Deno", func() string { return defaultString(a.runtime.Get().DenoVersion, T(a.lang, "common.unknown", nil)) })
 					kvRow("GUI", func() string { return "v" + defaultString(a.runtime.Get().ShellVersion, "0.0.0") })
