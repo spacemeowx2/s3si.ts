@@ -201,7 +201,7 @@ const FEED_STRIDE = 4;
 const TIMER_STRIDE = 5;
 const DEATH_STRIDE = 5;
 /**
- * Hold a localized personal-death feed row as banner evidence for this long.
+ * Hold a Japanese personal-death feed row as banner evidence for this long.
  * The row itself can be unreadable for a tick or fade before the respawn, and
  * letting the HMM drop out of `dead` re-counts the same death on re-entry.
  */
@@ -272,7 +272,7 @@ export class LivePipeline {
   #frames = 0;
   #feedSig = -1;
   #lastFeedOcrT = -Infinity;
-  /** Localized personal death row seen; banner evidence stays true until then. */
+  /** Japanese personal death row seen; banner evidence stays true until then. */
   #feedDeathUntil = -Infinity;
   /** Bright-text signature of the last checked death banner. */
   #deathSig = -1;
@@ -592,14 +592,15 @@ export class LivePipeline {
         // name; the row tracker's identity window drops the one already
         // counted, so the clipped row that is genuinely new still counts.
         //
-        // The localized death banner (`やられた!` / `Splatted by ...!`) sits
-        // outside the DEATH box, so its feed row is the only death evidence.
-        // Only a personal death row may become banner evidence; a teammate
-        // death starts with a subject (`<mate> が ...` / `<mate> ... by`).
-        // Chinese keeps the old banner-only path.
+        // The Japanese death banner (`やられた!`) sits outside the DEATH box,
+        // so its personal feed row is the only death evidence.  English deaths
+        // are inside DEATH (`Splatted by ...!`) and are parsed there; the en
+        // kill feed contains no death rows.  A teammate death row starts with
+        // a subject (`<mate> が ...`) and is not personal evidence.  Chinese
+        // keeps the old banner-only path.
         const lang = this.#ocr.uiLang;
-        const localizedDeath = lang === "ja" || lang === "en";
-        const personalDeath = localizedDeath &&
+        const feedDeathLanguage = lang === "ja";
+        const personalDeath = feedDeathLanguage &&
           rows.some((item) =>
             item.marker === "death" && isPersonalDeath(item.text, lang)
           );
@@ -608,7 +609,7 @@ export class LivePipeline {
         }
         const marked = rows.filter((item) =>
           (item.marker === "kill" && item.victim) ||
-          (localizedDeath && item.marker === "death" &&
+          (feedDeathLanguage && item.marker === "death" &&
             isPersonalDeath(item.text, lang))
         );
         this.#cache.feed = marked.length
@@ -905,8 +906,8 @@ export class LivePipeline {
     // classify as `map_open` with `hud === false`), so the map is a valid
     // banner surface: unknown until the banner text is read, not "absent".
     if (feedDeath) {
-      // Localized death banners (`やられた!` / `Splatted by ...!`) sit outside
-      // the DEATH box; their feed row is the authoritative banner evidence.
+      // A Japanese personal death row sits outside the DEATH box, so its feed
+      // row is the authoritative banner evidence.
       deathBanner = true;
     } else if (active && (hud !== false || map === true)) {
       if (deathFresh && death.visible) deathBanner = true;

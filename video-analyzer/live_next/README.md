@@ -64,14 +64,17 @@ let the first readable feed row choose. The localized feed verbs are
 `<name> を たおした!` / `やられた!` (ja) and `Splatted <name>!` /
 `Splatted by <name>!` (en); player names stay arbitrary. ja/en feed text starts
 at x≈816 in the real recordings, so it is read from x=800 instead of the Chinese
-855 px column; the tight line box is not allowed to move it right again. The
-localized personal-death banner (`やられた!` / `Splatted by ...!`) also sits
-outside the `DEATH` box, so its feed row is passed to the HMM as banner
-evidence. Teammate death rows (`<mate> が ...` / `<mate> was splatted
-by ...`)
-are not personal evidence. A 3.5 s death-start dedupe applies to every language:
-if the HMM re-enters `dead` after a blink, the same death is not counted twice.
-Chinese keeps the old banner-only path.
+855 px column; the tight line box is not allowed to move it right again.
+
+Death evidence is language-specific. The Japanese `やられた!` banner sits
+outside the `DEATH` box, so its personal feed row is passed to the HMM as banner
+evidence (teammate rows with `が` are excluded). The English `Splatted by ...!`
+banner is inside `DEATH` and is parsed there; PP-OCRv5 often drops the spaces
+(`Splattedbythe Rainmaker!`), and a first wrapped line of just `Splatted by` is
+already a personal death. English kill feeds contain no death rows. A 3.5 s
+death-start dedupe applies to every language: if the HMM re-enters `dead` after
+a blink, the same death is not counted twice. Chinese keeps the old banner-only
+path.
 
 ## Commands
 

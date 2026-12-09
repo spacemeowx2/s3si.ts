@@ -926,7 +926,7 @@ function victimFromJapanese(text: string): string | null {
 
 function victimFromEnglish(text: string): string | null {
   const spaced = text.normalize("NFKC").replace(/\s+/g, " ").trim();
-  let match = spaced.match(/platted\s+by\s*(.+?)\s*[!！?？]*$/i);
+  let match = spaced.match(/platted\s*by\s*(.*?)\s*[!！?？]*$/i);
   if (match) return cleanVictim(match[1]);
   match = spaced.match(/platted\s*(.+?)\s*[!！?？]*$/i);
   if (match) return cleanVictim(match[1]);
@@ -944,7 +944,7 @@ function victimFromEnglish(text: string): string | null {
 export function isPersonalDeath(text: string, lang: UiLang): boolean {
   const normalized = text.normalize("NFKC").trim();
   if (lang === "en") {
-    return /^[\s\p{P}\p{S}]*s?platted\s+by\b/iu.test(normalized);
+    return /^[\s\p{P}\p{S}]*s?platted\s*by/iu.test(normalized);
   }
   if (lang === "ja") {
     const compact = normalized.replace(/\s+/g, "");
@@ -1089,7 +1089,11 @@ function parseDeathEnglish(lines: string[], confidence: number): DeathReading {
   if (!spaced) {
     return { kind: null, value: null, text, confidence, rejected: true };
   }
-  const match = spaced.match(/\bs?platted\s+by\s*(.+?)\s*[!！?？]*$/i);
+  // The game draws `Splatted by <weapon>!`; PP-OCRv5 often drops the spaces
+  // (`Splattedbythe Rainmaker!`), so accept zero whitespace around `by`.
+  // A line that is only `Splatted by` / `Splattedby` is still a personal death
+  // and must not wait for the wrapped weapon line.
+  const match = spaced.match(/platted\s*by\s*(.*)$/i);
   if (match) {
     return {
       kind: "player",
@@ -1212,7 +1216,7 @@ export function marker(text: string, lang: UiLang = "zh-Hans"): string | null {
   }
   if (lang === "en") {
     if (/\bassist(?:ed)?\b/i.test(text)) return "assist";
-    if (/platted\s+by/i.test(text)) return "death";
+    if (/platted\s*by/i.test(text)) return "death";
     if (/platted/i.test(text)) return "kill";
     return null;
   }

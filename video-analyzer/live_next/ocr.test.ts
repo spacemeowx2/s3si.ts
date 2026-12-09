@@ -134,6 +134,7 @@ Deno.test("marker recognises the Japanese kill and death grammar", () => {
 Deno.test("marker recognises the English kill and death grammar", () => {
   assertEquals(marker("Splatted むらさ~ず!", "en"), "kill");
   assertEquals(marker("Splatted by むらさ~ず!", "en"), "death");
+  assertEquals(marker("Splattedby CustomHydraSplatling!", "en"), "death");
   assertEquals(marker("Assisted by X", "en"), "assist");
   // The old x=855 crop cut the leading S; the raw row is still a kill.
   assertEquals(marker("plattedし!", "en"), "kill");
@@ -157,6 +158,10 @@ Deno.test("victimFromText extracts Japanese names before the verb", () => {
 Deno.test("victimFromText extracts English names after Splatted", () => {
   assertEquals(victimFromText("Splatted むらさ~ず!", null, "en"), "むらさ~ず");
   assertEquals(victimFromText("Splatted by X!", null, "en"), "X");
+  assertEquals(
+    victimFromText("Splattedbythe Rainmaker!", null, "en"),
+    "the Rainmaker",
+  );
   assertEquals(victimFromText("plattedし!", null, "en"), "し");
   assertEquals(victimFromText("Splatted", null, "en"), null);
 });
@@ -181,6 +186,23 @@ Deno.test("parseDeath handles English death banners", () => {
   assertEquals(reading.kind, "player");
   assertEquals(reading.value, "X");
   assertEquals(reading.rejected, false);
+  // Real PP-OCRv5 drops spaces: Splatted by Custom Hydra Splatling!
+  const noSpace = parseDeath(
+    ["福卡光 Splattedby CustomHydraSplatling!"],
+    0.9,
+    "en",
+  );
+  assertEquals(noSpace.kind, "player");
+  assertEquals(noSpace.value, "CustomHydraSplatling");
+  assertEquals(
+    parseDeath(["Splattedbythe Rainmaker!"], 0.9, "en").value,
+    "the Rainmaker",
+  );
+  // The first wrapped line is already enough; do not wait for the weapon line.
+  const firstLine = parseDeath(["Splatted by"], 0.9, "en");
+  assertEquals(firstLine.kind, "player");
+  assertEquals(firstLine.value, null);
+  assertEquals(firstLine.rejected, false);
   assertEquals(parseDeath(["Splatted by", "X!"], 0.9, "en").value, "X");
   assertEquals(parseDeath([], 0.9, "en").rejected, true);
 });
@@ -198,6 +220,7 @@ Deno.test("detectUiLang votes only on verbs, not victim names", () => {
   assertEquals(detectUiLang("しかいちょうソリース を たおした!"), "ja");
   assertEquals(detectUiLang("Splatted むらさ~ず!"), "en");
   assertEquals(detectUiLang("Splatted by むらさ~ず!"), "en");
+  assertEquals(detectUiLang("Splattedby CustomHydraSplatling!"), "en");
   assertEquals(detectUiLang("击倒了すみだか"), "zh-Hans");
   assertEquals(detectUiLang("擊倒了すみだか"), "zh-Hant");
   assertEquals(detectUiLang("すみだか"), null);
@@ -238,6 +261,7 @@ Deno.test("isPersonalDeath rejects teammate death rows", () => {
   assertEquals(isPersonalDeath("くうん に やられた!", "ja"), true);
   assertEquals(isPersonalDeath("A が B に やられた!", "ja"), false);
   assertEquals(isPersonalDeath("Splatted by X!", "en"), true);
+  assertEquals(isPersonalDeath("Splattedby X!", "en"), true);
   assertEquals(isPersonalDeath("Y was splatted by X!", "en"), false);
   assertEquals(isPersonalDeath("Splatted X!", "en"), false);
   assertEquals(isPersonalDeath("被玩家A击倒", "zh-Hans"), false);
