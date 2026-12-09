@@ -261,62 +261,64 @@ func (a *AppUI) paletteDialog() {
 				}).Style(s.Grow(1), s.Background(s.Transparent), s.BorderWidth(0)).Focus()
 				kbd(ui.ShortcutText(ui.Cmd, ui.KeyK))
 			})
-			cmds := a.filteredCommands()
-			ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(400)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
-					if len(cmds) == 0 {
-						ui.Column().Style(s.Align(s.Center), s.Gap(4), s.Padding(28, 12)).Children(func() {
-							ui.Text(T(a.lang, "command.empty", nil)).Style(s.FontSize(13), s.FontWeight(s.Semibold))
-							ui.Text(T(a.lang, "command.emptyHint", nil)).Style(s.FontSize(11.5), s.TextColor(dimText()))
-						})
-					}
-					limit := len(cmds)
-					if limit > 12 {
-						limit = 12
-					}
-					for i := 0; i < limit; i++ {
-						cmd := cmds[i]
-						idx := i
-						rowStyle := s.Of(
-							s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(9), s.Align(s.Center),
-							s.Padding(8, 10), s.Radius(8), s.Cursor(s.CursorPointer),
-							s.Background(s.Transparent), s.BorderWidth(0),
-							s.Hover(s.Background(s.Palette.SurfaceHover)),
-							s.Dynamic(func() s.Attr {
-								if a.paletteIndex.Get() == idx {
-									return s.Background(s.Palette.SurfaceHover)
-								}
-								return s.Attr{}
-							}),
-						)
-						ui.Button("").Label(cmd.Label).Style(rowStyle).Disabled(cmd.Disabled).OnClick(func() {
-							a.paletteIndex.Set(idx)
-							a.runCommand(cmd)
-						}).Children(func() {
-							if cmd.Icon != nil {
-								ui.Icon(cmd.Icon).Style(icon16, s.TextColor(dimText()))
-							}
-							ui.Column().Style(s.Gap(1), s.Grow(1), s.MinWidth(0)).Children(func() {
-								ui.Text(cmd.Label).Style(
-									s.FontSize(12.5), s.FontWeight(s.Semibold),
-									s.Dynamic(func() s.Attr {
-										if cmd.Disabled {
-											return s.TextColor(dimText())
-										}
-										return s.Attr{}
-									}),
-								)
-								detail := cmd.Group
-								if cmd.Hint != "" {
-									detail += " · " + cmd.Hint
-								}
-								ui.Text(detail).Style(s.FontSize(10.5), s.TextColor(dimText()), s.NoWrap(true), s.Ellipsis("…"))
+			ui.Dynamic(func() {
+				cmds := a.filteredCommands()
+				ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(400)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(1)).Children(func() {
+						if len(cmds) == 0 {
+							ui.Column().Style(s.Align(s.Center), s.Gap(4), s.Padding(28, 12)).Children(func() {
+								ui.Text(T(a.lang, "command.empty", nil)).Style(s.FontSize(13), s.FontWeight(s.Semibold))
+								ui.Text(T(a.lang, "command.emptyHint", nil)).Style(s.FontSize(11.5), s.TextColor(dimText()))
 							})
-							if cmd.Shortcut != "" {
-								kbd(cmd.Shortcut)
-							}
-						})
-					}
+						}
+						limit := len(cmds)
+						if limit > 12 {
+							limit = 12
+						}
+						for i := 0; i < limit; i++ {
+							cmd := cmds[i]
+							idx := i
+							rowStyle := s.Of(
+								s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(9), s.Align(s.Center),
+								s.Padding(8, 10), s.Radius(8), s.Cursor(s.CursorPointer),
+								s.Background(s.Transparent), s.BorderWidth(0),
+								s.Hover(s.Background(s.Palette.SurfaceHover)),
+								s.Dynamic(func() s.Attr {
+									if a.paletteIndex.Get() == idx {
+										return s.Background(s.Palette.SurfaceHover)
+									}
+									return s.Attr{}
+								}),
+							)
+							ui.Button("").Label(cmd.Label).Style(rowStyle).Disabled(cmd.Disabled).OnClick(func() {
+								a.paletteIndex.Set(idx)
+								a.runCommand(cmd)
+							}).Children(func() {
+								if cmd.Icon != nil {
+									ui.Icon(cmd.Icon).Style(icon16, s.TextColor(dimText()))
+								}
+								ui.Column().Style(s.Gap(1), s.Grow(1), s.MinWidth(0)).Children(func() {
+									ui.Text(cmd.Label).Style(
+										s.FontSize(12.5), s.FontWeight(s.Semibold),
+										s.Dynamic(func() s.Attr {
+											if cmd.Disabled {
+												return s.TextColor(dimText())
+											}
+											return s.Attr{}
+										}),
+									)
+									detail := cmd.Group
+									if cmd.Hint != "" {
+										detail += " · " + cmd.Hint
+									}
+									ui.Text(detail).Style(s.FontSize(10.5), s.TextColor(dimText()), s.NoWrap(true), s.Ellipsis("…"))
+								})
+								if cmd.Shortcut != "" {
+									kbd(cmd.Shortcut)
+								}
+							})
+						}
+					})
 				})
 			})
 			ui.Text(T(a.lang, "command.hint", nil)).Style(

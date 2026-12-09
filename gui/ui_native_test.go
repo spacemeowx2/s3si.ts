@@ -333,6 +333,22 @@ func TestNativeTabsAndDialogs(t *testing.T) {
 		t.Fatalf("battles tab did not render: %q", tt.Texts())
 	}
 
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	menu := tt.Menu()
+	found := false
+	for _, item := range menu {
+		if item == "诊断与日志" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("profile menu missing diagnostics: %v", menu)
+	}
+	tt.CloseMenu()
+	tt.Frame()
+
 	if err := tt.Click("实时识别"); err != nil {
 		t.Fatal(err)
 	}
@@ -442,6 +458,11 @@ func TestNativePaletteAndShortcuts(t *testing.T) {
 	}
 	if !tt.HasText("前往战绩") || !tt.HasText("新建 Profile") {
 		t.Fatalf("palette commands missing: %q", tt.Texts())
+	}
+	tt.Type("直播")
+	tt.Frame()
+	if !tt.HasText("打开直播工作台") || tt.HasText("删除 profile") {
+		t.Fatalf("palette filtering failed: %q", tt.Texts())
 	}
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
