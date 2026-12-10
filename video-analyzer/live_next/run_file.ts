@@ -106,10 +106,7 @@ const lines: string[] = [];
 let deaths = 0;
 let kills = 0;
 let assists = 0;
-const startedAt = performance.now();
-let processed = 0;
 for await (const { state, events } of pipeline.run()) {
-  processed++;
   for (const event of events) {
     lines.push(JSON.stringify({ event: event.type, ...event }));
     if (event.type === "death") deaths++;
@@ -145,7 +142,6 @@ if (obsOut) {
 }
 const sessions = pipeline.fusion.sessions.length;
 const fusionDeaths = pipeline.fusion.deaths.length;
-const elapsedMs = performance.now() - startedAt;
 console.log(JSON.stringify({
   sessions,
   deaths,
@@ -154,11 +150,6 @@ console.log(JSON.stringify({
   assists,
   feed_rows: pipeline.fusion.kills.length,
   ui_lang: pipeline.uiLang,
-  frames: processed,
-  elapsed_ms: Math.round(elapsedMs * 1000) / 1000,
-  ms_per_frame: processed
-    ? Math.round((elapsedMs / processed) * 1000) / 1000
-    : 0,
   state: pipeline.state,
 }));
 // onnxruntime-node keeps its native worker threads alive; end the file-mode

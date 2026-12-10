@@ -617,7 +617,7 @@ export class LivePipeline {
           this.#feedDeathUntil = frame.t + FEED_DEATH_HOLD_SECONDS;
         }
         const marked = rows.filter((item) =>
-          item.marker === "kill" || item.marker === "assist" ||
+          item.marker === "kill" ||
           (feedDeathLanguage && item.marker === "death" &&
             isPersonalDeath(item.text, lang))
         );
@@ -1068,29 +1068,14 @@ export class LivePipeline {
           duration: event.duration ?? 0,
         };
       case "kill_feed": {
-        // The feed grammar distinguishes a direct splat from an assist.  Both
-        // are real events; the marker is carried through instead of being
-        // hard-filtered to `kill`, which used to drop every assist row before
-        // it could reach the counters.
-        if (event.marker !== "kill" && event.marker !== "assist") return null;
+        // Assists are out of scope; only a direct kill increments K.  A null
+        // victim is not grounds to drop the kill: the visual card plus the
+        // verb are the evidence, and the name is best-effort enrichment.
+        if (event.marker !== "kill") return null;
         const victim = event.victim?.trim() || null;
         const identity = victim
           ? this.#names.observe(victim, event.confidence ?? 1, event.t)
           : null;
-        if (event.marker === "assist") {
-          this.#assists++;
-          return {
-            type: "assist",
-            t: event.t,
-            session_id: event.session_id ?? null,
-            battle_id: this.#battleId,
-            victim: identity?.name ?? null,
-            victim_id: identity?.id ?? -1,
-            victim_meaning: identity?.meaning ?? null,
-            marker: "assist",
-            kills: this.#kills,
-          };
-        }
         const rows = (this.#cache.feed?.rows ?? []).filter((row) =>
           row.marker === "kill"
         );

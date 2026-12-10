@@ -7,7 +7,6 @@
     "models": "deno run -A live_next/models.ts",
     "live": "deno run -A live_next/server.ts --source \"OBS Virtual Camera\" --auto-layout",
     "eval": "deno run --allow-read --allow-write --allow-run --allow-ffi --allow-env --allow-net live_next/eval_lomo.ts --auto-layout",
-    "statechart": "deno run --allow-read live_next/statechart_mermaid.ts",
     "test": "deno test --allow-read --allow-write --allow-run --allow-net=127.0.0.1 --allow-ffi --allow-env live_next/ eval/"
   }
 }

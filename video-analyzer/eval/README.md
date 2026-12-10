@@ -175,43 +175,19 @@ reports in `reports/lomo/`.
 
 ## Golden clip AB gate
 
-`golden_clips.json` is the standard corpus manifest: 13 clips across Chinese,
-Japanese and English, covering Turf War plus the four ranked modes. Each clip
-declares truth metadata and a media resolver:
-
-```json
-"media": {
-  "env": "S3SI_GOLDEN_M1129",
-  "local": ["recordings/2026-11-29 07-04-37.mkv"],
-  "lan": ["SpaceI5-950/recordings/2026-11-29 07-04-37.mkv"]
-}
-```
-
-Resolution order is environment variable, local path, then the LAN host
-(`SpaceI5-950` maps to `S3SI_LAN_ROOT` or `/Volumes/SpaceI5-950`). A clip whose
-file is absent is reported as `missing_local_media`; a clip without a truth file
-is `missing_truth`. The overall verdict is `incomplete`, never `pass`, so a
-machine without the recording cannot silently claim a green AB run. `--strict`
-turns `incomplete` into exit code 1.
-
-One command runs `origin/main` and the current checkout over every available
-clip and writes JSON + Markdown:
+`golden_clips.json` holds 13 clips across zh-Hans/zh-Hant/ja/en and the four
+ranked modes. Media resolves from env var -> local path -> the `SpaceI5-950` LAN
+mount (`S3SI_LAN_ROOT`). A missing file is reported as `missing_local_media`; a
+missing truth file as `missing_truth`; neither is a pass.
 
 ```sh
-deno run -A video-analyzer/eval/golden_gate.ts \
-  --main-ref origin/main --out /tmp/golden-ab
+# one command: current checkout vs a main worktree, JSON + Markdown
+git worktree add .accept/golden-main main
+deno task golden --main-dir .accept/golden-main
 
-# no main worktree/models needed: report on the current checkout only
-deno run -A video-analyzer/eval/golden_gate.ts --no-main --strict
-
-# compare artifacts produced elsewhere
-deno run -A video-analyzer/eval/golden_gate.ts \
-  --main-report /tmp/main/golden_gate.json \
-  --current-report /tmp/current/golden_gate.json
+# current checkout only; exit 1 if coverage/truth/media is incomplete
+deno task golden --no-main --strict
 ```
 
-The report includes K/A/D counts and exact-match accuracy per clip, aggregate
-MAE, four-mode/language coverage, and ms/frame from `run_file.ts`. The perf
-redline is an absolute cap (`--max-ms-per-frame`, default 140) plus a relative
-regression cap (`--max-regression`, default 0.15) against main's median. A
-`golden_gate.json` and `golden_gate.md` pair is the PR evidence artifact.
+The report carries per-clip K/A/D, exact-match status, four-mode coverage and
+median ms/frame with an absolute and a main-relative redline.

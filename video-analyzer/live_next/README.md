@@ -168,31 +168,3 @@ deno run --allow-read video-analyzer/live_next/hmm_check.ts --obs <observations.
 
 `temporal_check.ts` asserts the Deno HMM port reproduces the committed m1129
 Python reference: 1 session, 7 deaths, 12 feed kills.
-
-## Statechart, invariants and static guardrails
-
-`statechart.ts` is the reviewable contract around `temporal.ts`: the invariant
-catalogue, the semantic transition summary, the wipeout latch and the Battle
-Mode guard. `invariants.test.ts` turns every high-risk edge into a deterministic
-or property test (session survives a sub-2 s HUD occlusion, shifted double kill,
-same-slot replacement, kill/assist markers, stable full name vs single-glyph
-noise, finish/result death close, pre-battle wipeout, Turf War objective guard).
-The Mermaid summary is generated from the same definitions:
-
-```sh
-cd video-analyzer
-deno task test                       # live_next + eval tests
-deno task statechart                 # Mermaid + invariant table
-deno task statechart -- --hmm        # also list the strongest HMM edges
-```
-
-The static guardrail scans `video-analyzer/live_next/` for new 1920x1080 pixel
-magic and new clipped verb fragments. Existing measured boxes are registered in
-`verify/live-next-lint.baseline.json`; new code must use `layout.ts` or the
-visual card ROI in `feed_cards.ts`. A clipped verb error is deliberately a crop
-error, not an invitation to add another prefix:
-
-```sh
-deno task verify:live-lint
-deno task verify:static
-```
