@@ -175,6 +175,14 @@ func (a *AppUI) syncReplayWeb() {
 	a.replayURL = st.ReplayURL
 }
 
+func (a *AppUI) destroyReplayWeb() {
+	if a.replayWeb != nil {
+		a.replayWeb.Destroy()
+		a.replayWeb = nil
+		a.replayURL = ""
+	}
+}
+
 func (a *AppUI) ensureLayoutWeb() *mygo.WebView {
 	if a.layoutWeb != nil && !a.layoutWeb.IsDestroyed() {
 		return a.layoutWeb
@@ -1119,7 +1127,7 @@ func (a *AppUI) replayCard() {
 	})
 	ui.Show(func() bool {
 		st := a.liveStatus.Get()
-		return st != nil && st.Running && st.ReplayURL != "" && st.SourceKind == "file"
+		return st != nil && st.State == liveRunning && st.ReplayURL != "" && st.SourceKind == "file"
 	}, func() {
 		st := a.liveStatus.Peek()
 		if st == nil {

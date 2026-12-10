@@ -475,3 +475,36 @@ func TestNativePaletteAndShortcuts(t *testing.T) {
 		t.Fatalf("shortcut sheet missing: %q", tt.Texts())
 	}
 }
+
+func TestNativeReplayCardShowsOnlyWhileRunning(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	settings := defaultLiveSettings()
+	settings.SourceKind = "file"
+	settings.File = "/tmp/battle.mp4"
+	c.ui.liveSettings.Set(&settings)
+	info := LiveInfo{
+		Platform: "darwin", Supported: true, FFmpegPath: "/usr/local/bin/ffmpeg",
+		DenoPath: "/usr/local/bin/deno", ScriptVersion: "live-1", PortAvailable: true,
+	}
+	c.ui.liveInfo.Set(&info)
+	status := LiveStatus{
+		State: liveRunning, Running: true, SourceKind: "file",
+		ReplayURL: "http://127.0.0.1:8765/player", Port: 8765, UptimeSeconds: 5,
+	}
+	c.ui.liveStatus.Set(&status)
+	c.ui.view.Set(viewLive)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if !tt.HasText("录像回放") {
+		t.Fatalf("replay card missing: %q", tt.Texts())
+	}
+	status.State = liveStopped
+	status.Running = false
+	c.ui.liveStatus.Set(&status)
+	tt.Frame()
+	if tt.HasExactText("录像回放") {
+		t.Fatalf("replay card did not hide after stop: %q", tt.Texts())
+	}
+}
