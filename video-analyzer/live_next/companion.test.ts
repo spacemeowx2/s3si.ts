@@ -288,6 +288,10 @@ Deno.test("companion.html is a self-contained mobile screen", async () => {
       'id="team-k"',
       'id="enemy-alive"',
       'id="battle-state"',
+      'id="chart"',
+      'class="chart-card"',
+      "chartPoints",
+      "ResizeObserver",
       "@media (orientation: landscape)",
       "visibilitychange",
     ]

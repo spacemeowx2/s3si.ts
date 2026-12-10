@@ -168,13 +168,14 @@
 
     main {
       flex: 1;
-      display: grid;
-      gap: 12px;
-      grid-template-columns: 1fr;
-      grid-template-areas: "hero" "tiles" "foot";
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      min-height: 0;
     }
 
     .hero {
+      flex: none;
       grid-area: hero;
       display: flex;
       flex-direction: column;
@@ -362,14 +363,40 @@
     }
 
     .tile {
+      position: relative;
       border-radius: var(--radius);
       border: 1px solid var(--panel-line);
-      background: var(--panel);
-      padding: 14px 15px;
+      background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 55%),
+        var(--panel);
+      padding: 14px 15px 13px;
       display: flex;
       flex-direction: column;
       gap: 8px;
-      min-height: 104px;
+      min-height: 100px;
+      overflow: hidden;
+    }
+
+    .tile::before {
+      content: "";
+      width: 28px;
+      height: 3px;
+      border-radius: 99px;
+      background: var(--ink-faint);
+      opacity: 0.55;
+    }
+
+    .tile.team::before {
+      background: var(--team);
+    }
+    .tile.enemy::before {
+      background: var(--enemy);
+    }
+    .tile.self::before {
+      background: var(--ok);
+    }
+    .tile.match::before {
+      background: var(--k);
     }
 
     .tile-label {
@@ -384,7 +411,7 @@
     }
 
     .tile-value {
-      font-size: clamp(30px, 8vw, 46px);
+      font-size: clamp(28px, 7.6vw, 44px);
       font-weight: 800;
       line-height: 1;
       letter-spacing: -0.03em;
@@ -441,6 +468,96 @@
       box-shadow: 0 0 12px rgba(255, 176, 46, 0.4);
     }
 
+    /* Cumulative K/D timeline, matching the OBS overlay's chart but sized
+       for a phone/tablet card. */
+    .chart-card {
+      grid-area: chart;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      min-height: 148px;
+      padding: 11px 14px 8px;
+      border-radius: var(--radius);
+      border: 1px solid var(--panel-line);
+      background:
+        radial-gradient(420px 200px at 100% 0%, rgba(99, 216, 255, 0.08),
+        transparent 70%),
+        var(--panel);
+      overflow: hidden;
+    }
+
+    .chart-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .chart-title {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      color: var(--ink-dim);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .chart-title::before {
+      content: "";
+      width: 16px;
+      height: 2px;
+      border-radius: 2px;
+      background: linear-gradient(90deg, var(--k), transparent);
+    }
+
+    .chart-legend {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      color: var(--ink-faint);
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      white-space: nowrap;
+    }
+
+    .chart-legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .chart-legend i {
+      width: 12px;
+      height: 3px;
+      border-radius: 2px;
+      background: currentColor;
+    }
+
+    .chart-legend .k {
+      color: var(--k);
+    }
+    .chart-legend .d {
+      color: var(--d);
+    }
+    .chart-legend .tk {
+      color: var(--team);
+    }
+    .chart-legend .td {
+      color: var(--enemy);
+    }
+
+    #chart {
+      display: block;
+      flex: 1;
+      width: 100%;
+      min-height: 96px;
+    }
+
     .foot {
       grid-area: foot;
       display: flex;
@@ -462,18 +579,19 @@
 
     @media (orientation: landscape) and (min-width: 720px) {
       body {
-        padding: 18px 22px;
+        padding: 16px 20px;
       }
       .screen {
         display: grid;
-        grid-template-columns: minmax(0, 1.25fr) minmax(300px, 0.85fr);
-        grid-template-rows: auto 1fr auto;
+        grid-template-columns: minmax(0, 1.08fr) minmax(320px, 0.92fr);
+        grid-template-rows: auto minmax(0, 1fr) auto auto;
         grid-template-areas:
           "header header"
           "hero tiles"
+          "chart chart"
           "foot foot";
-        gap: 16px;
-        height: calc(100dvh - 36px);
+        gap: 12px 14px;
+        height: calc(100dvh - 32px);
         min-height: 0;
       }
 
@@ -490,28 +608,49 @@
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        padding: 22px 30px 24px;
+        padding: 20px 26px 20px;
       }
 
       .kd {
         flex: 1;
-        padding-top: 8px;
+        padding-top: 6px;
       }
       .kd-num {
-        font-size: clamp(140px, 27vh, 300px);
+        font-size: clamp(120px, 24vh, 240px);
+      }
+      .kd-slash {
+        font-size: clamp(64px, 12vh, 120px);
       }
 
       .tiles {
-        align-content: center;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 12px;
+        grid-template-rows: repeat(2, minmax(0, 1fr));
+        gap: 10px;
+        min-height: 0;
       }
 
       .tile {
         min-height: 0;
+        justify-content: center;
+        gap: 6px;
+        padding: 12px 14px;
       }
       .tile-value {
-        font-size: clamp(30px, 5.2vh, 52px);
+        font-size: clamp(28px, 5.6vh, 48px);
+      }
+      .tile-sub {
+        font-size: 11px;
+      }
+
+      .chart-card {
+        min-height: 168px;
+        height: 24vh;
+        max-height: 210px;
+        padding: 10px 16px 8px;
+      }
+
+      #chart {
+        min-height: 0;
       }
 
       .foot {
@@ -595,8 +734,23 @@
           </div>
         </section>
 
+        <section class="chart-card" id="chart-card">
+          <div class="chart-head">
+            <span class="chart-title" data-i18n="timeline">K/D 曲线</span>
+            <span class="chart-legend">
+              <span class="k"><i></i><span data-i18n="legendK">K</span></span>
+              <span class="d"><i></i><span data-i18n="legendD">D</span></span>
+              <span
+                class="tk"><i></i><span data-i18n="legendTk">队 K</span></span>
+              <span
+                class="td"><i></i><span data-i18n="legendTd">队 D</span></span>
+            </span>
+          </div>
+          <canvas id="chart"></canvas>
+        </section>
+
         <div class="tiles">
-          <section class="tile">
+          <section class="tile team">
             <span
               class="tile-label"><span data-i18n="teamKd">队伍 K/D</span></span>
             <span
@@ -604,7 +758,7 @@
             <span class="tile-sub" id="team-sub">—</span>
           </section>
 
-          <section class="tile">
+          <section class="tile enemy">
             <span
               class="tile-label"><span data-i18n="enemyAlive">敌方存活</span></span>
             <span class="tile-value" id="enemy-alive">0</span>
@@ -612,14 +766,14 @@
             <span class="tile-sub" id="enemy-sub">—</span>
           </section>
 
-          <section class="tile">
+          <section class="tile self">
             <span
               class="tile-label"><span data-i18n="survival">我方存活</span></span>
             <span class="tile-value" id="alive-self">0</span>
             <span class="tile-sub" id="alive-sub">—</span>
           </section>
 
-          <section class="tile">
+          <section class="tile match">
             <span
               class="tile-label"><span data-i18n="match">对局状态</span></span>
             <span class="tile-value" id="match-state"
@@ -673,6 +827,14 @@
           idleHint: "打开直播后自动同步",
           matchActive: "进行中",
           matchIdle: "未开始",
+          timeline: "K/D 曲线",
+          legendK: "K",
+          legendD: "D",
+          legendTk: "队 K",
+          legendTd: "队 D",
+          selfAxis: "我",
+          teamAxis: "队",
+          chartEmpty: "对局开始后绘制曲线",
         },
         ja: {
           brand: "サブ画面",
@@ -706,6 +868,14 @@
           idleHint: "配信を開始すると自動同期",
           matchActive: "進行中",
           matchIdle: "待機中",
+          timeline: "K/D 推移",
+          legendK: "K",
+          legendD: "D",
+          legendTk: "チーム K",
+          legendTd: "チーム D",
+          selfAxis: "自分",
+          teamAxis: "チーム",
+          chartEmpty: "試合開始後にグラフを表示",
         },
         en: {
           brand: "Companion",
@@ -739,6 +909,14 @@
           idleHint: "Syncs automatically once the stream starts",
           matchActive: "In battle",
           matchIdle: "Idle",
+          timeline: "K/D timeline",
+          legendK: "K",
+          legendD: "D",
+          legendTk: "Team K",
+          legendTd: "Team D",
+          selfAxis: "Self",
+          teamAxis: "Team",
+          chartEmpty: "The chart appears when a battle starts",
         },
       };
 
@@ -779,6 +957,8 @@
       const matchSub = $("match-sub");
       const wakeEl = $("wake");
       const clockEl = $("clock");
+      const chartCanvas = $("chart");
+      const chartCtx = chartCanvas.getContext("2d");
 
       const state = {
         kills: 0,
@@ -809,6 +989,208 @@
       function fmtRatio(kills, deaths) {
         if (deaths === 0) return kills > 0 ? `${kills}.00` : "0.00";
         return (kills / deaths).toFixed(2);
+      }
+
+      // ---- cumulative K/D timeline ---------------------------------------
+      let chartPoints = [];
+      let lastChartT = 0;
+      let chartW = 0;
+      let chartH = 0;
+      const CHART_FONT =
+        "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif";
+
+      function fmtChartTime(sec) {
+        const total = Math.max(0, Math.round(sec));
+        return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+      }
+
+      function addChartPoint(t, k, d, tk, td) {
+        if (!Number.isFinite(t)) return;
+        if (t < lastChartT - 2) {
+          chartPoints = [];
+          lastChartT = 0;
+        }
+        // Events can carry the moment the ribbon appeared, slightly older than
+        // the last state frame; never let the line travel backwards.
+        if (t < lastChartT) t = lastChartT;
+        if (chartPoints.length === 0 && t > 0.5) {
+          chartPoints.push({ t: 0, k: 0, d: 0, tk: 0, td: 0 });
+        }
+        lastChartT = Math.max(lastChartT, t);
+        const last = chartPoints[chartPoints.length - 1];
+        if (
+          last && Math.abs(last.t - t) < 0.01 && last.k === k && last.d === d &&
+          last.tk === tk && last.td === td
+        ) return;
+        chartPoints.push({ t, k, d, tk, td });
+        if (chartPoints.length > 900) chartPoints.shift();
+        drawChart();
+      }
+
+      function resetChart() {
+        chartPoints = [];
+        lastChartT = 0;
+        drawChart();
+      }
+
+      function drawChart() {
+        const W = chartW;
+        const H = chartH;
+        if (!W || !H) return;
+        const ctx = chartCtx;
+        ctx.clearRect(0, 0, W, H);
+        const compact = W < 520;
+        const padL = compact ? 26 : 34;
+        const padR = padL;
+        const padT = 14;
+        const padB = 20;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+        if (plotW < 24 || plotH < 24) return;
+
+        ctx.textBaseline = "middle";
+        if (chartPoints.length === 0) {
+          ctx.fillStyle = "rgba(154,168,199,.55)";
+          ctx.font = `600 ${compact ? 10 : 12}px ${CHART_FONT}`;
+          ctx.textAlign = "center";
+          ctx.fillText(L.chartEmpty, W / 2, H / 2);
+          return;
+        }
+
+        const xMax = lastChartT > 180
+          ? Math.ceil((lastChartT + 10) / 60) * 60
+          : Math.max(60, Math.ceil((lastChartT + 10) / 30) * 30);
+        const personalMax = Math.max(
+          4,
+          ...chartPoints.map((p) => Math.max(p.k, p.d)),
+        );
+        const teamMax = Math.max(
+          4,
+          ...chartPoints.map((p) => Math.max(p.tk || 0, p.td || 0)),
+        );
+        const yMaxP = Math.ceil(personalMax / 2) * 2;
+        const yMaxT = Math.ceil(teamMax / 2) * 2;
+        const X = (t) => padL + (t / xMax) * plotW;
+        const Yp = (v) => padT + plotH - (v / yMaxP) * plotH;
+        const Yt = (v) => padT + plotH - (v / yMaxT) * plotH;
+
+        const xStep = xMax <= 180 ? 30 : 60;
+        ctx.lineWidth = 1;
+        ctx.font = `600 ${compact ? 9 : 10}px ${CHART_FONT}`;
+        for (let t = 0; t <= xMax; t += xStep) {
+          const x = X(t);
+          ctx.strokeStyle = "rgba(126,152,207,.10)";
+          ctx.beginPath();
+          ctx.moveTo(x, padT);
+          ctx.lineTo(x, padT + plotH);
+          ctx.stroke();
+          if (t % 60 === 0 || xStep === 30) {
+            ctx.fillStyle = "rgba(154,168,199,.55)";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "top";
+            ctx.fillText(fmtChartTime(t), x, padT + plotH + 5);
+            ctx.textBaseline = "middle";
+          }
+        }
+        for (let i = 0; i <= 4; i++) {
+          const y = padT + (plotH * i) / 4;
+          ctx.strokeStyle = "rgba(126,152,207,.08)";
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(padL + plotW, y);
+          ctx.stroke();
+        }
+
+        // Personal scale on the left, team scale on the right (team totals
+        // dwarf personal counts, so a shared axis would flatten K/D).
+        ctx.font = `700 ${compact ? 9 : 10}px ${CHART_FONT}`;
+        ctx.fillStyle = "rgba(182,255,61,.85)";
+        ctx.textAlign = "left";
+        ctx.fillText(String(yMaxP), 3, padT + 3);
+        ctx.fillStyle = "rgba(99,216,255,.85)";
+        ctx.textAlign = "right";
+        ctx.fillText(String(yMaxT), W - 3, padT + 3);
+
+        // Faint area under the personal kills line gives the card depth.
+        const grad = ctx.createLinearGradient(0, padT, 0, padT + plotH);
+        grad.addColorStop(0, "rgba(182,255,61,.16)");
+        grad.addColorStop(1, "rgba(182,255,61,0)");
+        ctx.beginPath();
+        chartPoints.forEach((p, i) => {
+          const x = X(p.t);
+          const y = Yp(p.k);
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.lineTo(X(chartPoints[chartPoints.length - 1].t), padT + plotH);
+        ctx.lineTo(X(chartPoints[0].t), padT + plotH);
+        ctx.closePath();
+        ctx.fillStyle = grad;
+        ctx.fill();
+
+        const line = (key, color, dash, width, alpha, scale) => {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          ctx.lineJoin = "round";
+          ctx.lineCap = "round";
+          ctx.globalAlpha = alpha;
+          ctx.setLineDash(dash ? [5, 4] : []);
+          ctx.shadowColor = color;
+          ctx.shadowBlur = dash ? 0 : 6;
+          ctx.beginPath();
+          chartPoints.forEach((p, i) => {
+            const x = X(p.t);
+            const y = scale(p[key] ?? 0);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+          ctx.shadowBlur = 0;
+        };
+        line("tk", "#63d8ff", true, 1.6, 0.72, Yt);
+        line("td", "#ffb02e", true, 1.6, 0.72, Yt);
+        line("k", "#b6ff3d", false, 2.6, 1, Yp);
+        line("d", "#ff6a6a", false, 2.6, 1, Yp);
+
+        let prevK = -1;
+        let prevD = -1;
+        for (const p of chartPoints) {
+          if (p.k !== prevK) {
+            ctx.fillStyle = "#b6ff3d";
+            ctx.beginPath();
+            ctx.arc(X(p.t), Yp(p.k), compact ? 2.2 : 2.8, 0, Math.PI * 2);
+            ctx.fill();
+            prevK = p.k;
+          }
+          if (p.d !== prevD) {
+            ctx.fillStyle = "#ff6a6a";
+            ctx.beginPath();
+            ctx.arc(X(p.t), Yp(p.d), compact ? 2.2 : 2.8, 0, Math.PI * 2);
+            ctx.fill();
+            prevD = p.d;
+          }
+        }
+      }
+
+      function resizeChart() {
+        const rect = chartCanvas.getBoundingClientRect();
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const width = Math.max(1, Math.round(rect.width));
+        const height = Math.max(1, Math.round(rect.height));
+        chartCanvas.width = Math.round(width * dpr);
+        chartCanvas.height = Math.round(height * dpr);
+        chartW = width;
+        chartH = height;
+        chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawChart();
+      }
+
+      if (typeof ResizeObserver === "function") {
+        new ResizeObserver(resizeChart).observe(chartCanvas);
+      } else {
+        window.addEventListener("resize", resizeChart);
       }
 
       function pulse(kind) {
@@ -907,6 +1289,15 @@
         }
         state.active = Boolean(raw.active);
         state.scene = typeof raw.scene === "string" ? raw.scene : state.scene;
+        if (state.active) {
+          addChartPoint(
+            state.battleT,
+            state.kills,
+            state.deaths,
+            state.teamKills,
+            state.teamDeaths,
+          );
+        }
         render();
       }
 
@@ -960,6 +1351,7 @@
         state.lastVictim = "";
         lastKills = 0;
         lastDeaths = 0;
+        resetChart();
         render();
       }
 
@@ -1010,7 +1402,24 @@
             reset();
             return;
           }
-          if (msg.type === "hydrate" || msg.type === "name") return;
+          if (msg.type === "hydrate") {
+            const points = Array.isArray(msg.chartPoints) ? msg.chartPoints : [];
+            chartPoints = points
+              .filter((p) => p && Number.isFinite(Number(p.t)))
+              .map((p) => ({
+                t: Number(p.t),
+                k: Number(p.k) || 0,
+                d: Number(p.d) || 0,
+                tk: Number(p.tk) || 0,
+                td: Number(p.td) || 0,
+              }));
+            lastChartT = chartPoints.length
+              ? chartPoints[chartPoints.length - 1].t
+              : 0;
+            drawChart();
+            return;
+          }
+          if (msg.type === "name") return;
           applyState(msg);
         });
         socket.addEventListener("close", () => {
@@ -1113,6 +1522,7 @@
         if (socket) socket.close();
       });
 
+      resizeChart();
       render();
       tick();
       requestWakeLock();
