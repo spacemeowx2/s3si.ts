@@ -313,8 +313,29 @@ func (a *AppUI) statusConsole(id string) {
 						s.FontSize(11), s.FontWeight(s.Semibold), s.LetterSpacing(0.8),
 						s.Dynamic(func() s.Attr { return s.TextColor(toneColor(a.profileStatusOf(id).Tone)) }),
 					)
+					ui.Show(func() bool {
+						progress := a.uploadFor(id)
+						return progress != nil && a.uploadTargetLabel(*progress) != ""
+					}, func() {
+						ui.Row().Style(
+							s.Padding(2, 7), s.Radius(999), s.Background(s.Palette.SurfacePressed),
+							s.Align(s.Center), s.Justify(s.Center),
+						).Children(func() {
+							ui.Text(func() string {
+								if progress := a.uploadFor(id); progress != nil {
+									return a.uploadTargetLabel(*progress)
+								}
+								return ""
+							}).Style(s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(dimText()))
+						})
+					})
 				})
-				ui.Text(func() string { return a.profileStatusOf(id).Detail }).Style(
+				ui.Text(func() string {
+					if progress := a.uploadFor(id); progress != nil {
+						return a.uploadHeadline(*progress)
+					}
+					return a.profileStatusOf(id).Detail
+				}).Style(
 					s.FontSize(19), s.FontWeight(s.Semibold), s.LineHeight(1.45),
 					s.LetterSpacing(-0.15), s.Wrap(true), s.MarginTop(7),
 				)
@@ -342,6 +363,40 @@ func (a *AppUI) statusConsole(id string) {
 						}
 						return T(a.lang, "overview.resumeAuto", nil)
 					})
+				})
+			})
+		})
+		ui.Show(func() bool { return a.uploadFor(id) != nil }, func() {
+			ui.Column().Style(s.Width(s.Fill), s.Padding(0, 22, 14, 22), s.Gap(6)).Children(func() {
+				ui.ProgressBar(func() float64 {
+					progress := a.uploadFor(id)
+					if progress == nil {
+						return 0
+					}
+					if progress.Total <= 0 {
+						return -1
+					}
+					return float64(progress.Percent) / 100
+				}).Label(func() string {
+					if progress := a.uploadFor(id); progress != nil {
+						return a.uploadPhaseLabel(*progress)
+					}
+					return ""
+				}).Style(
+					s.Width(s.Fill), s.Height(6), s.Radius(3),
+					s.Background(s.Palette.SurfacePressed),
+				)
+				ui.Row().Style(
+					s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center),
+					s.Justify(s.SpaceBetween), s.Gap(8),
+				).Children(func() {
+					ui.Text(func() string {
+						if progress := a.uploadFor(id); progress != nil {
+							return a.uploadDetail(*progress)
+						}
+						return ""
+					}).Style(s.FontSize(11), s.TextColor(dimText()), s.Grow(1), s.NoWrap(true), s.Ellipsis("…"))
+					textButton(T(a.lang, "diagnostics.open", nil), func() { a.openDiagnostics(id) })
 				})
 			})
 		})

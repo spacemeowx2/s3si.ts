@@ -161,6 +161,22 @@ func TestNativeRenderScreenshot(t *testing.T) {
 	if err := writePNG(filepath.Join(dir, "console.png"), console.Image()); err != nil {
 		t.Fatal(err)
 	}
+	views := c.ui.profiles.Peek()
+	views[0].Running = true
+	c.ui.profiles.Set(views)
+	c.ui.upload.Set(map[string]UploadProgress{
+		views[0].ID: {
+			ProfileID: views[0].ID, Phase: uploadPhaseUploadingStatInk,
+			Target: uploadTargetStatInk, Current: 12, Total: 40, Percent: 30, Active: true,
+		},
+	})
+	upload := ui.NewTester(c.ui.viewRoot, 1120, 760)
+	if err := writePNG(filepath.Join(dir, "console-upload.png"), upload.Image()); err != nil {
+		t.Fatal(err)
+	}
+	views[0].Running = false
+	c.ui.profiles.Set(views)
+	c.ui.upload.Set(map[string]UploadProgress{})
 	settings := defaultLiveSettings()
 	c.ui.liveSettings.Set(&settings)
 	info := LiveInfo{
@@ -181,6 +197,22 @@ func TestNativeRenderScreenshot(t *testing.T) {
 	if err := writePNG(filepath.Join(dir, "live-tall.png"), liveTall.Image()); err != nil {
 		t.Fatal(err)
 	}
+	lanSettings := defaultLiveSettings()
+	lanSettings.LanCompanion = true
+	lanSettings.LanIP = "192.168.1.23"
+	lanSettings.LanToken = "ABCD2345"
+	c.ui.liveSettings.Set(&lanSettings)
+	info.LanIPs = []string{"192.168.1.23", "10.0.0.5"}
+	c.ui.liveInfo.Set(&info)
+	c.ui.liveStatus.Set(&LiveStatus{
+		State: liveRunning, Running: true, Port: 8765, CompanionActive: true,
+	})
+	lanTall := ui.NewTester(c.ui.viewRoot, 1120, 1400)
+	if err := writePNG(filepath.Join(dir, "live-lan.png"), lanTall.Image()); err != nil {
+		t.Fatal(err)
+	}
+	c.ui.liveSettings.Set(&settings)
+	c.ui.liveStatus.Set(&LiveStatus{State: liveStopped})
 
 	c.ui.view.Set(viewProfiles)
 	tt3 := ui.NewTester(c.ui.viewRoot, 1120, 760)
@@ -506,5 +538,83 @@ func TestNativeReplayCardShowsOnlyWhileRunning(t *testing.T) {
 	tt.Frame()
 	if tt.HasExactText("录像回放") {
 		t.Fatalf("replay card did not hide after stop: %q", tt.Texts())
+	}
+}
+
+func TestNativeUploadProgressShowsPhaseAndCount(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	views := c.ui.profiles.Peek()
+	views[0].Running = true
+	c.ui.profiles.Set(views)
+	c.ui.dismissed[views[0].ID] = true
+	c.ui.dismissVersion.Set(c.ui.dismissVersion.Peek() + 1)
+	c.ui.upload.Set(map[string]UploadProgress{
+		views[0].ID: {
+			ProfileID: views[0].ID, Phase: uploadPhaseUploadingStatInk,
+			Target: uploadTargetStatInk, Current: 1, Total: 5, Percent: 20, Active: true,
+		},
+	})
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if !tt.HasText("正在上传对战到 stat.ink") {
+		t.Fatalf("upload headline missing: %q", tt.Texts())
+	}
+	if !tt.HasText("第 1 / 5 场（20%）") {
+		t.Fatalf("upload counter missing: %q", tt.Texts())
+	}
+	if !tt.HasText("1/5") {
+		t.Fatalf("sidebar upload counter missing: %q", tt.Texts())
+	}
+}
+
+func TestNativeLanCompanionCard(t *testing.T) {
+	c := testCore(t)
+	settings := defaultLiveSettings()
+	settings.LanCompanion = true
+	settings.LanIP = "192.168.1.23"
+	settings.LanToken = "ABCD2345"
+	c.ui.liveSettings.Set(&settings)
+	info := LiveInfo{LanIPs: []string{"192.168.1.23"}}
+	c.ui.liveInfo.Set(&info)
+	status := LiveStatus{
+		State: liveRunning, Running: true, Port: 8765, CompanionActive: true,
+	}
+	c.ui.liveStatus.Set(&status)
+	c.ui.view.Set(viewLive)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 1400)
+	if !tt.HasText("局域网副屏") {
+		t.Fatalf("LAN card missing: %q", tt.Texts())
+	}
+	if !tt.HasText("http://192.168.1.23:8765/companion?t=ABCD2345") {
+		t.Fatalf("companion URL missing: %q", tt.Texts())
+	}
+	if !tt.HasText("扫码打开副屏") {
+		t.Fatalf("QR caption missing: %q", tt.Texts())
+	}
+}
+
+func TestNativeLayoutLingerControlAndDefaults(t *testing.T) {
+	if got := defaultLayout().PostMatchLingerSec; got != overlayDefaultPostMatchLingerSec {
+		t.Fatalf("default linger = %d, want %d", got, overlayDefaultPostMatchLingerSec)
+	}
+	c := testCore(t)
+	settings := defaultLiveSettings()
+	c.ui.liveSettings.Set(&settings)
+	info := LiveInfo{Platform: "darwin", Supported: true}
+	c.ui.liveInfo.Set(&info)
+	c.ui.overlayHTML = "<html></html>"
+	layout := defaultLayout()
+	layout.PostMatchLingerSec = 22
+	c.ui.layout.Set(layout)
+	c.ui.layoutEdit.Set(true)
+	c.ui.view.Set(viewLive)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 1200)
+	if !tt.HasText("对局结束后保留") {
+		t.Fatalf("linger control missing: %q", tt.Texts())
+	}
+	if !tt.HasText("结算后继续显示本局面板的秒数；0 表示立即收起") {
+		t.Fatalf("linger hint missing: %q", tt.Texts())
 	}
 }

@@ -269,7 +269,7 @@ func (c *Core) broadcastProfiles() {
 }
 
 func (c *Core) broadcastUploadProgress(p UploadProgress) {
-	UploadProgressEvent.Broadcast(p)
+	c.emit("upload", p)
 }
 
 func (c *Core) notify(kind, msg string) {
