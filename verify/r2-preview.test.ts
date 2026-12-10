@@ -5,7 +5,7 @@ import {
   type PrEvidence,
 } from "./pr-evidence.ts";
 import type { ChecksEvidence, PerformanceEvidence } from "./risk.ts";
-import type { FeatureMap } from "./types.ts";
+import type { CheckStatus, FeatureMap } from "./types.ts";
 import {
   buildReviewPageModel,
   renderReviewPage,
@@ -211,6 +211,88 @@ Deno.test("PR comment links the interactive page and states the 30-day expiry", 
   );
   assert(comment.includes("s3si-pr-previews"), "bucket name missing");
   assert(comment.includes("Tier 2"), "tier heading missing");
+});
+
+/**
+ * Regression for PR #152: a zero-UI PR reported `overlay.live-hud` as
+ * "1 changed · diff 0.005 %" because Canvas2D tick-label glyphs landed one
+ * device pixel apart between the baseline and PR captures. Sub-noise diffs must
+ * collapse into the unchanged block, while real changes keep surfacing.
+ */
+function noiseEvidence(
+  diffRatio: number,
+  threshold: number,
+  status: CheckStatus = "pass",
+): PrEvidence {
+  return buildPrEvidence({
+    context: {
+      prNumber: 152,
+      title: "Verify-only change",
+      url: "https://example.test/pull/152",
+      author: "squid",
+      headBranch: "chore/noise",
+      baseBranch: "main",
+      headSha: "4f6e93edc2ce",
+      repository: "example/s3si.ts",
+    },
+    changedFiles: [{
+      path: "verify/pr-comment.ts",
+      additions: 3,
+      deletions: 1,
+    }],
+    featureMap: FEATURE_MAP,
+    checks: GREEN_CHECKS,
+    performance: FLAT_PERF,
+    ui: {
+      schemaVersion: 1,
+      generatedAt: "2026-12-10T00:00:00.000Z",
+      status: "pass",
+      touchesUi: false,
+      changedFiles: [],
+      consoleErrors: [],
+      pageErrors: [],
+      scenarios: [{
+        id: "overlay.live-hud",
+        title: "OBS overlay HUD",
+        featureId: "gui.profiles",
+        status,
+        durationMs: 12,
+        details: "Visual diff",
+        beforePath: "/tmp/shots/overlay-before.png",
+        afterPath: "/tmp/shots/overlay-after.png",
+        diffPath: "/tmp/shots/overlay-diff.png",
+        diffRatio,
+        threshold,
+      }],
+    },
+  });
+}
+
+Deno.test("anti-aliasing noise below the gate is never reported as changed", () => {
+  const comment = renderEvidenceComment(noiseEvidence(0.00005, 0.0015));
+  assert(
+    comment.includes("0 changed · 1 unchanged"),
+    `0.005% glyph noise must collapse to unchanged, got: ${
+      comment.match(/### Visual evidence[^\n]*/)?.[0]
+    }`,
+  );
+  assert(
+    !comment.includes("Visual evidence — 1 changed"),
+    "sub-threshold noise must not be labelled as a UI change",
+  );
+});
+
+Deno.test("a real pixel change above the noise floor stays expanded", () => {
+  const comment = renderEvidenceComment(noiseEvidence(0.0009, 0.0015));
+  assert(
+    comment.includes("1 changed · 0 unchanged"),
+    "0.090% against a 0.150% gate must still be reviewed",
+  );
+});
+
+Deno.test("a failing scenario is changed even with a zero diff", () => {
+  const comment = renderEvidenceComment(noiseEvidence(0, 0.0015, "fail"));
+  assert(comment.includes("1 changed · 0 unchanged"), "failures stay expanded");
 });
 
 Deno.test("changed scenarios render inline; 0% scenarios collapse into details", () => {

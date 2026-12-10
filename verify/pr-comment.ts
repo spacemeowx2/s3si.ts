@@ -16,6 +16,7 @@ import type { CheckState } from "./risk.ts";
 import { buildPerfRows } from "./review-page.ts";
 import {
   escapeHtml,
+  exceedsNoiseFloor,
   formatBytes,
   formatPercent,
   localReproCommand,
@@ -39,11 +40,10 @@ function stateIcon(state: CheckState | string): string {
 }
 
 export function isChangedScreenshot(shot: EvidenceScreenshot): boolean {
-  if (typeof shot.diffRatio === "number" && shot.diffRatio > 0) return true;
   if (shot.status === "fail") return true;
   // Newly captured scenario: no baseline existed on main.
   if (shot.afterPath && !shot.beforePath) return true;
-  return false;
+  return exceedsNoiseFloor(shot.diffRatio, shot.threshold);
 }
 
 function assetUrl(

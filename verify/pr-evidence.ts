@@ -47,6 +47,8 @@ export interface EvidenceScreenshot {
   afterPath?: string;
   diffPath?: string;
   diffRatio?: number;
+  /** Gate tolerance for this scenario, used to discard AA noise. */
+  threshold?: number;
 }
 
 /**
@@ -168,6 +170,7 @@ export function buildPrEvidence(input: BuildEvidenceInput): PrEvidence {
       afterPath: s.afterPath,
       diffPath: s.diffPath,
       diffRatio: s.diffRatio,
+      threshold: s.threshold,
     })),
     knownIssues: input.knownIssues ?? [],
     review: input.review,
