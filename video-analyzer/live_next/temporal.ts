@@ -87,9 +87,15 @@ export type StepEvent = {
 };
 export type StepResult = { frame: FrameState; events: StepEvent[] };
 
-/** Two battle frames open a session; three idle frames close it. */
+/** Two battle frames open a session; three explicit menu frames close it. */
 const SESSION_CONFIRM_FRAMES = 2;
 const SESSION_RELEASE_FRAMES = 3;
+/**
+ * HUD/timer loss is not a battle end.  Ink explosions, specials and cutscenes
+ * hide the HUD for well over 0.3 s; only a sustained loss this long closes it.
+ */
+const SESSION_LOSS_SECONDS = 3.0;
+const TIME_EPSILON = 1e-6;
 /** A death screen must persist, and only positive live evidence ends it. */
 const DEATH_CONFIRM_FRAMES = 2;
 const DEATH_RELEASE_FRAMES = 5;
@@ -101,7 +107,10 @@ function boolValue(value: boolean | Signal | undefined): boolean | null {
 
 type Reading = {
   battle: boolean;
-  idle: boolean;
+  /** Explicit lobby/menu screen; safe to close quickly. */
+  menu: boolean;
+  /** HUD/timer signals disappeared without any end-screen evidence. */
+  lost: boolean;
   live: boolean;
   map: boolean;
   death: boolean;
@@ -122,18 +131,21 @@ function readFrame(frame: Observation): Reading {
   const mapOpen = map === true;
   const deathScreen = death === true ||
     (frame.respawn?.visible === true && frame.respawn.seconds != null);
+  const finishScreen = finish === true;
+  const resultScreen = result === true;
+  const menuScreen = menu === true;
   const known = hud !== null || map !== null || menu !== null ||
     finish !== null || result !== null || death !== null || timer != null;
   return {
     battle: live || mapOpen || deathScreen,
-    idle: menu === true ||
-      (known && !live && !mapOpen && !deathScreen && finish !== true &&
-        result !== true),
+    menu: menuScreen,
+    lost: known && !live && !mapOpen && !deathScreen && !menuScreen &&
+      !finishScreen && !resultScreen,
     live,
     map: mapOpen,
     death: deathScreen,
-    finish: finish === true,
-    result: result === true,
+    finish: finishScreen,
+    result: resultScreen,
   };
 }
 
@@ -156,6 +168,7 @@ export class OnlineFusion {
   #pendingStart: number | null = null;
   #battleRun = 0;
   #idleRun = 0;
+  #lostSince: number | null = null;
   #pendingDeath: number | null = null;
   #deathRun = 0;
   #liveRun = 0;
@@ -209,6 +222,12 @@ export class OnlineFusion {
       this.#session = null;
       this.#resetDeath();
     }
+    if (reading.finish || reading.result) {
+      // The battle ended while the death card was still up: close the episode
+      // at the end-screen timestamp instead of extending it through results.
+      if (this.#death) this.#closeDeath(t, events);
+      this.#resetDeath();
+    }
     this.#trackDeath(reading, t, events);
 
     const cards = frame.feedRows ?? (frame.feed ? [frame.feed] : []);
@@ -254,12 +273,14 @@ export class OnlineFusion {
     if (reading.result || reading.finish) {
       this.#state = reading.result ? "result" : "finish";
       this.#idleRun = 0;
+      this.#lostSince = null;
       this.#liveRun = 0;
       this.#liveStart = null;
       return;
     }
     if (reading.death) {
       this.#idleRun = 0;
+      this.#lostSince = null;
       this.#liveRun = 0;
       this.#liveStart = null;
       this.#state = this.#session === null
@@ -270,6 +291,7 @@ export class OnlineFusion {
       return;
     }
     if (DEAD_STATES.has(this.#state)) {
+      this.#lostSince = null;
       if (!reading.live) {
         this.#state = reading.map && this.#session ? "dead_map" : "dead";
         return;
@@ -280,20 +302,31 @@ export class OnlineFusion {
       }
       return;
     }
-    if (reading.idle) {
+    if (reading.menu) {
+      this.#lostSince = null;
       this.#idleRun++;
       if (this.#session === null || this.#idleRun >= SESSION_RELEASE_FRAMES) {
         this.#state = "idle";
       }
       return;
     }
+    if (reading.lost) {
+      this.#idleRun = 0;
+      this.#lostSince ??= t;
+      if (t - this.#lostSince + TIME_EPSILON >= SESSION_LOSS_SECONDS) {
+        this.#idleRun = SESSION_RELEASE_FRAMES;
+        this.#state = "idle";
+      }
+      return;
+    }
     this.#idleRun = 0;
+    this.#lostSince = null;
     if (reading.map) this.#state = "map";
     else if (reading.live) this.#state = "live";
   }
 
   #trackDeath(reading: Reading, t: number, events: StepEvent[]): void {
-    if (this.#session === null) return;
+    if (this.#session === null || reading.finish || reading.result) return;
     if (reading.death) {
       if (this.#death) {
         this.#death.end = t;
@@ -387,6 +420,7 @@ export class OnlineFusion {
     this.#feed.resetSession();
     this.#state = "idle";
     this.#idleRun = SESSION_RELEASE_FRAMES;
+    this.#lostSince = null;
     this.#pendingStart = null;
     this.#battleRun = 0;
     this.#resetDeath();

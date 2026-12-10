@@ -67,6 +67,8 @@ type Track = {
   y: number | null;
   hash: number | null;
   reads: number;
+  /** Consecutive tracker updates without a reading; OCR gaps vs a new card. */
+  missed: number;
   labels: Map<string, Label>;
   event: KillInfo | null;
 };
@@ -104,15 +106,42 @@ function readLabel(
   }
 }
 
-/** Highest confidence, then longest spelling, then most readings. */
+/** Once a reading is this confident, prefer the longer, stable spelling. */
+const LABEL_CONFIDENCE_FLOOR = 0.85;
+
+/**
+ * Best label for one physical card.
+ *
+ * A one-glyph truncation can out-score the full name slightly (`评` 0.99 vs
+ * `评审员A` 0.96), so raw confidence cannot be the primary key.  Above the
+ * floor, the longer spelling wins (truncations are prefixes, not inventions);
+ * below it, confidence still wins.
+ */
 function bestLabel(labels: Map<string, Label>): Label | null {
   let best: Label | null = null;
   for (const entry of labels.values()) {
-    const longer = best ? [...entry.raw].length - [...best.raw].length : 1;
+    if (!best) {
+      best = entry;
+      continue;
+    }
+    const confident = entry.confidence >= LABEL_CONFIDENCE_FLOOR;
+    const bestConfident = best.confidence >= LABEL_CONFIDENCE_FLOOR;
+    if (confident !== bestConfident) {
+      if (confident) best = entry;
+      continue;
+    }
+    if (!confident) {
+      if (entry.confidence > best.confidence) best = entry;
+      continue;
+    }
+    const longer = [...entry.raw].length - [...best.raw].length;
+    if (longer > 0 && (entry.hits >= 2 || best.hits < 2)) {
+      best = entry;
+      continue;
+    }
     if (
-      !best || entry.confidence > best.confidence ||
-      (entry.confidence === best.confidence &&
-        (longer > 0 || (longer === 0 && entry.hits > best.hits)))
+      longer === 0 && (entry.confidence > best.confidence ||
+        (entry.confidence === best.confidence && entry.hits > best.hits))
     ) {
       best = entry;
     }
@@ -143,9 +172,9 @@ export class KillFeedCounter {
   ): KillInfo[] {
     this.#prune(t);
     const rows: Row[] = [...cards, ...inputs.filter((e) => e.source === "card")]
-      .filter((item) => item.marker === "kill")
+      .filter((item) => item.marker === "kill" || item.marker === "assist")
       .map((item) => ({
-        marker: "kill",
+        marker: item.marker!,
         victim: item.victim ?? null,
         confidence: item.confidence ?? 1,
         y: item.y ?? null,
@@ -154,6 +183,11 @@ export class KillFeedCounter {
     this.#open = this.#open.filter((track) => !this.#reused(track, rows, t));
 
     const assigned = this.#assign(rows);
+    const matched = new Set(assigned.values());
+    for (let j = 0; j < this.#open.length; j++) {
+      if (matched.has(j)) this.#open[j].missed = 0;
+      else this.#open[j].missed++;
+    }
     for (let i = 0; i < rows.length; i++) {
       const row = rows[i];
       const index = assigned.get(i);
@@ -165,6 +199,7 @@ export class KillFeedCounter {
           y: row.y,
           hash: row.hash,
           reads: 1,
+          missed: 0,
           labels: new Map(),
           event: null,
         };
@@ -189,34 +224,36 @@ export class KillFeedCounter {
       .map((track) => this.#emit(track, sessionId));
 
     for (const input of inputs) {
-      if (input.source === "card" || input.marker !== "kill") continue;
+      if (
+        input.source === "card" ||
+        (input.marker !== "kill" && input.marker !== "assist")
+      ) continue;
       const event = this.#externalEvent(input, t, sessionId);
       if (event) events.push(event);
     }
     return events;
   }
 
-  /** A slot is reusable after a fade (or toast lifetime) and a visual change. */
+  /**
+   * A slot is reusable after an OCR gap or the toast lifetime, but only when
+   * the visual signature changed.  A continuous hash wobble is the same card;
+   * a different signature after a missed update is a new card in that slot.
+   */
   #reused(track: Track, rows: Row[], t: number): boolean {
     if (track.y === null) return false;
-    const aged = t - track.firstT > CARD_MAX_LIFETIME_SECONDS + EPS;
-    const faded = t - track.lastT >= CARD_RELEASE_SECONDS - EPS;
-    return rows.some((row) =>
+    const changed = rows.some((row) =>
       row.marker === track.marker && row.y !== null &&
       Math.abs(row.y - track.y!) <= CARD_SLOT_TOLERANCE &&
-      row.hash !== null && track.hash !== null && row.hash !== track.hash &&
-      (aged || faded)
+      row.hash !== null && track.hash !== null && row.hash !== track.hash
     );
+    if (!changed) return false;
+    const aged = t - track.firstT > CARD_MAX_LIFETIME_SECONDS + EPS;
+    return track.missed > 0 || aged;
   }
 
   #assign(rows: Row[]): Map<number, number> {
     type Candidate = { row: number; track: number; score: number; dy: number };
     const candidates: Candidate[] = [];
-    const occupied = (marker: string, y: number): boolean =>
-      rows.some((row) =>
-        row.marker === marker && row.y !== null &&
-        Math.abs(row.y - y) <= CARD_SLOT_TOLERANCE
-      );
     for (let i = 0; i < rows.length; i++) {
       for (let j = 0; j < this.#open.length; j++) {
         const row = rows[i];
@@ -230,12 +267,32 @@ export class KillFeedCounter {
         const hash = row.hash !== null && track.hash !== null &&
           row.hash === track.hash;
         const sameSlot = dy <= CARD_SLOT_TOLERANCE;
-        const shiftUp = Math.abs(track.y - row.y - FEED_CARD_PITCH) <=
-            CARD_SLOT_TOLERANCE &&
-          (hash || !occupied(track.marker, track.y));
-        if (sameSlot || shiftUp) {
-          candidates.push({ row: i, track: j, score: 2 + (hash ? 2 : 0), dy });
-        }
+        const topY = track.y - FEED_CARD_PITCH;
+        const topRow = rows.some((item) =>
+          item.marker === track.marker && item.y !== null &&
+          Math.abs(item.y - topY) <= CARD_SLOT_TOLERANCE
+        );
+        const bottomRow = rows.some((item) =>
+          item.marker === track.marker && item.y !== null &&
+          Math.abs(item.y - track.y!) <= CARD_SLOT_TOLERANCE
+        );
+        // If another open track already owns the upper slot, this track has
+        // not shifted; both stacked identities keep their own rows.
+        const topTaken = this.#open.some((other, k) =>
+          k !== j && other.marker === track.marker && other.y !== null &&
+          Math.abs(other.y - topY) <= CARD_SLOT_TOLERANCE
+        );
+        const shiftUp = topRow && !topTaken;
+        if (!sameSlot && !shiftUp) continue;
+        // A new card under an old one is the feed queue: prefer matching the
+        // old track to the upper row so the lower row opens a new track.
+        const queueShift = shiftUp && bottomRow;
+        candidates.push({
+          row: i,
+          track: j,
+          score: (queueShift ? 4 : 2) + (hash ? 2 : 0),
+          dy,
+        });
       }
     }
     candidates.sort((a, b) =>
@@ -300,7 +357,7 @@ export class KillFeedCounter {
     const event: KillInfo = {
       id: this.#nextId++,
       t,
-      marker: "kill",
+      marker: input.marker!,
       victim: label?.raw ?? null,
       confidence: label?.confidence ?? 1,
       session_id: sessionId,

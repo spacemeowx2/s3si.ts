@@ -62,6 +62,15 @@ function mapFrame(t: number): Observation {
   };
 }
 
+/** HUD/timer missing with no menu/end-screen evidence (ink/special/cutscene). */
+function lostFrame(t: number): Observation {
+  return {
+    ...liveFrame(t),
+    hud: false,
+    timer: null,
+  };
+}
+
 function killRow(victim: string, y?: number): FeedObservation {
   return { marker: "kill", victim, key: victim, confidence: 0.9, y };
 }
@@ -143,6 +152,22 @@ Deno.test("a battle session opens after two HUD frames and closes after idle", (
   }
   assertEquals(ended?.t, 0.7);
   assertEquals(fusion.sessionOpen, false);
+});
+
+Deno.test("a short HUD loss is not a battle end; a sustained loss is", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 4);
+  assertEquals(fusion.sessionOpen, true);
+
+  // 0.3 s of ink/special/cutscene obscuring the HUD must not split the battle.
+  for (let i = 0; i < 3; i++) fusion.step(lostFrame(0.4 + i * 0.1));
+  assertEquals(fusion.sessionOpen, true);
+  assertEquals(fusion.sessions.length, 1);
+
+  // The same loss sustained for 3 s is an offline signal, not a battle.
+  for (let i = 3; i <= 30; i++) fusion.step(lostFrame(0.4 + i * 0.1));
+  assertEquals(fusion.sessionOpen, false);
+  assertEquals(fusion.sessions.length, 1);
 });
 
 Deno.test("forceSessionEnd resets the FSM and keeps the same card counted once", () => {
@@ -267,6 +292,33 @@ Deno.test("a truncated read is replaced by the full spelling, not a new kill", (
   assertEquals(fusion.kills[0].victim, "おれてキャリーてTV");
 });
 
+Deno.test("a high-confidence single glyph cannot lock out the full name", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  const short = {
+    marker: "kill",
+    victim: "評",
+    confidence: 0.99,
+    y: 208,
+    hash: 1,
+  };
+  const full = {
+    marker: "kill",
+    victim: "評審員A",
+    confidence: 0.96,
+    y: 208,
+    hash: 1,
+  };
+  fusion.step(feedFrame(0.3, [short]));
+  fusion.step(feedFrame(0.4, [short]));
+  fusion.step(feedFrame(0.5, [full]));
+  fusion.step(feedFrame(0.6, [full]));
+  fusion.step(feedFrame(0.7, [full]));
+  assertEquals(fusion.kills.length, 1);
+  assertEquals(fusion.kills[0].victim, "評審員A");
+});
+
 Deno.test("a nameless kill card still counts once", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 3);
@@ -322,6 +374,43 @@ Deno.test("a card shifting up one pitch keeps its identity", () => {
     fusion.kills.map((kill) => kill.victim).sort(),
     ["A", "B"],
   );
+});
+
+Deno.test("a double kill with hash jitter still moves the old card up", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  fusion.step(feedFrame(0.3, [killCard("上", 208, 100)]));
+  // A new card takes the bottom slot.  The old card shifts up and its
+  // translucent capsule changes the bright-pixel hash, so exact equality
+  // must not decide identity.
+  const shifted = [killCard("上", 143, 999), killCard("下", 208, 201)];
+  fusion.step(feedFrame(0.6, shifted));
+  fusion.step(feedFrame(0.9, shifted));
+  fusion.step(feedFrame(1.2, shifted));
+  assertEquals(fusion.kills.length, 2);
+  assertEquals(fusion.kills.map((kill) => kill.victim).sort(), ["上", "下"]);
+});
+
+Deno.test("a new card after a short gap reuses the same slot", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("A", 208, 11)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // The first toast is gone for only 0.2 s (< CARD_RELEASE_SECONDS), then a
+  // different card appears at the same slot.  The visual signature changed,
+  // so this is a new physical card despite the short gap.
+  fusion.step(feedFrame(1.1, []));
+  fusion.step(feedFrame(1.2, []));
+  for (let i = 0; i < 6; i++) {
+    fusion.step(feedFrame(1.3 + i * 0.1, [killCard("B", 208, 22)]));
+  }
+  assertEquals(fusion.kills.length, 2);
+  assertEquals(fusion.kills.map((kill) => kill.victim), ["A", "B"]);
 });
 
 Deno.test("a one-frame garbled name does not mint a kill", () => {
@@ -501,6 +590,30 @@ Deno.test("one death screen re-entered after a blink stays one death", () => {
   assertEquals(starts.length, 2);
 });
 
+Deno.test("finish closes an open death episode at the end screen", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 4);
+
+  const events: StepEvent[] = [];
+  for (let i = 0; i < 5; i++) {
+    events.push(...fusion.step(deathFrame(0.5 + i * 0.1)).events);
+  }
+  assertEquals(
+    events.filter((event) => event.type === "death_start").length,
+    1,
+  );
+
+  const finish = fusion.step({
+    ...liveFrame(1.0),
+    finish_banner: true,
+    timer: null,
+  });
+  const end = finish.events.find((event) => event.type === "death_end");
+  assertEquals(end?.t, 1.0);
+  assertEquals(end?.duration, 0.5);
+  assertEquals(fusion.deaths.length, 1);
+});
+
 Deno.test("finish and result screens stay inside the battle, then idle ends it", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 4);
@@ -523,6 +636,36 @@ Deno.test("finish and result screens stay inside the battle, then idle ends it",
 
   for (let i = 0; i < 4; i++) fusion.step(menuFrame(0.7 + i * 0.1));
   assertEquals(fusion.sessionOpen, false);
+});
+
+Deno.test("assist markers are kept instead of being filtered as kills only", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 4);
+
+  fusion.step({
+    ...liveFrame(0.4),
+    events: [{
+      source: "yolo",
+      id: "assist-1",
+      marker: "assist",
+      victim: "队友",
+      confidence: 0.8,
+    }],
+  });
+  assertEquals(fusion.kills.length, 1);
+  assertEquals(fusion.kills[0].marker, "assist");
+
+  const assistCard: FeedObservation = {
+    marker: "assist",
+    victim: "队友2",
+    confidence: 0.9,
+    y: 208,
+    hash: 9,
+  };
+  fusion.step(feedFrame(0.5, [assistCard]));
+  fusion.step(feedFrame(0.9, [assistCard]));
+  assertEquals(fusion.kills.length, 2);
+  assertEquals(fusion.kills[1].marker, "assist");
 });
 
 Deno.test("YOLO markers and causal top-death events use the unified tracker", () => {
