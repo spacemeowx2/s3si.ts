@@ -1,5 +1,6 @@
 import { join, relative, resolve } from "node:path";
 import type { CommandCheckResult, Finding, GuardrailReport } from "./types.ts";
+import { checkLiveNextGuardrails } from "./live-next-lint.ts";
 import { runCmd } from "./worktree.ts";
 
 const LIVE_BUNDLE_MAX_BYTES = 512 * 1024;
@@ -1149,6 +1150,7 @@ export async function runStaticGuardrails(
     ...(await checkLivePackagingInvariants(root)),
     ...(await checkI18nInvariants(root)),
     ...(await checkAntiSlopRules(root)),
+    ...(await checkLiveNextGuardrails(root)),
   ];
 
   const hasCmdFail = commands.some((c) => c.status === "fail");

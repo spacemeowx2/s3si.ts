@@ -172,3 +172,22 @@ m0536 is a real positive; m0810 misses one kill; m0643 fails (multi-scene /
 layout / adapter lifecycle). This is why the new path is **not replacing the
 live overlay yet**. See [`docs/lomo-eval.md`](../../docs/lomo-eval.md) and the
 reports in `reports/lomo/`.
+
+## Golden clip AB gate
+
+`golden_clips.json` holds 13 clips across zh-Hans/zh-Hant/ja/en and the four
+ranked modes. Media resolves from env var -> local path -> the `SpaceI5-950` LAN
+mount (`S3SI_LAN_ROOT`). A missing file is reported as `missing_local_media`; a
+missing truth file as `missing_truth`; neither is a pass.
+
+```sh
+# one command: current checkout vs a main worktree, JSON + Markdown
+git worktree add .accept/golden-main main
+deno task golden --main-dir .accept/golden-main
+
+# current checkout only; exit 1 if coverage/truth/media is incomplete
+deno task golden --no-main --strict
+```
+
+The report carries per-clip K/A/D, exact-match status, four-mode coverage and
+median ms/frame with an absolute and a main-relative redline.

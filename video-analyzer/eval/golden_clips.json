@@ -1,0 +1,154 @@
+{
+  "schema_version": 1,
+  "required_languages": ["zh-Hans", "zh-Hant", "ja", "en"],
+  "required_modes": ["splat_zones", "tower_control", "rainmaker", "clam_blitz"],
+  "clips": [
+    {
+      "id": "m1129",
+      "match_id": "2026-11-29_07-04-37",
+      "language": "ja",
+      "mode": "turf_war",
+      "truth": "video-analyzer/eval/truth/2026-11-29_07-04-37.json",
+      "media": {
+        "env": "S3SI_GOLDEN_M1129",
+        "local": ["recordings/2026-11-29 07-04-37.mkv"],
+        "lan": ["SpaceI5-950/recordings/2026-11-29 07-04-37.mkv"]
+      }
+    },
+    {
+      "id": "m0536",
+      "match_id": "2026-11-27_05-36-09",
+      "language": "ja",
+      "mode": "unknown",
+      "truth": "video-analyzer/eval/truth/2026-11-27_05-36-09.json",
+      "media": {
+        "env": "S3SI_GOLDEN_M0536",
+        "local": ["recordings/2026-11-27 05-36-09.mkv"],
+        "lan": ["SpaceI5-950/recordings/2026-11-27 05-36-09.mkv"]
+      }
+    },
+    {
+      "id": "m0810",
+      "match_id": "2026-11-26_08-10-18",
+      "language": "ja",
+      "mode": "unknown",
+      "truth": "video-analyzer/eval/truth/2026-11-26_08-10-18.json",
+      "media": {
+        "env": "S3SI_GOLDEN_M0810",
+        "local": ["recordings/2026-11-26 08-10-18.mkv"],
+        "lan": ["SpaceI5-950/recordings/2026-11-26 08-10-18.mkv"]
+      }
+    },
+    {
+      "id": "m0643",
+      "match_id": "2026-11-26_06-43-18",
+      "language": "zh-Hans",
+      "mode": "unknown",
+      "truth": "video-analyzer/eval/truth/2026-11-26_06-43-18.json",
+      "media": {
+        "env": "S3SI_GOLDEN_M0643",
+        "local": ["recordings/2026-11-26 06-43-18.mkv"],
+        "lan": ["SpaceI5-950/recordings/2026-11-26 06-43-18.mkv"]
+      }
+    },
+    {
+      "id": "golden-sz-zh",
+      "language": "zh-Hans",
+      "mode": "splat_zones",
+      "truth": null,
+      "media": {
+        "env": "S3SI_GOLDEN_SZ_ZH",
+        "local": ["recordings/golden/splat-zones-zh.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/splat-zones-zh.mkv"]
+      }
+    },
+    {
+      "id": "golden-sz-ja",
+      "language": "ja",
+      "mode": "splat_zones",
+      "truth": null,
+      "media": {
+        "env": "S3SI_GOLDEN_SZ_JA",
+        "local": ["recordings/golden/splat-zones-ja.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/splat-zones-ja.mkv"]
+      }
+    },
+    {
+      "id": "golden-sz-en",
+      "language": "en",
+      "mode": "splat_zones",
+      "truth": null,
+      "media": {
+        "env": "S3SI_GOLDEN_SZ_EN",
+        "local": ["recordings/golden/splat-zones-en.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/splat-zones-en.mkv"]
+      }
+    },
+    {
+      "id": "golden-tc-zh",
+      "language": "zh-Hans",
+      "mode": "tower_control",
+      "truth": null,
+      "media": {
+        "env": "S3SI_GOLDEN_TC_ZH",
+        "local": ["recordings/golden/tower-control-zh.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/tower-control-zh.mkv"]
+      }
+    },
+    {
+      "id": "golden-tc-ja",
+      "language": "ja",
+      "mode": "tower_control",
+      "truth": null,
+      "media": {
+        "env": "S3SI_GOLDEN_TC_JA",
+        "local": ["recordings/golden/tower-control-ja.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/tower-control-ja.mkv"]
+      }
+    },
+    {
+      "id": "golden-rm-zht",
+      "language": "zh-Hant",
+      "mode": "rainmaker",
+      "truth": null,
+      "media": {
+        "env": "S3SI_GOLDEN_RM_ZHT",
+        "local": ["recordings/golden/rainmaker-zh-hant.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/rainmaker-zh-hant.mkv"]
+      }
+    },
+    {
+      "id": "golden-rm-en",
+      "language": "en",
+      "mode": "rainmaker",
+      "truth": null,
+      "media": {
+        "env": "S3SI_GOLDEN_RM_EN",
+        "local": ["recordings/golden/rainmaker-en.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/rainmaker-en.mkv"]
+      }
+    },
+    {
+      "id": "golden-cb-zh",
+      "language": "zh-Hans",
+      "mode": "clam_blitz",
+      "truth": null,
+      "media": {
+        "env": "S3SI_GOLDEN_CB_ZH",
+        "local": ["recordings/golden/clam-blitz-zh.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/clam-blitz-zh.mkv"]
+      }
+    },
+    {
+      "id": "golden-cb-ja",
+      "language": "ja",
+      "mode": "clam_blitz",
+      "truth": null,
+      "media": {
+        "env": "S3SI_GOLDEN_CB_JA",
+        "local": ["recordings/golden/clam-blitz-ja.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/clam-blitz-ja.mkv"]
+      }
+    }
+  ]
+}
