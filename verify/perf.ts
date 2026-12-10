@@ -51,11 +51,12 @@ async function ensureBundle(targetDir: string): Promise<void> {
 }
 
 interface TemporalModule {
-  HMMParams: {
+  /** Present on main while the old HMM path is still the baseline. */
+  HMMParams?: {
     load(path: string): Promise<unknown>;
   };
   OnlineFusion: new (
-    params: unknown,
+    paramsOrOptions?: unknown,
     options?: { maxFrames?: number },
   ) => { step(frame: Observation): unknown };
 }
@@ -125,12 +126,17 @@ export async function measurePerf(targetDir: string): Promise<PerfSample> {
       join(targetDir, "video-analyzer", "live_next", "temporal.ts"),
     ).href
   ) as TemporalModule;
-  const params = await temporal.HMMParams.load(
-    join(targetDir, "video-analyzer", "temporal", "models", "hmm.json"),
-  );
+
+  const params = temporal.HMMParams
+    ? await temporal.HMMParams.load(
+      join(targetDir, "video-analyzer", "temporal", "models", "hmm.json"),
+    )
+    : null;
 
   const run = () => {
-    const fusion = new temporal.OnlineFusion(params, { maxFrames: 64 });
+    const fusion = params
+      ? new temporal.OnlineFusion(params, { maxFrames: 64 })
+      : new temporal.OnlineFusion({ maxFrames: 64 });
     for (let i = 0; i < FRAME_COUNT; i++) fusion.step(benchFrame(i));
   };
 

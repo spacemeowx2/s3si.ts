@@ -18,6 +18,7 @@ const LEGACY_PIXELS: Array<[file: string, prefix: string]> = [
   ["video-analyzer/live_next/camera.ts", "`[fe]"],
   ["video-analyzer/live_next/camera.ts", "`[to]"],
   ["video-analyzer/live_next/camera.ts", "`[en]"],
+  ["video-analyzer/live_next/camera.ts", "const strip = crop("],
   ["video-analyzer/live_next/map-reader.ts", "{ x0:"],
   ["video-analyzer/live_next/ocr.ts", "export const TIMER"],
   ["video-analyzer/live_next/ocr.ts", "export const RESPAWN"],
