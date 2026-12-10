@@ -94,6 +94,10 @@ adds a VOD for the same `sample_id`, the `feedback-vod/` object is written and
 the older `feedback/` object is kept. A retry without a VOD after that remains a
 duplicate and never overwrites the richer copy.
 
+The GUI does not expose the receiver URL or token. For local development,
+`S3SI_SHARE_ENDPOINT` and `S3SI_SHARE_TOKEN` are read from the environment and
+override the built-in endpoint.
+
 ### Responses
 
 | Status                     | Meaning                                       |

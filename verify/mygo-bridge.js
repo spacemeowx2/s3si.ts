@@ -142,16 +142,16 @@
     lanCompanion: false,
     lanIP: "",
     lanToken: "abcd2345",
-    telemetryEnabled: true,
-    telemetryEndpoint: "https://s3si-share-receiver.spacemeowx2.workers.dev",
-    telemetryToken: "",
+    experienceProgramConsent: "accepted",
     recordingDir: "",
   };
 
+  const initialConsent =
+    new URLSearchParams(location.search).get("consent") === "unset"
+      ? "unset"
+      : "accepted";
   let matchDataSettings = {
-    telemetryEnabled: true,
-    telemetryEndpoint: "https://s3si-share-receiver.spacemeowx2.workers.dev",
-    telemetryToken: "",
+    experienceProgramConsent: initialConsent,
     recordingDir: "",
   };
 
@@ -691,6 +691,14 @@
     "S3SI.SaveMatchDataSettings": (input) => {
       matchDataSettings = { ...matchDataSettings, ...input };
       liveSettings = { ...liveSettings, ...matchDataSettings };
+      return { ...matchDataSettings };
+    },
+    "S3SI.SetExperienceProgramConsent": (consent) => {
+      matchDataSettings = {
+        ...matchDataSettings,
+        experienceProgramConsent: consent,
+      };
+      liveSettings = { ...liveSettings, experienceProgramConsent: consent };
       return { ...matchDataSettings };
     },
     "S3SI.PickRecordingDir": () => "/tmp/s3si-verify-recordings",

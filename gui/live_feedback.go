@@ -41,6 +41,43 @@ const (
 var errShareUnconfigured = errors.New("尚未配置反馈接收端，请在设置中填写 Worker 地址")
 var errMatchNotFound = errors.New("找不到这场对局记录")
 
+const (
+	experienceConsentUnset    = "unset"
+	experienceConsentAccepted = "accepted"
+	experienceConsentDeclined = "declined"
+)
+
+func normalizeExperienceConsent(value string) string {
+	switch strings.TrimSpace(value) {
+	case experienceConsentAccepted:
+		return experienceConsentAccepted
+	case experienceConsentDeclined:
+		return experienceConsentDeclined
+	default:
+		return experienceConsentUnset
+	}
+}
+
+func initialTelemetryState(consent string) string {
+	switch normalizeExperienceConsent(consent) {
+	case experienceConsentAccepted:
+		return "pending"
+	case experienceConsentDeclined:
+		return "declined"
+	default:
+		return "unset"
+	}
+}
+
+func matchHasMismatch(diffs []MatchFieldDiff) bool {
+	for _, diff := range diffs {
+		if !diff.Match {
+			return true
+		}
+	}
+	return false
+}
+
 // MatchFeedbackReasons mirrors the Worker allow-list.
 var MatchFeedbackReasons = []string{
 	"missed_kill",
@@ -236,10 +273,7 @@ func (m *LiveManager) finishMatchLocked(prev LiveHealth) *RecentMatch {
 		return nil
 	}
 	settings := m.Settings()
-	telemetry := "disabled"
-	if settings.TelemetryEnabled {
-		telemetry = "pending"
-	}
+	telemetry := initialTelemetryState(settings.ExperienceProgramConsent)
 	now := time.Now().UTC()
 	return &RecentMatch{
 		SampleID:  fmt.Sprintf("m_%s_%s", started.UTC().Format("20060102_150405"), randomID(4)),
@@ -282,28 +316,41 @@ func (m *LiveManager) LiveMatches() []RecentMatch {
 func (m *LiveManager) MatchDataSettings() MatchDataSettings {
 	s := m.Settings()
 	return MatchDataSettings{
-		TelemetryEnabled:  s.TelemetryEnabled,
-		TelemetryEndpoint: s.TelemetryEndpoint,
-		TelemetryToken:    s.TelemetryToken,
-		RecordingDir:      s.RecordingDir,
+		ExperienceProgramConsent: s.ExperienceProgramConsent,
+		RecordingDir:             s.RecordingDir,
 	}
 }
 
 func (m *LiveManager) SaveMatchDataSettings(in MatchDataSettings) (MatchDataSettings, error) {
 	s := m.Settings()
-	s.TelemetryEnabled = in.TelemetryEnabled
-	s.TelemetryEndpoint = strings.TrimSpace(in.TelemetryEndpoint)
-	s.TelemetryToken = strings.TrimSpace(in.TelemetryToken)
+	s.ExperienceProgramConsent = normalizeExperienceConsent(in.ExperienceProgramConsent)
 	s.RecordingDir = strings.Trim(strings.TrimSpace(in.RecordingDir), "\"")
 	saved, err := m.SaveSettings(s)
 	if err != nil {
 		return MatchDataSettings{}, err
 	}
 	return MatchDataSettings{
-		TelemetryEnabled:  saved.TelemetryEnabled,
-		TelemetryEndpoint: saved.TelemetryEndpoint,
-		TelemetryToken:    saved.TelemetryToken,
-		RecordingDir:      saved.RecordingDir,
+		ExperienceProgramConsent: saved.ExperienceProgramConsent,
+		RecordingDir:             saved.RecordingDir,
+	}, nil
+}
+
+// SetExperienceProgramConsent records the first-run decision immediately, so
+// the dialog cannot reappear after a restart.
+func (m *LiveManager) SetExperienceProgramConsent(value string) (MatchDataSettings, error) {
+	consent := normalizeExperienceConsent(value)
+	if consent == experienceConsentUnset {
+		return MatchDataSettings{}, errors.New("体验改进计划的选择无效")
+	}
+	s := m.Settings()
+	s.ExperienceProgramConsent = consent
+	saved, err := m.SaveSettings(s)
+	if err != nil {
+		return MatchDataSettings{}, err
+	}
+	return MatchDataSettings{
+		ExperienceProgramConsent: saved.ExperienceProgramConsent,
+		RecordingDir:             saved.RecordingDir,
 	}, nil
 }
 
@@ -351,10 +398,10 @@ func (m *LiveManager) enrichAll() {
 				item.AlignNote = note
 				item.Diffs = matchDiffs(item.Recognized, truth)
 				claimed[truth.BattleID] = true
-				if settings.TelemetryEnabled && item.Telemetry == "" {
-					item.Telemetry = "pending"
-				}
 			}
+		}
+		if item.Telemetry == "" || item.Telemetry == "disabled" {
+			item.Telemetry = initialTelemetryState(settings.ExperienceProgramConsent)
 		}
 		if !matchesEqual(before, *item) {
 			changed = true
@@ -367,20 +414,43 @@ func (m *LiveManager) enrichAll() {
 	if changed {
 		m.matches.save()
 	}
-	// Network work happens after the local state is durable.
+	// Network work happens after the local state is durable. Automatic
+	// reporting is limited to accepted consent plus an actual mismatch; an
+	// exact match has nothing to improve and is not uploaded.
+	consent := normalizeExperienceConsent(settings.ExperienceProgramConsent)
 	for _, item := range items {
-		if item.Truth == nil || item.Telemetry != "pending" {
+		if item.Truth == nil {
 			continue
 		}
-		if !settings.TelemetryEnabled {
-			if _, ok := m.matches.update(item.SampleID, func(rec *RecentMatch) {
-				rec.Telemetry = "disabled"
-			}); ok {
-				m.matches.save()
+		if consent != experienceConsentAccepted {
+			desired := experienceConsentUnset
+			if consent == experienceConsentDeclined {
+				desired = "declined"
+			}
+			// Never rewrite a report that was already sent while consent was
+			// accepted; declining stops future uploads only.
+			if item.Telemetry != "sent" && item.Telemetry != desired {
+				if _, ok := m.matches.update(item.SampleID, func(rec *RecentMatch) {
+					rec.Telemetry = desired
+				}); ok {
+					m.matches.save()
+				}
 			}
 			continue
 		}
-		go m.sendTelemetry(item.SampleID)
+		if !matchHasMismatch(item.Diffs) {
+			if item.Telemetry != "exact" && item.Telemetry != "sent" {
+				if _, ok := m.matches.update(item.SampleID, func(rec *RecentMatch) {
+					rec.Telemetry = "exact"
+				}); ok {
+					m.matches.save()
+				}
+			}
+			continue
+		}
+		if item.Telemetry == "pending" {
+			go m.sendTelemetry(item.SampleID)
+		}
 	}
 }
 
@@ -720,12 +790,16 @@ func endpointConfigured(endpoint string) bool {
 	return err == nil && (parsed.Scheme == "https" || parsed.Scheme == "http") && parsed.Host != ""
 }
 
-func (m *LiveManager) shareEndpoint(settings LiveSettings) string {
-	endpoint := strings.TrimSpace(settings.TelemetryEndpoint)
+func (m *LiveManager) shareEndpoint() string {
+	endpoint := strings.TrimSpace(os.Getenv("S3SI_SHARE_ENDPOINT"))
 	if endpoint == "" {
 		endpoint = defaultShareEndpoint
 	}
 	return strings.TrimRight(endpoint, "/")
+}
+
+func shareToken() string {
+	return strings.TrimSpace(os.Getenv("S3SI_SHARE_TOKEN"))
 }
 
 func matchCountsMap(counts MatchCounts, includeSpecials bool, specials int) map[string]any {
@@ -898,12 +972,18 @@ func (m *LiveManager) sendTelemetry(sampleID string) {
 		return
 	}
 	settings := m.Settings()
-	if !settings.TelemetryEnabled {
-		m.matches.update(sampleID, func(rec *RecentMatch) { rec.Telemetry = "disabled" })
+	if normalizeExperienceConsent(settings.ExperienceProgramConsent) != experienceConsentAccepted {
+		state := initialTelemetryState(settings.ExperienceProgramConsent)
+		m.matches.update(sampleID, func(rec *RecentMatch) { rec.Telemetry = state })
 		m.matches.save()
 		return
 	}
-	endpoint := m.shareEndpoint(settings)
+	if !matchHasMismatch(item.Diffs) {
+		m.matches.update(sampleID, func(rec *RecentMatch) { rec.Telemetry = "exact" })
+		m.matches.save()
+		return
+	}
+	endpoint := m.shareEndpoint()
 	if !endpointConfigured(endpoint) {
 		m.matches.update(sampleID, func(rec *RecentMatch) { rec.Telemetry = "unconfigured" })
 		m.matches.save()
@@ -921,7 +1001,7 @@ func (m *LiveManager) sendTelemetry(sampleID string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
-	_, err := postShare(ctx, endpoint+"/v1/telemetry", settings.TelemetryToken, m.telemetryPayload(item, time.Now(), m.core.Language()))
+	_, err := postShare(ctx, endpoint+"/v1/telemetry", shareToken(), m.telemetryPayload(item, time.Now(), m.core.Language()))
 	state := "sent"
 	if err != nil {
 		state = "error"
@@ -977,8 +1057,7 @@ func (m *LiveManager) SubmitMatchFeedback(in MatchFeedbackInput) (MatchFeedbackR
 	if timestamp != "" && !validVodTimestamp(timestamp) {
 		return MatchFeedbackResult{}, errors.New("时间点格式应为 12:34 或 1:23:45")
 	}
-	settings := m.Settings()
-	endpoint := m.shareEndpoint(settings)
+	endpoint := m.shareEndpoint()
 	if !endpointConfigured(endpoint) {
 		return MatchFeedbackResult{}, errShareUnconfigured
 	}
@@ -991,7 +1070,7 @@ func (m *LiveManager) SubmitMatchFeedback(in MatchFeedbackInput) (MatchFeedbackR
 	}, time.Now(), m.core.Language())
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	response, err := postShare(ctx, endpoint+"/v1/feedback", settings.TelemetryToken, payload)
+	response, err := postShare(ctx, endpoint+"/v1/feedback", shareToken(), payload)
 	if err != nil {
 		return MatchFeedbackResult{}, fmt.Errorf("提交反馈失败: %w", err)
 	}

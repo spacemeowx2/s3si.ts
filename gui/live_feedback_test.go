@@ -281,6 +281,7 @@ func TestMatchStoreRoundTripAndLimit(t *testing.T) {
 func TestTrackAndFinishMatchBuildsEventsAndRejectsFlicker(t *testing.T) {
 	manager := &LiveManager{core: &Core{}}
 	manager.settings = defaultLiveSettings()
+	manager.settings.ExperienceProgramConsent = experienceConsentAccepted
 	manager.trackMatchLocked(&LiveHealth{Active: true, Kills: 1, BattleT: 10}, true)
 	manager.trackMatchLocked(&LiveHealth{Active: true, Kills: 2, Deaths: 1, BattleT: 30}, false)
 	manager.matchStart = time.Now().Add(-2 * time.Minute)
@@ -311,5 +312,40 @@ func TestTrackAndFinishMatchBuildsEventsAndRejectsFlicker(t *testing.T) {
 	flicker.trackMatchLocked(&LiveHealth{Active: true, Kills: 1}, true)
 	if got := flicker.finishMatchLocked(LiveHealth{Active: true, Kills: 1}); got != nil {
 		t.Fatalf("short flicker was recorded: %+v", got)
+	}
+}
+
+func TestExperienceConsentState(t *testing.T) {
+	cases := map[string]string{
+		"":         experienceConsentUnset,
+		"unset":    experienceConsentUnset,
+		"accepted": experienceConsentAccepted,
+		"declined": experienceConsentDeclined,
+		"junk":     experienceConsentUnset,
+	}
+	for input, want := range cases {
+		if got := normalizeExperienceConsent(input); got != want {
+			t.Fatalf("normalize(%q) = %q, want %q", input, got, want)
+		}
+	}
+	if initialTelemetryState(experienceConsentAccepted) != "pending" {
+		t.Fatal("accepted consent should allow a pending report")
+	}
+	if initialTelemetryState(experienceConsentDeclined) != "declined" {
+		t.Fatal("declined consent must not be pending")
+	}
+	if initialTelemetryState("") != "unset" {
+		t.Fatal("missing consent must stay unset")
+	}
+}
+
+func TestMatchHasMismatch(t *testing.T) {
+	exact := matchDiffs(MatchCounts{Kills: 4, Deaths: 2, Assists: 1}, MatchTruth{Kills: 4, Deaths: 2, Assists: 1})
+	if matchHasMismatch(exact) {
+		t.Fatal("exact counts must not look like a mismatch")
+	}
+	off := matchDiffs(MatchCounts{Kills: 3, Deaths: 2, Assists: 1}, MatchTruth{Kills: 4, Deaths: 2, Assists: 1})
+	if !matchHasMismatch(off) {
+		t.Fatal("a one-kill gap should require review")
 	}
 }

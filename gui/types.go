@@ -274,14 +274,11 @@ type LiveSettings struct {
 	// LanToken is the short per-install secret embedded in the scan URL. It is
 	// only enforced for non-loopback peers, so the OBS overlay is unaffected.
 	LanToken string `json:"lanToken"`
-	// TelemetryEnabled sends anonymous recognition-vs-SplatNet accuracy samples
-	// after a match is aligned. On by default; the Settings dialog explains it.
-	TelemetryEnabled bool `json:"telemetryEnabled"`
-	// TelemetryEndpoint overrides the built-in share receiver URL. An empty
-	// value falls back to defaultShareEndpoint.
-	TelemetryEndpoint string `json:"telemetryEndpoint"`
-	// TelemetryToken is an optional X-Share-Token for a private receiver.
-	TelemetryToken string `json:"telemetryToken"`
+	// ExperienceProgramConsent is the explicit three-state choice:
+	// "unset" (ask on next launch), "accepted" (anonymous accuracy reports
+	// may be sent automatically when a mismatch is detected), or "declined"
+	// (never send automatically; explicit single-match feedback still works).
+	ExperienceProgramConsent string `json:"experienceProgramConsent"`
 	// RecordingDir is an optional local folder of gameplay recordings. When
 	// set, a finished match is paired with the overlapping file and written to
 	// match-bundles/<sample_id>.json for offline replay.
@@ -324,7 +321,8 @@ type MatchFieldDiff struct {
 }
 
 // MatchEvent is one sparse counter change in battle seconds. It is the
-// desensitized timeline sent with telemetry and stored in the local bundle.
+// desensitized timeline sent with experience-program reports and stored in the
+// local bundle.
 type MatchEvent struct {
 	T       float64 `json:"t"`
 	Kind    string  `json:"kind"` // kill | death | assist
@@ -359,17 +357,17 @@ type RecentMatch struct {
 	Diffs      []MatchFieldDiff `json:"diffs"`
 	AlignNote  string           `json:"alignNote"`
 	Recording  *RecordingRef    `json:"recording"`
-	Telemetry  string           `json:"telemetry"` // pending|sent|disabled|unconfigured|error
+	Telemetry  string           `json:"telemetry"` // pending|sent|exact|unset|declined|unconfigured|error
 	FeedbackAt string           `json:"feedbackAt"`
 }
 
-// MatchDataSettings is the Settings → match data slice. It is stored in
-// live.json, next to the other live preferences.
+// MatchDataSettings is the Settings → experience program slice. It is stored
+// in live.json, next to the other live preferences. The receiver endpoint is
+// intentionally not user-editable; S3SI_SHARE_ENDPOINT overrides it for
+// development.
 type MatchDataSettings struct {
-	TelemetryEnabled  bool   `json:"telemetryEnabled"`
-	TelemetryEndpoint string `json:"telemetryEndpoint"`
-	TelemetryToken    string `json:"telemetryToken"`
-	RecordingDir      string `json:"recordingDir"`
+	ExperienceProgramConsent string `json:"experienceProgramConsent"`
+	RecordingDir             string `json:"recordingDir"`
 }
 
 // MatchFeedbackInput is what the one-click "not accurate" dialog submits.

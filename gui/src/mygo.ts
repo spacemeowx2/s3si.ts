@@ -219,17 +219,12 @@ export interface LiveSettings {
    */
   lanToken: string;
   /**
-   * TelemetryEnabled sends anonymous recognition-vs-SplatNet accuracy samples
-   * after a match is aligned. On by default; the Settings dialog explains it.
+   * ExperienceProgramConsent is the explicit three-state choice:
+   * "unset" (ask on next launch), "accepted" (anonymous accuracy reports
+   * may be sent automatically when a mismatch is detected), or "declined"
+   * (never send automatically; explicit single-match feedback still works).
    */
-  telemetryEnabled: boolean;
-  /**
-   * TelemetryEndpoint overrides the built-in share receiver URL. An empty
-   * value falls back to defaultShareEndpoint.
-   */
-  telemetryEndpoint: string;
-  /** TelemetryToken is an optional X-Share-Token for a private receiver. */
-  telemetryToken: string;
+  experienceProgramConsent: string;
   /**
    * RecordingDir is an optional local folder of gameplay recordings. When
    * set, a finished match is paired with the overlapping file and written to
@@ -312,19 +307,20 @@ export interface MatchCounts {
 }
 
 /**
- * MatchDataSettings is the Settings → match data slice. It is stored in
- * live.json, next to the other live preferences.
+ * MatchDataSettings is the Settings → experience program slice. It is stored
+ * in live.json, next to the other live preferences. The receiver endpoint is
+ * intentionally not user-editable; S3SI_SHARE_ENDPOINT overrides it for
+ * development.
  */
 export interface MatchDataSettings {
-  telemetryEnabled: boolean;
-  telemetryEndpoint: string;
-  telemetryToken: string;
+  experienceProgramConsent: string;
   recordingDir: string;
 }
 
 /**
  * MatchEvent is one sparse counter change in battle seconds. It is the
- * desensitized timeline sent with telemetry and stored in the local bundle.
+ * desensitized timeline sent with experience-program reports and stored in the
+ * local bundle.
  */
 export interface MatchEvent {
   t: number;
@@ -482,7 +478,7 @@ export interface RecentMatch {
   diffs: MatchFieldDiff[];
   alignNote: string;
   recording: RecordingRef | null;
-  /** pending|sent|disabled|unconfigured|error */
+  /** pending|sent|exact|unset|declined|unconfigured|error */
   telemetry: string;
   feedbackAt: string;
 }
@@ -611,6 +607,7 @@ export const S3SI = {
   saveProfile: bind<[ProfileInput], ProfileView>("S3SI.SaveProfile", (in_: ProfileInput) => [in_]),
   setAutoCheckUpdate: bind<[boolean], void>("S3SI.SetAutoCheckUpdate", (enabled: boolean) => [enabled]),
   setEnabled: bind<[string, boolean], void>("S3SI.SetEnabled", (id: string, enabled: boolean) => [id, enabled]),
+  setExperienceProgramConsent: bind<[string], MatchDataSettings>("S3SI.SetExperienceProgramConsent", (consent: string) => [consent]),
   /** SetLanguage stores the app-wide interface language. */
   setLanguage: bind<[string], void>("S3SI.SetLanguage", (lang: string) => [lang]),
   /** SetLoginMode stores the app-wide browser/web-view preference. */

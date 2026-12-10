@@ -244,6 +244,10 @@ func (s *Service) SaveMatchDataSettings(in MatchDataSettings) (MatchDataSettings
 	return s.core.live.SaveMatchDataSettings(in)
 }
 
+func (s *Service) SetExperienceProgramConsent(consent string) (MatchDataSettings, error) {
+	return s.core.live.SetExperienceProgramConsent(consent)
+}
+
 func (s *Service) SubmitMatchFeedback(in MatchFeedbackInput) (MatchFeedbackResult, error) {
 	return s.core.live.SubmitMatchFeedback(in)
 }

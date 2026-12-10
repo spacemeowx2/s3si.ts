@@ -335,9 +335,11 @@
         "scripts/pull_feedback_vods.ts",
         "share-receiver-worker/"
       ],
-      "description": "The live pipeline records each finished battle, aligns it with the SplatNet record exported for the same account, and shows recognized vs actual K/A/D in the Live tab. Anonymous accuracy telemetry is on by default and can be disabled in Settings. One-click feedback accepts reason checkboxes, a note, and an optional Bilibili/YouTube/Twitch VOD link; a Cloudflare Worker + R2 receiver validates a strict field allow-list. Optional local recordings are paired into match-bundles, and scripts/pull_feedback_vods.ts builds a replay queue for yt-dlp.",
+      "description": "The live pipeline records each finished battle, aligns it with the SplatNet record exported for the same account, and shows recognized vs actual K/A/D in the Live tab. A one-time experience-program consent asks before any automatic upload; accepted consent auto-reports only mismatches, declined consent never auto-uploads but still allows explicit single-match feedback. One-click details accept reason checkboxes, a note, and an optional Bilibili/YouTube/Twitch VOD link; a Cloudflare Worker + R2 receiver validates a strict field allow-list. Optional local recordings are paired into match-bundles, and scripts/pull_feedback_vods.ts builds a replay queue for yt-dlp.",
       "invariants": [
         "The receiver rejects any field outside its allow-list, caps bodies at 256 KB, and is idempotent by sample_id",
+        "Consent is tri-state (unset/accepted/declined); unset prompts once and neither unset nor declined may auto-upload",
+        "Accepted consent auto-reports only matches whose recognized counts differ from SplatNet truth",
         "Telemetry and feedback payloads contain no player names, account ids, raw images, or recording bytes",
         "A finished match is aligned only inside a 20-minute start-time window and never reuses another match's truth",
         "Telemetry is off when the Settings toggle is off, but explicit feedback submission still works",
@@ -351,7 +353,8 @@
         "liveRecentFeedback": ".live-recent-feedback",
         "feedbackDialog": ".feedback-dialog",
         "feedbackReason": ".feedback-reason",
-        "feedbackVod": ".feedback-vod"
+        "feedbackVod": ".feedback-vod",
+        "experienceConsent": ".experience-consent"
       },
       "verifiers": [
         "static:deno-test-core",
@@ -522,6 +525,20 @@
         "state": "settings:match-data",
         "caption": "Settings section with anonymous telemetry toggle, receiver URL and recording folder",
         "waitFor": ".match-data-settings",
+        "baseline": "optional"
+      },
+      {
+        "id": "gui.experience-consent",
+        "title": "Settings · Experience Program Consent",
+        "featureId": "gui.match-feedback",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "consent:first-run",
+        "caption": "First-run experience-program consent with explicit join / decline choices and privacy promises",
+        "waitFor": ".experience-consent",
         "baseline": "optional"
       }
     ]

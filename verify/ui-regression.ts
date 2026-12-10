@@ -427,6 +427,15 @@ async function applyGuiState(page: CdpPage, state: string): Promise<void> {
     return;
   }
 
+  if (state === "consent:first-run") {
+    await page.waitFor(
+      `Boolean(document.querySelector(".experience-consent"))`,
+      5000,
+      "experience program consent",
+    );
+    return;
+  }
+
   if (state === "live:recent" || state === "live:feedback") {
     await page.eval(`window.__verifyBridge.setLiveStatus({
       state: "running",
@@ -462,8 +471,6 @@ async function applyGuiState(page: CdpPage, state: string): Promise<void> {
         "feedback dialog",
       );
       await page.eval(`(() => {
-        const chip = document.querySelector(".feedback-reason");
-        if (chip) chip.click();
         const set = (el, value) => {
           if (!el) return;
           const proto = el instanceof HTMLTextAreaElement
@@ -716,6 +723,9 @@ async function captureScenario(
     if (scenario.kind === "gui") {
       if (!opts.guiUrl) throw new Error("GUI bundle is unavailable");
       url = opts.guiUrl;
+      if (scenario.state === "consent:first-run") {
+        url += `${url.includes("?") ? "&" : "?"}consent=unset`;
+      }
     } else if (scenario.kind === "overlay") {
       server = startPageServer(
         join(opts.targetDir, "video-analyzer", "live_next", "overlay.html"),

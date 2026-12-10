@@ -33,3 +33,6 @@ video-analyzer/live_next/*.log
 
 # Generated PR evidence packs and batch review hub
 /artifacts/
+
+# Review screenshots must stay out of the repo (CI/R2 hosts them).
+docs/screenshots/

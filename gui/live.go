@@ -70,12 +70,10 @@ func defaultLiveSettings() LiveSettings {
 		LLMUrl:     "http://127.0.0.1:3425/v1/chat/completions",
 		LLMModel:   "auto/glm-5.3-flash",
 		Realtime:   true,
-		// Anonymous accuracy telemetry is on by default. The placeholder
-		// endpoint is replaced by a fork's deployment URL (or a user override
-		// in Settings); failures stay silent and the local bundle is still
-		// written, so an undeployed receiver never blocks the match UI.
-		TelemetryEnabled:  true,
-		TelemetryEndpoint: defaultShareEndpoint,
+		// New installs and upgrades start "unset": the GUI asks once before
+		// any automatic accuracy report. A decline keeps automatic uploads off
+		// while explicit single-match feedback stays available.
+		ExperienceProgramConsent: experienceConsentUnset,
 	}
 }
 
@@ -109,8 +107,7 @@ func normalizeLiveSettings(in LiveSettings) LiveSettings {
 	in.LanIP = strings.TrimSpace(in.LanIP)
 	in.LanToken = strings.TrimSpace(in.LanToken)
 	in = ensureLanToken(in)
-	in.TelemetryEndpoint = strings.TrimRight(strings.TrimSpace(in.TelemetryEndpoint), "/")
-	in.TelemetryToken = strings.TrimSpace(in.TelemetryToken)
+	in.ExperienceProgramConsent = normalizeExperienceConsent(in.ExperienceProgramConsent)
 	in.RecordingDir = strings.Trim(strings.TrimSpace(in.RecordingDir), "\"")
 	if in.OffsetX < -400 {
 		in.OffsetX = -400

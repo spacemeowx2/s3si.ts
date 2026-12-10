@@ -60,9 +60,7 @@ export function UpdateDialog({
   const [languageBusy, setLanguageBusy] = useState(false);
   const [saving, setSaving] = useState(false);
   const [matchData, setMatchData] = useState<MatchDataSettings>({
-    telemetryEnabled: true,
-    telemetryEndpoint: "",
-    telemetryToken: "",
+    experienceProgramConsent: "unset",
     recordingDir: "",
   });
   const [matchSaving, setMatchSaving] = useState(false);
@@ -273,42 +271,22 @@ export function UpdateDialog({
               <span>{t("settings.matchData.telemetry")}</span>
               <div className="switch-row">
                 <Toggle
-                  checked={matchData.telemetryEnabled}
-                  onChange={(value) => setMatchData((current) => ({ ...current, telemetryEnabled: value }))}
+                  checked={matchData.experienceProgramConsent === "accepted"}
+                  onChange={(value) =>
+                    setMatchData((current) => ({
+                      ...current,
+                      experienceProgramConsent: value ? "accepted" : "declined",
+                    }))
+                  }
                   label={t("settings.matchData.telemetry")}
                 />
                 <small>
-                  {matchData.telemetryEnabled
+                  {matchData.experienceProgramConsent === "accepted"
                     ? t("settings.matchData.telemetryOn")
                     : t("settings.matchData.telemetryOff")}
                 </small>
               </div>
             </div>
-            <label className="field">
-              <span>{t("settings.matchData.endpoint")}</span>
-              <input
-                type="url"
-                value={matchData.telemetryEndpoint}
-                onChange={(event) =>
-                  setMatchData((current) => ({ ...current, telemetryEndpoint: event.target.value }))
-                }
-                placeholder="https://s3si-share.<account>.workers.dev"
-                spellCheck={false}
-              />
-              <small>{t("settings.matchData.endpointHint")}</small>
-            </label>
-            <label className="field">
-              <span>{t("settings.matchData.token")}</span>
-              <input
-                type="password"
-                value={matchData.telemetryToken}
-                onChange={(event) =>
-                  setMatchData((current) => ({ ...current, telemetryToken: event.target.value }))
-                }
-                autoComplete="off"
-              />
-              <small>{t("settings.matchData.tokenHint")}</small>
-            </label>
             <div className="field">
               <span>{t("settings.matchData.recordingDir")}</span>
               <div className="live-input-row">

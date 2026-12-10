@@ -3,6 +3,7 @@ import {
   S3SI,
   events,
   type MatchFeedbackInput,
+  type MatchFieldDiff,
   type RecentMatch,
 } from "../mygo";
 import { t, useI18n, type TKey } from "../i18n";
@@ -43,6 +44,19 @@ function timeLabel(iso: string, locale: string): string {
 
 function metricTone(value: number): string {
   return value === 0 ? "ok" : value > 0 ? "over" : "under";
+}
+
+/** Pre-fill the reasons the aligned diff already proves, so "supplement"
+ * starts from the actual error instead of an empty form. */
+function reasonsFromDiffs(diffs: MatchFieldDiff[]): string[] {
+  const out = new Set<string>();
+  for (const diff of diffs) {
+    if (diff.match) continue;
+    if (diff.field === "kills") out.add(diff.delta < 0 ? "missed_kill" : "extra_kill");
+    if (diff.field === "assists") out.add("assist_wrong");
+    if (diff.field === "deaths") out.add("death_wrong");
+  }
+  return [...out];
 }
 
 function Metric({
@@ -147,6 +161,8 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
             const deathDiff = diffs.find((diff) => diff.field === "deaths") ?? null;
             const assistDiff = diffs.find((diff) => diff.field === "assists") ?? null;
             const hasTruth = truth !== null;
+            const hasDiff = diffs.some((diff) => !diff.match);
+            const autoReported = hasTruth && hasDiff && match.telemetry === "sent";
             return (
               <li key={match.sampleId} className={cls("live-recent-row", hasTruth && "aligned")}>
                 <div className="live-recent-row-head">
@@ -171,23 +187,26 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
                       : t("live.recent.waitingTruth")}
                   </span>
                   {hasTruth ? (
-                    <span
-                      className={cls(
-                        "live-recent-badge",
-                        diffs.every((diff) => diff.match) ? "ok" : "warn",
-                      )}
-                    >
-                      <StatusDot tone={diffs.every((diff) => diff.match) ? "ok" : "warn"} />
-                      {diffs.every((diff) => diff.match)
-                        ? t("live.recent.exact")
-                        : t("live.recent.diff")}
-                    </span>
+                    !hasDiff ? (
+                      <span className="live-recent-badge ok">
+                        <StatusDot tone="ok" />
+                        {t("live.recent.exact")}
+                      </span>
+                    ) : autoReported ? (
+                      <span className="live-recent-badge ok">
+                        <StatusDot tone="ok" />
+                        {t("live.recent.autoReported")}
+                      </span>
+                    ) : (
+                      <span className="live-recent-badge warn">
+                        <StatusDot tone="warn" />
+                        {t("live.recent.diff")}
+                      </span>
+                    )
                   ) : (
                     <span className="live-recent-badge idle">
                       <StatusDot tone="idle" />
-                      {match.telemetry === "sent"
-                        ? t("live.recent.sent")
-                        : t("live.recent.localOnly")}
+                      {t("live.recent.localOnly")}
                     </span>
                   )}
                 </div>
@@ -234,7 +253,7 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
                       onClick={() => setFeedbackFor(match)}
                     >
                       <Icon name="flag" size={14} />
-                      {t("live.recent.feedback")}
+                      {autoReported ? t("live.recent.details") : t("live.recent.feedback")}
                     </button>
                   </div>
                 </div>
@@ -248,6 +267,10 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
       {feedbackFor ? (
         <MatchFeedbackDialog
           match={feedbackFor}
+          autoReported={
+            feedbackFor.telemetry === "sent" &&
+            (feedbackFor.diffs ?? []).some((diff) => !diff.match)
+          }
           onClose={() => setFeedbackFor(null)}
           onSubmitted={(sampleId, status) => {
             setFeedbackFor(null);
@@ -270,16 +293,20 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
 
 function MatchFeedbackDialog({
   match,
+  autoReported,
   onClose,
   onSubmitted,
   notify,
 }: {
   match: RecentMatch;
+  autoReported: boolean;
   onClose: () => void;
   onSubmitted: (sampleId: string, status: string) => void;
   notify: (kind: Toast["kind"], message: string) => void;
 }) {
-  const [reasons, setReasons] = useState<string[]>([]);
+  const [reasons, setReasons] = useState<string[]>(() =>
+    reasonsFromDiffs(match.diffs ?? [])
+  );
   const [note, setNote] = useState("");
   const [vodUrl, setVodUrl] = useState("");
   const [vodTimestamp, setVodTimestamp] = useState("");
@@ -314,7 +341,11 @@ function MatchFeedbackDialog({
   };
 
   return (
-    <Modal title={t("live.feedback.title")} subtitle={t("live.feedback.subtitle")} onClose={onClose}>
+    <Modal
+      title={autoReported ? t("live.feedback.titleDetails") : t("live.feedback.title")}
+      subtitle={autoReported ? t("live.feedback.subtitleDetails") : t("live.feedback.subtitle")}
+      onClose={onClose}
+    >
       <div className="feedback-dialog">
         <div className="feedback-summary">
           <span>
@@ -326,6 +357,12 @@ function MatchFeedbackDialog({
             </span>
           ) : null}
         </div>
+        {autoReported ? (
+          <p className="feedback-auto-note">
+            <Icon name="check" size={14} />
+            {t("live.feedback.autoNote")}
+          </p>
+        ) : null}
 
         <div className="feedback-field">
           <span>{t("live.feedback.reasons")}</span>
@@ -392,7 +429,7 @@ function MatchFeedbackDialog({
           </button>
           <button type="button" className="btn primary" onClick={() => void submit()} disabled={busy}>
             {busy ? <Spinner size={14} /> : <Icon name="send" size={15} />}
-            {busy ? t("live.feedback.sending") : t("live.feedback.submit")}
+            {busy ? t("live.feedback.sending") : autoReported ? t("live.feedback.submitDetails") : t("live.feedback.submit")}
           </button>
         </div>
       </div>
