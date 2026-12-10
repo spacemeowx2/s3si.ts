@@ -149,6 +149,15 @@ func (a *AppUI) loadLiveSources(force bool) {
 	}()
 }
 
+// syncReplayWeb keeps the replay player, which is a page on purpose.
+//
+// The recording alone could play in ui.Video, MyGo's native player. The
+// analyzer also paints its HUD over it, though, and that HUD is the OBS
+// browser source itself: HTML, CSS and a WebSocket feed that has to keep
+// matching what OBS shows. A native element cannot sit under an HTML layer
+// (a web view is a hole in the native surface, not a layer over it), so the
+// video and the HUD live in one page and stay pixel-aligned. Keep it to the
+// one surface that needs it.
 func (a *AppUI) syncReplayWeb() {
 	st := a.liveStatus.Peek()
 	if st == nil || st.ReplayURL == "" {
@@ -180,6 +189,13 @@ func (a *AppUI) destroyReplayWeb() {
 		a.replayWeb.Destroy()
 		a.replayWeb = nil
 		a.replayURL = ""
+	}
+}
+
+func (a *AppUI) destroyLayoutWeb() {
+	if a.layoutWeb != nil {
+		a.layoutWeb.Destroy()
+		a.layoutWeb = nil
 	}
 }
 
@@ -231,6 +247,13 @@ func (a *AppUI) pushLayout() {
 // ------------------------------------------------------------------ page
 
 func (a *AppUI) livePage() {
+	// The replay player and the layout editor are the only pages the app
+	// embeds. Leaving this view drops them: an off-screen WebKit process has
+	// nothing to show and no reason to keep decoding.
+	ui.OnCleanup(func() {
+		a.destroyLayoutWeb()
+		a.destroyReplayWeb()
+	})
 	ui.ScrollView().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Column().Style(s.Padding(22, 28, 40, 28), s.Gap(14)).Children(func() {
 			a.liveHero()
@@ -1291,9 +1314,16 @@ func (a *AppUI) liveLayoutCard() {
 					if a.layoutEdit.Peek() {
 						a.after(0, func() {
 							a.ensureLayoutWeb()
+							// Rebuild the element so it holds the new web
+							// view: collapsing the editor destroys the old
+							// one, and its page should not linger while the
+							// preview is closed.
+							a.layoutGen.Set(a.layoutGen.Peek() + 1)
 							a.pushLayout()
 							layoutCard.Reveal(ui.Rect{H: layoutCard.Bounds().H})
 						})
+					} else {
+						a.destroyLayoutWeb()
 					}
 				})
 			})

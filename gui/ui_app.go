@@ -328,9 +328,13 @@ func (a *AppUI) applyEvent(kind string, payload any) {
 			if prev == nil || prev.State != status.State {
 				go a.refreshLiveInfo()
 			}
-			if status.State == "running" {
+			if status.State == liveRunning {
 				a.syncReplayWeb()
-			} else if status.State == liveStopped || status.State == liveError {
+			} else {
+				// Preparing, starting, stopped and errored all show either a
+				// spinner or nothing: an embedded player would keep decoding
+				// behind it, so tear it down and let the running state make
+				// a new one.
 				a.destroyReplayWeb()
 			}
 		}
