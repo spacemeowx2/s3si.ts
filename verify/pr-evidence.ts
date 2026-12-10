@@ -298,8 +298,8 @@ export function summarizeGithubChecks(
   exclude: string[] = [],
 ): ChecksEvidence {
   const filtered = checks.filter((check) => {
-    const hay = `${check.workflow ?? ""} ${check.name ?? ""}`.toLowerCase();
-    return !exclude.some((ex) => ex && hay.includes(ex.toLowerCase()));
+    const name = (check.name ?? "").toLowerCase();
+    return !exclude.some((ex) => ex && name === ex.toLowerCase());
   });
   const groups: Record<
     "static" | "lint" | "unit" | "invariants" | "e2e",
@@ -505,7 +505,7 @@ function parseArgs(argv: string[]): EvidenceCliArgs {
     runUi: true,
     runChecks: false,
     buildGui: false,
-    excludeChecks: ["PR Evidence"],
+    excludeChecks: ["gate"],
     issues: [],
     json: false,
   };

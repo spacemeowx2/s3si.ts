@@ -199,7 +199,6 @@ jobs:
             --evidence-dir artifacts/pr-evidence \
             --checks-json artifacts/pr-evidence.json \
             --skip-ui \
-            --exclude-check "PR Evidence Gate" \
             $PERF_ARGS \
             $UI_ARGS || true
       - name: Render evidence comment
@@ -243,6 +242,9 @@ jobs:
             echo "Draft PR: auto-merge stays disabled."
             exit 0
           fi
-          deno run -A scripts/pr-evidence-gate.ts \
-            --evidence artifacts/pr-evidence.json --gate
-          gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --auto
+          if deno run -A scripts/pr-evidence-gate.ts \
+            --evidence artifacts/pr-evidence.json --gate; then
+            gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --auto
+          else
+            echo "Tier 2: auto-merge stays disabled pending batch review."
+          fi
