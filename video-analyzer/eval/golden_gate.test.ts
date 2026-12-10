@@ -46,6 +46,13 @@ Deno.test("counts reads result totals, event rows and splats+assists", () => {
     }),
     { kills: 1, assists: 1, deaths: 1 },
   );
+  assertEquals(
+    counts({
+      result: { kills: 5, assists: 2, deaths: 3 },
+      events: [],
+    }),
+    { kills: 5, assists: 2, deaths: 3 },
+  );
 });
 
 Deno.test("exact ignores unknown truth fields and median ignores empty timings", () => {

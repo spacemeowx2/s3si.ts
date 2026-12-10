@@ -17,11 +17,12 @@ export function counts(data: Record<string, unknown>): KAD {
   const result = (data.result ?? {}) as Record<string, unknown>;
   const events = (data.events ?? []) as Array<{ event?: string }>;
   const hits = (name: string) => events.filter((e) => e.event === name).length;
-  const kills = num(result.personal_kills) ?? (hits("kill") || null);
+  const kills = num(result.personal_kills) ?? num(result.kills) ??
+    (hits("kill") || null);
   const deaths = num(result.personal_deaths) ?? num(result.deaths) ??
     (hits("death") || null);
   const splats = num(result.splats_and_assists);
-  const assists = num(result.personal_assists) ??
+  const assists = num(result.personal_assists) ?? num(result.assists) ??
     (splats !== null && kills !== null ? Math.max(0, splats - kills) : null) ??
     (hits("assist") || null);
   return { kills, assists, deaths };
@@ -133,7 +134,7 @@ async function runClip(
   }
   const state = summary.state as Record<string, unknown> | undefined;
   return {
-    ...counts({ events }),
+    ...counts({ result: summary, events }),
     ms: num(summary.ms_per_frame) ?? num(state?.process_ms),
   };
 }
