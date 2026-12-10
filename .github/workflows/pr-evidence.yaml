@@ -51,6 +51,22 @@ jobs:
           cache-dependency-path: gui/package-lock.json
       - name: Install ffmpeg and Xvfb
         run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb
+      - name: Install CJK fonts (screenshots must never render tofu)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fonts-noto-cjk fonts-noto-color-emoji
+          sudo fc-cache -fv
+          # Fail loudly if the CJK fallback is missing: a tofu screenshot is
+          # worse than a red job, because it still "passes" the visual gate.
+          for lang in zh-cn zh-tw ja; do
+            echo "sans-serif:lang=$lang -> $(fc-match --format='%{family}' "sans-serif:lang=$lang")"
+            if ! fc-list :lang="$lang" family | grep -qi "noto sans cjk"; then
+              echo "::error::no Noto Sans CJK coverage for $lang"
+              exit 1
+            fi
+          done
+
       - name: Install GUI dependencies
         working-directory: gui
         run: npm ci --no-audit --no-fund
@@ -114,6 +130,22 @@ jobs:
       - name: Build web renderer
         working-directory: gui
         run: npm run build:web
+      - name: Install CJK fonts (screenshots must never render tofu)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            fonts-noto-cjk fonts-noto-color-emoji
+          sudo fc-cache -fv
+          # Fail loudly if the CJK fallback is missing: a tofu screenshot is
+          # worse than a red job, because it still "passes" the visual gate.
+          for lang in zh-cn zh-tw ja; do
+            echo "sans-serif:lang=$lang -> $(fc-match --format='%{family}' "sans-serif:lang=$lang")"
+            if ! fc-list :lang="$lang" family | grep -qi "noto sans cjk"; then
+              echo "::error::no Noto Sans CJK coverage for $lang"
+              exit 1
+            fi
+          done
+
       - uses: browser-actions/setup-chrome@v1
         id: chrome
         with:

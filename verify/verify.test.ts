@@ -8,6 +8,7 @@ import {
   auditReactEffects,
   buildBackendTranslator,
   checkArchitectureBoundaries,
+  checkCiCjkFonts,
   checkFixedPartTempFiles,
   checkMyGoContractParity,
   forbidProductUseEffect,
@@ -166,5 +167,65 @@ Deno.test("checkMyGoContractParity matches Go slice generic events like []Profil
     assertEquals(findings.length, 0);
   } finally {
     await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
+  }
+});
+
+Deno.test("workflows that capture screenshots must install CJK fonts", async () => {
+  const root = await Deno.makeTempDir({ prefix: "s3si-ci-fonts-" });
+  const dir = join(root, ".github", "workflows");
+  await Deno.mkdir(dir, { recursive: true });
+  try {
+    await Deno.writeTextFile(
+      join(dir, "shots.yaml"),
+      `name: Shots
+on: [pull_request]
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - run: deno task verify:ui --json > report.json
+      - run: deno task verify:runtime --out artifacts/e2e
+`,
+    );
+    await Deno.writeTextFile(
+      join(dir, "unit.yaml"),
+      `name: Unit
+on: [pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - run: deno task verify:self
+`,
+    );
+    const missing = await checkCiCjkFonts(root);
+    assertEquals(missing.length, 1);
+    assertEquals(missing[0].ruleId, "CI-CJK-FONTS");
+    assertEquals(missing[0].severity, "error");
+    assertEquals(missing[0].file, ".github/workflows/shots.yaml");
+    assertEquals(missing[0].line, 4);
+
+    await Deno.writeTextFile(
+      join(dir, "shots.yaml"),
+      `name: Shots
+on: [pull_request]
+jobs:
+  evidence:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install CJK fonts
+        run: sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+      - run: deno task verify:ui --json > report.json
+  independent:
+    runs-on: ubuntu-latest
+    steps:
+      - run: deno task verify:runtime --out artifacts/e2e
+      - run: sudo apt-get install -y fonts-noto-cjk
+`,
+    );
+    const fixed = await checkCiCjkFonts(root);
+    assertEquals(fixed, []);
+  } finally {
+    await Deno.remove(root, { recursive: true });
   }
 });
