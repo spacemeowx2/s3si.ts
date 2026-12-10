@@ -57,8 +57,23 @@ const FREEZE_SCRIPT = `(() => {
   globalThis.Date = FixedDate;
 })();`;
 
-const NO_MOTION_CSS = `
-  *, *::before, *::after {
+/**
+ * The companion page ticks a wall clock *and* decrements the battle countdown
+ * every second (`setInterval(tick, 1000)`), so two captures of identical code
+ * can differ by one second — a 0.039% pixel diff that surfaces as a false
+ * "changed" scenario in the review page. Freezing `Date` alone is not enough.
+ * Verification captures therefore skip one-second intervals; the countdown is
+ * rendered from the fixture's last WebSocket message instead.
+ */
+const FREEZE_COMPANION_CLOCK = `(() => {
+  const nativeSetInterval = window.setInterval;
+  window.setInterval = function (fn, ms, ...rest) {
+    if (ms === 1000) return 0;
+    return nativeSetInterval.call(window, fn, ms, ...rest);
+  };
+})();`;
+
+const NO_MOTION_CSS = `  *, *::before, *::after {
     animation: none !important;
     transition: none !important;
     caret-color: transparent !important;
@@ -631,6 +646,9 @@ async function captureScenario(
     });
     await page.setViewport(scenario.viewport.width, scenario.viewport.height);
     await page.addInitScript(FREEZE_SCRIPT);
+    if (scenario.kind === "companion") {
+      await page.addInitScript(FREEZE_COMPANION_CLOCK);
+    }
     await page.addInitScript(
       `document.addEventListener("DOMContentLoaded", () => {
         const style = document.createElement("style");
