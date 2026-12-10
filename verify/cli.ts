@@ -8,6 +8,7 @@ import {
   verifyModelsRuntime,
   verifyOverlayHtmlCdp,
 } from "./runtime-live.ts";
+import { runUiRegression } from "./ui-regression.ts";
 import { runModelCheck } from "./state-machine.ts";
 import type {
   AcceptanceReport,
@@ -27,11 +28,17 @@ interface CliArgs {
   ref?: string;
   target?: string;
   out?: string;
+  uiOut?: string;
   keepWorktree: boolean;
   skipRuntime: boolean;
   skipCommands: boolean;
   strict: boolean;
   json: boolean;
+  force: boolean;
+  buildGui: boolean;
+  baseRef?: string;
+  noBase: boolean;
+  captureOnly: boolean;
 }
 
 function parseCliArgs(argv: string[]): CliArgs {
@@ -42,6 +49,10 @@ function parseCliArgs(argv: string[]): CliArgs {
     skipCommands: false,
     strict: false,
     json: false,
+    force: false,
+    buildGui: false,
+    noBase: false,
+    captureOnly: false,
   };
 
   let i = 0;
@@ -64,6 +75,24 @@ function parseCliArgs(argv: string[]): CliArgs {
         break;
       case "--out":
         args.out = argv[++i];
+        break;
+      case "--ui-out":
+        args.uiOut = argv[++i];
+        break;
+      case "--force":
+        args.force = true;
+        break;
+      case "--build-gui":
+        args.buildGui = true;
+        break;
+      case "--base-ref":
+        args.baseRef = argv[++i];
+        break;
+      case "--no-base":
+        args.noBase = true;
+        break;
+      case "--capture-only":
+        args.captureOnly = true;
         break;
       case "--keep-worktree":
         args.keepWorktree = true;
@@ -97,13 +126,19 @@ function printHelp(): void {
     `s3si.ts Automated Acceptance CLI
 
 Usage:
-  deno task accept [run|prepare|static|model-check|runtime|feature-map|cleanup] [options]
+  deno task accept [run|prepare|static|model-check|runtime|feature-map|ui|cleanup] [options]
 
 Options:
   --pr <number>      Verify a GitHub PR in an isolated worktree under .accept/worktrees/
   --ref <git-ref>    Verify any git ref/branch in an isolated worktree
   --target <dir>     Verify an existing checkout directory (default: current repo)
   --out <dir>        Output directory for verification artifacts (default: .accept/runs/<id>)
+  --ui-out <dir>     Output directory for UI regression artifacts (default: artifacts/ui-regression)
+  --force            Run the UI gate even when no UI files changed
+  --build-gui        Build gui/dist when missing (ui mode)
+  --base-ref <ref>   Compare against this ref's screenshots (default: origin/main)
+  --no-base          Never build a main-branch screenshot comparison
+  --capture-only     Capture screenshots only, do not compare (ui mode)
   --keep-worktree    Keep the temporary PR/ref worktree after run completes
   --skip-commands    In static mode, run custom guardrails only (skip build/test toolchains)
   --skip-runtime     Skip CDP browser & live harness runtime checks
@@ -221,6 +256,37 @@ async function main(): Promise<void> {
         console.log(`  Verifiers: ${f.verifiers.join(", ")}`);
       }
     }
+    return;
+  }
+
+  if (args.subcommand === "ui") {
+    const target = resolve(args.target ?? REPO_ROOT);
+    const outDir = resolve(
+      args.uiOut ?? join(target, "artifacts", "ui-regression"),
+    );
+    const rep = await runUiRegression({
+      targetDir: target,
+      outDir,
+      force: args.force,
+      buildGui: args.buildGui,
+      baseRef: args.baseRef,
+      noBase: args.noBase,
+      captureOnly: args.captureOnly,
+    });
+    if (args.json) {
+      console.log(JSON.stringify(rep, null, 2));
+    } else {
+      console.log(
+        `UI: ${rep.status.toUpperCase()} — ${rep.scenarios.length} scenario(s), artifacts in ${outDir}`,
+      );
+      if (rep.skippedReason) console.log(`  ${rep.skippedReason}`);
+      for (const s of rep.scenarios) {
+        console.log(
+          `  [${s.status.toUpperCase()}] ${s.id} (${s.durationMs}ms): ${s.details}`,
+        );
+      }
+    }
+    if (rep.status === "fail") Deno.exit(1);
     return;
   }
 

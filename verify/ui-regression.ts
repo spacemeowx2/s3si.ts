@@ -1,0 +1,976 @@
+import { join, resolve } from "node:path";
+import { CdpPage, findChromiumBinary } from "./cdp.ts";
+import { isUiFile } from "./risk.ts";
+import type { CheckStatus, VisualScenario } from "./types.ts";
+import { loadFeatureMap, runCmd } from "./worktree.ts";
+
+export interface UiScenarioResult {
+  id: string;
+  title: string;
+  featureId: string;
+  status: CheckStatus;
+  durationMs: number;
+  details: string;
+  afterPath?: string;
+  beforePath?: string;
+  diffPath?: string;
+  diffRatio?: number;
+  threshold: number;
+  caption?: string;
+}
+
+export interface UiRegressionReport {
+  schemaVersion: number;
+  generatedAt: string;
+  status: CheckStatus;
+  touchesUi: boolean;
+  skippedReason?: string;
+  changedFiles: string[];
+  scenarios: UiScenarioResult[];
+  consoleErrors: string[];
+  pageErrors: string[];
+}
+
+export interface UiRegressionOptions {
+  targetDir?: string;
+  outDir?: string;
+  changedFiles?: string[];
+  force?: boolean;
+  buildGui?: boolean;
+  browserPath?: string;
+  baseRef?: string;
+  noBase?: boolean;
+  captureOnly?: boolean;
+}
+
+const GUI_ROOT = "gui";
+const FREEZE_EPOCH = 1768000000000; // 2026-01-10T02:26:40Z, stable screenshot clock
+
+const FREEZE_SCRIPT = `(() => {
+  const NativeDate = Date;
+  const fixed = ${FREEZE_EPOCH};
+  class FixedDate extends NativeDate {
+    constructor(...args) { if (args.length === 0) super(fixed); else super(...args); }
+    static now() { return fixed; }
+  }
+  Object.setPrototypeOf(FixedDate, NativeDate);
+  globalThis.Date = FixedDate;
+})();`;
+
+const NO_MOTION_CSS = `
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+    caret-color: transparent !important;
+    scroll-behavior: auto !important;
+  }
+  html { scrollbar-width: none; }
+  ::-webkit-scrollbar { display: none !important; }
+  #cursor, .cursor, [data-cursor] { display: none !important; }
+`;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+function toBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+async function fileExists(path: string): Promise<boolean> {
+  try {
+    await Deno.stat(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export async function listChangedFiles(
+  targetDir: string,
+  baseRef = "origin/main",
+): Promise<string[]> {
+  const set = new Set<string>();
+  const mb = await runCmd("git", ["merge-base", "HEAD", baseRef], targetDir);
+  if (mb.ok) {
+    const diff = await runCmd(
+      "git",
+      ["diff", "--name-only", `${mb.stdout.trim()}..HEAD`],
+      targetDir,
+    );
+    if (diff.ok) {
+      for (const line of diff.stdout.split("\n")) {
+        if (line.trim()) set.add(line.trim());
+      }
+    }
+  }
+  const status = await runCmd(
+    "git",
+    ["status", "--porcelain", "-uall"],
+    targetDir,
+  );
+  if (status.ok) {
+    for (const line of status.stdout.split("\n")) {
+      const file = line.slice(3).trim();
+      if (file) set.add(file);
+    }
+  }
+  return Array.from(set).sort();
+}
+
+const MIME: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".png": "image/png",
+  ".svg": "image/svg+xml",
+  ".json": "application/json; charset=utf-8",
+};
+
+function startDirServer(dir: string): {
+  url: string;
+  close: () => Promise<void>;
+} {
+  let port = 0;
+  const server = Deno.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    onListen: (addr) => {
+      port = addr.port;
+    },
+  }, async (req) => {
+    const pathname = new URL(req.url).pathname;
+    const rel = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
+    try {
+      const filePath = join(dir, rel);
+      return new Response(await Deno.readFile(filePath), {
+        headers: {
+          "content-type": MIME[filePath.slice(filePath.lastIndexOf("."))] ??
+            "application/octet-stream",
+          "cache-control": "no-store",
+        },
+      });
+    } catch {
+      return new Response("not found", { status: 404 });
+    }
+  });
+  return { url: `http://127.0.0.1:${port}/`, close: () => server.shutdown() };
+}
+
+function startPageServer(
+  htmlPath: string,
+  pagePath: string,
+  wsPath: string,
+  messages: unknown[],
+): { url: string; close: () => Promise<void> } {
+  let port = 0;
+  const server = Deno.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    onListen: (addr) => {
+      port = addr.port;
+    },
+  }, async (req) => {
+    const pathname = new URL(req.url).pathname;
+    if (pathname === wsPath) {
+      const { socket, response } = Deno.upgradeWebSocket(req);
+      socket.onopen = () => {
+        let i = 0;
+        const sendNext = () => {
+          if (i >= messages.length) return;
+          try {
+            socket.send(JSON.stringify(messages[i++]));
+          } catch {
+            return;
+          }
+          setTimeout(sendNext, 25);
+        };
+        setTimeout(sendNext, 30);
+      };
+      return response;
+    }
+    if (pathname === pagePath || pathname === "/") {
+      try {
+        return new Response(await Deno.readTextFile(htmlPath), {
+          headers: {
+            "content-type": "text/html; charset=utf-8",
+            "cache-control": "no-store",
+          },
+        });
+      } catch {
+        return new Response("not found", { status: 404 });
+      }
+    }
+    return new Response("not found", { status: 404 });
+  });
+  return {
+    url: `http://127.0.0.1:${port}${pagePath}`,
+    close: () => server.shutdown(),
+  };
+}
+
+/** Deterministic live telemetry shared by the overlay and companion fixtures. */
+function liveMessages(): unknown[] {
+  const states = [
+    {
+      battle_t: 30,
+      kills: 2,
+      deaths: 0,
+      alive_self: 4,
+      alive_enemy: 4,
+      team_kills: 3,
+      team_deaths: 1,
+    },
+    {
+      battle_t: 40,
+      kills: 3,
+      deaths: 1,
+      alive_self: 3,
+      alive_enemy: 3,
+      team_kills: 6,
+      team_deaths: 3,
+    },
+    {
+      battle_t: 52,
+      kills: 4,
+      deaths: 1,
+      alive_self: 3,
+      alive_enemy: 2,
+      team_kills: 9,
+      team_deaths: 5,
+    },
+    {
+      battle_t: 64,
+      kills: 5,
+      deaths: 1,
+      alive_self: 2,
+      alive_enemy: 2,
+      team_kills: 11,
+      team_deaths: 6,
+    },
+  ];
+  const messages: unknown[] = states.map((state) => ({
+    type: "state",
+    live: true,
+    active: true,
+    battle_id: 42,
+    lag_ms: 28,
+    ...state,
+  }));
+  for (
+    const [t, victim, weapon] of [
+      [40, "SquidPro", "Splattershot"],
+      [52, "OctoFan", "Aerospray MG"],
+      [64, "TakoTail", "Splat Dualies"],
+    ] as const
+  ) {
+    const state = states.find((s) => s.battle_t === t)!;
+    messages.push({
+      type: "event",
+      event: "kill",
+      t,
+      battle_id: 42,
+      victim,
+      victim_id: t,
+      victim_meaning: weapon,
+      ...state,
+    });
+  }
+  return messages;
+}
+
+function companionMessages(): unknown[] {
+  return [
+    {
+      type: "state",
+      live: true,
+      active: true,
+      battle_id: 42,
+      battle_t: 64,
+      kills: 5,
+      deaths: 1,
+      assists: 2,
+      alive_self: 2,
+      alive_enemy: 2,
+      team_kills: 11,
+      team_deaths: 6,
+      timer: 118,
+      lag_ms: 24,
+    },
+    ...liveMessages(),
+  ];
+}
+
+interface GuiUpload {
+  phase: string;
+  target: string;
+  current: number;
+  total: number;
+  percent: number;
+  message?: string;
+}
+
+const GUI_UPLOADS: Record<string, GuiUpload> = {
+  "upload:auth": {
+    phase: "auth",
+    target: "nintendo",
+    current: 0,
+    total: 0,
+    percent: 0,
+  },
+  "upload:fetching": {
+    phase: "fetching",
+    target: "splatnet",
+    current: 0,
+    total: 0,
+    percent: 0,
+  },
+  "upload:checking": {
+    phase: "checking",
+    target: "splatnet",
+    current: 0,
+    total: 0,
+    percent: 0,
+  },
+  "upload:exporting_file": {
+    phase: "exporting_file",
+    target: "file",
+    current: 4,
+    total: 12,
+    percent: 33,
+    message: "2026-01-10T00-00-00.json",
+  },
+  "upload:uploading_stat_ink": {
+    phase: "uploading_stat_ink",
+    target: "stat.ink",
+    current: 7,
+    total: 12,
+    percent: 58,
+    message: "https://stat.ink/@inkling",
+  },
+  "upload:uploading_coop": {
+    phase: "uploading_coop",
+    target: "stat.ink",
+    current: 2,
+    total: 4,
+    percent: 50,
+    message: "https://stat.ink/@inkling/salmon",
+  },
+};
+
+async function applyGuiState(page: CdpPage, state: string): Promise<void> {
+  await page.eval(
+    `window.__verifyBridge.setProfileRunning("prof-main", false)`,
+  );
+  await page.eval(`(() => {
+    Array.from(document.querySelectorAll(".profile-list .profile-item"))
+      .find((el) => (el.textContent || "").includes("Main Inkling"))?.click();
+  })()`);
+  await sleep(120);
+
+  const upload = GUI_UPLOADS[state];
+  if (upload) {
+    await page.eval(`(() => {
+      Array.from(document.querySelectorAll("nav.tabs button.tab"))
+        .find((el) => (el.textContent || "").includes("概览"))?.click();
+    })()`);
+    await page.eval(
+      `window.__verifyBridge.setProfileRunning("prof-main", true)`,
+    );
+    await page.eval(`window.__verifyBridge.setUploadProgress(${
+      JSON.stringify({
+        profileId: "prof-main",
+        ...upload,
+        message: upload.message ?? "",
+        active: true,
+        updatedAt: "2026-01-10T00:00:00.000Z",
+      })
+    })`);
+    await page.waitFor(
+      `Boolean(document.querySelector(".upload-progress"))`,
+      5000,
+      "upload progress strip",
+    );
+    return;
+  }
+
+  if (state === "history") {
+    await page.eval(`(() => {
+      Array.from(document.querySelectorAll("nav.tabs button.tab"))
+        .find((el) => (el.textContent || "").includes("战绩"))?.click();
+    })()`);
+    await page.waitFor(
+      `Boolean(document.querySelector(".battle-row"))`,
+      5000,
+      "battle history rows",
+    );
+  }
+}
+
+interface CanvasDiff {
+  ratio: number;
+  differentPixels: number;
+  totalPixels: number;
+  diffDataUrl: string;
+  error?: string;
+}
+
+/** Pixel diff runs inside Chromium's canvas, so no PNG codec ships in the repo. */
+async function canvasDiff(
+  page: CdpPage,
+  beforePath: string,
+  afterPath: string,
+  tolerance: number,
+): Promise<CanvasDiff> {
+  const before = toBase64(await Deno.readFile(beforePath));
+  const after = toBase64(await Deno.readFile(afterPath));
+  await page.navigate("about:blank");
+  return await page.eval<CanvasDiff>(`(async () => {
+    const load = (b64) => new Promise((resolve, reject) => {
+      const img = new Image();
+      img.onload = () => resolve(img);
+      img.onerror = reject;
+      img.src = "data:image/png;base64," + b64;
+    });
+    const a = await load(${JSON.stringify(before)});
+    const b = await load(${JSON.stringify(after)});
+    if (a.naturalWidth !== b.naturalWidth || a.naturalHeight !== b.naturalHeight) {
+      return { ratio: 1, differentPixels: 0, totalPixels: 0, diffDataUrl: "",
+        error: "dimensions " + a.naturalWidth + "x" + a.naturalHeight + " vs " + b.naturalWidth + "x" + b.naturalHeight };
+    }
+    const w = a.naturalWidth, h = a.naturalHeight;
+    const read = (img) => {
+      const c = document.createElement("canvas");
+      c.width = w; c.height = h;
+      const ctx = c.getContext("2d", { willReadFrequently: true });
+      ctx.drawImage(img, 0, 0);
+      return ctx.getImageData(0, 0, w, h);
+    };
+    const da = read(a), db = read(b);
+    const out = document.createElement("canvas");
+    out.width = w; out.height = h;
+    const octx = out.getContext("2d");
+    const image = octx.createImageData(w, h);
+    let different = 0;
+    for (let i = 0; i < w * h; i++) {
+      const p = i * 4;
+      let changed = false;
+      for (let c = 0; c < 3; c++) {
+        if (Math.abs(da.data[p + c] - db.data[p + c]) > ${tolerance}) changed = true;
+      }
+      if (changed) {
+        different++;
+        image.data[p] = 255; image.data[p + 1] = 0; image.data[p + 2] = 170; image.data[p + 3] = 255;
+      } else {
+        image.data[p] = Math.round(da.data[p] * 0.22);
+        image.data[p + 1] = Math.round(da.data[p + 1] * 0.22);
+        image.data[p + 2] = Math.round(da.data[p + 2] * 0.22);
+        image.data[p + 3] = 255;
+      }
+    }
+    octx.putImageData(image, 0, 0);
+    return { ratio: different / (w * h), differentPixels: different, totalPixels: w * h,
+      diffDataUrl: out.toDataURL("image/png") };
+  })()`);
+}
+
+async function compareOrRecord(
+  page: CdpPage,
+  scenario: VisualScenario,
+  afterPath: string,
+  outDir: string,
+  beforeSourcePath: string | undefined,
+  threshold: number,
+  tolerance: number,
+  captureOnly: boolean,
+): Promise<
+  Pick<
+    UiScenarioResult,
+    "status" | "details" | "beforePath" | "diffPath" | "diffRatio"
+  >
+> {
+  if (captureOnly) {
+    return {
+      status: "pass",
+      details: "Captured baseline-only screenshot for main-branch comparison",
+    };
+  }
+  if (!beforeSourcePath) {
+    return {
+      status: "fail",
+      details:
+        `Missing visual baseline for ${scenario.id}. Run \`deno task verify:ui --update-baseline\` or provide --base-ref.`,
+    };
+  }
+
+  const beforeCopy = join(outDir, "screenshots", `${scenario.id}.before.png`);
+  await Deno.copyFile(beforeSourcePath, beforeCopy);
+  const diff = await canvasDiff(page, beforeSourcePath, afterPath, tolerance);
+  if (diff.error) {
+    return {
+      status: "fail",
+      details: `Screenshot dimensions changed: ${diff.error}`,
+      beforePath: beforeCopy,
+    };
+  }
+  const diffPath = join(outDir, "screenshots", `${scenario.id}.diff.png`);
+  if (diff.diffDataUrl) {
+    const raw = Uint8Array.from(
+      atob(diff.diffDataUrl.split(",")[1]),
+      (c) => c.charCodeAt(0),
+    );
+    await Deno.writeFile(diffPath, raw);
+  }
+  const pass = diff.ratio <= threshold;
+  return {
+    status: pass ? "pass" : "fail",
+    details: `Visual diff ${
+      (diff.ratio * 100).toFixed(3)
+    }% (${diff.differentPixels}/${diff.totalPixels} px) ${
+      pass ? "within" : "exceeds"
+    } ${(threshold * 100).toFixed(3)}%`,
+    beforePath: beforeCopy,
+    diffPath,
+    diffRatio: diff.ratio,
+  };
+}
+
+async function buildGuiIfNeeded(
+  targetDir: string,
+  buildGui: boolean,
+): Promise<string | null> {
+  const guiDir = join(targetDir, GUI_ROOT);
+  try {
+    await Deno.stat(join(guiDir, "dist", "index.html"));
+    return null;
+  } catch {
+    // fall through
+  }
+  if (!buildGui) {
+    return `gui/dist/index.html is missing at ${
+      join(guiDir, "dist")
+    }. Build it or pass --build-gui.`;
+  }
+  try {
+    await Deno.stat(join(guiDir, "node_modules"));
+  } catch {
+    const install = await runCmd(
+      "npm",
+      ["ci", "--no-audit", "--no-fund"],
+      guiDir,
+    );
+    if (!install.ok) {
+      return `npm ci failed in gui/: ${install.stderr.slice(-1200)}`;
+    }
+  }
+  const build = await runCmd("npm", ["run", "build:web"], guiDir);
+  if (!build.ok) {
+    return `npm run build:web failed: ${
+      (build.stderr || build.stdout).slice(-1200)
+    }`;
+  }
+  return null;
+}
+
+async function captureScenario(
+  scenario: VisualScenario,
+  opts: {
+    targetDir: string;
+    outDir: string;
+    beforeSourcePath?: string;
+    browserPath: string;
+    guiUrl?: string;
+    overlayHtml: string;
+    companionHtml: string;
+    captureOnly: boolean;
+    threshold: number;
+    tolerance: number;
+  },
+): Promise<UiScenarioResult> {
+  const t0 = performance.now();
+  const afterPath = join(
+    opts.outDir,
+    "screenshots",
+    `${scenario.id}.after.png`,
+  );
+  let server: { url: string; close: () => Promise<void> } | null = null;
+  let page: CdpPage | null = null;
+  let url = "";
+
+  try {
+    if (scenario.kind === "gui") {
+      if (!opts.guiUrl) throw new Error("GUI bundle is unavailable");
+      url = opts.guiUrl;
+    } else if (scenario.kind === "overlay") {
+      server = startPageServer(
+        join(opts.targetDir, "video-analyzer", "live_next", "overlay.html"),
+        "/",
+        "/ws",
+        liveMessages(),
+      );
+      url = server.url;
+    } else {
+      server = startPageServer(
+        join(opts.targetDir, "video-analyzer", "live_next", "companion.html"),
+        "/companion",
+        "/companion/ws",
+        companionMessages(),
+      );
+      url = `${server.url}?t=verify`;
+    }
+
+    page = await CdpPage.launch({
+      executablePath: opts.browserPath,
+      width: scenario.viewport.width,
+      height: scenario.viewport.height,
+    });
+    await page.setViewport(scenario.viewport.width, scenario.viewport.height);
+    await page.addInitScript(FREEZE_SCRIPT);
+    await page.addInitScript(
+      `document.addEventListener("DOMContentLoaded", () => {
+        const style = document.createElement("style");
+        style.textContent = ${JSON.stringify(NO_MOTION_CSS)};
+        document.head.appendChild(style);
+      });`,
+    );
+
+    if (scenario.kind === "gui") {
+      const bridge = await Deno.readTextFile(
+        join(import.meta.dirname ?? resolve("."), "mygo-bridge.js"),
+      );
+      await page.addInitScript(bridge);
+      await page.addInitScript(
+        `globalThis.__VERIFY_OVERLAY_HTML = ${
+          JSON.stringify(opts.overlayHtml)
+        };`,
+      );
+    }
+
+    await page.navigate(url);
+    if (scenario.kind === "gui") {
+      await page.waitFor(
+        "Boolean(document.querySelector('aside.sidebar'))",
+        10_000,
+        "GUI sidebar mount",
+      );
+      await applyGuiState(page, scenario.state);
+    } else if (scenario.kind === "overlay") {
+      await page.waitFor(
+        "document.querySelector('#kbox b')?.textContent === '5'",
+        6000,
+        "overlay K/D fixture",
+      );
+    } else {
+      await page.waitFor(
+        "Boolean(document.querySelector('#conn.online'))",
+        6000,
+        "companion online",
+      );
+      await page.waitFor(
+        "document.querySelector('#kd-k')?.textContent === '5'",
+        6000,
+        "companion K/D fixture",
+      );
+    }
+
+    if (scenario.waitFor) {
+      await page.waitFor(
+        `Boolean(document.querySelector(${JSON.stringify(scenario.waitFor)}))`,
+        6000,
+        scenario.waitFor,
+      );
+    }
+    await page.eval(
+      "(async () => { await document.fonts.ready; return true; })()",
+    );
+    await sleep(scenario.kind === "gui" ? 450 : 750);
+
+    await Deno.mkdir(join(opts.outDir, "screenshots"), { recursive: true });
+    await page.screenshot(afterPath);
+
+    const comparison = await compareOrRecord(
+      page,
+      scenario,
+      afterPath,
+      opts.outDir,
+      opts.beforeSourcePath,
+      opts.threshold,
+      opts.tolerance,
+      opts.captureOnly,
+    );
+
+    const runtimeErrors = [...page.consoleErrors, ...page.pageErrors];
+    return {
+      id: scenario.id,
+      title: scenario.title,
+      featureId: scenario.featureId,
+      status: runtimeErrors.length ? "fail" : comparison.status,
+      durationMs: Math.round(performance.now() - t0),
+      details: comparison.details +
+        (runtimeErrors.length
+          ? ` Page errors: ${runtimeErrors.slice(0, 3).join(" | ")}`
+          : ""),
+      afterPath,
+      beforePath: comparison.beforePath,
+      diffPath: comparison.diffPath,
+      diffRatio: comparison.diffRatio,
+      threshold: opts.threshold,
+      caption: scenario.caption,
+    };
+  } catch (err) {
+    return {
+      id: scenario.id,
+      title: scenario.title,
+      featureId: scenario.featureId,
+      status: "fail",
+      durationMs: Math.round(performance.now() - t0),
+      details: `Capture failed: ${
+        err instanceof Error ? err.message : String(err)
+      }`,
+      afterPath,
+      threshold: opts.threshold,
+      caption: scenario.caption,
+    };
+  } finally {
+    await page?.close().catch(() => undefined);
+    await server?.close().catch(() => undefined);
+  }
+}
+
+async function copyVerifySupport(
+  targetDir: string,
+  workDir: string,
+): Promise<void> {
+  const sourceDir = join(targetDir, "verify");
+  const destDir = join(workDir, "verify");
+  await Deno.mkdir(destDir, { recursive: true });
+  for await (const entry of Deno.readDir(sourceDir)) {
+    if (entry.isFile && /\.(?:ts|json|js)$/.test(entry.name)) {
+      await Deno.copyFile(
+        join(sourceDir, entry.name),
+        join(destDir, entry.name),
+      );
+    }
+  }
+}
+
+/**
+ * Capture the current origin/main checkout on this exact machine. This is the
+ * cross-platform-safe alternative to committed PNG baselines.
+ */
+async function captureBaseRef(
+  targetDir: string,
+  outDir: string,
+  baseRef: string,
+): Promise<string | null> {
+  const resolved = await runCmd("git", ["rev-parse", baseRef], targetDir);
+  if (!resolved.ok) return null;
+  const workDir = join(targetDir, "artifacts", "ui-baseline-worktree");
+  await runCmd("git", ["worktree", "remove", "--force", workDir], targetDir);
+  const add = await runCmd(
+    "git",
+    ["worktree", "add", "--detach", workDir, resolved.stdout.trim()],
+    targetDir,
+  );
+  if (!add.ok) {
+    throw new Error(`git worktree add failed: ${add.stderr.slice(-800)}`);
+  }
+  try {
+    await copyVerifySupport(targetDir, workDir);
+    const baseOut = join(outDir, "base");
+    await Deno.remove(baseOut, { recursive: true }).catch(() => undefined);
+    const res = await runCmd("deno", [
+      "run",
+      "-A",
+      join(workDir, "verify", "cli.ts"),
+      "ui",
+      "--target",
+      workDir,
+      "--force",
+      "--capture-only",
+      "--no-base",
+      "--build-gui",
+      "--ui-out",
+      baseOut,
+    ], workDir);
+    const screenshotsDir = join(baseOut, "screenshots");
+    if (!res.ok && !(await fileExists(screenshotsDir))) {
+      throw new Error(
+        `main-branch screenshot capture failed:\n${
+          (res.stderr || res.stdout).slice(-1600)
+        }`,
+      );
+    }
+    for await (const entry of Deno.readDir(screenshotsDir)) {
+      if (entry.isFile && entry.name.endsWith(".after.png")) {
+        await Deno.copyFile(
+          join(screenshotsDir, entry.name),
+          join(screenshotsDir, entry.name.replace(/\.after\.png$/, ".png")),
+        );
+      }
+    }
+    return screenshotsDir;
+  } finally {
+    await runCmd("git", ["worktree", "remove", "--force", workDir], targetDir);
+  }
+}
+
+export async function runUiRegression(
+  options: UiRegressionOptions = {},
+): Promise<UiRegressionReport> {
+  const targetDir = resolve(options.targetDir ?? ".");
+  const outDir = resolve(
+    options.outDir ?? join(targetDir, "artifacts", "ui-regression"),
+  );
+  const featureMap = await loadFeatureMap();
+  const gate = featureMap.visualGate;
+  if (!gate) {
+    return {
+      schemaVersion: 1,
+      generatedAt: new Date().toISOString(),
+      status: "fail",
+      touchesUi: false,
+      skippedReason: "verify/feature-map.json has no visualGate configuration",
+      changedFiles: [],
+      scenarios: [],
+      consoleErrors: [],
+      pageErrors: [],
+    };
+  }
+
+  const changedFiles = options.changedFiles ??
+    await listChangedFiles(targetDir);
+  const touchesUi = changedFiles.some((file) => isUiFile(file, featureMap));
+  if (!touchesUi && !options.force) {
+    return {
+      schemaVersion: 1,
+      generatedAt: new Date().toISOString(),
+      status: "skip",
+      touchesUi: false,
+      skippedReason:
+        "No UI files changed; FeatureMap visual regression gate skipped.",
+      changedFiles,
+      scenarios: [],
+      consoleErrors: [],
+      pageErrors: [],
+    };
+  }
+
+  const browserPath = options.browserPath ?? await findChromiumBinary();
+  const captureOnly = options.captureOnly ?? false;
+
+  let beforeSourceDir: string | undefined;
+  if (!captureOnly && !options.noBase) {
+    try {
+      beforeSourceDir = await captureBaseRef(
+        targetDir,
+        outDir,
+        options.baseRef ?? "origin/main",
+      ) ?? undefined;
+    } catch (err) {
+      console.error(
+        `warning: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+  }
+
+  const guiError = await buildGuiIfNeeded(targetDir, options.buildGui ?? false);
+  const overlayHtml = await Deno.readTextFile(
+    join(targetDir, "video-analyzer", "live_next", "overlay.html"),
+  ).catch(() => "");
+  const companionHtml = await Deno.readTextFile(
+    join(targetDir, "video-analyzer", "live_next", "companion.html"),
+  ).catch(() => "");
+
+  let guiServer: { url: string; close: () => Promise<void> } | null = null;
+  if (!guiError) guiServer = startDirServer(join(targetDir, "gui", "dist"));
+
+  const scenarios: UiScenarioResult[] = [];
+  try {
+    for (const scenario of gate.scenarios) {
+      if (!browserPath) {
+        scenarios.push({
+          id: scenario.id,
+          title: scenario.title,
+          featureId: scenario.featureId,
+          status: "fail",
+          durationMs: 0,
+          details:
+            "No Chromium binary found. Set CHROME_BIN or install Playwright chromium.",
+          threshold: gate.threshold,
+          caption: scenario.caption,
+        });
+        continue;
+      }
+      if (scenario.kind === "gui" && guiError) {
+        scenarios.push({
+          id: scenario.id,
+          title: scenario.title,
+          featureId: scenario.featureId,
+          status: "fail",
+          durationMs: 0,
+          details: guiError,
+          threshold: gate.threshold,
+          caption: scenario.caption,
+        });
+        continue;
+      }
+      if (
+        (scenario.kind === "overlay" && !overlayHtml) ||
+        (scenario.kind === "companion" && !companionHtml)
+      ) {
+        scenarios.push({
+          id: scenario.id,
+          title: scenario.title,
+          featureId: scenario.featureId,
+          status: "fail",
+          durationMs: 0,
+          details: "UI HTML source file is missing from this checkout.",
+          threshold: gate.threshold,
+          caption: scenario.caption,
+        });
+        continue;
+      }
+      scenarios.push(
+        await captureScenario(scenario, {
+          targetDir,
+          outDir,
+          beforeSourcePath: beforeSourceDir
+            ? join(beforeSourceDir, `${scenario.id}.png`)
+            : undefined,
+          browserPath: browserPath ?? "",
+          guiUrl: guiServer?.url,
+          overlayHtml,
+          companionHtml,
+          captureOnly,
+          threshold: gate.threshold,
+          tolerance: gate.channelTolerance ?? 12,
+        }),
+      );
+    }
+  } finally {
+    await guiServer?.close().catch(() => undefined);
+  }
+
+  const status: CheckStatus = scenarios.some((s) => s.status === "fail")
+    ? "fail"
+    : scenarios.every((s) => s.status === "skip")
+    ? "skip"
+    : "pass";
+
+  return {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    status,
+    touchesUi,
+    changedFiles,
+    scenarios,
+    consoleErrors: [],
+    pageErrors: [],
+  };
+}

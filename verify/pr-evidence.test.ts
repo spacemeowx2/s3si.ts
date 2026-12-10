@@ -1,0 +1,202 @@
+import { assertEquals } from "../dev_deps.ts";
+import { buildPrEvidence, summarizeGithubChecks } from "./pr-evidence.ts";
+import {
+  buildHubPr,
+  renderReviewHub,
+  selfCheckHub,
+} from "../scripts/batch-review-hub.ts";
+import type { ChecksEvidence, PerformanceEvidence } from "./risk.ts";
+import type { FeatureMap } from "./types.ts";
+
+function assert(cond: boolean, msg?: string): void {
+  if (!cond) throw new Error(msg ?? "Assertion failed");
+}
+
+const FEATURE_MAP: FeatureMap = {
+  version: 1,
+  repo: "example/s3si.ts",
+  features: [
+    {
+      id: "cli.uploader",
+      title: "Uploader",
+      userFacingName: "Uploader",
+      area: "cli",
+      ownerPaths: ["src/"],
+      description: "",
+      invariants: [],
+      verifiers: [],
+    },
+    {
+      id: "gui.profiles",
+      title: "Profiles",
+      userFacingName: "Profiles",
+      area: "gui",
+      ownerPaths: ["gui/"],
+      description: "",
+      invariants: [],
+      uiSelectors: { main: "main.main" },
+      verifiers: [],
+    },
+  ],
+};
+
+const GREEN_CHECKS: ChecksEvidence = {
+  static: "pass",
+  lint: "pass",
+  unit: "pass",
+  invariants: "pass",
+  e2e: "pass",
+};
+
+const FLAT_PERF: PerformanceEvidence = {
+  measured: true,
+  verdict: "pass",
+  baseline: { durationMs: 1000 },
+  current: { durationMs: 1005 },
+};
+
+Deno.test("hub renders Tier 1 and Tier 2 cards with screenshot compare markup", () => {
+  const tier1Evidence = buildPrEvidence({
+    context: {
+      prNumber: 201,
+      title: "Backend cache fix",
+      url: "https://example.test/pull/201",
+      headSha: "abc201",
+    },
+    changedFiles: [{ path: "src/RankTracker.ts", additions: 12, deletions: 2 }],
+    featureMap: FEATURE_MAP,
+    checks: GREEN_CHECKS,
+    performance: FLAT_PERF,
+  });
+  assert(tier1Evidence.risk.autoMergeEligible);
+
+  const tier2Evidence = buildPrEvidence({
+    context: {
+      prNumber: 202,
+      title: "Tweak overlay spacing",
+      url: "https://example.test/pull/202",
+      headSha: "abc202",
+    },
+    changedFiles: [{ path: "gui/src/style.css", additions: 1, deletions: 1 }],
+    featureMap: FEATURE_MAP,
+    checks: GREEN_CHECKS,
+    performance: FLAT_PERF,
+    ui: {
+      schemaVersion: 1,
+      generatedAt: "2026-01-01T00:00:00.000Z",
+      status: "pass",
+      touchesUi: true,
+      changedFiles: ["gui/src/style.css"],
+      consoleErrors: [],
+      pageErrors: [],
+      scenarios: [{
+        id: "gui.upload.auth",
+        title: "Upload · auth",
+        featureId: "gui.profiles",
+        status: "pass",
+        durationMs: 10,
+        details: "Visual diff 0.010% within 0.150%",
+        beforePath: "/tmp/before.png",
+        afterPath: "/tmp/after.png",
+        diffPath: "/tmp/diff.png",
+        diffRatio: 0.0001,
+        threshold: 0.0015,
+      }],
+    },
+  });
+  assertEquals(tier2Evidence.risk.tier, 2);
+  assertEquals(tier2Evidence.risk.autoMergeEligible, false);
+
+  const prs = [
+    buildHubPr({
+      number: 201,
+      title: "Backend cache fix",
+      url: "https://example.test/pull/201",
+      author: "inkling",
+      headRefName: "fix/cache",
+      baseRefName: "main",
+      headSha: "abc201",
+      isDraft: false,
+      labels: [],
+      files: tier1Evidence.changes.files,
+      checks: GREEN_CHECKS,
+      evidence: tier1Evidence,
+    }, FEATURE_MAP),
+    buildHubPr({
+      number: 202,
+      title: "Tweak overlay spacing",
+      url: "https://example.test/pull/202",
+      author: "squid",
+      headRefName: "ui/spacing",
+      baseRefName: "main",
+      headSha: "abc202",
+      isDraft: false,
+      labels: ["needs-ui-review"],
+      files: tier2Evidence.changes.files,
+      checks: GREEN_CHECKS,
+      evidence: tier2Evidence,
+    }, FEATURE_MAP),
+  ];
+  assertEquals(prs[0].tier, 1);
+  assertEquals(prs[1].tier, 2);
+
+  const model = {
+    generatedAt: "2026-01-01T00:00:00.000Z",
+    repo: "example/s3si.ts",
+    prs,
+  };
+  const html = renderReviewHub(model);
+  assertEquals(selfCheckHub(html, model), []);
+  assert(html.includes('data-pr="201"'));
+  assert(html.includes('data-pr="202"'));
+  assert(html.includes("data-compare"));
+  assert(html.includes("Tier 1 · auto-merge eligible"));
+  assert(html.includes("Tier 2 · batch human review"));
+  assert(html.includes('id="gen-merge"'));
+  assert(html.includes("needs-ui-review"));
+});
+
+Deno.test("hub marks stale evidence as Tier 2 even when the old bundle was green", () => {
+  const evidence = buildPrEvidence({
+    context: {
+      prNumber: 203,
+      title: "Backend fix",
+      headSha: "oldsha",
+    },
+    changedFiles: [{ path: "src/RankTracker.ts" }],
+    featureMap: FEATURE_MAP,
+    checks: GREEN_CHECKS,
+    performance: FLAT_PERF,
+  });
+  const pr = buildHubPr({
+    number: 203,
+    title: "Backend fix",
+    url: "https://example.test/pull/203",
+    author: "inkling",
+    headRefName: "fix/old",
+    baseRefName: "main",
+    headSha: "newsha",
+    isDraft: false,
+    labels: [],
+    files: evidence.changes.files,
+    checks: GREEN_CHECKS,
+    evidence,
+  }, FEATURE_MAP);
+  assertEquals(pr.staleEvidence, true);
+  assertEquals(pr.tier, 2);
+  assertEquals(pr.autoMergeEligible, false);
+});
+
+Deno.test("GitHub check summary maps categories and treats missing E2E as missing", () => {
+  const checks = summarizeGithubChecks([
+    { name: "deno fmt", workflow: "Build", bucket: "pass" },
+    { name: "deno lint", workflow: "Build", bucket: "pass" },
+    { name: "deno test", workflow: "Build", bucket: "pass" },
+    { name: "gui go vet", workflow: "GUI", bucket: "pass" },
+    { name: "model invariants", workflow: "Acceptance", bucket: "pass" },
+  ]);
+  assertEquals(checks.lint, "pass");
+  assertEquals(checks.unit, "pass");
+  assertEquals(checks.invariants, "pass");
+  assertEquals(checks.e2e, "missing");
+});

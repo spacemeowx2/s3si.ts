@@ -1,0 +1,250 @@
+name: PR Evidence Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: write
+  pull-requests: write
+  checks: read
+  actions: read
+
+concurrency:
+  group: pr-evidence-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  DENO_VERSION: "2.9.8"
+  PR_NUMBER: ${{ github.event.pull_request.number }}
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  e2e:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - name: Install ffmpeg and Xvfb
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb
+      - name: Install GUI dependencies
+        working-directory: gui
+        run: npm ci --no-audit --no-fund
+      - name: Bundle live runtime
+        working-directory: gui
+        run: npm run bundle:live
+      - name: Build web renderer
+        working-directory: gui
+        run: npm run build:web
+      - uses: browser-actions/setup-chrome@v1
+        id: chrome
+        with:
+          chrome-version: stable
+      - name: Run CDP E2E acceptance
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+        run: deno task verify:runtime --out artifacts/e2e-runtime
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-runtime
+          path: artifacts/e2e-runtime
+          if-no-files-found: ignore
+          retention-days: 14
+
+  evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Ensure origin/main is available for the visual baseline
+        run: git fetch origin main:refs/remotes/origin/main
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+      - name: Install GUI dependencies
+        working-directory: gui
+        run: npm ci --no-audit --no-fund
+      - name: Build web renderer
+        working-directory: gui
+        run: npm run build:web
+      - uses: browser-actions/setup-chrome@v1
+        id: chrome
+        with:
+          chrome-version: stable
+      - name: FeatureMap UI visual regression gate
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+        run: |
+          mkdir -p artifacts/ui-regression
+          set +e
+          deno task verify:ui --json > artifacts/ui-regression/report.json
+          echo "ui_gate_exit=$?" >> "$GITHUB_ENV"
+          set -e
+      - name: Performance probe vs main
+        run: |
+          set +e
+          deno task verify:perf --base-ref origin/main --out artifacts/perf.json
+          echo "perf_probe_exit=$?" >> "$GITHUB_ENV"
+          set -e
+      - name: Collect PR evidence
+        run: |
+          UI_ARGS=""
+          if [ -s artifacts/ui-regression/report.json ]; then
+            UI_ARGS="--ui-json artifacts/ui-regression/report.json"
+          fi
+          PERF_ARGS=""
+          if [ -s artifacts/perf.json ]; then
+            PERF_ARGS="--perf-json artifacts/perf.json"
+          fi
+          deno task evidence \
+            --pr "$PR_NUMBER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --out artifacts/pr-evidence.json \
+            --evidence-dir artifacts/pr-evidence \
+            --run-checks \
+            $PERF_ARGS \
+            $UI_ARGS
+      - name: Build batch review hub
+        if: always()
+        run: |
+          deno task review:hub \
+            --repo "$GITHUB_REPOSITORY" \
+            --out artifacts/pr-review-hub.html \
+            --evidence-dir artifacts/pr-evidence \
+            || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pr-evidence
+          path: |
+            artifacts/pr-evidence.json
+            artifacts/pr-evidence/
+            artifacts/ui-regression/
+            artifacts/perf.json
+            artifacts/pr-review-hub.html
+            artifacts/pr-review-hub-assets/
+          if-no-files-found: ignore
+          retention-days: 14
+
+  gate:
+    needs: [evidence, e2e]
+    if: >
+      always() &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: pr-evidence
+          path: artifacts
+        continue-on-error: true
+      - name: Wait for other required checks to settle
+        run: |
+          for _ in $(seq 1 30); do
+            PENDING=$(gh pr checks "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+              --json name,bucket,workflow \
+              --jq '[.[] | select(.workflow != "PR Evidence Gate") | select(.bucket == "pending")] | length' \
+              2>/dev/null || echo 0)
+            if [ "$PENDING" = "0" ]; then
+              break
+            fi
+            sleep 15
+          done
+      - name: Refresh evidence with completed checks
+        run: |
+          UI_ARGS=""
+          if [ -s artifacts/ui-regression/report.json ]; then
+            UI_ARGS="--ui-json artifacts/ui-regression/report.json"
+          fi
+          PERF_ARGS=""
+          if [ -s artifacts/perf.json ]; then
+            PERF_ARGS="--perf-json artifacts/perf.json"
+          fi
+          deno task evidence \
+            --pr "$PR_NUMBER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --out artifacts/pr-evidence.json \
+            --evidence-dir artifacts/pr-evidence \
+            --checks-json artifacts/pr-evidence.json \
+            --skip-ui \
+            $PERF_ARGS \
+            $UI_ARGS || true
+      - name: Render evidence comment
+        run: |
+          deno run -A scripts/pr-evidence-gate.ts \
+            --evidence artifacts/pr-evidence.json \
+            --comment-out artifacts/pr-evidence-comment.md
+      - name: Post or update sticky evidence comment
+        continue-on-error: true
+        run: |
+          gh pr comment "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --body-file artifacts/pr-evidence-comment.md \
+            --edit-last --create-if-none
+      - name: Sync review labels
+        run: |
+          gh label create needs-ui-review --repo "$GITHUB_REPOSITORY" \
+            --color FBCA04 --description "UI change: Tier 2 batch review required" \
+            2>/dev/null || true
+          gh label create auto-merge-eligible --repo "$GITHUB_REPOSITORY" \
+            --color 0E8A16 --description "Evidence pack: all Tier 1 gates green" \
+            2>/dev/null || true
+
+          TOUCHES_UI=$(jq -r '.changes.touchesUi' artifacts/pr-evidence.json)
+          ELIGIBLE=$(jq -r '.risk.autoMergeEligible' artifacts/pr-evidence.json)
+
+          if [ "$TOUCHES_UI" = "true" ]; then
+            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label needs-ui-review
+          else
+            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label needs-ui-review 2>/dev/null || true
+          fi
+
+          if [ "$ELIGIBLE" = "true" ]; then
+            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label auto-merge-eligible
+          else
+            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label auto-merge-eligible 2>/dev/null || true
+          fi
+      - name: Enable safe squash auto-merge for Tier 1 only
+        run: |
+          IS_DRAFT=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')
+          if [ "$IS_DRAFT" = "true" ]; then
+            echo "Draft PR: auto-merge stays disabled."
+            exit 0
+          fi
+          if deno run -A scripts/pr-evidence-gate.ts \
+            --evidence artifacts/pr-evidence.json --gate; then
+            gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --auto
+          else
+            echo "Tier 2: auto-merge stays disabled pending batch review."
+          fi

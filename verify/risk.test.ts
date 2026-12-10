@@ -1,0 +1,219 @@
+import { assertEquals } from "../dev_deps.ts";
+import {
+  type ChecksEvidence,
+  classifyRisk,
+  evaluatePerformance,
+  isPerfSensitiveFile,
+  isUiFile,
+  type PerformanceEvidence,
+} from "./risk.ts";
+import type { FeatureMap } from "./types.ts";
+
+function assert(cond: boolean, msg?: string): void {
+  if (!cond) throw new Error(msg ?? "Assertion failed");
+}
+
+const FEATURE_MAP: FeatureMap = {
+  version: 1,
+  repo: "example/s3si.ts",
+  features: [
+    {
+      id: "cli.uploader",
+      title: "Uploader",
+      userFacingName: "Uploader",
+      area: "cli",
+      ownerPaths: ["src/", "s3si.ts"],
+      description: "",
+      invariants: [],
+      verifiers: [],
+    },
+    {
+      id: "gui.profiles",
+      title: "Profiles",
+      userFacingName: "Profiles",
+      area: "gui",
+      ownerPaths: ["gui/", "gui/src/"],
+      description: "",
+      invariants: [],
+      uiSelectors: { main: "main.main" },
+      verifiers: [],
+    },
+    {
+      id: "analyzer.live-server",
+      title: "Live",
+      userFacingName: "Live",
+      area: "analyzer",
+      ownerPaths: ["video-analyzer/live_next/"],
+      description: "",
+      invariants: [],
+      uiSelectors: { hud: "#hud" },
+      verifiers: [],
+    },
+  ],
+};
+
+function greenChecks(): ChecksEvidence {
+  return {
+    static: "pass",
+    lint: "pass",
+    unit: "pass",
+    invariants: "pass",
+    e2e: "pass",
+  };
+}
+
+function flatPerf(): PerformanceEvidence {
+  return {
+    measured: true,
+    verdict: "pass",
+    baseline: { durationMs: 1000, memoryMb: 100, binaryBytes: 10_000 },
+    current: { durationMs: 1010, memoryMb: 102, binaryBytes: 10_050 },
+  };
+}
+
+function baseInput(files: string[]) {
+  return {
+    changedFiles: files,
+    featureMap: FEATURE_MAP,
+    checks: greenChecks(),
+    performance: flatPerf(),
+    uiGate: "skipped" as const,
+  };
+}
+
+Deno.test("Tier 1: backend-only PR with all four gates green is auto-merge eligible", () => {
+  const risk = classifyRisk(baseInput(["src/RankTracker.ts"]));
+  assertEquals(risk.tier, 1);
+  assertEquals(risk.autoMergeEligible, true);
+  assertEquals(risk.reasons, []);
+  assert(risk.affectedFeatures.includes("cli.uploader"));
+});
+
+Deno.test("Tier 2: one CSS line is always a UI change and never auto-merges", () => {
+  for (
+    const file of [
+      "gui/src/style.css",
+      "gui/src/App.tsx",
+      "gui/live.go",
+      "video-analyzer/live_next/overlay.html",
+      "video-analyzer/live_next/companion.html",
+      "docs/landing.html",
+      "verify/feature-map.json",
+    ]
+  ) {
+    const risk = classifyRisk(baseInput([file]));
+    assertEquals(risk.tier, 2, file);
+    assertEquals(risk.autoMergeEligible, false, file);
+    assertEquals(risk.touchesUi, true, file);
+  }
+});
+
+Deno.test("Tier 2: UI change stays blocked even when every check and perf gate is green", () => {
+  const risk = classifyRisk(baseInput(["gui/src/style.css"]));
+  assertEquals(risk.checks.e2e, "pass");
+  assertEquals(risk.performance.verdict, "pass");
+  assertEquals(risk.tier, 2);
+  assertEquals(risk.autoMergeEligible, false);
+  assert(risk.reasons[0].startsWith("UI change:"));
+});
+
+Deno.test("Tier 2: performance regression blocks auto-merge", () => {
+  const perf: PerformanceEvidence = {
+    measured: true,
+    baseline: { durationMs: 1000, memoryMb: 100, binaryBytes: 10_000 },
+    current: { durationMs: 1200, memoryMb: 100, binaryBytes: 10_000 },
+  };
+  const risk = classifyRisk({
+    ...baseInput(["src/RankTracker.ts"]),
+    performance: perf,
+  });
+  assertEquals(risk.performance.verdict, "fail");
+  assertEquals(risk.tier, 2);
+  assertEquals(risk.autoMergeEligible, false);
+  assert(risk.reasons.some((r) => r.includes("Performance regression")));
+});
+
+Deno.test("Tier 2: missing E2E, failing lint, or a known issue blocks auto-merge", () => {
+  const missingE2e = classifyRisk({
+    ...baseInput(["src/RankTracker.ts"]),
+    checks: { ...greenChecks(), e2e: "missing" },
+  });
+  assertEquals(missingE2e.tier, 2);
+  assertEquals(missingE2e.autoMergeEligible, false);
+
+  const lintWarn = classifyRisk({
+    ...baseInput(["src/RankTracker.ts"]),
+    checks: { ...greenChecks(), lint: "warn" },
+  });
+  assertEquals(lintWarn.tier, 2);
+  assertEquals(lintWarn.autoMergeEligible, false);
+
+  const known = classifyRisk({
+    ...baseInput(["src/RankTracker.ts"]),
+    knownIssues: ["Flaky cancellation under Windows"],
+  });
+  assertEquals(known.tier, 2);
+  assertEquals(known.autoMergeEligible, false);
+});
+
+Deno.test("Tier 2: missing perf evidence for perf-sensitive code is not auto-mergeable", () => {
+  const risk = classifyRisk({
+    ...baseInput(["video-analyzer/live_next/temporal.ts"]),
+    performance: { measured: false, verdict: "unknown" },
+  });
+  assertEquals(risk.tier, 2);
+  assertEquals(risk.autoMergeEligible, false);
+  assert(
+    risk.perfSensitiveFiles.includes("video-analyzer/live_next/temporal.ts"),
+  );
+});
+
+Deno.test("Tier 2: visual regression failure is surfaced in the reasons", () => {
+  const risk = classifyRisk({
+    ...baseInput(["gui/src/style.css"]),
+    uiGate: "fail",
+  });
+  assertEquals(risk.tier, 2);
+  assert(risk.reasons.some((r) => r.includes("visual regression")));
+});
+
+Deno.test("UI classification is exact for UI, backend, and FeatureMap UI layers", () => {
+  assert(isUiFile("gui/src/App.tsx", FEATURE_MAP));
+  assert(isUiFile("gui/src/style.css", FEATURE_MAP));
+  assert(isUiFile("gui/live.go", FEATURE_MAP));
+  assert(isUiFile("video-analyzer/live_next/overlay.html", FEATURE_MAP));
+  assert(isUiFile("video-analyzer/live_next/companion.html", FEATURE_MAP));
+  assert(isUiFile("video-analyzer/live_next/overlay-layout.ts", FEATURE_MAP));
+  assert(isUiFile("verify/feature-map.json", FEATURE_MAP));
+  assert(!isUiFile("video-analyzer/live_next/companion.test.ts", FEATURE_MAP));
+  assert(
+    !isUiFile("video-analyzer/live_next/overlay-layout.test.ts", FEATURE_MAP),
+  );
+  assert(!isUiFile("video-analyzer/live_next/temporal.ts", FEATURE_MAP));
+  assert(!isUiFile("src/RankTracker.ts", FEATURE_MAP));
+  assert(!isUiFile("gui/README.md", FEATURE_MAP));
+});
+
+Deno.test("perf-sensitive classification excludes docs, tests, and UI files", () => {
+  assert(isPerfSensitiveFile("src/RankTracker.ts", FEATURE_MAP));
+  assert(
+    isPerfSensitiveFile("video-analyzer/live_next/temporal.ts", FEATURE_MAP),
+  );
+  assert(!isPerfSensitiveFile("src/RankTracker.test.ts", FEATURE_MAP));
+  assert(
+    !isPerfSensitiveFile("video-analyzer/live_next/overlay.html", FEATURE_MAP),
+  );
+  assert(!isPerfSensitiveFile("README.md", FEATURE_MAP));
+});
+
+Deno.test("evaluatePerformance honors per-metric thresholds", () => {
+  const perf = evaluatePerformance({
+    measured: true,
+    baseline: { durationMs: 100, memoryMb: 100, binaryBytes: 100 },
+    current: { durationMs: 104, memoryMb: 109, binaryBytes: 103 },
+    thresholds: { durationPct: 5, memoryPct: 10, binaryPct: 2 },
+  });
+  assertEquals(perf.verdict, "fail");
+  assertEquals(perf.regressions.length, 1);
+  assert(perf.regressions[0].includes("binary size"));
+});
