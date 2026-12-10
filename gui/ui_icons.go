@@ -34,6 +34,7 @@ var (
 	iconInfo      = icon(`<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.1"/>`)
 	iconCopy      = icon(`<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5A1.5 1.5 0 0 0 13.5 4h-8A1.5 1.5 0 0 0 4 5.5v8A1.5 1.5 0 0 0 5.5 15"/>`)
 	iconBroadcast = icon(`<circle cx="12" cy="12" r="2.4"/><path d="M7.8 7.8a6 6 0 0 0 0 8.4M16.2 7.8a6 6 0 0 1 0 8.4"/><path d="M4.9 4.9a10 10 0 0 0 0 14.2M19.1 4.9a10 10 0 0 1 0 14.2"/>`)
+	iconWifi      = icon(`<path d="M3.5 8.5a14 14 0 0 1 17 0"/><path d="M6.5 12a9.5 9.5 0 0 1 11 0"/><path d="M9.5 15.5a5 5 0 0 1 5 0"/><path d="M12 19h.01"/>`)
 	iconMore      = icon(`<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>`)
 	iconSearch    = icon(`<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>`)
 	iconSun       = icon(`<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>`)

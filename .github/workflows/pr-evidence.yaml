@@ -51,6 +51,9 @@ jobs:
           cache-dependency-path: gui/package-lock.json
       - name: Install ffmpeg and Xvfb
         run: sudo apt-get update && sudo apt-get install -y ffmpeg xvfb
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
       - name: Install CJK fonts (screenshots must never render tofu)
         run: |
           sudo apt-get update
@@ -73,14 +76,11 @@ jobs:
       - name: Bundle live runtime
         working-directory: gui
         run: npm run bundle:live
-      - name: Build web renderer
-        working-directory: gui
-        run: npm run build:web
       - uses: browser-actions/setup-chrome@v1
         id: chrome
         with:
           chrome-version: stable
-      - name: Run CDP E2E acceptance
+      - name: Run native UI and overlay acceptance
         env:
           CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
         run: deno task verify:runtime --out artifacts/e2e-runtime
@@ -127,9 +127,6 @@ jobs:
       - name: Install GUI dependencies
         working-directory: gui
         run: npm ci --no-audit --no-fund
-      - name: Build web renderer
-        working-directory: gui
-        run: npm run build:web
       - name: Install CJK fonts (screenshots must never render tofu)
         run: |
           sudo apt-get update
@@ -151,8 +148,6 @@ jobs:
         with:
           chrome-version: stable
       - name: FeatureMap UI visual regression gate
-        env:
-          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
         run: |
           mkdir -p artifacts/ui-regression
           FORCE=""

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -263,6 +264,7 @@ func (a *AppUI) livePage() {
 			a.liveHealthStrip()
 			a.liveConfig()
 			a.liveLayoutCard()
+			a.liveLanCard()
 			a.liveAdvanced()
 			a.liveLogsCard()
 		})
@@ -1278,6 +1280,273 @@ func (a *AppUI) replayCard() {
 
 // ------------------------------------------------------------------ layout
 
+// lanSelectedIP is the address the scan URL advertises: the saved one while it
+// is still active, otherwise the best current private IPv4.
+func (a *AppUI) lanSelectedIP() string {
+	settings := a.liveSettings.Get()
+	if settings == nil {
+		return ""
+	}
+	if info := a.liveInfo.Get(); info != nil {
+		if ip := lanIPFor(info.LanIPs, settings.LanIP); ip != "" {
+			return ip
+		}
+	}
+	return settings.LanIP
+}
+
+func (a *AppUI) lanCompanionURL() string {
+	settings := a.liveSettings.Get()
+	if settings == nil || !settings.LanCompanion {
+		return ""
+	}
+	port := settings.Port
+	if status := a.liveStatus.Get(); status != nil && status.Port > 0 {
+		port = status.Port
+	}
+	return companionURL(a.lanSelectedIP(), port, settings.LanToken)
+}
+
+func (a *AppUI) lanCardKey() string {
+	settings := a.liveSettings.Get()
+	status := a.liveStatus.Get()
+	enabled, running, active := false, false, false
+	if settings != nil {
+		enabled = settings.LanCompanion
+	}
+	if status != nil {
+		running = status.Running
+		active = status.CompanionActive
+	}
+	var ips []string
+	if info := a.liveInfo.Get(); info != nil {
+		ips = info.LanIPs
+	}
+	return fmt.Sprintf("%t|%t|%t|%s|%s", enabled, running, active,
+		strings.Join(ips, ","), a.lanCompanionURL())
+}
+
+// liveLanCard is the LAN companion control ported from the web Live page: an
+// opt-in, read-only phone screen, with the QR generated locally so no image
+// service sees the tokenized URL.
+func (a *AppUI) liveLanCard() {
+	ui.DynamicOn(func() string { return a.lanCardKey() }, func(string) {
+		settings := a.liveSettings.Peek()
+		if settings == nil {
+			return
+		}
+		var ips []string
+		if info := a.liveInfo.Peek(); info != nil {
+			ips = info.LanIPs
+		}
+		running, active := false, false
+		if status := a.liveStatus.Peek(); status != nil {
+			running = status.Running
+			active = status.CompanionActive
+		}
+		enabled := settings.LanCompanion
+		needsRestart := running && enabled != active
+		selected := a.lanSelectedIP()
+		url := a.lanCompanionURL()
+		scannable := url != "" && settings.LanToken != ""
+		tone := "idle"
+		if enabled {
+			tone = "ok"
+			if needsRestart {
+				tone = "warn"
+			}
+		}
+
+		cardStyle := s.Of(styleCardStyle)
+		if enabled {
+			cardStyle = s.Of(cardStyle, s.BorderColor(s.LightDark(s.RGBA(182, 255, 59, 0.35), s.RGBA(182, 255, 59, 0.3))))
+		}
+		ui.Column().Style(cardStyle).Children(func() {
+			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween), s.Wrap(true), s.Gap(12)).Children(func() {
+				ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
+					ui.Row().Style(styleRow).Children(func() {
+						ui.Icon(iconWifi).Style(icon18, s.TextColor(s.Palette.Accent))
+						ui.Text(T(a.lang, "live.lan.title", nil)).Style(styleH3)
+					})
+					ui.Text(T(a.lang, "live.lan.hint", nil)).Style(styleSmallMuted)
+				})
+				ui.Row().Style(styleRow).Children(func() {
+					ui.Row().Style(styleBadge, s.Background(toneSoft(tone)), s.TextColor(toneColor(tone))).Children(func() {
+						statusDot(tone)
+						if enabled {
+							ui.Text(T(a.lang, "live.lan.on", nil)).Style(s.FontSize(11), s.FontWeight(s.Semibold))
+						} else {
+							ui.Text(T(a.lang, "live.lan.off", nil)).Style(s.FontSize(11), s.FontWeight(s.Semibold))
+						}
+					})
+					lan := ui.NewSignal(enabled)
+					ui.Switch(lan, "").Label(T(a.lang, "live.lan.toggle", nil)).OnChange(func() {
+						on := lan.Peek()
+						a.updateLiveSetting(func(next *LiveSettings) {
+							next.LanCompanion = on
+							if on && selected != "" {
+								next.LanIP = selected
+							}
+						})
+						go a.refreshLiveInfo()
+					})
+				})
+			})
+
+			if !enabled {
+				ui.Row().Style(
+					s.Width(s.Fill), s.MarginTop(14), s.Padding(14, 16), s.Gap(12),
+					s.Direction(s.Horizontal), s.Align(s.Center), s.Radius(12),
+					s.Background(s.LightDark(s.Hex("#f7f8fb"), s.Hex("#151a23"))),
+					s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.BorderStyle(s.Dashed),
+				).Children(func() {
+					ui.Icon(iconWifi).Style(icon18, s.TextColor(dimText()))
+					ui.Text(T(a.lang, "live.lan.offHint", nil)).Style(styleSmallMuted, s.Grow(1))
+				})
+				return
+			}
+
+			ui.Row().Style(s.Width(s.Fill), s.MarginTop(16), s.Gap(20), s.Wrap(true), s.Align(s.Start)).Children(func() {
+				ui.Column().Style(s.Gap(8), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+					if scannable {
+						ui.Box().Style(s.Background(s.RGB(255, 255, 255)), s.Radius(10), s.Padding(0)).Children(func() {
+							qrCodeElement(url, 148)
+						})
+					} else {
+						ui.Box().Style(
+							s.Width(148), s.Height(148), s.Radius(10),
+							s.Background(s.LightDark(s.Hex("#f7f8fb"), s.Hex("#151a23"))),
+							s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong), s.BorderStyle(s.Dashed),
+							s.Align(s.Center), s.Justify(s.Center),
+						).Children(func() {
+							ui.Icon(iconWifi).Style(s.Width(26), s.Height(26), s.TextColor(dimText()))
+						})
+					}
+					ui.Text(func() string {
+						if scannable {
+							return T(a.lang, "live.lan.scan", nil)
+						}
+						return T(a.lang, "live.lan.noNetwork", nil)
+					}).Style(styleTiny, s.TextAlign(s.Center))
+				})
+
+				ui.Column().Style(s.Gap(10), s.Grow(1), s.MinWidth(220)).Children(func() {
+					ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
+						ui.Text(T(a.lang, "live.lan.ip", nil)).Style(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(dimText()))
+						if len(ips) > 1 {
+							ip := ui.NewSignal(selected)
+							ui.Select(ip, ips).OnChange(func() {
+								value := ip.Peek()
+								a.updateLiveSetting(func(next *LiveSettings) { next.LanIP = value })
+							}).Style(s.Width(190))
+						} else {
+							ui.Text(func() string {
+								if selected == "" {
+									return T(a.lang, "live.lan.noNetwork", nil)
+								}
+								return selected
+							}).Style(styleMono, s.Padding(5, 9), s.Radius(8), s.Background(s.Palette.SurfacePressed))
+						}
+					})
+
+					ui.Text(func() string {
+						if url == "" {
+							return T(a.lang, "live.lan.noNetwork", nil)
+						}
+						return url
+					}).Style(styleMono, s.TextColor(s.Palette.TextMuted), s.Ellipsis("…")).Tooltip(url)
+
+					ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
+						ui.Button("").Style(styleToolbarButton).Disabled(url == "").OnClick(func() {
+							if url == "" {
+								return
+							}
+							go func() {
+								err := a.svc.CopyText(url)
+								a.post(func() {
+									if err != nil {
+										a.report(err)
+										return
+									}
+									a.toast("success", T(a.lang, "live.copied", nil), "")
+								})
+							}()
+						}).Children(func() {
+							ui.Icon(iconCopy).Style(icon15)
+							ui.Text(T(a.lang, "live.lan.copy", nil))
+						})
+						ui.Button("").Style(styleToolbarButton).Disabled(url == "" || !running).OnClick(func() {
+							if url == "" {
+								return
+							}
+							go func() {
+								if err := a.svc.OpenURL(url); err != nil {
+									a.post(func() { a.report(err) })
+								}
+							}()
+						}).Children(func() {
+							ui.Icon(iconExternal).Style(icon15)
+							ui.Text(T(a.lang, "live.lan.open", nil))
+						})
+					})
+
+					ui.Column().Style(s.Gap(5)).Children(func() {
+						lanNote(iconInfo, T(a.lang, "live.lan.wifiHint", nil), false)
+						lanNote(iconShield, T(a.lang, "live.lan.firewallHint", nil), false)
+						lanNote(iconBroadcast, T(a.lang, "live.lan.tokenHint", nil), false)
+						if !running {
+							lanNote(iconPlay, T(a.lang, "live.lan.startHint", nil), false)
+						}
+						if needsRestart {
+							lanNote(iconAlert, T(a.lang, "live.lan.restartHint", nil), true)
+						}
+					})
+				})
+			})
+		})
+	})
+}
+
+func lanNote(ic *ui.SVG, text string, warn bool) ui.Element {
+	color := dimText()
+	if warn {
+		color = s.Palette.Danger
+	}
+	return ui.Row().Style(s.Gap(7), s.Align(s.Start)).Children(func() {
+		ui.Icon(ic).Style(icon14, s.TextColor(color), s.MarginTop(2))
+		ui.Text(text).Style(s.FontSize(11.5), s.TextColor(color), s.Wrap(true), s.Grow(1))
+	})
+}
+
+func qrCodeElement(text string, size float32) ui.Element {
+	matrix, err := qrEncode(text)
+	if err != nil {
+		return ui.Box().Style(s.Width(size), s.Height(size), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+			ui.Text("QR").Style(styleTiny)
+		})
+	}
+	span := len(matrix) + qrFinderQuietZone*2
+	return ui.Box().Style(
+		s.Width(size), s.Height(size), s.Radius(10), s.NoShrink(true),
+		s.Background(s.RGB(255, 255, 255)),
+	).Draw(func(p *ui.Painter, r ui.Rect) {
+		cell := r.W / float32(span)
+		for row, line := range matrix {
+			for col, dark := range line {
+				if !dark {
+					continue
+				}
+				p.Fill(ui.Rect{
+					X: r.X + float32(col+qrFinderQuietZone)*cell,
+					Y: r.Y + float32(row+qrFinderQuietZone)*cell,
+					W: cell + 0.35,
+					H: cell + 0.35,
+				}, s.RGB(11, 15, 23), 0)
+			}
+		}
+	})
+}
+
 func (a *AppUI) liveLayoutCard() {
 	layoutCard := ui.Column().Style(styleCardStyle)
 	layoutCard.Children(func() {
@@ -1350,7 +1619,7 @@ func (a *AppUI) liveLayoutCard() {
 				layoutToggle(multi, T(a.lang, "live.layout.module.multi", nil), func(v bool) { a.setModuleVisible("multi", v) })
 				ui.Spacer()
 				ui.Button(T(a.lang, "live.layout.compact", nil)).Style(styleToolbarButton).OnClick(func() {
-					next := compactLayout()
+					next := a.compactLayout()
 					a.layout.Set(next)
 					score.Set(next.Modules.Score.Visible)
 					team.Set(next.Modules.Team.Visible)
@@ -1369,6 +1638,25 @@ func (a *AppUI) liveLayoutCard() {
 					multi.Set(next.Modules.Multi.Visible)
 					a.commitLayout(next)
 				})
+			})
+			linger := ui.NewSignal(float64(layout.PostMatchLingerSec))
+			ui.Watch(func() OverlayLayout { return a.layout.Get() }, func(next, _ OverlayLayout) {
+				linger.Set(float64(next.PostMatchLingerSec))
+			})
+			ui.Watch(func() float64 { return linger.Get() }, func(value, _ float64) {
+				seconds := int(value + 0.5)
+				next := a.layout.Peek()
+				if next.PostMatchLingerSec == seconds {
+					return
+				}
+				next.PostMatchLingerSec = seconds
+				a.layout.Set(next)
+				a.commitLayout(next)
+			})
+			ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
+				ui.Text(T(a.lang, "live.layout.postMatchLinger", nil)).Style(s.FontSize(12), s.FontWeight(s.Semibold))
+				ui.NumberInput(linger, overlayMinPostMatchLingerSec, overlayMaxPostMatchLingerSec, 1).Label(T(a.lang, "live.layout.postMatchLinger", nil))
+				ui.Text(T(a.lang, "live.layout.postMatchLingerHint", nil)).Style(styleTiny)
 			})
 			ui.Box().Style(
 				s.Width(s.Fill), s.Height(380), s.Radius(10), s.Overflow(s.Clip),
@@ -1408,11 +1696,14 @@ func layoutToggle(sig *ui.Signal[bool], label string, fn func(bool)) ui.Element 
 }
 
 func defaultLayout() OverlayLayout {
-	return normalizeLayout(OverlayLayout{Version: 1})
+	next := OverlayLayout{Version: 1}
+	next.PostMatchLingerSec = overlayDefaultPostMatchLingerSec
+	return normalizeLayout(next)
 }
 
-func compactLayout() OverlayLayout {
+func (a *AppUI) compactLayout() OverlayLayout {
 	next := defaultLayout()
+	next.PostMatchLingerSec = a.layout.Peek().PostMatchLingerSec
 	next.Modules.Chart.Visible = false
 	next.Modules.Score.Scale = 0.9
 	next.Modules.Team.Scale = 0.9

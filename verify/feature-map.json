@@ -250,7 +250,9 @@
         "gui/runner_windows.go",
         "gui/scripts/build-live.ts",
         "gui/ui_battles.go",
-        "gui/ui_live.go"
+        "gui/ui_live.go",
+        "gui/qr.go",
+        "gui/qr_test.go"
       ],
       "description": "Native Go Live Overlay workspace with a beginner 3-step guide, platform capture sources (DirectShow, V4L2, AVFoundation), macOS camera permission preflight, plain-language stats, embedded /player replay, layout preview and collapsible diagnostics.",
       "invariants": [

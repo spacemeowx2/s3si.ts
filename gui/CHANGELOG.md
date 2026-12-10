@@ -43,6 +43,10 @@
 - Native UI tests render the profiles, battles and live pages, switch tabs,
   open every dialog, follow a status update and fuzz the views without
   opening a window.
+- Port 0.9's player-facing additions to the native shell too: the LAN
+  companion card generates its QR offline from the selected private IPv4, the
+  status console shows the upload phase, counters and progress strip (also in
+  the sidebar), and the layout editor exposes the post-match hold seconds.
 
 ## 0.8.0
 

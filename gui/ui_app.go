@@ -3,9 +3,11 @@ package main
 import (
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -42,6 +44,7 @@ type AppUI struct {
 
 	profiles *ui.Signal[[]ProfileView]
 	selected *ui.Signal[string]
+	upload   *ui.Signal[map[string]UploadProgress]
 	runtime  *ui.Signal[RuntimeView]
 	view     *ui.Signal[string]
 	tab      *ui.Signal[string]
@@ -131,6 +134,7 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 
 		profiles: ui.NewSignalFunc[[]ProfileView](nil, nil),
 		selected: ui.NewSignal(""),
+		upload:   ui.NewSignalFunc(map[string]UploadProgress{}, nil),
 		runtime:  ui.NewSignal(svc.Runtime()),
 		view:     ui.NewSignal(viewProfiles),
 		tab:      ui.NewSignal(tabOverview),
@@ -309,6 +313,10 @@ func (a *AppUI) applyEvent(kind string, payload any) {
 		if v, ok := payload.(RuntimeView); ok {
 			a.runtime.Set(v)
 		}
+	case "upload":
+		if progress, ok := payload.(UploadProgress); ok {
+			a.setUploadProgress(progress)
+		}
 	case "notice":
 		if n, ok := payload.(Notice); ok {
 			a.toast(n.Kind, TB(a.lang, n.Message), "")
@@ -459,6 +467,9 @@ func (a *AppUI) selectProfileInitial(id string) {
 		return
 	}
 	a.logs.Set(a.svc.Logs(id, 600))
+	// A profile can be opened while its upload is already in flight; the
+	// event stream only carries changes from here on.
+	a.setUploadProgress(a.svc.UploadProgress(id))
 	a.loadHistory(id)
 }
 
@@ -641,10 +652,126 @@ type profileStatusInfo struct {
 	Detail string
 }
 
+func (a *AppUI) setUploadProgress(progress UploadProgress) {
+	if progress.ProfileID == "" {
+		return
+	}
+	current := a.upload.Peek()
+	next := make(map[string]UploadProgress, len(current)+1)
+	for id, value := range current {
+		next[id] = value
+	}
+	next[progress.ProfileID] = progress
+	a.upload.Set(next)
+}
+
+// uploadFor returns the progress strip only while the tracker says the run is
+// still in a counted phase; a finished run keeps its last snapshot, which the
+// console shows through the normal status instead.
+func (a *AppUI) uploadFor(id string) *UploadProgress {
+	progress, ok := a.upload.Get()[id]
+	if !ok || !progress.Active {
+		return nil
+	}
+	return &progress
+}
+
+var uploadPhaseKeys = map[string]string{
+	uploadPhaseAuth:             "upload.phase.auth",
+	uploadPhaseFetching:         "upload.phase.fetching",
+	uploadPhaseChecking:         "upload.phase.checking",
+	uploadPhaseExportingFile:    "upload.phase.exporting_file",
+	uploadPhaseUploadingStatInk: "upload.phase.uploading_stat_ink",
+	uploadPhaseUploadingCoop:    "upload.phase.uploading_coop",
+}
+
+var uploadShortKeys = map[string]string{
+	uploadPhaseAuth:             "upload.short.auth",
+	uploadPhaseFetching:         "upload.short.fetching",
+	uploadPhaseChecking:         "upload.short.checking",
+	uploadPhaseExportingFile:    "upload.short.exporting_file",
+	uploadPhaseUploadingStatInk: "upload.short.uploading_stat_ink",
+	uploadPhaseUploadingCoop:    "upload.short.uploading_coop",
+}
+
+var uploadTargetKeys = map[string]string{
+	uploadTargetNintendo: "upload.target.nintendo",
+	uploadTargetSplatnet: "upload.target.splatnet",
+	uploadTargetStatInk:  "upload.target.stat_ink",
+	uploadTargetFile:     "upload.target.file",
+}
+
+var uploadDetailKeys = map[string]string{
+	uploadPhaseAuth:             "upload.detail.auth",
+	uploadPhaseFetching:         "upload.detail.fetching",
+	uploadPhaseChecking:         "upload.detail.checking",
+	uploadPhaseExportingFile:    "upload.detail.exporting_file",
+	uploadPhaseUploadingStatInk: "upload.detail.uploading_stat_ink",
+	uploadPhaseUploadingCoop:    "upload.detail.uploading_coop",
+}
+
+func (a *AppUI) uploadPhaseLabel(progress UploadProgress) string {
+	key := uploadPhaseKeys[progress.Phase]
+	if key == "" {
+		key = "upload.phase.fetching"
+	}
+	return T(a.lang, key, nil)
+}
+
+func (a *AppUI) uploadTargetLabel(progress UploadProgress) string {
+	key := uploadTargetKeys[progress.Target]
+	if key == "" {
+		return ""
+	}
+	return T(a.lang, key, nil)
+}
+
+func (a *AppUI) uploadHeadline(progress UploadProgress) string {
+	phase := a.uploadPhaseLabel(progress)
+	if progress.Total > 0 {
+		return phase + " · " + T(a.lang, "upload.count", map[string]any{
+			"current": progress.Current,
+			"total":   progress.Total,
+			"percent": progress.Percent,
+		})
+	}
+	return phase + "…"
+}
+
+func (a *AppUI) uploadShortLabel(progress UploadProgress) string {
+	if progress.Total > 0 {
+		return intString(progress.Current) + "/" + intString(progress.Total)
+	}
+	key := uploadShortKeys[progress.Phase]
+	if key == "" {
+		key = "upload.short.fetching"
+	}
+	return T(a.lang, key, nil)
+}
+
+func (a *AppUI) uploadDetail(progress UploadProgress) string {
+	message := strings.TrimSpace(progress.Message)
+	if message != "" {
+		if parsed, err := url.Parse(message); err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") {
+			return parsed.Host + parsed.Path
+		}
+		return message
+	}
+	key := uploadDetailKeys[progress.Phase]
+	if key == "" {
+		key = "upload.detail.generic"
+	}
+	return T(a.lang, key, nil)
+}
+
 func (a *AppUI) profileStatus(p ProfileView) profileStatusInfo {
 	switch {
 	case p.Running:
-		return profileStatusInfo{"run", T(a.lang, "status.uploading.label", nil), T(a.lang, "status.uploading.detail", nil)}
+		detail := T(a.lang, "status.uploading.detail", nil)
+		if progress := a.uploadFor(p.ID); progress != nil {
+			detail = a.uploadHeadline(*progress)
+		}
+		return profileStatusInfo{"run", T(a.lang, "status.uploading.label", nil), detail}
 	case !p.Enabled:
 		return profileStatusInfo{"idle", T(a.lang, "status.paused.label", nil), T(a.lang, "status.paused.detail", nil)}
 	case !p.HasGToken && !p.HasSessionToken:
@@ -667,6 +794,9 @@ func (a *AppUI) profileSubtitle(p ProfileView) string {
 	now := time.UnixMilli(a.now.Get())
 	switch {
 	case status.Tone == "run":
+		if progress := a.uploadFor(p.ID); progress != nil {
+			return a.uploadShortLabel(*progress)
+		}
 		return T(a.lang, "nav.uploading", nil)
 	case p.SetupError != "":
 		return T(a.lang, "nav.waitingSetup", nil)
