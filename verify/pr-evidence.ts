@@ -31,6 +31,12 @@ export interface PrEvidenceContext {
   baseBranch?: string;
   headSha: string;
   baseSha?: string;
+  /**
+   * Commit that produced this bundle (`git rev-parse HEAD`). Recorded so a
+   * workflow can never publish evidence for a different commit than the PR
+   * head — GitHub's `merge_commit_sha` is known to lag behind rapid pushes.
+   */
+  checkedOutSha?: string;
 }
 
 export interface EvidenceScreenshot {
@@ -88,6 +94,21 @@ export interface BuildEvidenceInput {
   ui?: UiRegressionReport;
   knownIssues?: string[];
   review?: EvidencePreview;
+}
+
+export function headMismatchIssue(
+  context: PrEvidenceContext,
+): string | null {
+  if (!context.checkedOutSha || !context.headSha) return null;
+  const checked = context.checkedOutSha.trim().toLowerCase();
+  const head = context.headSha.trim().toLowerCase();
+  if (!checked || !head) return null;
+  if (checked.startsWith(head) || head.startsWith(checked)) return null;
+  return `Evidence was generated from ${
+    checked.slice(0, 12)
+  } but the PR head is ${
+    head.slice(0, 12)
+  }: the checked-out commit is stale, so these results describe different code`;
 }
 
 export function buildPrEvidence(input: BuildEvidenceInput): PrEvidence {
@@ -491,6 +512,7 @@ async function localContext(
       headBranch: branch.ok ? branch.stdout.trim() : undefined,
       baseBranch: baseRef.replace(/^origin\//, ""),
       headSha: head.ok ? head.stdout.trim() : "",
+      checkedOutSha: head.ok ? head.stdout.trim() : undefined,
     },
     files: files.map((path) => ({ path })),
   };
@@ -684,6 +706,10 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
     const fetched = await fetchPrContext(args.pr, args.repo);
     context = fetched.context;
     files = fetched.files;
+    const head = await runCmd("git", ["rev-parse", "HEAD"], targetDir);
+    if (head.ok) context.checkedOutSha = head.stdout.trim();
+    const mismatch = headMismatchIssue(context);
+    if (mismatch) args.issues.push(mismatch);
   } else {
     const local = await localContext(targetDir, args.base);
     context = local.context;

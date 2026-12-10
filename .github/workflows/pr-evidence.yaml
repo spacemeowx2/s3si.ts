@@ -27,8 +27,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
+          # Always test the pushed commit. GitHub's `merge_commit_sha` can lag
+          # behind rapid pushes and silently check out the previous head.
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+
+      - name: Verify the checked-out commit is the PR head
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          EXPECTED="${{ github.event.pull_request.head.sha }}"
+          if [ "$HEAD_SHA" != "$EXPECTED" ]; then
+            echo "::error::checked out $HEAD_SHA but the PR head is $EXPECTED"
+            exit 1
+          fi
+
       - uses: denoland/setup-deno@v2
         with:
           deno-version: ${{ env.DENO_VERSION }}
@@ -70,8 +82,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
+          # Always test the pushed commit. GitHub's `merge_commit_sha` can lag
+          # behind rapid pushes and silently check out the previous head.
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+
+      - name: Verify the checked-out commit is the PR head
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          EXPECTED="${{ github.event.pull_request.head.sha }}"
+          if [ "$HEAD_SHA" != "$EXPECTED" ]; then
+            echo "::error::checked out $HEAD_SHA but the PR head is $EXPECTED"
+            exit 1
+          fi
       - name: Ensure origin/main is available for the visual baseline
         run: git fetch origin main:refs/remotes/origin/main
       - uses: denoland/setup-deno@v2
@@ -186,8 +209,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
+          # Always test the pushed commit. GitHub's `merge_commit_sha` can lag
+          # behind rapid pushes and silently check out the previous head.
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+
+      - name: Verify the checked-out commit is the PR head
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          EXPECTED="${{ github.event.pull_request.head.sha }}"
+          if [ "$HEAD_SHA" != "$EXPECTED" ]; then
+            echo "::error::checked out $HEAD_SHA but the PR head is $EXPECTED"
+            exit 1
+          fi
+
       - uses: denoland/setup-deno@v2
         with:
           deno-version: ${{ env.DENO_VERSION }}

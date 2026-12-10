@@ -1,6 +1,7 @@
 import { assertEquals } from "../dev_deps.ts";
 import {
   buildPrEvidence,
+  headMismatchIssue,
   mergeChecks,
   preferExecutedChecks,
   summarizeGithubChecks,
@@ -244,4 +245,32 @@ Deno.test("executed checks outrank queued GitHub jobs, but a GitHub fail still w
     merged,
   );
   assertEquals(noLocalProof.static, "pending");
+});
+
+Deno.test("stale checkout is flagged instead of publishing evidence for another commit", () => {
+  assertEquals(
+    headMismatchIssue({
+      headSha: "59a0c8dab741fd328bb901f669245c9494a03370",
+      checkedOutSha: "59a0c8dab741fd328bb901f669245c9494a03370",
+    }),
+    null,
+  );
+  assertEquals(
+    headMismatchIssue({
+      headSha: "59a0c8dab741fd328bb901f669245c9494a03370",
+      checkedOutSha: "59a0c8d",
+    }),
+    null,
+    "short shas must be accepted",
+  );
+  const issue = headMismatchIssue({
+    headSha: "59a0c8dab741fd328bb901f669245c9494a03370",
+    checkedOutSha: "b1257c7ea21fd6d4c7712db219654006b817efa1",
+  });
+  assert(issue !== null && issue.includes("stale"), "mismatch not detected");
+  assertEquals(
+    headMismatchIssue({ headSha: "abc" }),
+    null,
+    "missing checkout sha must not warn",
+  );
 });
