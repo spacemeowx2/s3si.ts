@@ -430,7 +430,7 @@ const definition = T3.workflow("live-next-golden-ab", {
           try: () => mkdir(outDir, { recursive: true }),
           catch: (error) => new Error(`mkdir ${outDir}: ${error}`),
         });
-        const { stdout, stderr } = yield* run(DENO, [
+        const executed = yield* run(DENO, [
           "run",
           "-A",
           "video-analyzer/eval/golden_gate.ts",
@@ -450,16 +450,30 @@ const definition = T3.workflow("live-next-golden-ab", {
               S3SI_GOLDEN_MANIFEST: `${mediaRoot}/golden_clips.json`,
             }
             : {},
-        });
+        }).pipe(Effect.result);
+        const reportPath = `${outDir}/golden_gate.json`;
+        if (!existsSync(reportPath)) {
+          return yield* Effect.fail(
+            executed._tag === "Failure"
+              ? executed.failure
+              : new Error("golden gate wrote no report"),
+          );
+        }
         const report = JSON.parse(
           yield* Effect.tryPromise({
-            try: () => readFile(`${outDir}/golden_gate.json`, "utf8"),
-            catch: (error) => new Error(`golden report missing: ${error}`),
+            try: () => readFile(reportPath, "utf8"),
+            catch: (error) => new Error(`golden report unreadable: ${error}`),
           }),
         );
+        const stdout = executed._tag === "Success"
+          ? executed.success.stdout
+          : "";
+        const stderr = executed._tag === "Success"
+          ? executed.success.stderr
+          : String(executed.failure);
         return {
           report,
-          reportPath: `${outDir}/golden_gate.json`,
+          reportPath,
           stdoutTail: stdout.split("\n").slice(-4).join("\n"),
           stderrTail: stderr.split("\n").slice(-4).join("\n"),
         };
