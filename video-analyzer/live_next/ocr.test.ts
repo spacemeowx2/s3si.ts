@@ -4,6 +4,7 @@ import {
   Crop,
   ctcLogProb,
   detectUiLang,
+  hasFeedCandidate,
   hasKillfeedCandidate,
   isPersonalDeath,
   KILLFEED_TEXT_LOCALIZED_X1,
@@ -16,6 +17,7 @@ import {
   UiLanguageTracker,
   victimFromText,
 } from "./ocr.ts";
+import type { FeedCard } from "./feed_cards.ts";
 
 function feedCrop(
   paint: (
@@ -51,6 +53,31 @@ Deno.test("hasKillfeedCandidate only accepts text bands in the row column", () =
   assertEquals(hasKillfeedCandidate(icon), false);
   // A dark feed has no row at all.
   assertEquals(hasKillfeedCandidate(feedCrop(() => [0, 0, 0])), false);
+});
+
+Deno.test("hasFeedCandidate keeps the shell-less death-row fallback", () => {
+  // Japanese personal deaths (`やられた!`) have a bright band but no dark
+  // capsule, so the visual detector returns no card; the legacy gate must
+  // still let that row through.
+  const row = feedCrop((x, y) =>
+    x >= 180 && x < 380 && y >= 100 && y < 128 ? [255, 255, 255] : [0, 0, 0]
+  );
+  assertEquals(hasFeedCandidate(row, []), true);
+  assertEquals(hasFeedCandidate(feedCrop(() => [0, 0, 0]), []), false);
+
+  const card: FeedCard = {
+    x1: 0,
+    y1: 0,
+    x2: 1,
+    y2: 1,
+    iconX1: 0,
+    iconX2: 0,
+    textX1: 0,
+    textX2: 1,
+    yc: 0,
+    hash: 1,
+  };
+  assertEquals(hasFeedCandidate(feedCrop(() => [0, 0, 0]), [card]), true);
 });
 
 Deno.test("adaptivePad picks the measured pad per text height", () => {

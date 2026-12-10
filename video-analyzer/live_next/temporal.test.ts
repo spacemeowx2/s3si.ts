@@ -296,8 +296,8 @@ Deno.test("a new card after a fade at the same slot is a second kill", () => {
   const fusion = new OnlineFusion(params);
   for (let i = 0; i < 3; i++) fusion.step(liveFrame(i * 0.1));
 
-  // First card (long Latin name) is read and emitted.
-  for (let i = 0; i < 12; i++) {
+  // First card (long Latin name) lives its full ~4.5 s toast and is emitted.
+  for (let i = 0; i < 45; i++) {
     fusion.step(
       feedFrame(0.3 + i * 0.1, [killCard("NoworNeverSeven", 225, 11)]),
     );
@@ -308,13 +308,46 @@ Deno.test("a new card after a fade at the same slot is a second kill", () => {
   // pipeline cache kept the old row alive for a beat, so slot continuity
   // alone must not merge the two cards (B 20:49.5).
   for (let i = 0; i < 12; i++) {
-    fusion.step(feedFrame(1.6 + i * 0.1, [killCard("帽子", 225, 22)]));
+    fusion.step(feedFrame(4.9 + i * 0.1, [killCard("帽子", 225, 22)]));
   }
   assertEquals(fusion.kills.length, 2);
   assertEquals(
     fusion.kills.map((kill) => kill.victim),
     ["NoworNeverSeven", "帽子"],
   );
+});
+
+Deno.test("a visible emitted card never re-emits on y/hash jitter", () => {
+  const fusion = new OnlineFusion(params);
+  for (let i = 0; i < 3; i++) fusion.step(liveFrame(i * 0.1));
+
+  // One card stays on screen; its y wobbles 225 <-> 219 and the visual hash
+  // changes between OCR ticks (12-01 08-14-23: 336.1 s / 337.8 s).
+  for (let i = 0; i < 40; i++) {
+    const t = 0.3 + i * 0.1;
+    const y = i % 7 === 0 ? 219 : 225;
+    const hash = i < 20 ? 111 : 222;
+    fusion.step(feedFrame(t, [killCard("ウイング", y, hash)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+});
+
+Deno.test("a card re-read after a session reset does not emit twice", () => {
+  const fusion = new OnlineFusion(params);
+  for (let i = 0; i < 3; i++) fusion.step(liveFrame(i * 0.1));
+
+  for (let i = 0; i < 12; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("ウイング", 225, 111)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // A menu blip clears the open rows while the same card is still visible
+  // (134.7 s / 137.0 s, same hash).  The repeat-emit window keeps it at one.
+  fusion.forceSessionEnd(1.6);
+  for (let i = 0; i < 12; i++) {
+    fusion.step(feedFrame(1.7 + i * 0.1, [killCard("ウイング", 225, 111)]));
+  }
+  assertEquals(fusion.kills.length, 1);
 });
 
 Deno.test("the visual hash keeps one card across a position change", () => {
@@ -366,7 +399,12 @@ Deno.test("a death screen re-entered inside 3.5 s is the same death", () => {
   assertEquals(isDuplicateDeathStart(107.9, 111.3), true);
   assertEquals(isDuplicateDeathStart(157.0, 159.5), true);
   assertEquals(isDuplicateDeathStart(202.0, 204.8), true);
+  // `13-19-25` re-entered the same death at 107.9 and 111.4 (exactly 3.5 s);
+  // the inclusive 4.0 s window keeps that duplicate suppressed.
+  assertEquals(isDuplicateDeathStart(107.9, 111.4), true);
+  assertEquals(isDuplicateDeathStart(107.9, 111.9), true);
   // A normal ~5 s respawn is a new death.
+  assertEquals(isDuplicateDeathStart(107.9, 112.0), false);
   assertEquals(isDuplicateDeathStart(107.9, 115.0), false);
   // The first death has no previous start.
   assertEquals(isDuplicateDeathStart(-Infinity, 10), false);

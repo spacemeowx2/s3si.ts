@@ -156,6 +156,19 @@ const NAMED_EMIT_GRACE_SECONDS = 0.5;
  * this long for a later frame to supply a full name before emitting it.
  */
 const NAMELESS_EMIT_GRACE_SECONDS = 1.0;
+/**
+ * A card that was already counted cannot emit again at the same slot until
+ * this long after the emit.  The live feed can lose its OCR cache for a beat
+ * (session reset, map flicker) and re-create the same visible card; a hash
+ * change or a 6 px y jitter is not a new kill.
+ */
+const REPEAT_EMIT_WINDOW_SECONDS = 2.5;
+/**
+ * A *different* victim at the same slot is only a replacement card once the
+ * old toast has lived its full ~4 s.  Younger cards treat the new name as OCR
+ * noise, so a one-off garble cannot mint a kill.
+ */
+const REPLACEMENT_MIN_AGE_SECONDS = 3.5;
 const DEATH_GAP_SECONDS = 1.0;
 /**
  * The HMM can leave `dead` for more than DEATH_GAP_SECONDS while one death
@@ -163,21 +176,16 @@ const DEATH_GAP_SECONDS = 1.0;
  * personal respawn is ~5 s, so suppressing starts inside this window removes
  * the duplicate without touching separate deaths.
  */
-export const MIN_DEATH_START_INTERVAL_SECONDS = 3.5;
+export const MIN_DEATH_START_INTERVAL_SECONDS = 4.0;
 
 export function isDuplicateDeathStart(lastStart: number, t: number): boolean {
-  return t - lastStart < MIN_DEATH_START_INTERVAL_SECONDS;
+  return t - lastStart <= MIN_DEATH_START_INTERVAL_SECONDS;
 }
 
 function compact(value: string): string {
   return normalizeName(value);
 }
 
-/**
- * Most likely victim spelling for one card: the most frequently read variant,
- * with the longer spelling winning a tie (OCR fragments truncate, it rarely
- * invents extra glyphs).  Returns null when no frame produced a name.
- */
 /**
  * True when two OCR spellings share at least one letter/number glyph.
  *
@@ -196,6 +204,11 @@ function sharesGlyph(name: string, others: Set<string>): boolean {
   return false;
 }
 
+/**
+ * Most likely victim spelling for one card: the most frequently read variant,
+ * with the longer spelling winning a tie (OCR fragments truncate, it rarely
+ * invents extra glyphs).  Returns null when no frame produced a name.
+ */
 function bestVictim(row: OpenFeedRow): string | null {
   let best: string | null = null;
   let bestHits = 0;
@@ -490,6 +503,16 @@ class FeedTracker {
   #open: OpenFeedRow[] = [];
   events: KillInfo[] = [];
   #maxEvents: number;
+  /**
+   * Slot key -> the last emitted kill at that slot.  Survives session resets:
+   * the same visible card must not be counted twice when the feed tracker is
+   * cleared under it.  A genuinely different victim at the same slot (a new
+   * kill below a shifted card) is not suppressed.
+   */
+  #recentEmit = new Map<
+    number,
+    { t: number; name: string | null; hash: number | null }
+  >();
 
   constructor(maxEvents = Infinity) {
     this.#maxEvents = maxEvents;
@@ -508,8 +531,21 @@ class FeedTracker {
    * short ("あ" + "あいう") collapsed into the first card and only one kill
    * was counted.
    */
+  #slotKey(y: number | null | undefined): number | null {
+    return y === undefined || y === null ? null : Math.round(y / 8);
+  }
+
+  #pruneRecent(t: number): void {
+    for (const [slot, entry] of this.#recentEmit) {
+      if (t - entry.t > REPEAT_EMIT_WINDOW_SECONDS) {
+        this.#recentEmit.delete(slot);
+      }
+    }
+  }
+
   updateFrame(feeds: FeedObservation[], t: number): KillInfo[] {
     this.#closeStale(t);
+    this.#pruneRecent(t);
     const rows = feeds.filter((feed) => feed.marker);
     if (!rows.length) return [];
 
@@ -602,6 +638,17 @@ class FeedTracker {
       const row = incoming[i];
       const openIndex = assignment.get(i);
       if (openIndex === undefined) {
+        // The same slot was counted moments ago: this is the same visible
+        // card re-created after a feed/session reset, not a new kill.
+        const slot = this.#slotKey(row.feed.y);
+        const recent = slot !== null ? this.#recentEmit.get(slot) : undefined;
+        const sameVisual = recent !== undefined &&
+          t - recent.t <= REPEAT_EMIT_WINDOW_SECONDS &&
+          ((row.hash !== undefined && row.hash !== 0 &&
+            recent.hash !== null && row.hash === recent.hash) ||
+            (row.victim !== "" && recent.name !== null &&
+              similarity(row.victim, recent.name) >= 0.6));
+        const repeat = sameVisual;
         this.#open.push({
           marker: row.marker,
           victims: new Set(row.victim ? [row.victim] : []),
@@ -614,7 +661,7 @@ class FeedTracker {
           firstT: t,
           lastT: t,
           hits: 1,
-          emitted: false,
+          emitted: repeat,
           lastY: row.feed.y ?? null,
           hash: row.hash ?? null,
           pendingDiff: null,
@@ -630,6 +677,15 @@ class FeedTracker {
         this.#textScore(row.victim, row.key, match) < 0.35 &&
         !sharesGlyph(row.victim, match.victims)
       ) {
+        // An already-counted, still-young card: the new name is OCR noise.
+        if (
+          match.emitted &&
+          t - match.firstT < REPLACEMENT_MIN_AGE_SECONDS
+        ) {
+          match.pendingDiff = null;
+          match.lastT = t;
+          continue;
+        }
         const pending = match.pendingDiff;
         if (pending && pending.key === row.victim) {
           pending.hits++;
@@ -691,6 +747,14 @@ class FeedTracker {
         : NAMELESS_EMIT_GRACE_SECONDS;
       if (match.emitted || match.hits < 2 || t - match.firstT < hold) continue;
       match.emitted = true;
+      const slot = this.#slotKey(match.lastY);
+      if (slot !== null) {
+        this.#recentEmit.set(slot, {
+          t,
+          name: match.victims.size ? compact(bestVictim(match) ?? "") : null,
+          hash: match.hash,
+        });
+      }
       // Use the accumulated best spelling, not the current frame's read: the
       // first read of a card is often truncated (`评` for `评审`).
       const victim = bestVictim(match) ?? row.feed.victim ?? null;

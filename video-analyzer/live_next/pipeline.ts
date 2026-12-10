@@ -32,6 +32,7 @@ import {
 import {
   Crop,
   hasDeathText,
+  hasFeedCandidate,
   isPersonalDeath,
   SplatoonOCR,
   type UiLang,
@@ -578,14 +579,16 @@ export class LivePipeline {
       // also rejects the X-map's 开始地点 label and bright gameplay ink, and
       // it hands the recogniser a dynamic text ROI (no fixed 855/800 column).
       const cards = detectFeedCards(frame.feed);
-      if (!cards.length) {
-        // No notification card on screen: skip PP-OCRv5 entirely (<1 ms).
+      if (!hasFeedCandidate(frame.feed, cards)) {
+        // Neither a card nor a bright text band: skip PP-OCRv5 entirely.
         this.#cache.feed = null;
         this.#feedSig = signature;
         this.#lastFeedOcrT = frame.t;
       } else if ((changed || due) && frame.t - this.#lastFeedOcrT >= 0.1) {
         this.#feedSig = signature;
         this.#lastFeedOcrT = frame.t;
+        // `cards` empty means the legacy band path: shell-less personal
+        // death rows (ja `やられた!`) still reach the parser.
         const rows = await this.#ocr.killfeedCrop(
           frame.feed,
           this.#opts.roster ?? null,

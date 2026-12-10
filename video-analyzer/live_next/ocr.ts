@@ -766,6 +766,21 @@ export function hasKillfeedCandidate(crop: Crop): boolean {
   return false;
 }
 
+/**
+ * Gate for one feed OCR pass.
+ *
+ * A visual card is the normal path.  The legacy bright-text band stays as a
+ * fallback because the Japanese personal death row (`やられた!`) has no dark
+ * capsule for `feed_cards.ts` to find; dropping that frame would lose the
+ * only death evidence outside the DEATH box.
+ */
+export function hasFeedCandidate(
+  crop: Crop,
+  cards: readonly FeedCard[],
+): boolean {
+  return cards.length > 0 || hasKillfeedCandidate(crop);
+}
+
 /** Grammar-constrained respawn strings, `00`..`30` seconds. */
 export const RESPAWN_CANDIDATES = Array.from(
   { length: 31 },
