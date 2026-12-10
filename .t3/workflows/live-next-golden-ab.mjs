@@ -173,6 +173,7 @@ const definition = T3.workflow("live-next-golden-ab", {
     dryRun: Schema.optional(Schema.Boolean),
     force: Schema.optional(Schema.Boolean),
     harnessDir: Schema.optional(Schema.String),
+    reportPath: Schema.optional(Schema.String),
   }),
   triggers: [T3.pullRequests.opened({ project: PROJECT })],
   concurrency: 1,
@@ -410,6 +411,21 @@ const definition = T3.workflow("live-next-golden-ab", {
         retry: { times: 0 },
       },
       Effect.gen(function* () {
+        if (input.reportPath && existsSync(input.reportPath)) {
+          const report = JSON.parse(
+            yield* Effect.tryPromise({
+              try: () => readFile(input.reportPath, "utf8"),
+              catch: (error) =>
+                new Error(`read adopted report ${input.reportPath}: ${error}`),
+            }),
+          );
+          return {
+            report,
+            reportPath: input.reportPath,
+            stdoutTail: "adopted an existing report",
+            stderrTail: "",
+          };
+        }
         yield* Effect.tryPromise({
           try: () => mkdir(outDir, { recursive: true }),
           catch: (error) => new Error(`mkdir ${outDir}: ${error}`),
