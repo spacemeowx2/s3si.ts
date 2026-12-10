@@ -48,7 +48,8 @@
         "overlay.html renders K/D, team status, victims, and timeline chart from WS messages with zero console errors",
         "overlay.html applies per-module offset/scale/visibility from /layout.json; ?edit=1 drags, scales, hides and persists the real panels",
         "LAN companion binds 0.0.0.0 only when enabled and exposes only GET /companion plus the read-only /companion/ws; layout writes, /ws, /media, /healthz and the overlay reject non-loopback peers",
-        "The companion token is checked for non-loopback peers only, so the loopback OBS overlay URL keeps working unchanged"
+        "The companion token is checked for non-loopback peers only, so the loopback OBS overlay URL keeps working unchanged",
+        "The companion and overlay timeline is a zero-axis team-kill-diff area chart (positive our colour, negative enemy colour) with a thin personal K-D line and a live end badge; x-axis labels keep >=26px bottom padding"
       ],
       "uiSelectors": {
         "hud": "#hud",
@@ -61,8 +62,11 @@
         "companionPage": ".screen",
         "companionKills": "#kd-k",
         "companionDeaths": "#kd-d",
-        "companionEnemyAlive": "#enemy-alive",
-        "companionConnection": "#conn-text"
+        "companionEnemyAlive": "#theirs-alive",
+        "companionConnection": "#conn-text",
+        "companionChart": "#chart",
+        "companionAdvantage": "#advantage-title",
+        "companionObjective": "#objective"
       },
       "verifiers": [
         "static:deno-test-analyzer",
