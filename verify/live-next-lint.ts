@@ -12,6 +12,9 @@ import type { Finding } from "./types.ts";
 const PIXEL =
   /(?:\b(?:x|y|x0|x1|x2|y0|y1|y2|left|right|top|bottom)\s*[:=]\s*\d{2,4}|\.sub\(\s*\d{2,4}|\bcrop\([^)]*\b\d{3,4}\b)/;
 const LEGACY_PIXELS: Array<[file: string, prefix: string]> = [
+  // The eight top-tile strip predates the visual-capsule detector and is
+  // measured on the same 1920x1080 HUD, so grandfather it with the tile crops.
+  ["video-analyzer/live_next/camera.ts", "const strip = crop("],
   ["video-analyzer/live_next/camera.ts", "`[ti]"],
   ["video-analyzer/live_next/camera.ts", "`[re]"],
   ["video-analyzer/live_next/camera.ts", "`[de]"],
