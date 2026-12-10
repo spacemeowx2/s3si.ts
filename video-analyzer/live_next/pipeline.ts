@@ -1,17 +1,18 @@
 /**
  * OCR + context + temporal live pipeline.
  *
- * Every frame runs the screen-context classifier and the causal HMM.  The
- * expensive OCR readers are event-scheduled instead of run on every frame:
+ * Every frame runs the screen-context classifier and the deterministic
+ * temporal state machine.  The expensive OCR readers are event-scheduled
+ * instead of run on every frame:
  *
  *   timer    2 Hz, always (cheap; proves the battle HUD is up)
  *   death    immediately on a banner onset, then 2 Hz (4-px bright signature)
- *   respawn  2 Hz while a battle is open and the HMM believes the player is dead
+ *   respawn  2 Hz while a battle is open and the FSM believes the player is dead
  *   feed     immediately on a text-column change, then 0.4 s, and never at all
  *            when the fast `hasKillfeedCandidate` pre-check sees no text band
  *
- * Recognition never gates a state for a fixed time.  The HMM owns the screen
- * state; the scheduler only decides when to spend an inference.
+ * Recognition never gates a state for a fixed time.  The temporal FSM owns the
+ * screen state; the scheduler only decides when to spend an inference.
  */
 
 import { ContextClassifier, type Signals } from "./context.ts";
@@ -24,13 +25,7 @@ import {
 } from "./camera.ts";
 import { detectFeedCards } from "./feed_cards.ts";
 import { HudOffsetAggregator, type LayoutOffset } from "./layout.ts";
-import {
-  HMMParams,
-  isDuplicateDeathStart,
-  type Observation,
-  OnlineFusion,
-  type StepEvent,
-} from "./temporal.ts";
+import { type Observation, OnlineFusion, type StepEvent } from "./temporal.ts";
 import {
   Crop,
   findTextLines,
@@ -74,7 +69,11 @@ export type PipelineOptions = CameraOptions & {
   models: string;
   recognitionModels: string;
   contextModel: string;
-  hmm: string;
+  /**
+   * @deprecated The live path now uses a deterministic hysteresis FSM.
+   * The path is accepted for compatibility with older launch commands.
+   */
+  hmm?: string;
   /** Optional closed-set roster for kill-feed victim matching. */
   roster?: string[] | null;
   /**
@@ -254,7 +253,7 @@ export type PipelineState = {
   kills_unmatched: number;
   slots?: string[];
   ledger_deaths?: number;
-  /** Live diagnostics: what the screen context and HMM saw last frame. */
+  /** Live diagnostics: what the screen context and temporal FSM saw last frame. */
   context?: string;
   confidence?: number;
   signals?: Signals;
@@ -329,7 +328,8 @@ const OBJECTIVE_STRIDE = 2;
 /**
  * Hold a Japanese personal-death feed row as banner evidence for this long.
  * The row itself can be unreadable for a tick or fade before the respawn, and
- * letting the HMM drop out of `dead` re-counts the same death on re-entry.
+ * letting the temporal state machine drop out of `dead` re-counts the same
+ * death on re-entry.
  */
 const FEED_DEATH_HOLD_SECONDS = 3.5;
 /** Same acceptance floor as the offline adapter: low-confidence timer reads
@@ -461,7 +461,7 @@ export class LivePipeline {
     | { t: number; signals: Signals; cls: string; confidence: number }
     | null = null;
   #lastState: PipelineState | null = null;
-  #lastHmm = "";
+  #lastScene = "";
   #menuScore = 0;
   #suppressed = false;
   #lastT = 0;
@@ -490,7 +490,7 @@ export class LivePipeline {
   #clockZeroT: number | null = null;
   /**
    * Infers which ally slot (0..3) belongs to the player by cross-correlating
-   * HMM-confirmed personal deaths against top-HUD slot transitions.  Never
+   * temporal-FSM-confirmed personal deaths against top-HUD slot transitions.  Never
    * assumes slot 0 is the player (Splatoon 3 sorts icons by weapon range).
    */
   #slotPrevState: string[] = ["A", "A", "A", "A"];
@@ -521,11 +521,10 @@ export class LivePipeline {
 
   static async create(opts: PipelineOptions): Promise<LivePipeline> {
     const log = opts.log ?? (() => undefined);
-    const [context, ocr, params, team, assist, enemyReader] = await Promise.all(
+    const [context, ocr, team, assist, enemyReader] = await Promise.all(
       [
         ContextClassifier.create(opts.contextModel, opts.contextCalibration),
         SplatoonOCR.create(opts.recognitionModels, { uiLang: opts.uiLang }),
-        HMMParams.load(opts.hmm),
         opts.teamModels
           ? TeamLedger.create(opts.teamModels)
           : Promise.resolve(null),
@@ -548,7 +547,7 @@ export class LivePipeline {
       ocr,
       // Live server runs are unbounded; keep the frame tail and event history
       // small.  File replay keeps the full arrays for offline comparison.
-      new OnlineFusion(params, {
+      new OnlineFusion({
         maxFrames: 64,
         maxHistory: opts.file ? Infinity : 200,
       }),
@@ -761,7 +760,7 @@ export class LivePipeline {
         const fresh = frame.t - this.#cache.death.t < 0.5;
         if (!changed && fresh) {
           // Same banner inside the hold window: no new inference.  Keep the
-          // timestamp alive while it is visible so the HMM sees continuity.
+          // timestamp alive while it is visible so the temporal FSM sees continuity.
           if (this.#cache.death.visible) this.#cache.death.t = frame.t;
         } else if (
           changed && !this.#cache.death.visible &&
@@ -778,12 +777,12 @@ export class LivePipeline {
       }
     }
 
-    // Cross-signal death fusion: the HMM can lag a real death by a frame or
-    // two, so also wake the real respawn reader while the team ledger says the
-    // player is down.  `#teamState` is the prior frame's result (teamPromise is
+    // Cross-signal death fusion: the temporal FSM can lag a real death by a
+    // frame or two, so also wake the real respawn reader while the team ledger
+    // says the player is down.  `#teamState` is the prior frame's result (teamPromise is
     // still overlapped below); at 10 Hz that is at most ~0.1 s old, and this
     // only schedules a genuine respawn OCR read - it never fabricates a death
-    // banner for the HMM.
+    // banner for the FSM.
     const teamDown = this.#detectedPlayerSlot !== null
       ? this.#teamState?.slots[this.#detectedPlayerSlot] === "D"
       : (this.#teamState?.slots.slice(0, 4).includes("D") ?? false);
@@ -946,8 +945,8 @@ export class LivePipeline {
     const observation = this.#observation(frame.t, signals, active);
     this.#opts.onObservation?.(observation);
     const result = this.#fusion.step(observation);
-    const prevHmm = this.#lastHmm;
-    this.#lastHmm = result.frame.state;
+    const prevScene = this.#lastScene;
+    this.#lastScene = result.frame.state;
     if (this.#opts.trace) {
       this.#log(
         `  fusion state=${result.frame.state} session=${this.#fusion.sessionOpen} ` +
@@ -1011,8 +1010,10 @@ export class LivePipeline {
     // Recover a buzzer-beater personal death cut off by the Finish banner
     // before the game's death card / respawn timer had time to appear (~2.8 s).
     // Only fires when the player's actual ally slot (0..3) was uniquely
-    // identified from earlier HMM-confirmed personal deaths in this battle.
-    const enteringFinish = prevHmm !== "finish" && this.#lastHmm === "finish";
+    // identified from earlier temporal-FSM-confirmed personal deaths in this
+    // battle.
+    const enteringFinish = prevScene !== "finish" &&
+      this.#lastScene === "finish";
     const endIdx = events.findIndex((e) => e.type === "session_end");
     const playerSlot = this.#detectedPlayerSlot;
     const lastPlayerDeathT = playerSlot !== null
@@ -1242,7 +1243,7 @@ export class LivePipeline {
       this.#suppressed || (!sessionOpen && !timerValid && signals.hud !== true)
     ) {
       // Before the first readable HUD/timer frame there is no battle.  The
-      // pre-battle loading map and VS screen otherwise open phantom HMM
+      // pre-battle loading map and VS screen otherwise open phantom FSM
       // sessions.  This gate is released by HUD evidence, not by a timer.
       map = false;
       hud = false;
@@ -1253,7 +1254,7 @@ export class LivePipeline {
     } else if (sessionOpen && signals.hud === null && timerValid) {
       // A readable battle timer proves the normal HUD is up: the X-map,
       // Finish banner, result and menu all hide it.  Fill the classifier's
-      // abstention instead of feeding ``live + map=unknown`` to the HMM,
+      // abstention instead of feeding ``live + map=unknown`` to the FSM,
       // which otherwise decodes a false death at the battle-start transition.
       map = false;
       hud = true;
@@ -1568,11 +1569,6 @@ export class LivePipeline {
           deaths: this.#deaths,
         };
       case "death_start": {
-        if (isDuplicateDeathStart(this.#lastPersonalDeathT, event.t)) {
-          // Same death screen re-entered after a blind gap; do not count it
-          // twice.  The HMM episode may still close normally.
-          return null;
-        }
         this.#deaths++;
         this.#lastPersonalDeathT = event.t;
         for (let s = 0; s < 4; s++) {
@@ -1753,15 +1749,15 @@ export class LivePipeline {
       this.#lastT - timer.t <= 2.5;
     const phase = this.#lastCtx?.cls;
     // The map hides the timer and its fade frames can classify as unknown.
-    // While the HMM still says this is live/dead/map/finish, keep the overlay
+    // While the FSM still says this is live/dead/map/finish, keep the overlay
     // visible instead of flickering off for the duration of the held map.
-    const hmmBattle = this.#lastHmm === "live" ||
-      this.#lastHmm === "dead" ||
-      this.#lastHmm === "map" ||
-      this.#lastHmm === "dead_map" ||
-      this.#lastHmm === "finish";
+    const sceneBattle = this.#lastScene === "live" ||
+      this.#lastScene === "dead" ||
+      this.#lastScene === "map" ||
+      this.#lastScene === "dead_map" ||
+      this.#lastScene === "finish";
     const battlePhase = timerFresh ||
-      hmmBattle ||
+      sceneBattle ||
       phase === "map_open" ||
       phase === "finish_banner";
     return this.#fusion.sessionOpen &&
@@ -1801,7 +1797,7 @@ export class LivePipeline {
       confidence: this.#lastCtx?.confidence,
       signals: this.#lastCtx?.signals,
       timer: this.#cache.timer.seconds,
-      hmm: this.#lastHmm,
+      hmm: this.#lastScene,
       lag_ms: this.#lagMs(),
       process_ms: Math.round(this.#processMs),
       ...(this.#special
