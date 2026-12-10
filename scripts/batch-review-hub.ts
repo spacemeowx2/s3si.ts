@@ -11,8 +11,20 @@ import {
 import type { PrEvidence } from "../verify/pr-evidence.ts";
 import type { FeatureMap } from "../verify/types.ts";
 import { loadFeatureMap, runCmd } from "../verify/worktree.ts";
+import {
+  aggregateChecks,
+  categoryOf,
+  checkLight,
+  COMPARE_CSS,
+  type CompareShot,
+  escapeHtml,
+  normalizePath,
+  renderCompareFigure,
+  safeHref,
+} from "../verify/review-shared.ts";
 
 export interface HubScreenshot {
+  id: string;
   title: string;
   status: string;
   before?: string;
@@ -49,47 +61,14 @@ export interface HubPr {
   evidencePath?: string;
   staleEvidence: boolean;
   uiGate: string;
+  reviewUrl?: string;
+  reviewExpiresAt?: string;
 }
 
 export interface HubModel {
   generatedAt: string;
   repo: string;
   prs: HubPr[];
-}
-
-function normalizePath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\.\//, "");
-}
-
-function categoryOf(path: string): string {
-  const norm = normalizePath(path);
-  if (norm.startsWith("gui/")) return "gui";
-  if (norm.startsWith("video-analyzer/")) return "analyzer";
-  if (norm.startsWith("src/") || norm.startsWith("share-receiver/")) {
-    return "core";
-  }
-  if (norm.startsWith("verify/") || norm.startsWith("scripts/")) {
-    return "verify";
-  }
-  if (norm.startsWith(".github/")) return "ci";
-  if (/\.(md|txt)$/i.test(norm) || norm.startsWith("docs/")) return "docs";
-  return "other";
-}
-
-function aggregateChecks(checks: ChecksEvidence): string {
-  const values = [
-    checks.static,
-    checks.lint,
-    checks.unit,
-    checks.invariants,
-    checks.e2e,
-  ];
-  if (values.every((v) => v === "pass")) return "pass";
-  if (values.some((v) => v === "fail")) return "fail";
-  if (values.some((v) => v === "pending")) return "pending";
-  if (values.some((v) => v === "warn")) return "warn";
-  if (values.every((v) => v === "missing")) return "missing";
-  return "warn";
 }
 
 export function buildHubPr(
@@ -130,12 +109,16 @@ export function buildHubPr(
   let screenshots: HubScreenshot[] = [];
   let uiGate = "missing";
   let staleEvidence = false;
+  let reviewUrl: string | undefined;
+  let reviewExpiresAt: string | undefined;
 
   if (raw.evidence) {
     risk = raw.evidence.risk;
     checks = raw.evidence.checks;
     performance = raw.evidence.performance;
     uiGate = raw.evidence.uiGate;
+    reviewUrl = raw.evidence.review?.url;
+    reviewExpiresAt = raw.evidence.review?.expiresAt;
     if (
       raw.headSha && raw.evidence.context.headSha &&
       raw.headSha !== raw.evidence.context.headSha
@@ -143,11 +126,15 @@ export function buildHubPr(
       staleEvidence = true;
     }
     screenshots = raw.evidence.screenshots.map((s) => ({
+      id: s.scenarioId,
       title: s.title,
       status: s.status,
-      before: s.beforePath,
-      after: s.afterPath,
-      diff: s.diffPath,
+      before: raw.evidence?.review?.assets?.[`${s.scenarioId}:before`] ??
+        s.beforePath,
+      after: raw.evidence?.review?.assets?.[`${s.scenarioId}:after`] ??
+        s.afterPath,
+      diff: raw.evidence?.review?.assets?.[`${s.scenarioId}:diff`] ??
+        s.diffPath,
       diffRatio: s.diffRatio,
     }));
     if (staleEvidence) {
@@ -207,48 +194,13 @@ export function buildHubPr(
     evidencePath: raw.evidencePath,
     staleEvidence,
     uiGate,
+    reviewUrl,
+    reviewExpiresAt,
   };
 }
 
 function esc(value: unknown): string {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#39;");
-}
-
-function safeHref(url: string): string {
-  if (/^https?:\/\//i.test(url)) return esc(url);
-  return "#";
-}
-
-function pill(status: string): string {
-  const cls = ["pass", "ok", "green", "success"].includes(status)
-    ? "pass"
-    : ["fail", "red", "error"].includes(status)
-    ? "fail"
-    : ["pending", "unknown", "missing"].includes(status)
-    ? "warn"
-    : status;
-  return `<span class="pill pill-${esc(cls)}">${
-    esc(status.toUpperCase())
-  }</span>`;
-}
-
-function checkLight(label: string, state: string): string {
-  return `<span class="light" title="${esc(label)}: ${esc(state)}">
-    <span class="dot dot-${esc(pillClass(state))}"></span>${esc(label)}
-  </span>`;
-}
-
-function pillClass(state: string): string {
-  if (["pass", "ok", "green", "success", "skipped"].includes(state)) {
-    return "pass";
-  }
-  if (["fail", "red", "error"].includes(state)) return "fail";
-  return "warn";
+  return escapeHtml(value);
 }
 
 function renderScreenshots(pr: HubPr): string {
@@ -260,51 +212,17 @@ function renderScreenshots(pr: HubPr): string {
         : "No before/after screenshots in the evidence bundle. Run <code>deno task verify:ui</code> and regenerate evidence."
     }</div>`;
   }
-  return available.map((shot) => {
-    if (shot.before && shot.after) {
-      const id = `cmp-${pr.number}-${
-        String(shot.title).replace(/[^a-z0-9]+/gi, "-").toLowerCase()
-      }`;
-      return `<figure class="compare-figure">
-        <div class="compare" data-compare id="${esc(id)}">
-          <img class="cmp-before" src="${esc(shot.before)}" alt="Before ${
-        esc(shot.title)
-      }" loading="lazy">
-          <div class="cmp-after-wrap"><img class="cmp-after" src="${
-        esc(shot.after)
-      }" alt="After ${esc(shot.title)}" loading="lazy"></div>
-          <span class="cmp-divider"></span>
-          <span class="cmp-label cmp-label-before">main</span>
-          <span class="cmp-label cmp-label-after">PR</span>
-          <input class="cmp-range" type="range" min="0" max="100" value="50" aria-label="Compare before and after">
-        </div>
-        <figcaption>
-          <strong>${esc(shot.title)}</strong>
-          ${pill(shot.status)}
-          ${
-        shot.diffRatio !== undefined
-          ? `<span class="muted">diff ${
-            (shot.diffRatio * 100).toFixed(3)
-          }%</span>`
-          : ""
-      }
-          ${
-        shot.diff
-          ? `<a href="${
-            esc(shot.diff)
-          }" target="_blank" rel="noreferrer">diff image</a>`
-          : ""
-      }
-        </figcaption>
-      </figure>`;
-    }
-    const src = shot.after ?? shot.before ?? "";
-    return `<figure class="compare-figure single"><img src="${esc(src)}" alt="${
-      esc(shot.title)
-    }" loading="lazy"><figcaption><strong>${esc(shot.title)}</strong> ${
-      pill(shot.status)
-    }</figcaption></figure>`;
-  }).join("");
+  return available.map((shot) =>
+    renderCompareFigure(shot as CompareShot, {
+      beforeLabel: "main",
+      afterLabel: "PR",
+      captionExtra: shot.diff
+        ? `<a href="${
+          safeHref(shot.diff)
+        }" target="_blank" rel="noreferrer">diff image</a>`
+        : "",
+    })
+  ).join("");
 }
 
 function renderFileSummary(pr: HubPr): string {
@@ -373,6 +291,17 @@ function renderPrCard(pr: HubPr, kind: "tier1" | "tier2"): string {
   }
       </div>
     </header>
+
+    ${
+    pr.reviewUrl
+      ? `<div class="preview-link"><a href="${
+        safeHref(pr.reviewUrl)
+      }" target="_blank" rel="noreferrer">🔍 Open the interactive review page</a>
+        <span class="muted">expires ${
+        esc((pr.reviewExpiresAt ?? "").slice(0, 10))
+      } · 30-day R2 preview</span></div>`
+      : `<div class="preview-link muted">No R2 preview for this bundle — run <code>deno task preview:r2</code> to publish one.</div>`
+  }
 
     <div class="lights">
       ${checkLight("CI", aggregateChecks(pr.checks))}
@@ -495,22 +424,10 @@ export function renderReviewHub(model: HubModel): string {
     .add { color:var(--pass); margin-left:auto; }
     .del { color:var(--fail); }
     .shots { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:14px; }
-    .compare-figure { margin:0; background:#0c111b; border:1px solid var(--line); border-radius:10px; overflow:hidden; }
-    .compare-figure figcaption { padding:8px 10px; font-size:12px; display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
-    .compare { position:relative; aspect-ratio:var(--ratio,16/10); overflow:hidden; background:#05070c; }
-    .compare img { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; object-position:top left; }
-    .cmp-after-wrap { position:absolute; inset:0; clip-path:inset(0 0 0 50%); }
-    .cmp-divider { position:absolute; top:0; bottom:0; left:50%; width:2px; background:#fff; opacity:.85; pointer-events:none; }
-    .cmp-label { position:absolute; top:8px; font-size:10px; font-weight:800; letter-spacing:.08em; background:rgba(0,0,0,.65); padding:2px 6px; border-radius:4px; }
-    .cmp-label-before { left:8px; }
-    .cmp-label-after { right:8px; }
-    .cmp-range { position:absolute; left:8px; right:8px; bottom:8px; width:calc(100% - 16px); accent-color:var(--accent); }
-    .compare-figure.single img { display:block; width:100%; }
     .empty-shots { color:var(--muted); font-size:12px; border:1px dashed var(--line); border-radius:8px; padding:12px; }
-    .pill { display:inline-block; padding:1px 7px; border-radius:999px; font-size:10px; font-weight:800; letter-spacing:.05em; }
-    .pill-pass { background:rgba(52,211,153,.15); color:var(--pass); }
-    .pill-fail { background:rgba(251,113,133,.16); color:var(--fail); }
-    .pill-warn { background:rgba(251,191,36,.16); color:var(--warn); }
+    .preview-link { display:flex; gap:10px; align-items:center; flex-wrap:wrap; font-size:12px; margin:2px 0 4px; }
+    .preview-link a { font-weight:700; }
+    ${COMPARE_CSS}
     footer { margin-top:14px; display:flex; flex-wrap:wrap; gap:10px; align-items:center; }
     .select { font-size:12px; color:var(--muted); display:flex; align-items:center; gap:7px; }
     .note { flex:1; min-width:240px; background:#0b111b; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 9px; font:inherit; }

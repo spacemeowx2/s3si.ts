@@ -31,6 +31,12 @@ export interface PrEvidenceContext {
   baseBranch?: string;
   headSha: string;
   baseSha?: string;
+  /**
+   * Commit that produced this bundle (`git rev-parse HEAD`). Recorded so a
+   * workflow can never publish evidence for a different commit than the PR
+   * head — GitHub's `merge_commit_sha` is known to lag behind rapid pushes.
+   */
+  checkedOutSha?: string;
 }
 
 export interface EvidenceScreenshot {
@@ -41,6 +47,19 @@ export interface EvidenceScreenshot {
   afterPath?: string;
   diffPath?: string;
   diffRatio?: number;
+}
+
+/**
+ * Public preview published to the throwaway `s3si-pr-previews` R2 bucket.
+ * `assets` maps `<scenarioId>:<before|after|diff>` to a public URL so the PR
+ * comment and the hub can embed images without knowing local paths.
+ */
+export interface EvidencePreview {
+  url: string;
+  expiresAt: string;
+  bucket?: string;
+  assets?: Record<string, string>;
+  generatedBy?: string;
 }
 
 export interface PrEvidence {
@@ -63,6 +82,7 @@ export interface PrEvidence {
   risk: RiskAssessment;
   screenshots: EvidenceScreenshot[];
   knownIssues: string[];
+  review?: EvidencePreview;
 }
 
 export interface BuildEvidenceInput {
@@ -73,6 +93,22 @@ export interface BuildEvidenceInput {
   performance: PerformanceEvidence;
   ui?: UiRegressionReport;
   knownIssues?: string[];
+  review?: EvidencePreview;
+}
+
+export function headMismatchIssue(
+  context: PrEvidenceContext,
+): string | null {
+  if (!context.checkedOutSha || !context.headSha) return null;
+  const checked = context.checkedOutSha.trim().toLowerCase();
+  const head = context.headSha.trim().toLowerCase();
+  if (!checked || !head) return null;
+  if (checked.startsWith(head) || head.startsWith(checked)) return null;
+  return `Evidence was generated from ${
+    checked.slice(0, 12)
+  } but the PR head is ${
+    head.slice(0, 12)
+  }: the checked-out commit is stale, so these results describe different code`;
 }
 
 export function buildPrEvidence(input: BuildEvidenceInput): PrEvidence {
@@ -134,6 +170,7 @@ export function buildPrEvidence(input: BuildEvidenceInput): PrEvidence {
       diffRatio: s.diffRatio,
     })),
     knownIssues: input.knownIssues ?? [],
+    review: input.review,
   };
 }
 
@@ -293,6 +330,34 @@ export function mergeChecks(
   };
 }
 
+/**
+ * Keep evidence that this run actually executed over GitHub job names.
+ *
+ * GitHub check names are coarse — a queued `build (macos-latest, 2.x)` job
+ * lands in the "static" bucket and can stay `pending` long after `deno fmt`,
+ * `deno lint` and `deno test` already ran locally. Reporting "pending" there
+ * makes the review page lie about the toolchains we did run, so executed
+ * results win; a GitHub `fail` still wins, and E2E stays GitHub-authoritative
+ * because it needs the runtime job.
+ */
+export function preferExecutedChecks(
+  executed: ChecksEvidence,
+  merged: ChecksEvidence,
+): ChecksEvidence {
+  const pick = (local: CheckState, remote: CheckState): CheckState => {
+    if (remote === "fail") return "fail";
+    return local === "missing" ? remote : local;
+  };
+  return {
+    static: pick(executed.static, merged.static),
+    lint: pick(executed.lint, merged.lint),
+    unit: pick(executed.unit, merged.unit),
+    invariants: pick(executed.invariants, merged.invariants),
+    e2e: merged.e2e,
+    items: merged.items,
+  };
+}
+
 export function summarizeGithubChecks(
   checks: GhCheck[],
   exclude: string[] = [],
@@ -447,6 +512,7 @@ async function localContext(
       headBranch: branch.ok ? branch.stdout.trim() : undefined,
       baseBranch: baseRef.replace(/^origin\//, ""),
       headSha: head.ok ? head.stdout.trim() : "",
+      checkedOutSha: head.ok ? head.stdout.trim() : undefined,
     },
     files: files.map((path) => ({ path })),
   };
@@ -458,6 +524,35 @@ async function readJsonIfExists<T>(path: string): Promise<T | null> {
   } catch {
     return null;
   }
+}
+
+/**
+ * Read the `preview:r2` publish manifest and turn it into the evidence link.
+ * Missing file / failed upload / dry run all resolve to `undefined`, which is
+ * exactly the fork-PR degradation path.
+ */
+export async function loadPreviewLink(
+  path?: string,
+): Promise<EvidencePreview | undefined> {
+  if (!path) return undefined;
+  const raw = await readJsonIfExists<{
+    uploaded?: boolean;
+    pageUrl?: string;
+    url?: string;
+    expiresAt?: string;
+    bucket?: string;
+    assets?: Record<string, string>;
+  }>(resolve(path));
+  if (!raw) return undefined;
+  const url = raw.pageUrl ?? raw.url;
+  if (!raw.uploaded || !url) return undefined;
+  return {
+    url,
+    expiresAt: raw.expiresAt ?? "",
+    bucket: raw.bucket,
+    assets: raw.assets,
+    generatedBy: "preview:r2",
+  };
 }
 
 function parsePerf(raw: unknown): PerformanceEvidence | null {
@@ -489,6 +584,7 @@ interface EvidenceCliArgs {
   checksJson?: string;
   perfJson?: string;
   uiJson?: string;
+  reviewJson?: string;
   runUi: boolean;
   runChecks: boolean;
   buildGui: boolean;
@@ -536,6 +632,9 @@ function parseArgs(argv: string[]): EvidenceCliArgs {
       case "--ui-json":
         args.uiJson = argv[++i];
         break;
+      case "--review-json":
+        args.reviewJson = argv[++i];
+        break;
       case "--skip-ui":
         args.runUi = false;
         break;
@@ -581,6 +680,7 @@ Options:
   --checks-json <path>   Reuse static/lint/unit/E2E results
   --perf-json <path>     Reuse performance baseline/current samples
   --ui-json <path>       Reuse a FeatureMap UI regression report
+  --review-json <path>   Attach an R2 preview link (written by preview:r2)
   --run-checks           Run fmt/lint/unit/static/invariant toolchains locally
   --skip-ui              Do not run the visual gate
   --build-gui            Build gui/dist when missing
@@ -606,6 +706,10 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
     const fetched = await fetchPrContext(args.pr, args.repo);
     context = fetched.context;
     files = fetched.files;
+    const head = await runCmd("git", ["rev-parse", "HEAD"], targetDir);
+    if (head.ok) context.checkedOutSha = head.stdout.trim();
+    const mismatch = headMismatchIssue(context);
+    if (mismatch) args.issues.push(mismatch);
   } else {
     const local = await localContext(targetDir, args.base);
     context = local.context;
@@ -638,7 +742,7 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
       // GitHub is authoritative for E2E freshness: the bundle may have been
       // captured while the runtime job was still pending.
       merged.e2e = githubChecks.e2e;
-      checks = merged;
+      checks = preferExecutedChecks(checks, merged);
     } else {
       checks = githubChecks;
     }
@@ -647,7 +751,10 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
 
   if (args.runChecks) {
     const localChecks = await collectLocalChecks(targetDir);
-    checks = mergeChecks(checks, localChecks);
+    checks = preferExecutedChecks(
+      localChecks,
+      mergeChecks(checks, localChecks),
+    );
   }
 
   const perfRaw = args.perfJson
@@ -686,6 +793,7 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
     performance,
     ui,
     knownIssues: args.issues,
+    review: await loadPreviewLink(args.reviewJson),
   });
 
   const outPath = resolve(args.out);

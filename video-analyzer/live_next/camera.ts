@@ -51,6 +51,15 @@ export const TOP_TILE_H = 104;
 export const TOP_HI_W = 620;
 export const TOP_HI_H = TOP_TILE_H * 2;
 /**
+ * Native strip the tiles are cut from: the 560x60 top crop at its 2x
+ * downscale source (1120x120, offset 400,0). Named so the ffmpeg graph has no
+ * unlabelled 1920x1080 literals (see `LIVE-PIXEL-MAGIC`).
+ */
+export const TOP_STRIP_W = 1120;
+export const TOP_STRIP_H = 120;
+export const TOP_STRIP_X = 400;
+export const TOP_STRIP_Y = 0;
+/**
  * Native tile anchors inside the 1120x120 strip, measured from the 560x60 top
  * crop's anchors (`roster.ts` CENTRES) doubled: four allies left of the timer,
  * then four enemies right of it.
@@ -259,7 +268,7 @@ export function cameraFilterGraph(
    * carries the layout offset, so the tile anchors are strip-local.
    */
   const hiChain = (): string => {
-    const strip = crop(1120, 120, 400, 0);
+    const strip = crop(TOP_STRIP_W, TOP_STRIP_H, TOP_STRIP_X, TOP_STRIP_Y);
     const split = TOP_TILE_CENTRES.map((_, index) => `[th${index}]`).join("");
     const parts = [`[th]${strip},split=8${split}`];
     for (let index = 0; index < 8; index++) {

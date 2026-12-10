@@ -27,8 +27,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
+          # Always test the pushed commit. GitHub's `merge_commit_sha` can lag
+          # behind rapid pushes and silently check out the previous head.
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+
+      - name: Verify the checked-out commit is the PR head
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          EXPECTED="${{ github.event.pull_request.head.sha }}"
+          if [ "$HEAD_SHA" != "$EXPECTED" ]; then
+            echo "::error::checked out $HEAD_SHA but the PR head is $EXPECTED"
+            exit 1
+          fi
+
       - uses: denoland/setup-deno@v2
         with:
           deno-version: ${{ env.DENO_VERSION }}
@@ -70,8 +82,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
+          # Always test the pushed commit. GitHub's `merge_commit_sha` can lag
+          # behind rapid pushes and silently check out the previous head.
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+
+      - name: Verify the checked-out commit is the PR head
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          EXPECTED="${{ github.event.pull_request.head.sha }}"
+          if [ "$HEAD_SHA" != "$EXPECTED" ]; then
+            echo "::error::checked out $HEAD_SHA but the PR head is $EXPECTED"
+            exit 1
+          fi
       - name: Ensure origin/main is available for the visual baseline
         run: git fetch origin main:refs/remotes/origin/main
       - uses: denoland/setup-deno@v2
@@ -100,8 +123,14 @@ jobs:
           CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
         run: |
           mkdir -p artifacts/ui-regression
+          FORCE=""
+          if gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
+            --json labels --jq '.labels[].name' | grep -qx "force-visual-gate"; then
+            FORCE="--force"
+            echo "label force-visual-gate: capturing every FeatureMap scenario."
+          fi
           set +e
-          deno task verify:ui --json > artifacts/ui-regression/report.json
+          deno task verify:ui --json $FORCE > artifacts/ui-regression/report.json
           echo "ui_gate_exit=$?" >> "$GITHUB_ENV"
           set -e
       - name: Performance probe vs main
@@ -128,6 +157,24 @@ jobs:
             --run-checks \
             $PERF_ARGS \
             $UI_ARGS
+      - name: Publish interactive review page + screenshots to R2
+        id: preview
+        continue-on-error: true
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          deno task preview:r2 \
+            --evidence artifacts/pr-evidence.json \
+            --out-dir artifacts/pr-review-page \
+            --manifest artifacts/r2-preview.json
+      - name: Runtime-check the generated review page (no console errors)
+        continue-on-error: true
+        env:
+          CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
+        run: deno task verify:preview --page artifacts/pr-review-page/index.html
       - name: Build batch review hub
         if: always()
         run: |
@@ -145,6 +192,8 @@ jobs:
             artifacts/pr-evidence/
             artifacts/ui-regression/
             artifacts/perf.json
+            artifacts/pr-review-page/
+            artifacts/r2-preview.json
             artifacts/pr-review-hub.html
             artifacts/pr-review-hub-assets/
           if-no-files-found: ignore
@@ -160,8 +209,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.pull_request.merge_commit_sha || github.event.pull_request.head.sha }}
+          # Always test the pushed commit. GitHub's `merge_commit_sha` can lag
+          # behind rapid pushes and silently check out the previous head.
+          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+
+      - name: Verify the checked-out commit is the PR head
+        run: |
+          HEAD_SHA=$(git rev-parse HEAD)
+          EXPECTED="${{ github.event.pull_request.head.sha }}"
+          if [ "$HEAD_SHA" != "$EXPECTED" ]; then
+            echo "::error::checked out $HEAD_SHA but the PR head is $EXPECTED"
+            exit 1
+          fi
+
       - uses: denoland/setup-deno@v2
         with:
           deno-version: ${{ env.DENO_VERSION }}
@@ -192,6 +253,10 @@ jobs:
           if [ -s artifacts/perf.json ]; then
             PERF_ARGS="--perf-json artifacts/perf.json"
           fi
+          REVIEW_ARGS=""
+          if [ -s artifacts/r2-preview.json ]; then
+            REVIEW_ARGS="--review-json artifacts/r2-preview.json"
+          fi
           deno task evidence \
             --pr "$PR_NUMBER" \
             --repo "$GITHUB_REPOSITORY" \
@@ -200,12 +265,50 @@ jobs:
             --checks-json artifacts/pr-evidence.json \
             --skip-ui \
             $PERF_ARGS \
-            $UI_ARGS || true
+            $UI_ARGS \
+            $REVIEW_ARGS || true
+      - name: Verify the public review page is reachable
+        if: hashFiles('artifacts/r2-preview.json') != ''
+        run: |
+          PAGE_URL=$(jq -r '.pageUrl // empty' artifacts/r2-preview.json)
+          if [ -z "$PAGE_URL" ]; then
+            echo "No R2 preview in this run (fork PR or missing secrets); comment falls back to text."
+            exit 0
+          fi
+          CODE=$(curl -s -o /dev/null -w '%{http_code}' -I "$PAGE_URL")
+          TYPE=$(curl -s -o /dev/null -w '%{content_type}' -I "$PAGE_URL")
+          echo "preview: $PAGE_URL -> $CODE ($TYPE)"
+          if [ "$CODE" != "200" ]; then
+            echo "::warning::interactive review page returned $CODE"
+            exit 0
+          fi
+          case "$TYPE" in
+            text/html*) ;;
+            *) echo "::warning::unexpected content-type: $TYPE" ;;
+          esac
+      - name: Republish the review page with settled checks
+        continue-on-error: true
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          R2_PUBLIC_BASE_URL: ${{ secrets.R2_PUBLIC_BASE_URL }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          # The page is first published by the evidence job, while E2E and the
+          # other workflows are still running. Republish from the refreshed
+          # bundle so the page and the sticky comment never disagree.
+          if [ -s artifacts/pr-evidence.json ]; then
+            deno task preview:r2 \
+              --evidence artifacts/pr-evidence.json \
+              --out-dir artifacts/pr-review-page \
+              --manifest artifacts/r2-preview.json
+          fi
       - name: Render evidence comment
         run: |
           deno run -A scripts/pr-evidence-gate.ts \
             --evidence artifacts/pr-evidence.json \
             --comment-out artifacts/pr-evidence-comment.md
+
       - name: Post or update sticky evidence comment
         continue-on-error: true
         run: |
