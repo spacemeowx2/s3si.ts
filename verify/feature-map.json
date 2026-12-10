@@ -346,9 +346,9 @@
         "All new Live-tab and Settings copy exists in zh-CN, en, and ja with identical placeholders"
       ],
       "uiSelectors": {
-        "recentCard": ".recent-card",
-        "recentRow": ".recent-row",
-        "recentFeedback": ".recent-feedback",
+        "liveRecentCard": ".live-recent-card",
+        "liveRecentRow": ".live-recent-row",
+        "liveRecentFeedback": ".live-recent-feedback",
         "feedbackDialog": ".feedback-dialog",
         "feedbackReason": ".feedback-reason",
         "feedbackVod": ".feedback-vod"

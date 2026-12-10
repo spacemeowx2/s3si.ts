@@ -1279,18 +1279,18 @@ export async function runGuiRuntimeVerification(
     {
       const t0 = performance.now();
       await page.eval(
-        `document.querySelector(".recent-card")?.scrollIntoView({ block: "start" })`,
+        `document.querySelector(".live-recent-card")?.scrollIntoView({ block: "start" })`,
       );
       await new Promise((r) => setTimeout(r, 300));
       const inv = await checkDomInvariants(page);
       const rowCount = await page.eval<number>(
-        `document.querySelectorAll(".recent-row").length`,
+        `document.querySelectorAll(".live-recent-row").length`,
       );
       const aligned = await page.eval<number>(
-        `document.querySelectorAll(".recent-row.aligned").length`,
+        `document.querySelectorAll(".live-recent-row.aligned").length`,
       );
       const hasDiff = await page.eval<boolean>(
-        `Boolean(document.querySelector(".recent-metric.mismatch .recent-delta"))`,
+        `Boolean(document.querySelector(".live-recent-metric.mismatch .live-recent-delta"))`,
       );
       const cardShot = join(screenshotsDir, "03-live-recent-matches-zh.png");
       await page.screenshot(cardShot);
@@ -1300,7 +1300,7 @@ export async function runGuiRuntimeVerification(
         caption: "Live tab: recent matches with recognized vs SplatNet truth",
       });
 
-      await page.click(".recent-feedback");
+      await page.click(".live-recent-feedback");
       await page.waitFor(
         `Boolean(document.querySelector(".feedback-dialog"))`,
         3000,

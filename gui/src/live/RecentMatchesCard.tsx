@@ -58,15 +58,15 @@ function Metric({
 }) {
   const known = truth !== null;
   return (
-    <div className={cls("recent-metric", known && (delta === 0 ? "match" : "mismatch"))}>
-      <span className="recent-metric-label">{label}</span>
+    <div className={cls("live-recent-metric", known && (delta === 0 ? "match" : "mismatch"))}>
+      <span className="live-recent-metric-label">{label}</span>
       <strong>{local}</strong>
       {known ? (
-        <span className="recent-metric-truth">
-          <span className="recent-metric-arrow" aria-hidden="true">→</span>
+        <span className="live-recent-metric-truth">
+          <span className="live-recent-metric-arrow" aria-hidden="true">→</span>
           {truth}
           {delta !== null && delta !== 0 ? (
-            <em className={`recent-delta ${metricTone(delta)}`}>
+            <em className={`live-recent-delta ${metricTone(delta)}`}>
               {delta > 0 ? "+" : ""}
               {delta}
             </em>
@@ -116,7 +116,7 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
   const rows = matches.slice(0, 8);
 
   return (
-    <section className="card recent-card">
+    <section className="card live-recent-card">
       <div className="card-head">
         <div>
           <h3>{t("live.recent.title")}</h3>
@@ -129,9 +129,9 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
       </div>
 
       {loading ? (
-        <div className="recent-loading"><Spinner /></div>
+        <div className="live-recent-loading"><Spinner /></div>
       ) : rows.length === 0 ? (
-        <div className="recent-empty">
+        <div className="live-recent-empty">
           <Icon name="broadcast" size={18} />
           <div>
             <strong>{t("live.recent.emptyTitle")}</strong>
@@ -139,7 +139,7 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
           </div>
         </div>
       ) : (
-        <ul className="recent-list">
+        <ul className="live-recent-list">
           {rows.map((match) => {
             const diffs = match.diffs ?? [];
             const truth = match.truth ?? null;
@@ -148,13 +148,13 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
             const assistDiff = diffs.find((diff) => diff.field === "assists") ?? null;
             const hasTruth = truth !== null;
             return (
-              <li key={match.sampleId} className={cls("recent-row", hasTruth && "aligned")}>
-                <div className="recent-row-head">
-                  <span className="recent-time">{timeLabel(match.startedAt, locale)}</span>
+              <li key={match.sampleId} className={cls("live-recent-row", hasTruth && "aligned")}>
+                <div className="live-recent-row-head">
+                  <span className="live-recent-time">{timeLabel(match.startedAt, locale)}</span>
                   {truth ? (
                     <span
                       className={cls(
-                        "recent-result",
+                        "live-recent-result",
                         truth.result === "WIN" ? "win" : truth.result === "LOSE" ? "lose" : "draw",
                       )}
                     >
@@ -165,7 +165,7 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
                           : truth.result || t("live.recent.unknown")}
                     </span>
                   ) : null}
-                  <span className="recent-stage">
+                  <span className="live-recent-stage">
                     {truth
                       ? [truth.stage, truth.rule].filter(Boolean).join(" · ")
                       : t("live.recent.waitingTruth")}
@@ -173,7 +173,7 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
                   {hasTruth ? (
                     <span
                       className={cls(
-                        "recent-badge",
+                        "live-recent-badge",
                         diffs.every((diff) => diff.match) ? "ok" : "warn",
                       )}
                     >
@@ -183,7 +183,7 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
                         : t("live.recent.diff")}
                     </span>
                   ) : (
-                    <span className="recent-badge idle">
+                    <span className="live-recent-badge idle">
                       <StatusDot tone="idle" />
                       {match.telemetry === "sent"
                         ? t("live.recent.sent")
@@ -192,8 +192,8 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
                   )}
                 </div>
 
-                <div className="recent-body">
-                  <div className="recent-metrics">
+                <div className="live-recent-body">
+                  <div className="live-recent-metrics">
                     <Metric
                       label={t("live.recent.kills")}
                       local={match.recognized.kills}
@@ -213,15 +213,15 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
                       delta={assistDiff?.delta ?? null}
                     />
                   </div>
-                  <div className="recent-side">
-                    <span className="recent-team">
+                  <div className="live-recent-side">
+                    <span className="live-recent-team">
                       {t("live.recent.team", {
                         kills: match.teamKills,
                         deaths: match.teamDeaths,
                       })}
                     </span>
                     {truth ? (
-                      <span className="recent-special">
+                      <span className="live-recent-special">
                         {t("live.recent.specials", {
                           count: truth.specials,
                           weapon: truth.weapon || "—",
@@ -230,7 +230,7 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
                     ) : null}
                     <button
                       type="button"
-                      className="btn small ghost recent-feedback"
+                      className="btn small ghost live-recent-feedback"
                       onClick={() => setFeedbackFor(match)}
                     >
                       <Icon name="flag" size={14} />
@@ -243,7 +243,7 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
           })}
         </ul>
       )}
-      <p className="recent-privacy">{t("live.recent.privacy")}</p>
+      <p className="live-recent-privacy">{t("live.recent.privacy")}</p>
 
       {feedbackFor ? (
         <MatchFeedbackDialog

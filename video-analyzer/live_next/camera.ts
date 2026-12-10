@@ -267,8 +267,10 @@ export function cameraFilterGraph(
    * The eight native top tiles, packed four per row.  The strip crop already
    * carries the layout offset, so the tile anchors are strip-local.
    */
+  const topStrip = (): string =>
+    crop(TOP_STRIP_W, TOP_STRIP_H, TOP_STRIP_X, TOP_STRIP_Y);
   const hiChain = (): string => {
-    const strip = crop(TOP_STRIP_W, TOP_STRIP_H, TOP_STRIP_X, TOP_STRIP_Y);
+    const strip = topStrip();
     const split = TOP_TILE_CENTRES.map((_, index) => `[th${index}]`).join("");
     const parts = [`[th]${strip},split=8${split}`];
     for (let index = 0; index < 8; index++) {
@@ -317,7 +319,7 @@ export function cameraFilterGraph(
     `[de]${crop(DEATH_W, DEATH_H, 745, 285)},` +
     pad(DEATH_W, DEATH_H, "de"),
     `[fe]${crop(FEED_W, FEED_H, 686, 790)},` + pad(FEED_W, FEED_H, "fe"),
-    `[to]${crop(1120, 120, 400, 0)},scale=${TOP_W}:${TOP_H},` +
+    `[to]${topStrip()},scale=${TOP_W}:${TOP_H},` +
     pad(TOP_W, TOP_H, "to"),
     `[ma]scale=${MAP_W}:${MAP_H},` + pad(MAP_W, MAP_H, "ma"),
     `[en]${crop(ENEMY_W, ENEMY_H, 1460, 0)},` + pad(ENEMY_W, ENEMY_H, "en"),

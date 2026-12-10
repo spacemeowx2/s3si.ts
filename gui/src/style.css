@@ -5268,19 +5268,19 @@ input::placeholder {
 
 /* ---------------------------------------------------------- recent matches */
 
-.recent-card {
+.live-recent-card {
   display: flex;
   flex-direction: column;
   gap: 14px;
 }
 
-.recent-loading {
+.live-recent-loading {
   display: grid;
   place-items: center;
   min-height: 72px;
 }
 
-.recent-empty {
+.live-recent-empty {
   display: flex;
   gap: 12px;
   align-items: flex-start;
@@ -5291,23 +5291,23 @@ input::placeholder {
   color: var(--text-2);
 }
 
-.recent-empty svg {
+.live-recent-empty svg {
   color: var(--text-3);
 }
 
-.recent-empty strong {
+.live-recent-empty strong {
   display: block;
   color: var(--text);
   font-size: 13px;
 }
 
-.recent-empty p {
+.live-recent-empty p {
   margin: 4px 0 0;
   font-size: 12px;
   line-height: 1.5;
 }
 
-.recent-list {
+.live-recent-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -5316,7 +5316,7 @@ input::placeholder {
   gap: 10px;
 }
 
-.recent-row {
+.live-recent-row {
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -5327,28 +5327,28 @@ input::placeholder {
   transition: border-color 120ms ease, background 120ms ease;
 }
 
-.recent-row.aligned {
+.live-recent-row.aligned {
   background: var(--panel);
 }
 
-.recent-row:hover {
+.live-recent-row:hover {
   border-color: var(--border-strong);
 }
 
-.recent-row-head {
+.live-recent-row-head {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
 }
 
-.recent-time {
+.live-recent-time {
   font-family: var(--mono);
   font-size: 12px;
   color: var(--text-2);
 }
 
-.recent-result {
+.live-recent-result {
   padding: 1px 7px;
   border-radius: 999px;
   font-size: 11px;
@@ -5358,22 +5358,22 @@ input::placeholder {
   color: var(--text-2);
 }
 
-.recent-result.win {
+.live-recent-result.win {
   background: var(--ok-soft);
   color: var(--ok);
 }
 
-.recent-result.lose {
+.live-recent-result.lose {
   background: var(--err-soft);
   color: var(--err);
 }
 
-.recent-result.draw {
+.live-recent-result.draw {
   background: var(--warn-soft);
   color: var(--warn);
 }
 
-.recent-stage {
+.live-recent-stage {
   font-size: 12px;
   color: var(--text-2);
   min-width: 0;
@@ -5382,7 +5382,7 @@ input::placeholder {
   white-space: nowrap;
 }
 
-.recent-badge {
+.live-recent-badge {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -5395,21 +5395,21 @@ input::placeholder {
   white-space: nowrap;
 }
 
-.recent-badge.ok {
+.live-recent-badge.ok {
   background: var(--ok-soft);
   color: var(--ok);
 }
 
-.recent-badge.warn {
+.live-recent-badge.warn {
   background: var(--warn-soft);
   color: var(--warn);
 }
 
-.recent-badge.idle {
+.live-recent-badge.idle {
   color: var(--text-3);
 }
 
-.recent-body {
+.live-recent-body {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -5417,13 +5417,13 @@ input::placeholder {
   flex-wrap: wrap;
 }
 
-.recent-metrics {
+.live-recent-metrics {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
 }
 
-.recent-metric {
+.live-recent-metric {
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -5433,29 +5433,29 @@ input::placeholder {
   background: var(--panel-3);
 }
 
-.recent-metric.match {
+.live-recent-metric.match {
   box-shadow: inset 2px 0 0 var(--ok);
 }
 
-.recent-metric.mismatch {
+.live-recent-metric.mismatch {
   box-shadow: inset 2px 0 0 var(--warn);
   background: var(--warn-soft);
 }
 
-.recent-metric-label {
+.live-recent-metric-label {
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-3);
 }
 
-.recent-metric strong {
+.live-recent-metric strong {
   font-size: 17px;
   line-height: 1.15;
   font-variant-numeric: tabular-nums;
 }
 
-.recent-metric-truth {
+.live-recent-metric-truth {
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -5464,25 +5464,25 @@ input::placeholder {
   font-variant-numeric: tabular-nums;
 }
 
-.recent-metric-arrow {
+.live-recent-metric-arrow {
   color: var(--text-3);
 }
 
-.recent-delta {
+.live-recent-delta {
   margin-left: 2px;
   font-style: normal;
   font-weight: 600;
 }
 
-.recent-delta.under {
+.live-recent-delta.under {
   color: var(--err);
 }
 
-.recent-delta.over {
+.live-recent-delta.over {
   color: var(--warn);
 }
 
-.recent-side {
+.live-recent-side {
   display: flex;
   align-items: center;
   gap: 12px;
@@ -5491,16 +5491,16 @@ input::placeholder {
   color: var(--text-3);
 }
 
-.recent-team,
-.recent-special {
+.live-recent-team,
+.live-recent-special {
   font-variant-numeric: tabular-nums;
 }
 
-.recent-feedback {
+.live-recent-feedback {
   margin-left: auto;
 }
 
-.recent-privacy {
+.live-recent-privacy {
   margin: 0;
   font-size: 11px;
   color: var(--text-3);
@@ -5614,11 +5614,11 @@ input::placeholder {
 }
 
 @media (max-width: 620px) {
-  .recent-body {
+  .live-recent-body {
     align-items: flex-start;
   }
 
-  .recent-feedback {
+  .live-recent-feedback {
     margin-left: 0;
   }
 
