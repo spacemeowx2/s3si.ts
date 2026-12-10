@@ -39,12 +39,12 @@ export const TOP_H = 60;
 /**
  * Native-resolution top-HUD tiles, packed four per row (560x208).
  *
- * The ready marker is a thin pastel halo plus rising sparkles, so the special
- * tracker needs the 1120x120 strip before the 2x downscale.  Instead of
+ * The ready marker is a thin pastel bloom around the weapon sticker, so the
+ * special tracker needs the 1120x120 strip before the 2x downscale.  Instead of
  * widening the whole composite, the eight native tiles are packed into the
  * usual 620 px column: allies (slots 0..3) on the first row, enemies on the
  * second.  A tile is 140x104 at native scale, starting 8 px below the strip
- * top so the band above the plate (where the ready sparkles rise) is included.
+ * top so the plate and the halo just above it stay inside the window.
  */
 export const TOP_TILE_W = 140;
 export const TOP_TILE_H = 104;

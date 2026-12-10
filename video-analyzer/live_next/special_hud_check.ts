@@ -112,9 +112,9 @@ for await (
     console.log(`# tiles at t=${frame.t.toFixed(2)}`);
     console.log(
       reads?.map((r, i) =>
-        `  slot ${i}: glow=${r.glow.toFixed(3)} sparkle=${
-          r.sparkle.toFixed(3)
-        } dark=${r.dark.toFixed(3)} plate=${r.plate.toFixed(3)}`
+        `  slot ${i}: glow=${r.glow.toFixed(3)} dark=${
+          r.dark.toFixed(3)
+        } plate=${r.plate.toFixed(3)}`
       ).join("\n") ?? "  (no reads)",
     );
   }

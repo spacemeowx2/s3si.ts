@@ -231,10 +231,38 @@ Deno.test("wipeout latch debounces the zero count and cools each wave down", () 
   assertEquals(events[2].side, "self");
 });
 
+Deno.test("wipeout latch never fires from a pre-battle zero", () => {
+  // The top HUD fades in: every slot can read dead for longer than the
+  // debounce before the first alive frame.  That zero is not a wipeout.
+  const latch = new WipeoutLatch({ confirmSeconds: 0.3, cooldownSeconds: 10 });
+  const events: WipeoutEvent[] = [];
+  for (let t = 0; t < 3; t += 0.1) {
+    events.push(...latch.update(t, { self: 0, enemy: 0 }, true));
+  }
+  assertEquals(events.length, 0);
+  // Once each side has been seen alive, a later wave does fire.
+  events.push(...latch.update(4, { self: 4, enemy: 4 }, true));
+  events.push(...latch.update(5, { self: 4, enemy: 0 }, true));
+  events.push(...latch.update(5.4, { self: 4, enemy: 0 }, true));
+  assertEquals(events.length, 1);
+  assertEquals(events[0].side, "enemy");
+  // reset() forgets that evidence: the next battle's fade-in is safe again.
+  latch.reset();
+  for (let t = 10; t < 13; t += 0.1) {
+    events.push(...latch.update(t, { self: 0, enemy: 0 }, true));
+  }
+  assertEquals(events.length, 1);
+});
+
 Deno.test("wipeout latch ignores frames outside an open battle", () => {
   const latch = new WipeoutLatch();
+  // The 4v4 start is only evidence while the battle is open.
   latch.update(0, { self: 4, enemy: 4 }, false);
+  assertEquals(latch.update(0.5, { self: 4, enemy: 4 }, true).length, 0);
+  // A closed battle (map, result, menu) can show zero and must not fire.
   assertEquals(latch.update(1, { self: 0, enemy: 4 }, false).length, 0);
+  assertEquals(latch.update(1.6, { self: 0, enemy: 4 }, false).length, 0);
+  // Reopened, the same zero is a real wave after the debounce.
   assertEquals(latch.update(2, { self: 0, enemy: 4 }, true).length, 0);
   assertEquals(latch.update(2.4, { self: 0, enemy: 4 }, true).length, 1);
 });

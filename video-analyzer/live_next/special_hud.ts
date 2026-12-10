@@ -4,8 +4,8 @@
  * The battle HUD draws one tile per player at eight fixed anchors (four allies
  * left of the battle timer, four enemies right of it).  The same native
  * 1120x120 strip that `camera.ts` feeds the icon ledger is read here at native
- * resolution, because the ready marker is a thin pastel glow and its rising
- * sparkles: a 2x downscale smooths both into the tile art.
+ * resolution, because the ready marker is a thin pastel bloom around the
+ * weapon sticker and a 2x downscale smooths it into the tile art.
  *
  * What is measured, per tile, on the native strip:
  *
@@ -14,15 +14,13 @@
  *            a pale halo around the weapon sticker.  Scenery bleeding through
  *            the semi-transparent tile is not pastel for long, which is why the
  *            tracker also requires the state to persist across frames.
- *   sparkle  very bright pixels in the band above the tile, where the ready
- *            animation lifts bubbles off the icon.
  *   dark     fraction of near-black pixels.  A splatted player's tile becomes
  *            a dark plate with a grey X, so a dark tile is never "ready".
  *
- * Nothing here is a template or a frame matcher: the three numbers are colour
- * and luma statistics of the tile window, thresholded by the state machine
- * below.  The consumer owns the map/death/alive context; this module only
- * turns the strip into slot state plus discrete events.
+ * Nothing here is a template or a frame matcher: these are colour and luma
+ * statistics of the tile window, thresholded by the state machine below.  The
+ * consumer owns the map/death/alive context; this module only turns the strip
+ * into slot state plus discrete events.
  *
  * Events:
  *   special_ready       slot false -> true (confirmed over several frames)
@@ -45,14 +43,10 @@ export const SPECIAL_TOP_H = TOP_HI_H;
 /** Tile window inside the packed strip. */
 const TILE_W = TOP_TILE_W;
 const TILE_H = TOP_TILE_H;
-/** The band above the sticker where the ready sparkles rise. */
-const SPARKLE_H = 40;
 
 export type SpecialTileRead = {
   /** Pastel (bright, low-saturation) fraction of the tile window. */
   glow: number;
-  /** Very bright fraction of the band above the tile. */
-  sparkle: number;
   /** Near-black fraction of the tile window (splatted tile). */
   dark: number;
   /**
@@ -87,8 +81,6 @@ export function readSpecialTiles(
     let pastel = 0;
     let dark = 0;
     let n = 0;
-    let sparkle = 0;
-    let sparkleN = 0;
     let plate = 0;
     for (let y = y0; y < y0 + TILE_H; y += 2) {
       const row = y * SPECIAL_TOP_W;
@@ -106,15 +98,10 @@ export function readSpecialTiles(
         if (max > 0 && luma >= 30 && luma <= 205 && (max - min) / max >= 0.45) {
           plate++;
         }
-        if (y < y0 + SPARKLE_H) {
-          sparkleN++;
-          if (luma >= 232) sparkle++;
-        }
       }
     }
     out.push({
       glow: clamp01(pastel / Math.max(1, n)),
-      sparkle: clamp01(sparkle / Math.max(1, sparkleN)),
       dark: clamp01(dark / Math.max(1, n)),
       plate: clamp01(plate / Math.max(1, n)),
     });
@@ -434,6 +421,8 @@ type WaveTrack = {
   zeroSince: number | null;
   fired: boolean;
   lastWipeoutAt: number;
+  /** The side has been observed alive at least once in this battle. */
+  seenPositive: boolean;
 };
 
 /**
@@ -443,8 +432,9 @@ type WaveTrack = {
  * after having been observed above zero in this battle.  The debounce keeps a
  * one-frame icon misread from firing, and the per-side cooldown keeps the same
  * wave from firing again when a respawned player is immediately read dead.
- * The caller gates on an open battle, so the pre-battle 0->4 start never
- * counts.
+ * The `seenPositive` latch is what makes the pre-battle frames safe: while the
+ * top HUD fades in, every slot can read dead for well over the debounce window,
+ * and that zero must never mint a "wipeout" before the battle starts.
  */
 export class WipeoutLatch {
   #opts: Required<WipeoutOptions>;
@@ -452,11 +442,13 @@ export class WipeoutLatch {
     zeroSince: null,
     fired: false,
     lastWipeoutAt: -Infinity,
+    seenPositive: false,
   };
   #enemy: WaveTrack = {
     zeroSince: null,
     fired: false,
     lastWipeoutAt: -Infinity,
+    seenPositive: false,
   };
 
   constructor(opts: WipeoutOptions = {}) {
@@ -467,11 +459,17 @@ export class WipeoutLatch {
   }
 
   reset(): void {
-    this.#self = { zeroSince: null, fired: false, lastWipeoutAt: -Infinity };
+    this.#self = {
+      zeroSince: null,
+      fired: false,
+      lastWipeoutAt: -Infinity,
+      seenPositive: false,
+    };
     this.#enemy = {
       zeroSince: null,
       fired: false,
       lastWipeoutAt: -Infinity,
+      seenPositive: false,
     };
   }
 
@@ -496,8 +494,12 @@ export class WipeoutLatch {
       if (count > 0) {
         track.zeroSince = null;
         track.fired = false;
+        track.seenPositive = true;
         continue;
       }
+      // A zero before this side was ever seen alive (HUD fade-in, loading
+      // screen, a reconnect mid-respawn) is not a wipeout.
+      if (!track.seenPositive) continue;
       if (track.fired) continue;
       if (track.zeroSince === null) {
         track.zeroSince = t;
