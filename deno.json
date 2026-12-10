@@ -16,7 +16,9 @@
     "verify:runtime": "deno run -A ./verify/cli.ts runtime",
     "verify:ui": "deno run -A ./verify/cli.ts ui",
     "verify:perf": "deno run -A ./verify/perf.ts",
+    "verify:preview": "deno run -A ./verify/preview-check.ts",
     "evidence": "deno run -A ./verify/pr-evidence.ts",
+    "preview:r2": "deno run -A ./scripts/r2-preview.ts",
     "review:hub": "deno run -A ./scripts/batch-review-hub.ts",
     "verify:self": "deno test --allow-read --allow-write --allow-run --allow-net --allow-env verify/"
   },

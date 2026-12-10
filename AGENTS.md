@@ -47,6 +47,15 @@ rather than long prose rules.
   vs `origin/main` (`artifacts/perf.json`).
 - `deno task evidence --pr <N>` — writes `artifacts/pr-evidence.json`: changed
   file classes, FeatureMap nodes, checks, perf, visual diffs, risk tier.
+- `deno task preview:r2` — builds the single-PR interactive review page
+  (`artifacts/pr-review-page/index.html`) and publishes it plus its
+  before/after/diff PNGs to the **throwaway** public-read R2 bucket
+  (`pr-<num>/<short-sha>/`) with a **30-day lifecycle rule**. Needs
+  `R2_ACCOUNT_ID`, `R2_BUCKET`, `R2_PUBLIC_BASE_URL`, `CLOUDFLARE_API_TOKEN`;
+  without them it degrades to the local artifact (fork PRs never turn red).
+  Never publish previews into the telemetry bucket.
+- `deno task verify:preview` — loads the generated page in Chromium and asserts
+  mode switching, slider dragging and zero console errors.
 - `deno task review:hub` — aggregates every open PR into
   `artifacts/pr-review-hub.html` with before/after sliders and batch commands.
 - **Tier 1 auto-merge** needs all four: zero UI change, no perf regression, all

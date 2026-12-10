@@ -43,6 +43,19 @@ export interface EvidenceScreenshot {
   diffRatio?: number;
 }
 
+/**
+ * Public preview published to the throwaway `s3si-pr-previews` R2 bucket.
+ * `assets` maps `<scenarioId>:<before|after|diff>` to a public URL so the PR
+ * comment and the hub can embed images without knowing local paths.
+ */
+export interface EvidencePreview {
+  url: string;
+  expiresAt: string;
+  bucket?: string;
+  assets?: Record<string, string>;
+  generatedBy?: string;
+}
+
 export interface PrEvidence {
   schemaVersion: number;
   generatedAt: string;
@@ -63,6 +76,7 @@ export interface PrEvidence {
   risk: RiskAssessment;
   screenshots: EvidenceScreenshot[];
   knownIssues: string[];
+  review?: EvidencePreview;
 }
 
 export interface BuildEvidenceInput {
@@ -73,6 +87,7 @@ export interface BuildEvidenceInput {
   performance: PerformanceEvidence;
   ui?: UiRegressionReport;
   knownIssues?: string[];
+  review?: EvidencePreview;
 }
 
 export function buildPrEvidence(input: BuildEvidenceInput): PrEvidence {
@@ -134,6 +149,7 @@ export function buildPrEvidence(input: BuildEvidenceInput): PrEvidence {
       diffRatio: s.diffRatio,
     })),
     knownIssues: input.knownIssues ?? [],
+    review: input.review,
   };
 }
 
@@ -460,6 +476,35 @@ async function readJsonIfExists<T>(path: string): Promise<T | null> {
   }
 }
 
+/**
+ * Read the `preview:r2` publish manifest and turn it into the evidence link.
+ * Missing file / failed upload / dry run all resolve to `undefined`, which is
+ * exactly the fork-PR degradation path.
+ */
+export async function loadPreviewLink(
+  path?: string,
+): Promise<EvidencePreview | undefined> {
+  if (!path) return undefined;
+  const raw = await readJsonIfExists<{
+    uploaded?: boolean;
+    pageUrl?: string;
+    url?: string;
+    expiresAt?: string;
+    bucket?: string;
+    assets?: Record<string, string>;
+  }>(resolve(path));
+  if (!raw) return undefined;
+  const url = raw.pageUrl ?? raw.url;
+  if (!raw.uploaded || !url) return undefined;
+  return {
+    url,
+    expiresAt: raw.expiresAt ?? "",
+    bucket: raw.bucket,
+    assets: raw.assets,
+    generatedBy: "preview:r2",
+  };
+}
+
 function parsePerf(raw: unknown): PerformanceEvidence | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -489,6 +534,7 @@ interface EvidenceCliArgs {
   checksJson?: string;
   perfJson?: string;
   uiJson?: string;
+  reviewJson?: string;
   runUi: boolean;
   runChecks: boolean;
   buildGui: boolean;
@@ -536,6 +582,9 @@ function parseArgs(argv: string[]): EvidenceCliArgs {
       case "--ui-json":
         args.uiJson = argv[++i];
         break;
+      case "--review-json":
+        args.reviewJson = argv[++i];
+        break;
       case "--skip-ui":
         args.runUi = false;
         break;
@@ -581,6 +630,7 @@ Options:
   --checks-json <path>   Reuse static/lint/unit/E2E results
   --perf-json <path>     Reuse performance baseline/current samples
   --ui-json <path>       Reuse a FeatureMap UI regression report
+  --review-json <path>   Attach an R2 preview link (written by preview:r2)
   --run-checks           Run fmt/lint/unit/static/invariant toolchains locally
   --skip-ui              Do not run the visual gate
   --build-gui            Build gui/dist when missing
@@ -686,6 +736,7 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
     performance,
     ui,
     knownIssues: args.issues,
+    review: await loadPreviewLink(args.reviewJson),
   });
 
   const outPath = resolve(args.out);

@@ -29,6 +29,8 @@ export interface PerfSample {
   durationMs?: number;
   memoryMb?: number;
   binaryBytes?: number;
+  frames?: number;
+  perFrameMs?: number;
 }
 
 export interface PerformanceEvidence {
