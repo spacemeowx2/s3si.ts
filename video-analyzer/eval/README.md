@@ -176,9 +176,24 @@ reports in `reports/lomo/`.
 ## Golden clip AB gate
 
 `golden_clips.json` holds 13 clips across zh-Hans/zh-Hant/ja/en and the four
-ranked modes. Media resolves from env var -> local path -> the `SpaceI5-950` LAN
-mount (`S3SI_LAN_ROOT`). A missing file is reported as `missing_local_media`; a
-missing truth file as `missing_truth`; neither is a pass.
+ranked modes. Media resolves from env var -> local path -> a persistent local
+media dir -> the `SpaceI5-950` LAN mount (`S3SI_LAN_ROOT`). A missing file is
+reported as `missing_local_media`; a missing truth file as `missing_truth`;
+neither is a pass.
+
+Persistent local media and a local manifest take precedence when present:
+
+- `S3SI_GOLDEN_MEDIA_DIR` (new) or `S3SI_GOLDEN_MEDIA_ROOT` (legacy) points at a
+  directory of recordings; `$DIR/truth/*.json` is used for truth.
+- `S3SI_GOLDEN_MANIFEST` or `--manifest` selects a manifest explicitly.
+- Otherwise `$S3SI_GOLDEN_MEDIA_DIR/golden_clips.json` is used if it exists,
+  then the repo `video-analyzer/eval/golden_clips.json`.
+- Defaults probed automatically: `/Volumes/SSD/s3si-golden-media` and
+  `~/s3si-golden-media`.
+
+`golden_gate.ts` looks for the summary line anywhere in the runner's stdout and
+falls back from `ms_per_frame` to `state.process_ms`, so older PR heads still
+report a real frame time.
 
 ```sh
 # one command: current checkout vs a main worktree, JSON + Markdown
@@ -187,6 +202,10 @@ deno task golden --main-dir .accept/golden-main
 
 # current checkout only; exit 1 if coverage/truth/media is incomplete
 deno task golden --no-main --strict
+
+# explicit persistent media and local manifest
+S3SI_GOLDEN_MEDIA_DIR=/Volumes/SSD/s3si-golden-media \
+  deno task golden --manifest /Volumes/SSD/s3si-golden-media/golden_clips.json
 ```
 
 The report carries per-clip K/A/D, exact-match status, four-mode coverage and

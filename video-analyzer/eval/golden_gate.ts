@@ -1,5 +1,5 @@
 /** Golden-clip AB gate: run run_file.ts on main/current; report K/A/D, modes and ms/frame. */
-import { isAbsolute, join, resolve } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 // deno-fmt-ignore
 type Clip = { id: string; match_id?: string; language: string; mode: string; truth: string | null; media: { env?: string; local?: string[]; lan?: string[] } };
 // deno-fmt-ignore
@@ -35,18 +35,44 @@ export async function resolveClip(root: string, clip: Clip) {
     join(Deno.env.get("HOME") ?? "", host),
     `/mnt/${host}`,
   ].filter(Boolean) as string[];
-  const mediaRoot = Deno.env.get("S3SI_GOLDEN_MEDIA_ROOT");
+  const mediaRoot = Deno.env.get("S3SI_GOLDEN_MEDIA_DIR") ??
+    Deno.env.get("S3SI_GOLDEN_MEDIA_ROOT");
+  const persistent = [
+    mediaRoot,
+    "/Volumes/SSD/s3si-golden-media",
+    join(Deno.env.get("HOME") ?? "", "s3si-golden-media"),
+  ].filter(Boolean) as string[];
   const env = clip.media.env ? Deno.env.get(clip.media.env) : null;
-  const local = (clip.media.local ?? []).map((p) =>
-    mediaRoot ? join(mediaRoot, p) : path(p)
-  );
+  const mediaOf = (p: string) => {
+    const name = basename(p);
+    return [
+      path(p),
+      ...(mediaRoot ? [join(mediaRoot, p), join(mediaRoot, name)] : []),
+      ...persistent.flatMap((base) => [
+        join(base, p),
+        join(base, name),
+        join(base, "recordings", name),
+        join(base, "recordings", "golden", name),
+      ]),
+    ];
+  };
+  const local = (clip.media.local ?? []).flatMap(mediaOf);
   const lan = (clip.media.lan ?? []).flatMap((p) =>
     roots.map((r) =>
       join(r, p.startsWith(`${host}/`) ? p.slice(host.length + 1) : p)
     )
   );
   const media = await first([env ?? "", ...local, ...lan].filter(Boolean));
-  return { media, truth: clip.truth ? await first([path(clip.truth)]) : null };
+  const truth = clip.truth
+    ? await first([
+      path(clip.truth),
+      ...persistent.flatMap((base) => [
+        join(base, clip.truth!),
+        join(base, "truth", basename(clip.truth!)),
+      ]),
+    ])
+    : null;
+  return { media, truth };
 }
 async function runClip(
   dir: string,
@@ -91,9 +117,25 @@ async function runClip(
         return [];
       }
     });
-  const last = new TextDecoder().decode(res.stdout).trim().split("\n").pop();
-  const summary = last ? JSON.parse(last) as Record<string, unknown> : {};
-  return { ...counts({ events }), ms: num(summary.ms_per_frame) };
+  const lines = new TextDecoder().decode(res.stdout).trim().split("\n")
+    .reverse();
+  let summary: Record<string, unknown> = {};
+  for (const line of lines) {
+    try {
+      const parsed = JSON.parse(line);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        summary = parsed as Record<string, unknown>;
+        break;
+      }
+    } catch {
+      // Model bootstrap logs are not JSON; keep looking for the summary.
+    }
+  }
+  const state = summary.state as Record<string, unknown> | undefined;
+  return {
+    ...counts({ events }),
+    ms: num(summary.ms_per_frame) ?? num(state?.process_ms),
+  };
 }
 export function exact(truth: KAD | null, got: Metrics | null): boolean {
   if (!truth || !got) return false;
@@ -155,10 +197,19 @@ if (import.meta.main) {
     : arg("--main-dir")
     ? resolve(arg("--main-dir")!)
     : null;
-  const manifest = JSON.parse(
-    await Deno.readTextFile(
+  const goldenMediaRoot = Deno.env.get("S3SI_GOLDEN_MEDIA_DIR") ??
+    Deno.env.get("S3SI_GOLDEN_MEDIA_ROOT");
+  const manifestPath = await first(
+    [
+      arg("--manifest"),
+      Deno.env.get("S3SI_GOLDEN_MANIFEST"),
+      goldenMediaRoot ? join(goldenMediaRoot, "golden_clips.json") : undefined,
       join(root, "video-analyzer/eval/golden_clips.json"),
-    ),
+    ].filter(Boolean) as string[],
+  );
+  if (!manifestPath) throw new Error("No golden clip manifest was found.");
+  const manifest = JSON.parse(
+    await Deno.readTextFile(manifestPath),
   ) as { required_modes: string[]; clips: Clip[] };
   await Deno.mkdir(join(out, "current"), { recursive: true });
   if (mainDir) await Deno.mkdir(join(out, "main"), { recursive: true });
@@ -223,6 +274,7 @@ if (import.meta.main) {
   const report = {
     main_source: mainDir ?? "not run",
     current_source: currentDir,
+    manifest: manifestPath,
     clips,
     coverage,
     perf: {

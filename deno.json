@@ -22,7 +22,8 @@
     "review:hub": "deno run -A ./scripts/batch-review-hub.ts",
     "verify:self": "deno test --allow-read --allow-write --allow-run --allow-net --allow-env verify/",
     "feedback:pull": "deno run -A ./scripts/pull_feedback_vods.ts",
-    "worker:test": "deno test share-receiver-worker/src/"
+    "worker:test": "deno test share-receiver-worker/src/",
+    "workflows:install": "deno run -A ./scripts/install-t3-workflows.ts"
   },
   "test": {
     "include": [
