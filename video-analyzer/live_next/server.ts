@@ -302,16 +302,26 @@ type BattleEventNode = {
   slot?: number;
   is_self?: boolean;
 };
+/** Ranked objective counters over battle time, replayed on (re)connect. */
+type BattleObjectivePoint = {
+  t: number;
+  myRemaining: number;
+  enemyRemaining: number;
+  myLead: number;
+};
 let battleVictims: BattleVictim[] = [];
 let battleChart: BattleChartPoint[] = [];
 let battleEvents: BattleEventNode[] = [];
+let battleObjective: BattleObjectivePoint[] = [];
 const MAX_CHART_POINTS = 900;
 const MAX_EVENT_NODES = 240;
+const MAX_OBJECTIVE_POINTS = 900;
 
 function resetBattleHistory(): void {
   battleVictims = [];
   battleChart = [];
   battleEvents = [];
+  battleObjective = [];
 }
 
 type KillEvent = Extract<PipelineEvent, { victim_id: number }>;
@@ -354,6 +364,30 @@ function recordChartPoint(
   battleChart.push(point);
   if (battleChart.length > MAX_CHART_POINTS) {
     battleChart.splice(0, battleChart.length - MAX_CHART_POINTS);
+  }
+}
+
+function recordObjectivePoint(
+  t: number,
+  objective: { myRemaining: number; enemyRemaining: number; myLead: number },
+): void {
+  if (!Number.isFinite(t)) return;
+  const last = battleObjective[battleObjective.length - 1];
+  const clampedT = last ? Math.max(last.t, t) : Math.max(0, t);
+  const point = {
+    t: clampedT,
+    myRemaining: objective.myRemaining,
+    enemyRemaining: objective.enemyRemaining,
+    myLead: objective.myLead,
+  };
+  if (
+    last && last.myRemaining === point.myRemaining &&
+    last.enemyRemaining === point.enemyRemaining &&
+    last.myLead === point.myLead
+  ) return;
+  battleObjective.push(point);
+  if (battleObjective.length > MAX_OBJECTIVE_POINTS) {
+    battleObjective.splice(0, battleObjective.length - MAX_OBJECTIVE_POINTS);
   }
 }
 
@@ -439,6 +473,7 @@ function withEvent(
     side: "side" in event ? event.side : undefined,
     slot: "slot" in event ? event.slot : undefined,
     is_self: event.type === "death_with_special" ? event.is_self : undefined,
+    objective: source.objective,
   };
 }
 
@@ -734,13 +769,17 @@ async function handler(
       // victim list and chart until the next event.  Replay the accumulated
       // battle history so a reload is visually identical to an uninterrupted
       // source.
-      if (battleVictims.length || battleChart.length || battleEvents.length) {
+      if (
+        battleVictims.length || battleChart.length || battleEvents.length ||
+        battleObjective.length
+      ) {
         socket.send(JSON.stringify({
           type: "hydrate",
           battle_id: state?.battle_id ?? 0,
           victims: battleVictims,
           chartPoints: battleChart,
           events: battleEvents,
+          objectivePoints: battleObjective,
         }));
       }
     };
@@ -782,13 +821,17 @@ async function handler(
     socket.onopen = () => {
       companionClients.add(socket);
       if (state) socket.send(JSON.stringify(state));
-      if (battleVictims.length || battleChart.length || battleEvents.length) {
+      if (
+        battleVictims.length || battleChart.length || battleEvents.length ||
+        battleObjective.length
+      ) {
         socket.send(JSON.stringify({
           type: "hydrate",
           battle_id: state?.battle_id ?? 0,
           victims: battleVictims,
           chartPoints: battleChart,
           events: battleEvents,
+          objectivePoints: battleObjective,
         }));
       }
     };
@@ -922,6 +965,12 @@ async function consumePipeline(): Promise<void> {
         update.state.team_kills,
         update.state.team_deaths,
       );
+      if (update.state.objective) {
+        recordObjectivePoint(
+          Math.max(0, update.state.battle_t - (update.state.t - event.t)),
+          update.state.objective,
+        );
+      }
       broadcast(withEvent(event, update.state));
     }
     postMatchLinger.observe(update.state);
@@ -936,6 +985,12 @@ async function consumePipeline(): Promise<void> {
           update.state.team_kills,
           update.state.team_deaths,
         );
+        if (update.state.objective) {
+          recordObjectivePoint(
+            update.state.battle_t,
+            update.state.objective,
+          );
+        }
       }
       broadcast(state);
     }

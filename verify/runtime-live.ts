@@ -404,6 +404,13 @@ export async function verifyOverlayHtmlCdp(
               team_kills: 9,
               team_deaths: 5,
               lag_ms: 28,
+              objective: {
+                myRemaining: 34,
+                enemyRemaining: 68,
+                myLead: 34,
+                mode: "tower",
+                myPenalty: 12,
+              },
             }),
           );
           socket.send(
@@ -493,6 +500,8 @@ export async function verifyOverlayHtmlCdp(
       scoreTransform: string;
       multiHidden: boolean;
       chartTransform: string;
+      objectiveText: string;
+      objectiveHidden: boolean;
     }>(`(() => ({
       kills: document.querySelector("#kbox b")?.textContent?.trim() || "",
       deaths: document.querySelector("#dbox b")?.textContent?.trim() || "",
@@ -503,6 +512,8 @@ export async function verifyOverlayHtmlCdp(
       scoreTransform: document.querySelector("#score")?.style.transform || "",
       multiHidden: document.querySelector("#multi-wrap")?.classList.contains("ov-hidden") ?? false,
       chartTransform: document.querySelector("#chart-panel")?.style.transform || "",
+      objectiveText: document.querySelector("#objective-line")?.innerText || "",
+      objectiveHidden: document.querySelector("#objective-line")?.hidden ?? true,
     }))()`);
 
     await page.eval(`document.body.style.background = "#182030"`);
@@ -586,6 +597,13 @@ export async function verifyOverlayHtmlCdp(
         name: "Victim list renders SquidPro & OctoSniper",
         passed: dom.victimText.includes("SquidPro") &&
           dom.victimText.includes("OctoSniper"),
+      },
+      {
+        name: "Objective counters show 34 / 68 with +34 lead",
+        passed: !dom.objectiveHidden && dom.objectiveText.includes("34") &&
+          dom.objectiveText.includes("68") &&
+          dom.objectiveText.includes("+34"),
+        detail: `${dom.objectiveHidden} ${dom.objectiveText}`,
       },
       {
         name: "Layout endpoint applies offset and scale to K/D",

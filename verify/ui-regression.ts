@@ -321,6 +321,48 @@ function companionMessages(): unknown[] {
   ];
 }
 
+/** Ranked objective telemetry for the FeatureMap objective scenarios. */
+const OBJECTIVE_FIXTURE = {
+  myRemaining: 34,
+  enemyRemaining: 68,
+  myLead: 34,
+  mode: "tower",
+  myPenalty: 12,
+};
+
+function withObjective(messages: unknown[]): unknown[] {
+  return messages.map((message) => {
+    const msg = message as { type?: string; objective?: unknown };
+    return msg.type === "state" || msg.type === "event"
+      ? { ...msg, objective: OBJECTIVE_FIXTURE }
+      : msg;
+  });
+}
+
+function objectiveLiveMessages(): unknown[] {
+  return withObjective(liveMessages());
+}
+
+function objectiveCompanionMessages(): unknown[] {
+  return [
+    ...withObjective(companionMessages()),
+    {
+      type: "hydrate",
+      battle_id: 42,
+      victims: [],
+      chartPoints: [
+        { t: 0, k: 0, d: 0, tk: 0, td: 0 },
+        { t: 64, k: 5, d: 1, tk: 11, td: 6 },
+      ],
+      objectivePoints: [
+        { t: 0, myRemaining: 100, enemyRemaining: 100, myLead: 0 },
+        { t: 30, myRemaining: 72, enemyRemaining: 100, myLead: 28 },
+        { t: 64, myRemaining: 34, enemyRemaining: 68, myLead: 34 },
+      ],
+    },
+  ];
+}
+
 interface GuiUpload {
   phase: string;
   target: string;
@@ -731,7 +773,9 @@ async function captureScenario(
         join(opts.targetDir, "video-analyzer", "live_next", "overlay.html"),
         "/",
         "/ws",
-        liveMessages(),
+        scenario.state === "objective"
+          ? objectiveLiveMessages()
+          : liveMessages(),
       );
       url = server.url;
     } else {
@@ -739,7 +783,9 @@ async function captureScenario(
         join(opts.targetDir, "video-analyzer", "live_next", "companion.html"),
         "/companion",
         "/companion/ws",
-        companionMessages(),
+        scenario.state === "objective"
+          ? objectiveCompanionMessages()
+          : companionMessages(),
       );
       url = `${server.url}?t=verify`;
     }
@@ -808,9 +854,22 @@ async function captureScenario(
         scenario.waitFor,
       );
     }
+    if (scenario.kind === "companion" && scenario.state === "objective") {
+      await page.eval(`(() => {
+        const button = document.querySelector('button[data-view="objective"]');
+        if (button && !button.hidden) button.click();
+        return true;
+      })()`);
+      await sleep(250);
+    }
     await page.eval(
       "(async () => { await document.fonts.ready; return true; })()",
     );
+    if (scenario.kind === "overlay") {
+      // The OBS page is transparent; a dark game-like backdrop makes the HUD
+      // readable in the visual evidence without changing the page layout.
+      await page.eval('document.body.style.background = "#182030"');
+    }
     await sleep(scenario.kind === "gui" ? 450 : 750);
 
     await Deno.mkdir(join(opts.outDir, "screenshots"), { recursive: true });

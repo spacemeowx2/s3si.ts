@@ -50,7 +50,11 @@
         "LAN companion binds 0.0.0.0 only when enabled and exposes only GET /companion plus the read-only /companion/ws; layout writes, /ws, /media, /healthz and the overlay reject non-loopback peers",
         "The companion token is checked for non-loopback peers only, so the loopback OBS overlay URL keeps working unchanged",
         "The companion and overlay timeline is a zero-axis team-kill-diff area chart (positive our colour, negative enemy colour) with a thin personal K-D line and a live end badge; x-axis labels keep >=26px bottom padding",
-        "Fixed-HUD special events (special_ready/special_used/death_with_special/wipeout) are replayed by hydrate.events and drawn as chart markers; the companion 4v4 alive dots gain a ready halo ring from special_ready_self/enemy"
+        "Fixed-HUD special events (special_ready/special_used/death_with_special/wipeout) are replayed by hydrate.events and drawn as chart markers; the companion 4v4 alive dots gain a ready halo ring from special_ready_self/enemy",
+        "overlay.html renders PipelineState.objective counters/lead; Turf War and unreadable HUD stay null",
+        "companion.html renders the same objective counters, lead and optional penalties from state.objective and clears them when the server sends null",
+        "objective_score.ts publishes only monotonic ranked counters and replays objectivePoints in the WS hydrate message",
+        "The pre-battle RULE banner is OCR'd (zh/ja/en) and latches all four ranked modes; Turf War clears objective and the lower leaf-plate HUD falls back to a second counter band"
       ],
       "uiSelectors": {
         "hud": "#hud",
@@ -60,6 +64,7 @@
         "aliveEnemy": "#alive-enemy",
         "victimList": "#victim-list",
         "chart": "#chart",
+        "objective": "#objective-line",
         "companionPage": ".screen",
         "companionKills": "#kd-k",
         "companionDeaths": "#kd-d",
@@ -540,6 +545,32 @@
         "caption": "First-run experience-program consent with explicit join / decline choices and privacy promises",
         "waitFor": ".experience-consent",
         "baseline": "optional"
+      },
+      {
+        "id": "overlay.objective",
+        "title": "OBS overlay · ranked objective",
+        "featureId": "analyzer.live-server",
+        "kind": "overlay",
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
+        "state": "objective",
+        "caption": "Overlay with ranked objective counters and lead",
+        "waitFor": "#team-status"
+      },
+      {
+        "id": "companion.objective",
+        "title": "LAN companion · ranked objective",
+        "featureId": "analyzer.live-server",
+        "kind": "companion",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "state": "objective",
+        "caption": "Companion score bar and objective lead chart",
+        "waitFor": "#conn.online"
       }
     ]
   }

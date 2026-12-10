@@ -251,6 +251,31 @@
     .objective .theirs b {
       color: var(--neg);
     }
+    .objective .obj-pen {
+      color: var(--ink-3);
+      font-size: 9px;
+      font-style: normal;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .objective .obj-lead {
+      min-width: 38px;
+      text-align: right;
+      font-size: 11px;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      color: var(--ink-3);
+      white-space: nowrap;
+    }
+    .objective .obj-lead.ahead {
+      color: var(--pos-2);
+    }
+    .objective .obj-lead.behind {
+      color: var(--neg);
+    }
+    .objective .obj-lead.even {
+      color: var(--ink-3);
+    }
     .obj-track {
       position: relative;
       flex: 1;
@@ -501,6 +526,9 @@
       font-weight: 700;
       cursor: pointer;
       white-space: nowrap;
+    }
+    #view-objective[hidden] {
+      display: none;
     }
     .view-switch button.active {
       background: rgba(125, 255, 158, 0.14);
@@ -858,15 +886,18 @@
         </button>
         <div class="objective" id="objective" hidden>
           <span class="obj-side ours">
-            <i data-i18n="ours">我方</i><b id="obj-ours">0</b>
+            <i data-i18n="ours">我方</i><b id="obj-ours">0</b><em class="obj-pen"
+            id="obj-ours-pen"></em>
           </span>
           <div class="obj-track" id="obj-track">
             <div class="obj-fill" id="obj-fill"></div>
             <i class="obj-marker" id="obj-marker"></i>
           </div>
           <span class="obj-side theirs">
-            <b id="obj-theirs">0</b><i data-i18n="theirs">敌方</i>
+            <b id="obj-theirs">0</b><em class="obj-pen" id="obj-theirs-pen"></em><i
+              data-i18n="theirs">敌方</i>
           </span>
+          <span class="obj-lead" id="obj-lead">—</span>
         </div>
       </header>
 
@@ -902,6 +933,9 @@
                 data-i18n="viewPersonal">个人净胜</button>
               <button type="button" data-view="kd"
                 data-i18n="viewKd">累计 K/D</button>
+              <button type="button" data-view="objective" id="view-objective"
+                hidden
+                data-i18n="viewObjective">比分领先</button>
             </div>
           </div>
           <div class="adv-plot">
@@ -971,6 +1005,13 @@
           viewTeam: "队伍优势",
           viewPersonal: "个人净胜",
           viewKd: "累计 K/D",
+          viewObjective: "比分领先",
+          legendObjective: "领先分",
+          modeZones: "真格区域",
+          modeTower: "真格塔楼",
+          modeRainmaker: "真格鱼虎",
+          modeClam: "真格蛤蜊",
+          modeRanked: "真格",
           advantage: "优势",
           behind: "落后",
           even: "均势",
@@ -1026,6 +1067,13 @@
           viewTeam: "チーム優勢",
           viewPersonal: "個人差",
           viewKd: "累計 K/D",
+          viewObjective: "スコア差",
+          legendObjective: "残り差",
+          modeZones: "ガチエリア",
+          modeTower: "ガチヤグラ",
+          modeRainmaker: "ガチホコ",
+          modeClam: "ガチアサリ",
+          modeRanked: "バンカラ",
           advantage: "優勢",
           behind: "劣勢",
           even: "互角",
@@ -1081,6 +1129,13 @@
           viewTeam: "Team edge",
           viewPersonal: "Personal edge",
           viewKd: "Cumulative K/D",
+          viewObjective: "Objective lead",
+          legendObjective: "Lead",
+          modeZones: "Splat Zones",
+          modeTower: "Tower Control",
+          modeRainmaker: "Rainmaker",
+          modeClam: "Clam Blitz",
+          modeRanked: "Ranked",
           advantage: "Lead",
           behind: "Behind",
           even: "Even",
@@ -1148,10 +1203,14 @@
       const objTheirs = $("obj-theirs");
       const objFill = $("obj-fill");
       const objMarker = $("obj-marker");
+      const objLead = $("obj-lead");
+      const objOursPen = $("obj-ours-pen");
+      const objTheirsPen = $("obj-theirs-pen");
       const advantageTitle = $("advantage-title");
       const advantageSub = $("advantage-sub");
       const chartLegend = $("chart-legend");
       const viewSwitch = $("view-switch");
+      const objectiveView = $("view-objective");
       const wakeEl = $("wake");
       const clockEl = $("clock");
       const chartCanvas = $("chart");
@@ -1181,7 +1240,10 @@
       let chartMode = "team";
       try {
         const saved = localStorage.getItem("s3si.companion.view");
-        if (saved === "team" || saved === "personal" || saved === "kd") {
+        if (
+          saved === "team" || saved === "personal" || saved === "kd" ||
+          saved === "objective"
+        ) {
           chartMode = saved;
         }
       } catch {
@@ -1211,6 +1273,9 @@
       let lastChartT = 0;
       // Tactical markers replayed by hydrate (special casts / wipeouts).
       let tacticalEvents = [];
+      // Ranked objective lead history: { t, myLead, myRemaining, enemyRemaining }.
+      let objectivePoints = [];
+      let lastObjectiveT = 0;
       let chartW = 0;
       let chartH = 0;
       const CHART_FONT =
@@ -1247,7 +1312,35 @@
         chartPoints = [];
         lastChartT = 0;
         tacticalEvents = [];
+        objectivePoints = [];
+        lastObjectiveT = 0;
         drawChart();
+        updateAdvantage();
+      }
+
+      function addObjectivePoint(t, objective) {
+        if (!Number.isFinite(t) || !objective) return;
+        if (t < lastObjectiveT - 2) {
+          objectivePoints = [];
+          lastObjectiveT = 0;
+        }
+        if (t < lastObjectiveT) t = lastObjectiveT;
+        lastObjectiveT = Math.max(lastObjectiveT, t);
+        const lead = Math.round(objective.lead);
+        const last = objectivePoints[objectivePoints.length - 1];
+        if (
+          last && Math.abs(last.t - t) < 0.01 && last.myLead === lead &&
+          last.myRemaining === objective.ours &&
+          last.enemyRemaining === objective.theirs
+        ) return;
+        objectivePoints.push({
+          t,
+          myLead: lead,
+          myRemaining: objective.ours,
+          enemyRemaining: objective.theirs,
+        });
+        if (objectivePoints.length > 900) objectivePoints.shift();
+        if (chartMode === "objective") drawChart();
         updateAdvantage();
       }
 
@@ -1525,7 +1618,11 @@
         if (plotW < 30 || plotH < 30) return;
 
         ctx.textBaseline = "middle";
-        if (chartPoints.length === 0) {
+        const activePoints = chartMode === "objective"
+          ? objectivePoints
+          : chartPoints;
+        const activeLastT = chartMode === "objective" ? lastObjectiveT : lastChartT;
+        if (activePoints.length === 0) {
           ctx.fillStyle = "rgba(154,168,199,.58)";
           ctx.font = `600 ${compact ? 10 : 12}px ${CHART_FONT}`;
           ctx.textAlign = "center";
@@ -1533,13 +1630,77 @@
           return;
         }
 
-        const xMax = lastChartT > 180
-          ? Math.ceil((lastChartT + 10) / 60) * 60
-          : Math.max(60, Math.ceil((lastChartT + 10) / 30) * 30);
+        const xMax = activeLastT > 180
+          ? Math.ceil((activeLastT + 10) / 60) * 60
+          : Math.max(60, Math.ceil((activeLastT + 10) / 30) * 30);
         const X = (t) => padL + (t / xMax) * plotW;
 
         if (chartMode === "kd") {
           drawKdChart(ctx, X, padL, padR, padT, padB, plotW, plotH, xMax, compact);
+          return;
+        }
+
+        if (chartMode === "objective") {
+          const lead = (p) => p.myLead;
+          const maxAbs = niceMax(
+            Math.max(...objectivePoints.map((p) => Math.abs(lead(p))), 1),
+          );
+          const zeroY = padT + plotH / 2;
+          const Y = (v) => zeroY - (v / maxAbs) * (plotH / 2);
+          ctx.lineWidth = 1;
+          ctx.font = `600 ${compact ? 8.5 : 10}px ${CHART_FONT}`;
+          for (let i = -2; i <= 2; i++) {
+            const value = (maxAbs * i) / 2;
+            const y = Y(value);
+            ctx.strokeStyle = i === 0
+              ? "rgba(170,182,210,.38)"
+              : "rgba(126,152,207,.10)";
+            ctx.setLineDash(i === 0 ? [5, 5] : []);
+            ctx.beginPath();
+            ctx.moveTo(padL, y);
+            ctx.lineTo(padL + plotW, y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.fillStyle = i === 0
+              ? "rgba(220,230,250,.8)"
+              : "rgba(154,168,199,.58)";
+            ctx.textAlign = "left";
+            ctx.textBaseline = "middle";
+            ctx.fillText(signed(value), 4, y);
+          }
+          ctx.textBaseline = "middle";
+          drawTimeAxis(ctx, X, padT, plotH, padB, xMax, compact);
+          drawSignedArea(
+            ctx,
+            objectivePoints,
+            X,
+            Y,
+            zeroY,
+            padT,
+            plotH,
+            lead,
+          );
+          drawSignedLine(
+            ctx,
+            objectivePoints,
+            X,
+            Y,
+            zeroY,
+            padT,
+            plotH,
+            lead,
+          );
+          const last = objectivePoints[objectivePoints.length - 1];
+          if (last) {
+            const value = lead(last);
+            const x = X(last.t);
+            const y = Y(value);
+            ctx.fillStyle = value >= 0 ? "#7dff9e" : "#ff5f7e";
+            ctx.beginPath();
+            ctx.arc(x, y, compact ? 3 : 3.6, 0, Math.PI * 2);
+            ctx.fill();
+            drawEndBadge(ctx, x, y, value, padT, plotH, zeroY);
+          }
           return;
         }
 
@@ -1736,35 +1897,101 @@
         const o = raw && typeof raw === "object" ? raw.objective : null;
         if (!o || typeof o !== "object") return null;
         const ours = num(
-          o.ours ?? o.my_team ?? o.mine ?? o.self ?? o.ally ?? o.left,
+          o.myRemaining ?? o.ours ?? o.my_team ?? o.mine ?? o.self ?? o.ally ??
+            o.left,
         );
         const theirs = num(
-          o.theirs ?? o.enemy ?? o.opponent ?? o.right,
+          o.enemyRemaining ?? o.theirs ?? o.enemy ?? o.opponent ?? o.right,
         );
         if (ours === null || theirs === null) return null;
-        return { ours, theirs };
+        const lead = num(o.myLead);
+        return {
+          ours,
+          theirs,
+          lead: lead ?? (theirs - ours),
+          oursPen: num(o.myPenalty),
+          theirsPen: num(o.enemyPenalty),
+          mode: typeof o.mode === "string" ? o.mode : "unknown",
+        };
+      }
+
+      function modeLabel(mode) {
+        if (mode === "zones") return L.modeZones;
+        if (mode === "tower") return L.modeTower;
+        if (mode === "rainmaker") return L.modeRainmaker;
+        if (mode === "clam") return L.modeClam;
+        return L.modeRanked;
       }
 
       function renderObjective() {
         const o = state.objective;
         if (!o || !state.active) {
           objectiveEl.hidden = true;
+          objectiveView.hidden = true;
+          if (chartMode === "objective") {
+            chartMode = "team";
+            for (const item of viewSwitch.querySelectorAll("button")) {
+              item.classList.toggle(
+                "active",
+                item.getAttribute("data-view") === chartMode,
+              );
+            }
+            drawChart();
+          }
           return;
         }
         objectiveEl.hidden = false;
+        objectiveView.hidden = false;
+        objectiveEl.title = modeLabel(o.mode);
         objOurs.textContent = String(Math.round(o.ours));
         objTheirs.textContent = String(Math.round(o.theirs));
-        const total = o.ours + o.theirs;
+        objOursPen.textContent = o.oursPen ? `+${o.oursPen}` : "";
+        objTheirsPen.textContent = o.theirsPen ? `+${o.theirsPen}` : "";
+        // Lower remaining is better: show how much of the objective each team
+        // has already converted, so the bar fills toward the leading side.
+        const oursProgress = Math.max(0, 100 - o.ours);
+        const theirsProgress = Math.max(0, 100 - o.theirs);
+        const total = oursProgress + theirsProgress;
         const pct = total > 0
-          ? Math.max(6, Math.min(94, (o.ours / total) * 100))
+          ? Math.max(6, Math.min(94, (oursProgress / total) * 100))
           : 50;
         objFill.style.width = `${pct}%`;
         objMarker.style.left = `${pct}%`;
+        const lead = Math.round(o.lead);
+        objLead.textContent = lead === 0 ? L.even : signed(lead);
+        objLead.classList.remove("ahead", "behind", "even");
+        objLead.classList.add(lead > 0 ? "ahead" : lead < 0 ? "behind" : "even");
       }
 
       function renderAdvantage() {
-        const last = lastPoint();
         advantageTitle.classList.remove("positive", "negative", "even");
+        if (chartMode === "objective") {
+          const o = state.objective;
+          const last = objectivePoints[objectivePoints.length - 1];
+          const lead = o ? o.lead : last ? last.myLead : null;
+          if (lead === null || lead === undefined) {
+            advantageTitle.textContent = state.active ? L.even : L.waiting;
+            advantageTitle.classList.add("even");
+            advantageSub.textContent = L.none;
+            chartLegend.innerHTML = "";
+            return;
+          }
+          advantageTitle.textContent = lead > 0
+            ? `${L.advantage} ${signed(lead)}`
+            : lead < 0
+            ? `${L.behind} ${signed(lead)}`
+            : `${L.even} 0`;
+          advantageTitle.classList.add(
+            lead > 0 ? "positive" : lead < 0 ? "negative" : "even",
+          );
+          advantageSub.textContent = o
+            ? `${modeLabel(o.mode)} · ${L.ours} ${o.ours} · ${L.theirs} ${o.theirs}`
+            : L.none;
+          chartLegend.innerHTML =
+            `<span class="pos"><i></i>${L.legendObjective}</span>`;
+          return;
+        }
+        const last = lastPoint();
         if (!last) {
           advantageTitle.textContent = state.active ? L.even : L.waiting;
           advantageTitle.classList.add("even");
@@ -1899,7 +2126,12 @@
         }
         state.active = Boolean(raw.active);
         const objective = readObjective(raw);
-        if (objective) state.objective = objective;
+        if (objective) {
+          state.objective = objective;
+          if (state.active) addObjectivePoint(state.battleT, objective);
+        } else if ("objective" in raw) {
+          state.objective = null;
+        }
         if (state.active) {
           addChartPoint(
             state.battleT,
@@ -2071,6 +2303,21 @@
                 t: Math.max(0, Number(ev.battle_t)),
                 side: ev.side === "enemy" ? "enemy" : "self",
               }));
+            const objPoints = Array.isArray(msg.objectivePoints)
+              ? msg.objectivePoints
+              : [];
+            objectivePoints = objPoints
+              .filter((p) => p && Number.isFinite(Number(p.t)))
+              .map((p) => ({
+                t: Number(p.t),
+                myLead: Number(p.myLead) || 0,
+                myRemaining: Number(p.myRemaining) || 0,
+                enemyRemaining: Number(p.enemyRemaining) || 0,
+              }))
+              .slice(-900);
+            lastObjectiveT = objectivePoints.length
+              ? objectivePoints[objectivePoints.length - 1].t
+              : 0;
             // Reconstruct the current kill streak from the replayed history so
             // a companion joining mid-battle shows "3 streak", not zero.
             let streak = 0;
