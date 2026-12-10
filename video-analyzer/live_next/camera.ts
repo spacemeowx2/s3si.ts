@@ -22,13 +22,6 @@
 import type { LayoutOffset } from "./layout.ts";
 import { Crop } from "./ocr.ts";
 
-// Native 1920x1080 top-HUD strip geometry. The strip is offset by the live
-// layout correction before the eight tile crops are taken.
-const TOP_STRIP_W = 1120;
-const TOP_STRIP_H = 120;
-const TOP_STRIP_X = 400;
-const TOP_STRIP_Y = 0;
-
 export const CTX_W = 512;
 export const CTX_H = 288;
 export const TIMER_W = 170;
