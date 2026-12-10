@@ -842,6 +842,32 @@ Deno.test("one live frame then a new banner starts a new death", () => {
   );
 });
 
+Deno.test("a 2-frame banner blink after live stays one death", () => {
+  const fusion = new OnlineFusion();
+  const events: StepEvent[] = [];
+  openBattle(fusion, 4);
+
+  for (let i = 0; i < 6; i++) {
+    events.push(...fusion.step(deathFrame(0.4 + i * 0.1)).events);
+  }
+  events.push(...fusion.step(liveFrame(5.0)).events);
+  // jp1 250.2: the banner returns for only two frames, then clears.
+  for (let i = 0; i < 2; i++) {
+    events.push(...fusion.step(deathFrame(5.1 + i * 0.1)).events);
+  }
+  for (let i = 0; i < 8; i++) {
+    events.push(...fusion.step(liveFrame(5.3 + i * 0.1)).events);
+  }
+
+  assertEquals(
+    events.filter((event) => event.type === "death_start").length,
+    1,
+  );
+  assertEquals(fusion.deaths.length, 1);
+  const end = events.find((event) => event.type === "death_end");
+  assertEquals(end?.t, 5.0);
+});
+
 Deno.test("a death banner that never clears is capped at 7 s", () => {
   const fusion = new OnlineFusion();
   const events: StepEvent[] = [];

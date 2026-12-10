@@ -87,6 +87,12 @@ type External = {
   labels: Map<string, Label>;
   event: KillInfo;
 };
+type RecentEmit = {
+  t: number;
+  y: number;
+  marker: string;
+  event: KillInfo;
+};
 type Row = {
   marker: string;
   victim: string | null;
@@ -199,9 +205,7 @@ export class KillFeedCounter {
   #nextId = 0;
   #maxEvents: number;
   /** Per-slot emit cooldown for single-row y jitter (10–17 px). */
-  #recentEmits: Array<
-    { t: number; y: number; marker: string; event: KillInfo }
-  > = [];
+  #recentEmits: RecentEmit[] = [];
 
   constructor(maxEvents = Infinity) {
     this.#maxEvents = maxEvents;
@@ -403,7 +407,7 @@ export class KillFeedCounter {
     victim: string | null,
     t: number,
     singleRow: boolean,
-  ): { t: number; y: number; marker: string; event: KillInfo } | null {
+  ): RecentEmit | null {
     const half = FEED_CARD_PITCH / 2;
     const name = victim ? normalizeName(victim) : "";
     for (const recent of this.#recentEmits) {
