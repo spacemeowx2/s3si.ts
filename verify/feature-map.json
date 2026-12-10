@@ -320,5 +320,101 @@
         "self:verify"
       ]
     }
-  ]
+  ],
+  "visualGate": {
+    "threshold": 0.0015,
+    "channelTolerance": 12,
+    "scenarios": [
+      {
+        "id": "gui.upload.auth",
+        "title": "Upload · Nintendo auth",
+        "featureId": "gui.profiles",
+        "kind": "gui",
+        "viewport": { "width": 1280, "height": 860 },
+        "state": "upload:auth",
+        "caption": "Profile overview while the Nintendo session is being authenticated",
+        "waitFor": ".upload-progress"
+      },
+      {
+        "id": "gui.upload.fetching",
+        "title": "Upload · fetch battles",
+        "featureId": "gui.profiles",
+        "kind": "gui",
+        "viewport": { "width": 1280, "height": 860 },
+        "state": "upload:fetching",
+        "caption": "Profile overview while SplatNet battles are fetched",
+        "waitFor": ".upload-progress"
+      },
+      {
+        "id": "gui.upload.checking",
+        "title": "Upload · check cache",
+        "featureId": "gui.profiles",
+        "kind": "gui",
+        "viewport": { "width": 1280, "height": 860 },
+        "state": "upload:checking",
+        "caption": "Profile overview while already-uploaded battles are filtered",
+        "waitFor": ".upload-progress"
+      },
+      {
+        "id": "gui.upload.exporting-file",
+        "title": "Upload · export file",
+        "featureId": "gui.profiles",
+        "kind": "gui",
+        "viewport": { "width": 1280, "height": 860 },
+        "state": "upload:exporting_file",
+        "caption": "Profile overview while the local file exporter writes battles",
+        "waitFor": ".upload-progress"
+      },
+      {
+        "id": "gui.upload.uploading-stat-ink",
+        "title": "Upload · stat.ink",
+        "featureId": "gui.profiles",
+        "kind": "gui",
+        "viewport": { "width": 1280, "height": 860 },
+        "state": "upload:uploading_stat_ink",
+        "caption": "Profile overview with determinate stat.ink progress",
+        "waitFor": ".upload-progress"
+      },
+      {
+        "id": "gui.upload.uploading-coop",
+        "title": "Upload · Salmon Run",
+        "featureId": "gui.profiles",
+        "kind": "gui",
+        "viewport": { "width": 1280, "height": 860 },
+        "state": "upload:uploading_coop",
+        "caption": "Profile overview while Salmon Run jobs are uploaded",
+        "waitFor": ".upload-progress"
+      },
+      {
+        "id": "gui.battle-history",
+        "title": "Battle history cards",
+        "featureId": "gui.profiles",
+        "kind": "gui",
+        "viewport": { "width": 1280, "height": 860 },
+        "state": "history",
+        "caption": "Local battle history rows with localized stage, rule and K/D",
+        "waitFor": ".battle-row"
+      },
+      {
+        "id": "overlay.live-hud",
+        "title": "OBS overlay HUD",
+        "featureId": "analyzer.live-server",
+        "kind": "overlay",
+        "viewport": { "width": 1920, "height": 1080 },
+        "state": "live-hud",
+        "caption": "Transparent 1920x1080 OBS overlay with K/D, team and timeline",
+        "waitFor": "#kbox b"
+      },
+      {
+        "id": "companion.live-hud",
+        "title": "LAN companion screen",
+        "featureId": "analyzer.live-server",
+        "kind": "companion",
+        "viewport": { "width": 390, "height": 844 },
+        "state": "companion-hud",
+        "caption": "Phone-sized read-only companion with K/D, alive dots and chart",
+        "waitFor": "#conn.online"
+      }
+    ]
+  }
 }

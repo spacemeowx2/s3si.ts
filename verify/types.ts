@@ -45,10 +45,28 @@ export interface FeatureEntry {
   verifiers: string[];
 }
 
+export interface VisualScenario {
+  id: string;
+  title: string;
+  featureId: string;
+  kind: "gui" | "overlay" | "companion";
+  viewport: { width: number; height: number };
+  state: string;
+  caption?: string;
+  waitFor?: string;
+}
+
+export interface VisualGate {
+  threshold: number;
+  channelTolerance?: number;
+  scenarios: VisualScenario[];
+}
+
 export interface FeatureMap {
   version: number;
   repo: string;
   features: FeatureEntry[];
+  visualGate?: VisualGate;
 }
 
 export interface StateInvariantResult {

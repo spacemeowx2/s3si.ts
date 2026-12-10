@@ -38,3 +38,20 @@ rather than long prose rules.
   ```
 - PR acceptance skill for review/QA agents:
   `.agents/skills/pr-acceptance/SKILL.md`
+
+## PR Evidence & Tiered Merge
+
+- `deno task verify:ui` — FeatureMap-driven fixed-viewport screenshots compared
+  with a same-runner `origin/main` capture (no OS-specific baseline files).
+- `deno task verify:perf` — live_next HMM frame throughput, RSS and bundle bytes
+  vs `origin/main` (`artifacts/perf.json`).
+- `deno task evidence --pr <N>` — writes `artifacts/pr-evidence.json`: changed
+  file classes, FeatureMap nodes, checks, perf, visual diffs, risk tier.
+- `deno task review:hub` — aggregates every open PR into
+  `artifacts/pr-review-hub.html` with before/after sliders and batch commands.
+- **Tier 1 auto-merge** needs all four: zero UI change, no perf regression, all
+  static/lint/unit/invariant checks green, and E2E green.
+- **Tier 2** is anything else — even a one-line CSS/HTML/TSX edit — and is
+  blocked from auto-merge for batch human review.
+- `.github/workflows/pr-evidence.yaml` posts the sticky evidence comment, labels
+  UI PRs `needs-ui-review`, and enables squash auto-merge only for Tier 1.

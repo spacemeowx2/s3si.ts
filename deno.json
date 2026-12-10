@@ -12,6 +12,10 @@
     "verify:static": "deno run -A ./verify/cli.ts static",
     "verify:model": "deno run -A ./verify/cli.ts model-check",
     "verify:runtime": "deno run -A ./verify/cli.ts runtime",
+    "verify:ui": "deno run -A ./verify/cli.ts ui",
+    "verify:perf": "deno run -A ./verify/perf.ts",
+    "evidence": "deno run -A ./verify/pr-evidence.ts",
+    "review:hub": "deno run -A ./scripts/batch-review-hub.ts",
     "verify:self": "deno test --allow-read --allow-write --allow-run --allow-net --allow-env verify/"
   },
   "test": {
@@ -22,6 +26,7 @@
   "fmt": {
     "exclude": [
       ".accept/",
+      "artifacts/",
       "export/",
       "cache/",
       ".vscode/",
@@ -40,6 +45,7 @@
   "lint": {
     "exclude": [
       ".accept/",
+      "artifacts/",
       "export/",
       "cache/",
       ".vscode/",

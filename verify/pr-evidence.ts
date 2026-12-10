@@ -1,0 +1,749 @@
+import { dirname, join, resolve } from "node:path";
+import {
+  type ChangedFile,
+  type ChecksEvidence,
+  type CheckState,
+  classifyRisk,
+  emptyChecks,
+  isPerfSensitiveFile,
+  isUiFile,
+  type PerformanceEvidence,
+  type RiskAssessment,
+  type UiGateState,
+} from "./risk.ts";
+import type { FeatureMap } from "./types.ts";
+import {
+  listChangedFiles,
+  runUiRegression,
+  type UiRegressionReport,
+} from "./ui-regression.ts";
+import { loadFeatureMap, runCmd } from "./worktree.ts";
+import { runStaticGuardrails } from "./guardrails.ts";
+import { runModelCheck } from "./state-machine.ts";
+
+export interface PrEvidenceContext {
+  repository?: string;
+  prNumber?: number;
+  title?: string;
+  url?: string;
+  author?: string;
+  headBranch?: string;
+  baseBranch?: string;
+  headSha: string;
+  baseSha?: string;
+}
+
+export interface EvidenceScreenshot {
+  scenarioId: string;
+  title: string;
+  status: string;
+  beforePath?: string;
+  afterPath?: string;
+  diffPath?: string;
+  diffRatio?: number;
+}
+
+export interface PrEvidence {
+  schemaVersion: number;
+  generatedAt: string;
+  context: PrEvidenceContext;
+  changes: {
+    files: ChangedFile[];
+    touchesUi: boolean;
+    uiFiles: string[];
+    perfSensitiveFiles: string[];
+    affectedFeatures: string[];
+    uiFeatures: string[];
+    categories: Record<string, number>;
+  };
+  checks: ChecksEvidence;
+  performance: PerformanceEvidence;
+  ui?: UiRegressionReport;
+  uiGate: UiGateState;
+  risk: RiskAssessment;
+  screenshots: EvidenceScreenshot[];
+  knownIssues: string[];
+}
+
+export interface BuildEvidenceInput {
+  context: PrEvidenceContext;
+  changedFiles: ChangedFile[];
+  featureMap: FeatureMap;
+  checks: ChecksEvidence;
+  performance: PerformanceEvidence;
+  ui?: UiRegressionReport;
+  knownIssues?: string[];
+}
+
+export function buildPrEvidence(input: BuildEvidenceInput): PrEvidence {
+  const files = input.changedFiles.map((f) => ({
+    ...f,
+    path: f.path.replaceAll("\\", "/"),
+  }));
+  let uiGate: UiGateState = "missing";
+  if (!input.ui) {
+    uiGate = "missing";
+  } else if (input.ui.status === "pass") {
+    uiGate = "pass";
+  } else if (input.ui.status === "skip") {
+    uiGate = "skipped";
+  } else {
+    uiGate = "fail";
+  }
+
+  const risk = classifyRisk({
+    changedFiles: files,
+    featureMap: input.featureMap,
+    checks: input.checks,
+    performance: input.performance,
+    uiGate,
+    knownIssues: input.knownIssues,
+  });
+
+  const categories: Record<string, number> = {};
+  for (const file of files) {
+    const category = categorize(file.path);
+    categories[category] = (categories[category] ?? 0) + 1;
+  }
+
+  return {
+    schemaVersion: 2,
+    generatedAt: new Date().toISOString(),
+    context: input.context,
+    changes: {
+      files,
+      touchesUi: risk.touchesUi,
+      uiFiles: risk.uiFiles,
+      perfSensitiveFiles: risk.perfSensitiveFiles,
+      affectedFeatures: risk.affectedFeatures,
+      uiFeatures: risk.uiFeatures,
+      categories,
+    },
+    checks: input.checks,
+    performance: input.performance,
+    ui: input.ui,
+    uiGate,
+    risk,
+    screenshots: (input.ui?.scenarios ?? []).map((s) => ({
+      scenarioId: s.id,
+      title: s.title,
+      status: s.status,
+      beforePath: s.beforePath,
+      afterPath: s.afterPath,
+      diffPath: s.diffPath,
+      diffRatio: s.diffRatio,
+    })),
+    knownIssues: input.knownIssues ?? [],
+  };
+}
+
+export function categorize(path: string): string {
+  const norm = path.replaceAll("\\", "/");
+  if (norm.startsWith("gui/")) return "gui";
+  if (norm.startsWith("video-analyzer/")) return "analyzer";
+  if (norm.startsWith("src/") || norm.startsWith("share-receiver/")) {
+    return "core";
+  }
+  if (norm.startsWith("verify/") || norm.startsWith("scripts/")) {
+    return "verify";
+  }
+  if (norm.startsWith(".github/")) return "ci";
+  if (/\.(md|txt)$/i.test(norm) || norm.startsWith("docs/")) return "docs";
+  return "other";
+}
+
+interface GhCheck {
+  name?: string;
+  state?: string;
+  bucket?: string;
+  workflow?: string;
+  link?: string;
+}
+
+const CHECK_WORST: CheckState[] = [
+  "fail",
+  "warn",
+  "pending",
+  "pass",
+  "skip",
+  "missing",
+];
+
+function worst(states: CheckState[]): CheckState {
+  if (states.length === 0) return "missing";
+  for (const candidate of CHECK_WORST) {
+    if (states.includes(candidate)) return candidate;
+  }
+  return "missing";
+}
+
+function mapBucket(bucket?: string, state?: string): CheckState {
+  const value = (bucket ?? state ?? "").toLowerCase();
+  if (["pass", "success", "completed"].includes(value)) return "pass";
+  if (
+    ["fail", "failure", "error", "cancelled", "cancel", "timed_out"].includes(
+      value,
+    )
+  ) {
+    return "fail";
+  }
+  if (
+    ["pending", "queued", "in_progress", "inprogress", "waiting"].includes(
+      value,
+    )
+  ) {
+    return "pending";
+  }
+  if (["skipping", "skipped", "neutral"].includes(value)) return "skip";
+  return "missing";
+}
+
+function categorizeCheck(
+  check: GhCheck,
+): "static" | "lint" | "unit" | "invariants" | "e2e" {
+  const name = (check.name ?? "").toLowerCase();
+  if (/\be2e\b|playwright|runtime|cdp|visual/.test(name)) return "e2e";
+  if (/lint|fmt|format|eslint|prettier/.test(name)) return "lint";
+  if (/model|state|invariant|guardrail/.test(name)) return "invariants";
+  if (/test|unit|vitest|jest|go test/.test(name)) return "unit";
+  return "static";
+}
+
+const LINT_COMMANDS = ["deno-fmt", "deno-lint"];
+const UNIT_COMMANDS = [
+  "deno-test-core",
+  "deno-test-analyzer",
+  "gui-go-test-race",
+];
+
+/**
+ * Run the same deterministic toolchains the acceptance harness uses, so the
+ * evidence pack contains step-level lint/unit/static results instead of only
+ * the coarse GitHub job names.
+ */
+export async function collectLocalChecks(
+  targetDir: string,
+): Promise<ChecksEvidence> {
+  const [staticReport, modelReport] = await Promise.all([
+    runStaticGuardrails(targetDir),
+    runModelCheck(targetDir),
+  ]);
+  const stateOf = (id: string): CheckState => {
+    const command = staticReport.commands.find((c) => c.id === id);
+    return (command?.status ?? "missing") as CheckState;
+  };
+  const aggregate = (ids: string[]): CheckState =>
+    worst(ids.map((id) => stateOf(id)));
+
+  const unit = aggregate(UNIT_COMMANDS);
+  const lint = aggregate(LINT_COMMANDS);
+  const staticIds = staticReport.commands
+    .map((c) => c.id)
+    .filter((id) => !LINT_COMMANDS.includes(id) && !UNIT_COMMANDS.includes(id));
+  let staticState = aggregate(staticIds);
+  if (staticReport.findings.some((f) => f.severity === "error")) {
+    staticState = "fail";
+  } else if (
+    staticState === "pass" &&
+    staticReport.findings.some((f) => f.severity === "warn")
+  ) {
+    staticState = "warn";
+  }
+
+  const items = [
+    ...staticReport.commands.map((c) => ({
+      id: c.id,
+      status: c.status as CheckState,
+      detail: c.command,
+    })),
+    ...staticReport.findings.map((f) => ({
+      id: f.ruleId,
+      status: (f.severity === "error" ? "fail" : "warn") as CheckState,
+      detail: f.message,
+    })),
+    ...modelReport.invariants.map((inv) => ({
+      id: inv.id,
+      status: (inv.passed ? "pass" : "fail") as CheckState,
+      detail: inv.name,
+    })),
+  ];
+
+  return {
+    static: staticState,
+    lint,
+    unit,
+    invariants: modelReport.status as CheckState,
+    e2e: "missing",
+    items,
+  };
+}
+
+export function mergeChecks(
+  primary: ChecksEvidence,
+  secondary: ChecksEvidence,
+): ChecksEvidence {
+  const pick = (a: CheckState, b: CheckState): CheckState => worst([a, b]);
+  return {
+    static: pick(primary.static, secondary.static),
+    lint: pick(primary.lint, secondary.lint),
+    unit: pick(primary.unit, secondary.unit),
+    invariants: pick(primary.invariants, secondary.invariants),
+    e2e: pick(primary.e2e, secondary.e2e),
+    items: [...(primary.items ?? []), ...(secondary.items ?? [])],
+  };
+}
+
+export function summarizeGithubChecks(
+  checks: GhCheck[],
+  exclude: string[] = [],
+): ChecksEvidence {
+  const filtered = checks.filter((check) => {
+    const hay = `${check.workflow ?? ""} ${check.name ?? ""}`.toLowerCase();
+    return !exclude.some((ex) => ex && hay.includes(ex.toLowerCase()));
+  });
+  const groups: Record<
+    "static" | "lint" | "unit" | "invariants" | "e2e",
+    CheckState[]
+  > = {
+    static: [],
+    lint: [],
+    unit: [],
+    invariants: [],
+    e2e: [],
+  };
+  const items = filtered.map((check) => {
+    const state = mapBucket(check.bucket, check.state);
+    groups[categorizeCheck(check)].push(state);
+    return {
+      id: check.name ?? "check",
+      status: state,
+      detail: check.workflow,
+    };
+  });
+  return {
+    static: worst(groups.static),
+    lint: worst(groups.lint),
+    unit: worst(groups.unit),
+    invariants: worst(groups.invariants),
+    e2e: worst(groups.e2e),
+    items,
+  };
+}
+
+export async function fetchGithubChecks(
+  prNumber: number,
+  excludeChecks: string[] = [],
+  repo?: string,
+): Promise<ChecksEvidence> {
+  const args = [
+    "pr",
+    "checks",
+    String(prNumber),
+    "--json",
+    "name,state,bucket,workflow,link",
+  ];
+  if (repo) args.push("--repo", repo);
+  const res = await runCmd("gh", args, Deno.cwd());
+  if (!res.ok) {
+    return {
+      ...emptyChecks("missing"),
+      items: [{
+        id: "gh-pr-checks",
+        status: "missing",
+        detail: (res.stderr || res.stdout).trim().slice(0, 500),
+      }],
+    };
+  }
+  try {
+    return summarizeGithubChecks(
+      JSON.parse(res.stdout) as GhCheck[],
+      excludeChecks,
+    );
+  } catch (err) {
+    return {
+      ...emptyChecks("missing"),
+      items: [{
+        id: "gh-pr-checks",
+        status: "missing",
+        detail: `Unable to parse gh pr checks JSON: ${err}`,
+      }],
+    };
+  }
+}
+
+interface GhPrView {
+  number?: number;
+  title?: string;
+  url?: string;
+  author?: { login?: string };
+  headRefName?: string;
+  baseRefName?: string;
+  headRefOid?: string;
+  baseRefOid?: string;
+  files?: Array<{
+    path?: string;
+    additions?: number;
+    deletions?: number;
+    changeType?: string;
+  }>;
+}
+
+export async function fetchPrContext(
+  prNumber: number,
+  repo?: string,
+): Promise<{ context: PrEvidenceContext; files: ChangedFile[] }> {
+  const args = [
+    "pr",
+    "view",
+    String(prNumber),
+    "--json",
+    "number,title,url,author,headRefName,baseRefName,headRefOid,baseRefOid,files",
+  ];
+  if (repo) args.push("--repo", repo);
+  const res = await runCmd("gh", args, Deno.cwd());
+  if (!res.ok) {
+    throw new Error(
+      `gh pr view ${prNumber} failed: ${(res.stderr || res.stdout).trim()}`,
+    );
+  }
+  const data = JSON.parse(res.stdout) as GhPrView;
+  const files = (data.files ?? [])
+    .filter((f) => f.path)
+    .map((f) => ({
+      path: f.path as string,
+      additions: f.additions,
+      deletions: f.deletions,
+      changeType: f.changeType,
+    }));
+  return {
+    context: {
+      repository: repo,
+      prNumber: data.number ?? prNumber,
+      title: data.title,
+      url: data.url,
+      author: data.author?.login,
+      headBranch: data.headRefName,
+      baseBranch: data.baseRefName,
+      headSha: data.headRefOid ?? "",
+      baseSha: data.baseRefOid,
+    },
+    files,
+  };
+}
+
+async function localContext(
+  targetDir: string,
+  baseRef: string,
+): Promise<{ context: PrEvidenceContext; files: ChangedFile[] }> {
+  const head = await runCmd("git", ["rev-parse", "HEAD"], targetDir);
+  const branch = await runCmd(
+    "git",
+    ["rev-parse", "--abbrev-ref", "HEAD"],
+    targetDir,
+  );
+  const files = await listChangedFiles(targetDir, baseRef);
+  return {
+    context: {
+      headBranch: branch.ok ? branch.stdout.trim() : undefined,
+      baseBranch: baseRef.replace(/^origin\//, ""),
+      headSha: head.ok ? head.stdout.trim() : "",
+    },
+    files: files.map((path) => ({ path })),
+  };
+}
+
+async function readJsonIfExists<T>(path: string): Promise<T | null> {
+  try {
+    return JSON.parse(await Deno.readTextFile(path)) as T;
+  } catch {
+    return null;
+  }
+}
+
+function parsePerf(raw: unknown): PerformanceEvidence | null {
+  if (!raw || typeof raw !== "object") return null;
+  const obj = raw as Record<string, unknown>;
+  if (obj.performance && typeof obj.performance === "object") {
+    return parsePerf(obj.performance);
+  }
+  if (typeof obj.measured !== "boolean") {
+    if (obj.baseline && obj.current) {
+      return {
+        measured: true,
+        baseline: obj.baseline as PerformanceEvidence["baseline"],
+        current: obj.current as PerformanceEvidence["current"],
+        thresholds: obj.thresholds as PerformanceEvidence["thresholds"],
+      };
+    }
+    return null;
+  }
+  return raw as PerformanceEvidence;
+}
+
+interface EvidenceCliArgs {
+  pr?: number;
+  repo?: string;
+  base: string;
+  out: string;
+  evidenceDir: string;
+  checksJson?: string;
+  perfJson?: string;
+  uiJson?: string;
+  runUi: boolean;
+  runChecks: boolean;
+  buildGui: boolean;
+  excludeChecks: string[];
+  issues: string[];
+  json: boolean;
+}
+
+function parseArgs(argv: string[]): EvidenceCliArgs {
+  const args: EvidenceCliArgs = {
+    base: "origin/main",
+    out: "artifacts/pr-evidence.json",
+    evidenceDir: "artifacts/pr-evidence",
+    runUi: true,
+    runChecks: false,
+    buildGui: false,
+    excludeChecks: ["PR Evidence"],
+    issues: [],
+    json: false,
+  };
+  for (let i = 0; i < argv.length; i++) {
+    const flag = argv[i];
+    switch (flag) {
+      case "--pr":
+        args.pr = Number(argv[++i]);
+        break;
+      case "--repo":
+        args.repo = argv[++i];
+        break;
+      case "--base":
+        args.base = argv[++i];
+        break;
+      case "--out":
+        args.out = argv[++i];
+        break;
+      case "--evidence-dir":
+        args.evidenceDir = argv[++i];
+        break;
+      case "--checks-json":
+        args.checksJson = argv[++i];
+        break;
+      case "--perf-json":
+        args.perfJson = argv[++i];
+        break;
+      case "--ui-json":
+        args.uiJson = argv[++i];
+        break;
+      case "--skip-ui":
+        args.runUi = false;
+        break;
+      case "--run-checks":
+        args.runChecks = true;
+        break;
+      case "--build-gui":
+        args.buildGui = true;
+        break;
+      case "--exclude-check":
+        args.excludeChecks.push(argv[++i]);
+        break;
+      case "--issue":
+        args.issues.push(argv[++i]);
+        break;
+      case "--json":
+        args.json = true;
+        break;
+      case "--help":
+      case "-h":
+        printEvidenceHelp();
+        Deno.exit(0);
+        break;
+      default:
+        throw new Error(`Unknown option: ${flag}`);
+    }
+  }
+  return args;
+}
+
+function printEvidenceHelp(): void {
+  console.log(`PR Evidence Pack
+
+Usage:
+  deno task evidence [options]
+
+Options:
+  --pr <number>          Collect evidence for a GitHub PR (gh CLI)
+  --repo <owner/name>    Repository for gh commands
+  --base <ref>           Base ref for local diff (default: origin/main)
+  --out <path>           Evidence JSON path (default: artifacts/pr-evidence.json)
+  --evidence-dir <dir>   Also write artifacts/pr-evidence/pr-<n>.json
+  --checks-json <path>   Reuse static/lint/unit/E2E results
+  --perf-json <path>     Reuse performance baseline/current samples
+  --ui-json <path>       Reuse a FeatureMap UI regression report
+  --run-checks           Run fmt/lint/unit/static/invariant toolchains locally
+  --skip-ui              Do not run the visual gate
+  --build-gui            Build gui/dist when missing
+  --exclude-check <name> Ignore a GitHub check when summarizing (repeatable)
+  --issue <text>         Add a known unresolved issue (forces Tier 2)
+  --json                 Print evidence JSON to stdout`);
+}
+
+function summarizeChecks(checks: ChecksEvidence): string {
+  return (["static", "lint", "unit", "invariants", "e2e"] as const)
+    .map((key) => `${key}=${checks[key]}`)
+    .join(" ");
+}
+
+export async function main(argv: string[] = Deno.args): Promise<void> {
+  const args = parseArgs(argv);
+  const targetDir = resolve(Deno.cwd());
+  const featureMap = await loadFeatureMap();
+
+  let context: PrEvidenceContext;
+  let files: ChangedFile[];
+  if (args.pr !== undefined) {
+    const fetched = await fetchPrContext(args.pr, args.repo);
+    context = fetched.context;
+    files = fetched.files;
+  } else {
+    const local = await localContext(targetDir, args.base);
+    context = local.context;
+    files = local.files;
+  }
+
+  let checks: ChecksEvidence;
+  let checksLoaded = false;
+  if (args.checksJson) {
+    const raw = await readJsonIfExists<unknown>(resolve(args.checksJson));
+    const maybe = raw && typeof raw === "object"
+      ? (raw as { checks?: ChecksEvidence }).checks ?? raw as ChecksEvidence
+      : null;
+    checks = maybe && typeof maybe === "object" && "static" in maybe
+      ? maybe
+      : emptyChecks("missing");
+    checksLoaded = true;
+  } else {
+    checks = emptyChecks("missing");
+  }
+
+  if (args.pr !== undefined) {
+    const githubChecks = await fetchGithubChecks(
+      args.pr,
+      args.excludeChecks,
+      args.repo,
+    );
+    if (checksLoaded) {
+      const merged = mergeChecks(checks, githubChecks);
+      // GitHub is authoritative for E2E freshness: the bundle may have been
+      // captured while the runtime job was still pending.
+      merged.e2e = githubChecks.e2e;
+      checks = merged;
+    } else {
+      checks = githubChecks;
+    }
+    checksLoaded = true;
+  }
+
+  if (args.runChecks) {
+    const localChecks = await collectLocalChecks(targetDir);
+    checks = mergeChecks(checks, localChecks);
+  }
+
+  const perfRaw = args.perfJson
+    ? await readJsonIfExists<unknown>(resolve(args.perfJson))
+    : await readJsonIfExists<unknown>(
+      join(targetDir, "artifacts", "perf.json"),
+    );
+  const perf = parsePerf(perfRaw);
+
+  const touchesUiCandidate = files.some((f) => isUiFile(f.path, featureMap));
+
+  let ui: UiRegressionReport | undefined;
+  if (args.uiJson) {
+    ui = (await readJsonIfExists<UiRegressionReport>(
+      resolve(args.uiJson),
+    )) ?? undefined;
+  } else if (args.runUi && touchesUiCandidate) {
+    ui = await runUiRegression({
+      targetDir,
+      outDir: join(targetDir, "artifacts", "ui-regression"),
+      changedFiles: files.map((f) => f.path),
+      buildGui: args.buildGui,
+    });
+  }
+
+  const performance: PerformanceEvidence = perf ??
+    (files.some((f) => isPerfSensitiveFile(f.path, featureMap))
+      ? { measured: false, verdict: "unknown" }
+      : { measured: false, verdict: "not-applicable" });
+
+  const evidence = buildPrEvidence({
+    context,
+    changedFiles: files,
+    featureMap,
+    checks,
+    performance,
+    ui,
+    knownIssues: args.issues,
+  });
+
+  const outPath = resolve(args.out);
+  await Deno.mkdir(dirname(outPath), { recursive: true });
+  await Deno.writeTextFile(outPath, JSON.stringify(evidence, null, 2) + "\n");
+
+  if (evidence.context.prNumber !== undefined) {
+    const dir = resolve(args.evidenceDir);
+    await Deno.mkdir(dir, { recursive: true });
+    await Deno.writeTextFile(
+      join(dir, `pr-${evidence.context.prNumber}.json`),
+      JSON.stringify(evidence, null, 2) + "\n",
+    );
+  }
+
+  if (args.json) {
+    console.log(JSON.stringify(evidence, null, 2));
+  } else {
+    console.log("=== s3si.ts PR Evidence Pack ===");
+    console.log(
+      `PR:       ${
+        evidence.context.prNumber ? `#${evidence.context.prNumber}` : "(local)"
+      } ${evidence.context.title ?? ""}`,
+    );
+    console.log(`Head:     ${evidence.context.headSha.slice(0, 12)}`);
+    console.log(
+      `Changed:  ${files.length} files (${
+        evidence.changes.touchesUi ? "UI" : "no UI"
+      })`,
+    );
+    console.log(
+      `Features: ${evidence.risk.affectedFeatures.join(", ") || "(none)"}`,
+    );
+    console.log(`Checks:   ${summarizeChecks(checks)}`);
+    console.log(
+      `Perf:     ${evidence.risk.performance.verdict}${
+        evidence.risk.performance.regressions.length
+          ? ` (${evidence.risk.performance.regressions.join("; ")})`
+          : ""
+      }`,
+    );
+    if (ui) {
+      console.log(
+        `UI gate:  ${ui.status.toUpperCase()}${
+          ui.skippedReason ? ` — ${ui.skippedReason}` : ""
+        }`,
+      );
+    }
+    console.log(
+      `Verdict:  Tier ${evidence.risk.tier} — autoMergeEligible=${evidence.risk.autoMergeEligible}`,
+    );
+    for (const reason of evidence.risk.reasons) {
+      console.log(`  - ${reason}`);
+    }
+    console.log(`Evidence: ${outPath}`);
+  }
+}
+
+if (import.meta.main) {
+  await main();
+}

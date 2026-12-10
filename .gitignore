@@ -30,3 +30,6 @@ video-analyzer/live_next/*.log
 
 # Automated PR acceptance worktrees and run artifacts
 .accept/
+
+# Generated PR evidence packs and batch review hub
+/artifacts/
