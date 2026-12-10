@@ -115,17 +115,29 @@ Deno.test("feedback with a VOD goes to feedback-vod, otherwise feedback", async 
   assert(bucket.objects.has("feedback/2026-12-10/sample-87654321.json"));
 });
 
-Deno.test("a retry that adds a VOD is still a duplicate by sample_id", async () => {
+Deno.test("a later VOD upgrade is stored and stays idempotent", async () => {
   const { env, bucket } = setup();
-  await handleRequest(
-    post("/v1/feedback", feedback({ vod_url: "", vod_timestamp: "" })),
-    env,
-  );
-  const retry = await handleRequest(post("/v1/feedback", feedback()), env);
-  assertEquals(retry.status, 200);
-  assertEquals((await retry.json()).status, "duplicate");
+  const plain = feedback({ vod_url: "", vod_timestamp: "" });
+  const first = await handleRequest(post("/v1/feedback", plain), env);
+  assertEquals((await first.json()).status, "stored");
   assert(bucket.objects.has("feedback/2026-12-10/sample-12345678.json"));
-  assert(!bucket.objects.has("feedback-vod/2026-12-10/sample-12345678.json"));
+
+  // The user uploads the recording and adds the link to the same sample.
+  const upgrade = await handleRequest(post("/v1/feedback", feedback()), env);
+  assertEquals(upgrade.status, 200);
+  assertEquals((await upgrade.json()).status, "stored");
+  assert(bucket.objects.has("feedback-vod/2026-12-10/sample-12345678.json"));
+  // The older no-VOD object is kept rather than rewritten.
+  assert(bucket.objects.has("feedback/2026-12-10/sample-12345678.json"));
+
+  const repeat = await handleRequest(post("/v1/feedback", feedback()), env);
+  assertEquals((await repeat.json()).status, "duplicate");
+
+  // A later retry without a VOD must not overwrite the richer object.
+  const downgrade = await handleRequest(post("/v1/feedback", plain), env);
+  assertEquals((await downgrade.json()).status, "duplicate");
+  assert(bucket.objects.has("feedback-vod/2026-12-10/sample-12345678.json"));
+  assertEquals(bucket.objects.size, 2);
 });
 
 Deno.test("player names and unknown fields are rejected", async () => {

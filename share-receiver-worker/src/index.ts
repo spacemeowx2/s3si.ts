@@ -74,9 +74,10 @@ async function writeOnce(
   body: string,
   alternateKeys: string[] = [],
 ): Promise<{ duplicate: boolean }> {
-  // A feedback sample can move between feedback/ and feedback-vod/ when the
-  // user adds a VOD to a retry. Check both partitions so sample_id stays the
-  // one idempotency key regardless of which prefix the first attempt used.
+  // Callers choose which partitions form the idempotency set. A feedback
+  // upgrade (no VOD -> VOD) deliberately does not include the old feedback/
+  // object, so the richer report can be stored; a downgrade does include both
+  // and therefore stays a duplicate instead of rewriting history.
   for (const candidate of [key, ...alternateKeys]) {
     if (await bucket.head(candidate)) return { duplicate: true };
   }
@@ -201,12 +202,19 @@ export async function handleRequest(
   }
   const payload = checked.value;
   const day = dayOf(payload.created_at);
-  const prefix = payload.vod_url ? "feedback-vod" : "feedback";
-  const alternate = payload.vod_url ? "feedback" : "feedback-vod";
-  const key = `${prefix}/${day}/${payload.sample_id}.json`;
-  const result = await writeOnce(env.BUCKET, key, JSON.stringify(payload), [
-    `${alternate}/${day}/${payload.sample_id}.json`,
-  ]);
+  const base = `${day}/${payload.sample_id}.json`;
+  const hasVod = payload.vod_url !== "";
+  const key = `${hasVod ? "feedback-vod" : "feedback"}/${base}`;
+  // With a VOD, only the VOD partition is checked: this allows a user who
+  // first reported without a link to add it later. Without a VOD, both
+  // partitions are checked so a retry cannot overwrite the richer object.
+  const alternateKeys = hasVod ? [] : [`feedback-vod/${base}`];
+  const result = await writeOnce(
+    env.BUCKET,
+    key,
+    JSON.stringify(payload),
+    alternateKeys,
+  );
   return respond(200, {
     ok: true,
     status: result.duplicate ? "duplicate" : "stored",

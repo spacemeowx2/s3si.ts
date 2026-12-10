@@ -374,7 +374,11 @@ func (m *LiveManager) enrichAll() {
 			continue
 		}
 		if !settings.TelemetryEnabled {
-			m.matches.update(item.SampleID, func(rec *RecentMatch) { rec.Telemetry = "disabled" })
+			if _, ok := m.matches.update(item.SampleID, func(rec *RecentMatch) {
+				rec.Telemetry = "disabled"
+			}); ok {
+				m.matches.save()
+			}
 			continue
 		}
 		go m.sendTelemetry(item.SampleID)

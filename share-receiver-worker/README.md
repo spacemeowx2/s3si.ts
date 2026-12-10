@@ -89,6 +89,11 @@ Same shape, plus:
 `feedback-vod/YYYY-MM-DD/<sample_id>.json`; everything else goes to
 `feedback/YYYY-MM-DD/<sample_id>.json`.
 
+A sample can be upgraded: if the first report has no link and the user later
+adds a VOD for the same `sample_id`, the `feedback-vod/` object is written and
+the older `feedback/` object is kept. A retry without a VOD after that remains a
+duplicate and never overwrites the richer copy.
+
 ### Responses
 
 | Status                     | Meaning                                       |
