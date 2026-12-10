@@ -140,6 +140,17 @@ export type StepEvent = {
 };
 export type StepResult = { frame: FrameState; events: StepEvent[] };
 
+/**
+ * A battle session must survive a short HUD loss.  Ink explosions, specials,
+ * camera swoops and cutscene transitions hide the whole HUD for up to ~1.5 s;
+ * the HMM may decode `idle` for those frames, but that is not a battle end.
+ * Only a sustained loss this long may close the session.  Explicit menu /
+ * finish / result observations still close it immediately.
+ */
+export const SESSION_HUD_LOSS_GRACE_SECONDS = 2.0;
+/** Guards 10 Hz timestamps such as 2.0 - 0.0 = 2.0000000000000004. */
+const TIME_EPSILON = 1e-6;
+
 const FEED_GAP_SECONDS = 5.0;
 /**
  * A new feed row must be seen for this long before it counts.  The opening
@@ -210,9 +221,19 @@ function sharesGlyph(name: string, others: Set<string>): boolean {
  * invents extra glyphs).  Returns null when no frame produced a name.
  */
 function bestVictim(row: OpenFeedRow): string | null {
+  const entries = [...row.victimHits.values()];
+  // A stable multi-glyph spelling outranks a run of single-glyph OCR noise
+  // even when the noise was read more often.  A one-glyph reading is the most
+  // common failure mode (a cropped card or a bright pixel run) and confidence
+  // does not help: the recogniser is just as sure about `A` as about the name.
+  // Keep a single-glyph candidate only when it is the only evidence.
+  const stable = entries.filter((entry) =>
+    [...entry.raw].length >= 2 && entry.hits >= 2
+  );
+  const pool = stable.length ? stable : entries;
   let best: string | null = null;
   let bestHits = 0;
-  for (const entry of row.victimHits.values()) {
+  for (const entry of pool) {
     if (
       entry.hits > bestHits || (entry.hits === bestHits && best !== null &&
         [...entry.raw].length > [...best].length)
@@ -495,7 +516,17 @@ type OpenFeedRow = {
    * must not mint a kill; a real replacement card persists for seconds.
    */
   pendingDiff:
-    | { key: string; raw: string; firstT: number; hits: number }
+    | {
+      key: string;
+      raw: string;
+      firstT: number;
+      hits: number;
+      /**
+       * The first reading arrived after a visible gap with a different card
+       * signature, so a second reading is a replacement card, not OCR noise.
+       */
+      changedVisual: boolean;
+    }
     | null;
 };
 
@@ -669,18 +700,44 @@ class FeedTracker {
         continue;
       }
       const match = this.#open[openIndex];
+      const textScore = this.#textScore(row.victim, row.key, match);
+      const hashChanged = row.hash !== undefined && row.hash !== 0 &&
+        match.hash !== null && match.hash !== 0 && row.hash !== match.hash;
+      const gapSinceSeen = t - match.lastT;
+      const stableBest = bestVictim(match);
+      // One-glyph noise on an unchanged visual card never wins over a stable
+      // multi-glyph spelling, no matter how often the recogniser repeats it.
+      const singleGlyphNoise = row.victim !== "" &&
+        [...row.victim].length === 1 &&
+        stableBest !== null && [...stableBest].length >= 2 && !hashChanged;
+      if (singleGlyphNoise) {
+        match.pendingDiff = null;
+        match.lastT = t;
+        continue;
+      }
       // A readable name that is unrelated to the open card is a *replacement*
-      // candidate, not OCR noise.  Require a second consecutive reading before
-      // promoting it, so a one-frame garble cannot mint a kill.
-      if (
-        row.victim && match.victims.size > 0 &&
-        this.#textScore(row.victim, row.key, match) < 0.35 &&
-        !sharesGlyph(row.victim, match.victims)
-      ) {
-        // An already-counted, still-young card: the new name is OCR noise.
+      // candidate, not OCR noise.  The same is true for a visually different
+      // card at the same slot after a short fade: a double kill can put the
+      // second card at the slot the first one just vacated.  Require a second
+      // consecutive reading before promoting it, so a one-frame garble cannot
+      // mint a kill.
+      const differentName = row.victim !== "" && match.victims.size > 0 &&
+        textScore < 0.35 && !sharesGlyph(row.victim, match.victims);
+      const pendingReplacement = hashChanged &&
+        match.pendingDiff?.changedVisual === true;
+      const changedCard = row.victim !== "" &&
+        ((hashChanged && gapSinceSeen >= 0.45 && textScore < 0.9) ||
+          (pendingReplacement && textScore < 0.9));
+      if (differentName || changedCard) {
+        // An already-counted, still-young card: the new name is OCR noise
+        // unless the visual card itself changed after a visible gap.
+        const replacementEvidence = hashChanged &&
+          (gapSinceSeen >= 0.45 ||
+            (match.pendingDiff?.changedVisual === true));
         if (
           match.emitted &&
-          t - match.firstT < REPLACEMENT_MIN_AGE_SECONDS
+          t - match.firstT < REPLACEMENT_MIN_AGE_SECONDS &&
+          !replacementEvidence
         ) {
           match.pendingDiff = null;
           match.lastT = t;
@@ -711,6 +768,7 @@ class FeedTracker {
             raw: row.feed.victim ?? row.victim,
             firstT: t,
             hits: 1,
+            changedVisual: hashChanged && gapSinceSeen >= 0.45,
           };
           match.lastT = t;
           continue;
@@ -851,6 +909,8 @@ export class OnlineFusion {
   #nextSessionId = 0;
   #nextDeathId = 0;
   #pendingSessionStart: number | null = null;
+  /** First frame of the current HUD-loss run, while a session is open. */
+  #hudLossSince: number | null = null;
   #pendingDeathStart: number | null = null;
   #death: EpisodeInfo | null = null;
   #deathConfidences: number[] = [];
@@ -913,10 +973,15 @@ export class OnlineFusion {
         this.#trimSessions();
       }
     }
+    const explicitEnd = boolValue(frame.menu) === true ||
+      boolValue(frame.result_screen) === true ||
+      boolValue(frame.finish_banner) === true;
+    let hudLossHeld = false;
     if (this.#session !== null) {
       if (state !== "idle") {
         this.#session.end = frame.t;
-      } else {
+        this.#hudLossSince = null;
+      } else if (explicitEnd) {
         events.push({
           type: "session_end",
           t: frame.t,
@@ -924,46 +989,86 @@ export class OnlineFusion {
         });
         this.#closeDeath(frame.t, events);
         this.#session = null;
+        this.#hudLossSince = null;
+      } else {
+        // No explicit end-screen evidence: this is a HUD loss (ink, special,
+        // camera cut).  Hold the battle through short losses instead of
+        // splitting it, which would reset the live K/D counters downstream.
+        this.#hudLossSince ??= frame.t;
+        if (
+          frame.t - this.#hudLossSince + TIME_EPSILON >=
+            SESSION_HUD_LOSS_GRACE_SECONDS
+        ) {
+          events.push({
+            type: "session_end",
+            t: frame.t,
+            session_id: this.#session.id,
+          });
+          this.#closeDeath(frame.t, events);
+          this.#session = null;
+          this.#hudLossSince = null;
+        } else {
+          hudLossHeld = true;
+        }
       }
+    } else {
+      this.#hudLossSince = null;
     }
 
-    const isDead = DEAD_STATES.has(state) && this.#session !== null;
-    if (isDead) {
+    const finishNow = boolValue(frame.finish_banner) === true ||
+      boolValue(frame.result_screen) === true;
+    if (finishNow) {
+      // The battle ended while the death card was still up: close the episode
+      // at the end-screen timestamp instead of letting a stale gap timer keep
+      // `death.duration` open through the result screen.
+      this.#closeDeath(frame.t, events);
+      this.#pendingDeathStart = null;
+      this.#deathGapStart = null;
+    } else if (hudLossHeld) {
+      // A HUD loss is unknown evidence, not a respawn.  Keep the open death
+      // episode and its confidence tail intact until live/dead evidence
+      // returns or the loss passes the session grace.
+      this.#pendingDeathStart = null;
       this.#deathGapStart = null;
     } else {
-      this.#pendingDeathStart = null;
-    }
-    if (isDead && this.#death === null) {
-      if (this.#pendingDeathStart === null) {
-        this.#pendingDeathStart = frame.t;
-      } else {
-        const start = this.#pendingDeathStart;
-        this.#pendingDeathStart = null;
-        this.#death = {
-          id: this.#nextDeathId++,
-          session_id: this.#currentSessionId(),
-          start,
-          end: frame.t,
-          confidence: deadPosterior,
-        };
-        this.#deathConfidences = [deadPosterior];
-        events.push({
-          type: "death_start",
-          t: start,
-          session_id: this.#currentSessionId(),
-          episode_id: this.#death.id,
-          posterior: Math.round(deadPosterior * 10000) / 10000,
-        });
-      }
-    } else if (isDead && this.#death !== null) {
-      this.#death.end = frame.t;
-      this.#deathConfidences.push(deadPosterior);
-    } else if (!isDead && this.#death !== null) {
-      if (this.#deathGapStart === null) {
-        this.#deathGapStart = frame.t;
-      } else if (frame.t - this.#deathGapStart >= DEATH_GAP_SECONDS) {
-        this.#closeDeath(this.#deathGapStart, events);
+      const isDead = DEAD_STATES.has(state) && this.#session !== null;
+      if (isDead) {
         this.#deathGapStart = null;
+      } else {
+        this.#pendingDeathStart = null;
+      }
+      if (isDead && this.#death === null) {
+        if (this.#pendingDeathStart === null) {
+          this.#pendingDeathStart = frame.t;
+        } else {
+          const start = this.#pendingDeathStart;
+          this.#pendingDeathStart = null;
+          this.#death = {
+            id: this.#nextDeathId++,
+            session_id: this.#currentSessionId(),
+            start,
+            end: frame.t,
+            confidence: deadPosterior,
+          };
+          this.#deathConfidences = [deadPosterior];
+          events.push({
+            type: "death_start",
+            t: start,
+            session_id: this.#currentSessionId(),
+            episode_id: this.#death.id,
+            posterior: Math.round(deadPosterior * 10000) / 10000,
+          });
+        }
+      } else if (isDead && this.#death !== null) {
+        this.#death.end = frame.t;
+        this.#deathConfidences.push(deadPosterior);
+      } else if (!isDead && this.#death !== null) {
+        if (this.#deathGapStart === null) {
+          this.#deathGapStart = frame.t;
+        } else if (frame.t - this.#deathGapStart >= DEATH_GAP_SECONDS) {
+          this.#closeDeath(this.#deathGapStart, events);
+          this.#deathGapStart = null;
+        }
       }
     }
 
@@ -1062,6 +1167,7 @@ export class OnlineFusion {
     // Close any open death even if the session index was already cleared.
     this.#closeDeath(t, events);
     this.#pendingSessionStart = null;
+    this.#hudLossSince = null;
     this.#pendingDeathStart = null;
     this.#deathGapStart = null;
     // The forced close is an authoritative idle observation.  Leaving the old

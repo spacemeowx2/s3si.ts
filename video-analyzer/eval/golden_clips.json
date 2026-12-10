@@ -1,0 +1,216 @@
+{
+  "schema_version": 1,
+  "description": "Golden live-analyzer clips. Media is resolved from an env var, a local path, then the LAN host. A clip without local media is reported as missing_local_media, never as a pass.",
+  "required_languages": ["zh-Hans", "zh-Hant", "ja", "en"],
+  "required_modes": ["splat_zones", "tower_control", "rainmaker", "clam_blitz"],
+  "clips": [
+    {
+      "id": "m1129",
+      "match_id": "2026-11-29_07-04-37",
+      "language": "ja",
+      "mode": "turf_war",
+      "status": "ready",
+      "truth": "video-analyzer/eval/truth/2026-11-29_07-04-37.json",
+      "expected": { "kills": 12, "assists": null, "deaths": 7 },
+      "media": {
+        "env": "S3SI_GOLDEN_M1129",
+        "local": ["recordings/2026-11-29 07-04-37.mkv"],
+        "lan": ["SpaceI5-950/recordings/2026-11-29 07-04-37.mkv"],
+        "duration_s": 420
+      },
+      "note": "In-sample HMM/context; full 2 Hz event annotation. Wiring check, not generalization."
+    },
+    {
+      "id": "m0536",
+      "match_id": "2026-11-27_05-36-09",
+      "language": "ja",
+      "mode": "unknown",
+      "status": "ready",
+      "truth": "video-analyzer/eval/truth/2026-11-27_05-36-09.json",
+      "expected": { "kills": 10, "assists": null, "deaths": 7 },
+      "media": {
+        "env": "S3SI_GOLDEN_M0536",
+        "local": ["recordings/2026-11-27 05-36-09.mkv"],
+        "lan": ["SpaceI5-950/recordings/2026-11-27 05-36-09.mkv"],
+        "duration_s": 330
+      },
+      "note": "Cleanest held-out match for both context and HMM."
+    },
+    {
+      "id": "m0810",
+      "match_id": "2026-11-26_08-10-18",
+      "language": "ja",
+      "mode": "unknown",
+      "status": "ready",
+      "truth": "video-analyzer/eval/truth/2026-11-26_08-10-18.json",
+      "expected": { "kills": 9, "assists": null, "deaths": 8 },
+      "media": {
+        "env": "S3SI_GOLDEN_M0810",
+        "local": ["recordings/2026-11-26 08-10-18.mkv"],
+        "lan": ["SpaceI5-950/recordings/2026-11-26 08-10-18.mkv"],
+        "duration_s": 400
+      },
+      "note": "Held-out HMM; count-level truth. Previously missed one kill."
+    },
+    {
+      "id": "m0643",
+      "match_id": "2026-11-26_06-43-18",
+      "language": "zh-Hans",
+      "mode": "unknown",
+      "status": "ready",
+      "truth": "video-analyzer/eval/truth/2026-11-26_06-43-18.json",
+      "expected": { "kills": 9, "assists": null, "deaths": 9 },
+      "media": {
+        "env": "S3SI_GOLDEN_M0643",
+        "local": ["recordings/2026-11-26 06-43-18.mkv"],
+        "lan": ["SpaceI5-950/recordings/2026-11-26 06-43-18.mkv"],
+        "duration_s": 560
+      },
+      "note": "Held-out HMM, shifted/multi-session. Historical failure case."
+    },
+    {
+      "id": "golden-sz-zh",
+      "match_id": null,
+      "language": "zh-Hans",
+      "mode": "splat_zones",
+      "status": "planned",
+      "truth": null,
+      "expected": { "kills": null, "assists": null, "deaths": null },
+      "media": {
+        "env": "S3SI_GOLDEN_SZ_ZH",
+        "local": ["recordings/golden/splat-zones-zh.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/splat-zones-zh.mkv"],
+        "duration_s": null
+      },
+      "note": "Corpus slot: Splat Zones, Simplified Chinese. Annotate into video-analyzer/eval/truth/golden/."
+    },
+    {
+      "id": "golden-sz-ja",
+      "match_id": null,
+      "language": "ja",
+      "mode": "splat_zones",
+      "status": "planned",
+      "truth": null,
+      "expected": { "kills": null, "assists": null, "deaths": null },
+      "media": {
+        "env": "S3SI_GOLDEN_SZ_JA",
+        "local": ["recordings/golden/splat-zones-ja.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/splat-zones-ja.mkv"],
+        "duration_s": null
+      },
+      "note": "Corpus slot: Splat Zones, Japanese."
+    },
+    {
+      "id": "golden-sz-en",
+      "match_id": null,
+      "language": "en",
+      "mode": "splat_zones",
+      "status": "planned",
+      "truth": null,
+      "expected": { "kills": null, "assists": null, "deaths": null },
+      "media": {
+        "env": "S3SI_GOLDEN_SZ_EN",
+        "local": ["recordings/golden/splat-zones-en.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/splat-zones-en.mkv"],
+        "duration_s": null
+      },
+      "note": "Corpus slot: Splat Zones, English."
+    },
+    {
+      "id": "golden-tc-zh",
+      "match_id": null,
+      "language": "zh-Hans",
+      "mode": "tower_control",
+      "status": "planned",
+      "truth": null,
+      "expected": { "kills": null, "assists": null, "deaths": null },
+      "media": {
+        "env": "S3SI_GOLDEN_TC_ZH",
+        "local": ["recordings/golden/tower-control-zh.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/tower-control-zh.mkv"],
+        "duration_s": null
+      },
+      "note": "Corpus slot: Tower Control, Simplified Chinese."
+    },
+    {
+      "id": "golden-tc-ja",
+      "match_id": null,
+      "language": "ja",
+      "mode": "tower_control",
+      "status": "planned",
+      "truth": null,
+      "expected": { "kills": null, "assists": null, "deaths": null },
+      "media": {
+        "env": "S3SI_GOLDEN_TC_JA",
+        "local": ["recordings/golden/tower-control-ja.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/tower-control-ja.mkv"],
+        "duration_s": null
+      },
+      "note": "Corpus slot: Tower Control, Japanese."
+    },
+    {
+      "id": "golden-rm-zht",
+      "match_id": null,
+      "language": "zh-Hant",
+      "mode": "rainmaker",
+      "status": "planned",
+      "truth": null,
+      "expected": { "kills": null, "assists": null, "deaths": null },
+      "media": {
+        "env": "S3SI_GOLDEN_RM_ZHT",
+        "local": ["recordings/golden/rainmaker-zh-hant.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/rainmaker-zh-hant.mkv"],
+        "duration_s": null
+      },
+      "note": "Corpus slot: Rainmaker, Traditional Chinese."
+    },
+    {
+      "id": "golden-rm-en",
+      "match_id": null,
+      "language": "en",
+      "mode": "rainmaker",
+      "status": "planned",
+      "truth": null,
+      "expected": { "kills": null, "assists": null, "deaths": null },
+      "media": {
+        "env": "S3SI_GOLDEN_RM_EN",
+        "local": ["recordings/golden/rainmaker-en.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/rainmaker-en.mkv"],
+        "duration_s": null
+      },
+      "note": "Corpus slot: Rainmaker, English."
+    },
+    {
+      "id": "golden-cb-zh",
+      "match_id": null,
+      "language": "zh-Hans",
+      "mode": "clam_blitz",
+      "status": "planned",
+      "truth": null,
+      "expected": { "kills": null, "assists": null, "deaths": null },
+      "media": {
+        "env": "S3SI_GOLDEN_CB_ZH",
+        "local": ["recordings/golden/clam-blitz-zh.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/clam-blitz-zh.mkv"],
+        "duration_s": null
+      },
+      "note": "Corpus slot: Clam Blitz, Simplified Chinese."
+    },
+    {
+      "id": "golden-cb-ja",
+      "match_id": null,
+      "language": "ja",
+      "mode": "clam_blitz",
+      "status": "planned",
+      "truth": null,
+      "expected": { "kills": null, "assists": null, "deaths": null },
+      "media": {
+        "env": "S3SI_GOLDEN_CB_JA",
+        "local": ["recordings/golden/clam-blitz-ja.mkv"],
+        "lan": ["SpaceI5-950/recordings/golden/clam-blitz-ja.mkv"],
+        "duration_s": null
+      },
+      "note": "Corpus slot: Clam Blitz, Japanese."
+    }
+  ]
+}
