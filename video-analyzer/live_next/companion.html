@@ -1,0 +1,1999 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    >
+    <meta name="theme-color" content="#070a11">
+    <meta name="robots" content="noindex, nofollow">
+    <title>s3si · Companion</title>
+    <style>
+    :root {
+      color-scheme: dark;
+      --bg: #070a11;
+      --panel: rgba(18, 25, 39, 0.82);
+      --panel-2: rgba(26, 35, 53, 0.7);
+      --line: rgba(126, 152, 207, 0.15);
+      --line-strong: rgba(126, 152, 207, 0.26);
+      --ink: #f3f7ff;
+      --ink-2: #aab6d2;
+      --ink-3: #6d7b9c;
+      --pos: #7dff9e;
+      --pos-2: #39d8ff;
+      --neg: #ff5f7e;
+      --neg-2: #ff2e88;
+      --warn: #ffc247;
+      --radius: 16px;
+      --shadow: 0 16px 44px rgba(0, 0, 0, 0.42);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display",
+        "Hiragino Sans", "Noto Sans JP", "Segoe UI", system-ui, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html,
+    body {
+      margin: 0;
+      min-height: 100%;
+      background: var(--bg);
+      color: var(--ink);
+      overscroll-behavior: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      min-height: 100dvh;
+      padding: max(10px, env(safe-area-inset-top))
+        max(10px, env(safe-area-inset-right))
+        max(12px, env(safe-area-inset-bottom))
+        max(10px, env(safe-area-inset-left));
+      background:
+        radial-gradient(1100px 620px at 50% -18%, rgba(57, 216, 255, 0.12),
+        transparent 62%),
+        radial-gradient(900px 520px at 6% 108%, rgba(125, 255, 158, 0.07),
+        transparent 60%),
+        linear-gradient(180deg, #090d17 0%, #05070c 100%);
+    }
+
+    body::before {
+      content: "";
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      opacity: 0.35;
+      background-image:
+        radial-gradient(rgba(255, 255, 255, 0.045) 1px, transparent 1px),
+        radial-gradient(rgba(255, 255, 255, 0.03) 1px, transparent 1px);
+      background-size: 7px 7px, 11px 11px;
+      background-position: 0 0, 3px 5px;
+      mask-image: linear-gradient(180deg, rgba(0, 0, 0, 0.6), transparent 70%);
+    }
+
+    .screen {
+      position: relative;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      width: 100%;
+      max-width: 1280px;
+      min-height: calc(100dvh - 22px);
+      margin: 0 auto;
+    }
+
+    /* ------------------------------------------------------ broadcast bar */
+    .broadcast {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 7px 12px;
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.035), transparent 60%),
+        rgba(12, 17, 28, 0.78);
+      box-shadow: var(--shadow);
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: 0.02em;
+      white-space: nowrap;
+    }
+
+    .brand small {
+      color: var(--ink-3);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+    }
+
+    .clock-wrap {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      white-space: nowrap;
+    }
+
+    .clock-label {
+      color: var(--ink-3);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+    }
+
+    .clock {
+      font-size: 21px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.02em;
+    }
+
+    .spacer {
+      flex: 1;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 9px;
+      border-radius: 999px;
+      border: 1px solid var(--line);
+      background: rgba(16, 22, 36, 0.72);
+      color: var(--ink-2);
+      font-size: 10px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--ink-3);
+      box-shadow: 0 0 0 3px rgba(109, 123, 156, 0.14);
+      transition: background 0.2s, box-shadow 0.2s;
+    }
+
+    .pill.online .dot {
+      background: var(--pos);
+      box-shadow: 0 0 0 3px rgba(125, 255, 158, 0.16);
+    }
+    .pill.connecting .dot {
+      background: var(--warn);
+      animation: blink 1.1s ease-in-out infinite;
+    }
+    .pill.offline .dot {
+      background: var(--neg);
+      box-shadow: 0 0 0 3px rgba(255, 95, 126, 0.16);
+    }
+    .pill.online {
+      color: #d3ffe2;
+    }
+    .pill.connecting {
+      color: #ffe4a8;
+    }
+
+    @keyframes blink {
+      50% {
+        opacity: 0.25;
+      }
+    }
+
+    .icon-btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 5px;
+      min-height: 30px;
+      padding: 0 9px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: rgba(16, 22, 36, 0.72);
+      color: var(--ink-2);
+      font: inherit;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .icon-btn:active {
+      transform: scale(0.97);
+    }
+    .icon-btn:focus-visible {
+      outline: 2px solid var(--pos-2);
+      outline-offset: 2px;
+    }
+
+    /* Objective / ranked score tug-of-war, hidden when absent. */
+    .objective {
+      display: flex;
+      flex: 1 1 100%;
+      align-items: center;
+      gap: 9px;
+      padding: 5px 11px;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      background: rgba(9, 13, 21, 0.55);
+      font-size: 11px;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+    }
+    .objective[hidden] {
+      display: none;
+    }
+    .objective .obj-side {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 5px;
+      white-space: nowrap;
+    }
+    .objective .obj-side i {
+      color: var(--ink-3);
+      font-size: 9px;
+      font-style: normal;
+      letter-spacing: 0.08em;
+    }
+    .objective .ours b {
+      color: var(--pos-2);
+    }
+    .objective .theirs b {
+      color: var(--neg);
+    }
+    .obj-track {
+      position: relative;
+      flex: 1;
+      height: 8px;
+      border-radius: 99px;
+      background: linear-gradient(
+        90deg,
+        rgba(57, 216, 255, 0.18),
+        rgba(255, 95, 126, 0.18)
+      );
+      overflow: hidden;
+    }
+    .obj-fill {
+      position: absolute;
+      inset: 0 auto 0 0;
+      width: 50%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, #39d8ff, #7dff9e);
+      transition: width 0.3s ease;
+    }
+    .obj-marker {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #fff;
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 10px rgba(255, 255, 255, 0.7);
+      transition: left 0.3s ease;
+    }
+
+    /* --------------------------------------------------------- 4v4 alive */
+    .alive-card {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 6px 12px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: rgba(14, 20, 32, 0.72);
+    }
+
+    .alive-tag {
+      color: var(--ink-3);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .alive-side {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex: 1;
+    }
+    .alive-side.theirs {
+      justify-content: flex-end;
+    }
+    .alive-side .side-name {
+      color: var(--ink-3);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.08em;
+      white-space: nowrap;
+    }
+    .alive-side b {
+      font-size: 18px;
+      font-weight: 800;
+      font-variant-numeric: tabular-nums;
+      line-height: 1;
+    }
+    .alive-side.ours b {
+      color: var(--pos);
+    }
+    .alive-side.theirs b {
+      color: var(--neg);
+    }
+    .alive-vs {
+      color: var(--ink-3);
+      font-size: 9px;
+      font-weight: 800;
+      letter-spacing: 0.12em;
+    }
+
+    .alive-dots {
+      display: flex;
+      gap: 4px;
+    }
+    .alive-dots i {
+      width: 9px;
+      height: 9px;
+      border-radius: 50%;
+      border: 1px solid var(--line-strong);
+      background: rgba(126, 152, 207, 0.1);
+      transition: background 0.2s, box-shadow 0.2s, border-color 0.2s;
+    }
+    .alive-dots.ours i.on {
+      border-color: transparent;
+      background: var(--pos);
+      box-shadow: 0 0 8px rgba(125, 255, 158, 0.5);
+    }
+    .alive-dots.theirs i.on {
+      border-color: transparent;
+      background: var(--neg);
+      box-shadow: 0 0 8px rgba(255, 95, 126, 0.5);
+    }
+
+    /* --------------------------------------------------------- main stack */
+    main {
+      display: flex;
+      flex: 1;
+      flex-direction: column;
+      gap: 9px;
+      min-height: 0;
+    }
+
+    .advantage-card {
+      display: flex;
+      flex: 1 1 auto;
+      flex-direction: column;
+      min-height: 260px;
+      padding: 10px 12px 7px;
+      border: 1px solid var(--line);
+      border-radius: var(--radius);
+      background:
+        radial-gradient(620px 280px at 100% 0%, rgba(57, 216, 255, 0.08),
+        transparent 68%),
+        radial-gradient(520px 260px at 0% 100%, rgba(125, 255, 158, 0.05),
+        transparent 62%),
+        linear-gradient(180deg, rgba(23, 32, 49, 0.9), rgba(10, 14, 23, 0.92));
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    .adv-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 8px 14px;
+      flex-wrap: wrap;
+    }
+
+    .adv-title {
+      display: flex;
+      align-items: baseline;
+      gap: 8px;
+      min-width: 0;
+    }
+
+    .eyebrow {
+      color: var(--ink-3);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.16em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    #advantage-title {
+      margin: 0;
+      font-size: clamp(19px, 2.8vh, 27px);
+      font-weight: 800;
+      letter-spacing: -0.01em;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    #advantage-title.positive {
+      color: var(--pos);
+    }
+    #advantage-title.negative {
+      color: var(--neg);
+    }
+    #advantage-title.even {
+      color: var(--ink);
+    }
+
+    .view-switch {
+      display: flex;
+      gap: 2px;
+      padding: 3px;
+      border: 1px solid var(--line);
+      border-radius: 999px;
+      background: rgba(8, 12, 20, 0.55);
+    }
+    .view-switch button {
+      padding: 4px 9px;
+      border: 0;
+      border-radius: 999px;
+      background: transparent;
+      color: var(--ink-3);
+      font: inherit;
+      font-size: 10px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .view-switch button.active {
+      background: rgba(125, 255, 158, 0.14);
+      color: var(--pos);
+    }
+    .view-switch button:focus-visible {
+      outline: 2px solid var(--pos-2);
+      outline-offset: 1px;
+    }
+
+    .adv-plot {
+      position: relative;
+      flex: 1;
+      min-height: 0;
+      margin-top: 2px;
+    }
+    #chart {
+      position: absolute;
+      inset: 0;
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    .adv-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-top: 2px;
+      color: var(--ink-3);
+      font-size: 9px;
+      font-weight: 600;
+    }
+    .adv-sub {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .chart-legend {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      white-space: nowrap;
+    }
+    .chart-legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .chart-legend i {
+      width: 12px;
+      height: 3px;
+      border-radius: 2px;
+      background: currentColor;
+    }
+    .chart-legend .pos {
+      color: var(--pos);
+    }
+    .chart-legend .neg {
+      color: var(--neg);
+    }
+    .chart-legend .aux {
+      color: #9fb4ff;
+    }
+    .chart-legend .team {
+      color: var(--pos-2);
+    }
+
+    /* ------------------------------------------------------- compact stats */
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 8px;
+      flex: none;
+    }
+
+    .stat {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-height: 84px;
+      padding: 9px 11px;
+      border: 1px solid var(--line);
+      border-radius: 13px;
+      background:
+        linear-gradient(180deg, rgba(255, 255, 255, 0.025), transparent 60%),
+        var(--panel);
+      overflow: hidden;
+    }
+
+    .stat-label {
+      color: var(--ink-3);
+      font-size: 9px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+
+    .stat-value {
+      display: flex;
+      align-items: baseline;
+      gap: 5px;
+      font-size: clamp(30px, 6.2vh, 58px);
+      font-weight: 800;
+      line-height: 1;
+      letter-spacing: -0.04em;
+      font-variant-numeric: tabular-nums;
+    }
+    .stat-value i {
+      color: var(--ink-3);
+      font-size: 0.55em;
+      font-style: normal;
+      font-weight: 400;
+    }
+    .stat.personal .stat-value b:first-child {
+      color: var(--pos);
+    }
+    .stat.personal .stat-value b:last-child {
+      color: var(--neg);
+    }
+    .stat.team .stat-value b:first-child {
+      color: var(--pos-2);
+    }
+    .stat.team .stat-value b:last-child {
+      color: var(--warn);
+    }
+    .stat.streak .stat-value {
+      font-size: clamp(20px, 3.8vh, 34px);
+      letter-spacing: 0;
+    }
+    .stat.streak .stat-value.alive {
+      color: var(--pos);
+    }
+    .stat.streak .stat-value.dead {
+      color: var(--neg);
+    }
+    .stat.streak .stat-value.idle {
+      color: var(--ink-2);
+    }
+
+    .stat-sub {
+      color: var(--ink-3);
+      font-size: 10px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 0 3px;
+      color: var(--ink-3);
+      font-size: 9px;
+    }
+    .foot .lock-on {
+      color: var(--pos);
+    }
+
+    /* -------------------------------------------------- tablet landscape */
+    @media (orientation: landscape) and (min-width: 720px) and (min-height: 521px) {
+      body {
+        padding: 14px 18px;
+      }
+      .screen {
+        height: calc(100dvh - 28px);
+        min-height: 0;
+        gap: 10px;
+      }
+      .advantage-card {
+        min-height: 0;
+      }
+      .stats-strip .stat {
+        min-height: 96px;
+      }
+      .stat-value {
+        font-size: clamp(40px, 7.2vh, 64px);
+      }
+      .stat.streak .stat-value {
+        font-size: clamp(26px, 4.4vh, 40px);
+      }
+      .alive-card {
+        padding: 7px 16px;
+      }
+      .alive-side b {
+        font-size: 22px;
+      }
+      .alive-dots i {
+        width: 11px;
+        height: 11px;
+      }
+    }
+
+    /* ------------------------------------------------- mobile landscape */
+    @media (orientation: landscape) and (max-height: 520px) {
+      body {
+        padding: 6px 8px;
+      }
+      .screen {
+        display: grid;
+        grid-template-columns: minmax(218px, 0.72fr) minmax(0, 1.28fr);
+        grid-template-rows: auto minmax(0, 1fr);
+        grid-template-areas:
+          "header header"
+          "side chart";
+        gap: 6px 8px;
+        min-height: calc(100dvh - 12px);
+        height: calc(100dvh - 12px);
+      }
+      .broadcast {
+        grid-area: header;
+        padding: 5px 9px;
+        gap: 5px 10px;
+        border-radius: 10px;
+      }
+      .brand {
+        font-size: 12px;
+      }
+      .clock {
+        font-size: 17px;
+      }
+      .alive-card {
+        padding: 4px 8px;
+        border-radius: 9px;
+      }
+      .alive-side b {
+        font-size: 15px;
+      }
+      .alive-dots i {
+        width: 7px;
+        height: 7px;
+      }
+      .alive-tag,
+      .alive-side .side-name {
+        display: none;
+      }
+      .objective {
+        padding: 3px 8px;
+        font-size: 10px;
+      }
+      main {
+        display: contents;
+      }
+      .alive-card {
+        grid-area: side;
+        align-self: start;
+      }
+      .advantage-card {
+        grid-area: chart;
+        min-height: 0;
+        padding: 7px 9px 5px;
+      }
+      .stats-strip {
+        grid-area: side;
+        align-self: end;
+        grid-template-columns: 1fr;
+        grid-template-rows: repeat(3, minmax(0, 1fr));
+        gap: 5px;
+        min-height: 0;
+      }
+      .stat {
+        min-height: 0;
+        padding: 5px 9px;
+        border-radius: 10px;
+      }
+      .stat-value {
+        font-size: clamp(24px, 8vh, 40px);
+      }
+      .stat.streak .stat-value {
+        font-size: clamp(18px, 5vh, 26px);
+      }
+      .stat-sub {
+        font-size: 9px;
+      }
+      .adv-head {
+        gap: 4px 8px;
+      }
+      #advantage-title {
+        font-size: 18px;
+      }
+      .view-switch button {
+        padding: 3px 7px;
+        font-size: 9px;
+      }
+      .foot {
+        display: none;
+      }
+    }
+
+    @media (max-width: 460px) {
+      .alive-side .side-name,
+      .alive-tag {
+        display: none;
+      }
+      .view-switch button {
+        padding: 4px 7px;
+        font-size: 9px;
+      }
+      .stat {
+        padding: 8px 9px;
+      }
+      .stat-value {
+        font-size: clamp(28px, 7vw, 42px);
+      }
+      .stat.streak .stat-value {
+        font-size: clamp(18px, 4.6vw, 24px);
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        animation-duration: 0.001ms !important;
+        transition-duration: 0.001ms !important;
+      }
+    }
+    </style>
+  </head>
+  <body>
+    <div class="screen" id="screen">
+      <header class="broadcast" id="broadcast">
+        <div class="brand">s3si <small data-i18n="brand">Companion</small></div>
+        <div class="clock-wrap">
+          <span class="clock-label" data-i18n="battle">对局</span>
+          <b class="clock" id="battle-time">--:--</b>
+        </div>
+        <span class="spacer"></span>
+        <span class="pill connecting" id="conn" role="status"
+          aria-live="polite">
+          <span class="dot"></span><span id="conn-text" data-i18n="connecting">连接中</span>
+        </span>
+        <button class="icon-btn" id="fullscreen" type="button"
+          aria-label="Fullscreen">
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" />
+          </svg>
+          <span data-i18n="fullscreen">全屏</span>
+        </button>
+        <div class="objective" id="objective" hidden>
+          <span class="obj-side ours">
+            <i data-i18n="ours">我方</i><b id="obj-ours">0</b>
+          </span>
+          <div class="obj-track" id="obj-track">
+            <div class="obj-fill" id="obj-fill"></div>
+            <i class="obj-marker" id="obj-marker"></i>
+          </div>
+          <span class="obj-side theirs">
+            <b id="obj-theirs">0</b><i data-i18n="theirs">敌方</i>
+          </span>
+        </div>
+      </header>
+
+      <main>
+        <section class="alive-card" id="alive-card" aria-label="team alive">
+          <span class="alive-tag" data-i18n="aliveStatus">存活</span>
+          <div class="alive-side ours">
+            <span class="side-name" data-i18n="ours">我方</span>
+            <div class="alive-dots ours" id="ours-dots"
+              aria-hidden="true"></div>
+            <b id="ours-alive">4</b>
+          </div>
+          <span class="alive-vs">VS</span>
+          <div class="alive-side theirs">
+            <b id="theirs-alive">4</b>
+            <div class="alive-dots theirs" id="theirs-dots"
+              aria-hidden="true"></div>
+            <span class="side-name" data-i18n="theirs">敌方</span>
+          </div>
+        </section>
+
+        <section class="advantage-card" id="advantage-card">
+          <div class="adv-head">
+            <div class="adv-title">
+              <span class="eyebrow" data-i18n="momentum">局势</span>
+              <h2 id="advantage-title">—</h2>
+            </div>
+            <div class="view-switch" id="view-switch" role="group"
+              aria-label="chart view">
+              <button type="button" data-view="team" class="active"
+                data-i18n="viewTeam">队伍优势</button>
+              <button type="button" data-view="personal"
+                data-i18n="viewPersonal">个人净胜</button>
+              <button type="button" data-view="kd"
+                data-i18n="viewKd">累计 K/D</button>
+            </div>
+          </div>
+          <div class="adv-plot">
+            <canvas id="chart"></canvas>
+          </div>
+          <div class="adv-foot">
+            <span class="adv-sub" id="advantage-sub">—</span>
+            <span class="chart-legend" id="chart-legend"></span>
+          </div>
+        </section>
+
+        <section class="stats-strip">
+          <div class="stat personal">
+            <span class="stat-label" data-i18n="personal">个人战绩</span>
+            <div
+              class="stat-value"><b id="kd-k">0</b><i>/</i><b id="kd-d">0</b></div>
+            <span class="stat-sub" id="kd-sub">—</span>
+          </div>
+          <div class="stat team">
+            <span class="stat-label" data-i18n="teamKd">队伍 K/D</span>
+            <div
+              class="stat-value"><b id="team-k">0</b><i>/</i><b id="team-d">0</b></div>
+            <span class="stat-sub" id="team-sub">—</span>
+          </div>
+          <div class="stat streak">
+            <span class="stat-label" data-i18n="status">状态</span>
+            <div class="stat-value idle" id="self-status">—</div>
+            <span class="stat-sub" id="streak-sub">—</span>
+          </div>
+        </section>
+      </main>
+
+      <footer class="foot">
+        <span id="wake"
+          class="lock-on">☾ <span data-i18n="wake">屏幕常亮</span></span>
+        <span><span data-i18n="lanHint">同一 Wi-Fi · 只读</span> · <span id="clock">--:--</span></span>
+      </footer>
+    </div>
+
+    <script>
+    (() => {
+      "use strict";
+
+      const STRINGS = {
+        "zh-CN": {
+          brand: "副屏",
+          connecting: "连接中",
+          online: "已连接",
+          offline: "已断开",
+          reconnecting: "重连中",
+          fullscreen: "全屏",
+          personal: "个人战绩",
+          kills: "击杀",
+          deaths: "死亡",
+          alive: "存活",
+          dead: "阵亡",
+          battle: "对局",
+          waiting: "等待对局",
+          active: "进行中",
+          teamKd: "队伍 K/D",
+          team: "队伍",
+          ours: "我方",
+          theirs: "敌方",
+          aliveStatus: "存活",
+          status: "状态",
+          momentum: "局势",
+          viewTeam: "队伍优势",
+          viewPersonal: "个人净胜",
+          viewKd: "累计 K/D",
+          advantage: "优势",
+          behind: "落后",
+          even: "均势",
+          teamDiff: "队伍击杀差 Δ",
+          personalDiff: "个人净胜差 K−D",
+          kdSub: "累计击杀 / 死亡",
+          legendTeam: "队伍差",
+          legendPersonal: "个人差",
+          legendK: "击杀",
+          legendD: "死亡",
+          legendTk: "队 K",
+          legendTd: "队 D",
+          streak: "连杀",
+          surviving: "存活中",
+          respawning: "等待复活",
+          assists: "助攻",
+          assistsShort: "助",
+          wake: "屏幕常亮",
+          wakeOff: "常亮不可用",
+          lanHint: "同一 Wi-Fi · 只读",
+          lastKill: "最近击杀",
+          none: "暂无数据",
+          waitingHint: "在电脑端开始实时识别",
+          idleHint: "打开直播后自动同步",
+          matchActive: "进行中",
+          matchIdle: "未开始",
+          chartEmpty: "对局开始后绘制局势曲线",
+        },
+        ja: {
+          brand: "サブ画面",
+          connecting: "接続中",
+          online: "接続済み",
+          offline: "切断",
+          reconnecting: "再接続中",
+          fullscreen: "全画面",
+          personal: "個人成績",
+          kills: "キル",
+          deaths: "デス",
+          alive: "生存",
+          dead: "やられた",
+          battle: "試合",
+          waiting: "試合待ち",
+          active: "進行中",
+          teamKd: "チーム K/D",
+          team: "チーム",
+          ours: "味方",
+          theirs: "敵",
+          aliveStatus: "生存",
+          status: "状態",
+          momentum: "形勢",
+          viewTeam: "チーム優勢",
+          viewPersonal: "個人差",
+          viewKd: "累計 K/D",
+          advantage: "優勢",
+          behind: "劣勢",
+          even: "互角",
+          teamDiff: "チームキル差 Δ",
+          personalDiff: "個人差 K−D",
+          kdSub: "累計キル / デス",
+          legendTeam: "チーム差",
+          legendPersonal: "個人差",
+          legendK: "キル",
+          legendD: "デス",
+          legendTk: "チーム K",
+          legendTd: "チーム D",
+          streak: "連続キル",
+          surviving: "生存中",
+          respawning: "復帰待ち",
+          assists: "アシスト",
+          assistsShort: "A",
+          wake: "画面常時オン",
+          wakeOff: "常時オン不可",
+          lanHint: "同じ Wi-Fi · 閲覧のみ",
+          lastKill: "直近のキル",
+          none: "データなし",
+          waitingHint: "PC 側でリアルタイム認識を開始",
+          idleHint: "配信を開始すると自動同期",
+          matchActive: "進行中",
+          matchIdle: "待機中",
+          chartEmpty: "試合開始後に形勢グラフを表示",
+        },
+        en: {
+          brand: "Companion",
+          connecting: "Connecting",
+          online: "Live",
+          offline: "Offline",
+          reconnecting: "Reconnecting",
+          fullscreen: "Fullscreen",
+          personal: "Personal",
+          kills: "Kills",
+          deaths: "Deaths",
+          alive: "Alive",
+          dead: "Splatted",
+          battle: "Battle",
+          waiting: "Waiting",
+          active: "In battle",
+          teamKd: "Team K/D",
+          team: "Team",
+          ours: "Ours",
+          theirs: "Theirs",
+          aliveStatus: "Alive",
+          status: "Status",
+          momentum: "Momentum",
+          viewTeam: "Team edge",
+          viewPersonal: "Personal edge",
+          viewKd: "Cumulative K/D",
+          advantage: "Lead",
+          behind: "Behind",
+          even: "Even",
+          teamDiff: "Team kill diff Δ",
+          personalDiff: "Personal net K−D",
+          kdSub: "Cumulative kills / deaths",
+          legendTeam: "Team Δ",
+          legendPersonal: "Self Δ",
+          legendK: "K",
+          legendD: "D",
+          legendTk: "Team K",
+          legendTd: "Team D",
+          streak: "streak",
+          surviving: "Surviving",
+          respawning: "Respawning",
+          assists: "assists",
+          assistsShort: "A",
+          wake: "Screen stays on",
+          wakeOff: "Wake lock unavailable",
+          lanHint: "Same Wi-Fi · read-only",
+          lastKill: "Last splat",
+          none: "No data",
+          waitingHint: "Start live recognition on the PC",
+          idleHint: "Syncs automatically once the stream starts",
+          matchActive: "In battle",
+          matchIdle: "Idle",
+          chartEmpty: "The momentum chart appears when a battle starts",
+        },
+      };
+
+      const lang = (() => {
+        const tag = (navigator.language || "en").toLowerCase();
+        if (tag.startsWith("zh")) return "zh-CN";
+        if (tag.startsWith("ja")) return "ja";
+        return "en";
+      })();
+      const L = STRINGS[lang] || STRINGS.en;
+      document.documentElement.lang = lang === "zh-CN" ? "zh-CN" : lang;
+
+      for (const el of document.querySelectorAll("[data-i18n]")) {
+        const key = el.getAttribute("data-i18n");
+        if (key && L[key]) el.textContent = L[key];
+      }
+
+      const $ = (id) => document.getElementById(id);
+      const conn = $("conn");
+      const connText = $("conn-text");
+      const kEl = $("kd-k");
+      const dEl = $("kd-d");
+      const kdSub = $("kd-sub");
+      const teamK = $("team-k");
+      const teamD = $("team-d");
+      const teamSub = $("team-sub");
+      const selfStatus = $("self-status");
+      const streakSub = $("streak-sub");
+      const battleTime = $("battle-time");
+      const oursAlive = $("ours-alive");
+      const theirsAlive = $("theirs-alive");
+      const oursDots = $("ours-dots");
+      const theirsDots = $("theirs-dots");
+      const objectiveEl = $("objective");
+      const objOurs = $("obj-ours");
+      const objTheirs = $("obj-theirs");
+      const objFill = $("obj-fill");
+      const objMarker = $("obj-marker");
+      const advantageTitle = $("advantage-title");
+      const advantageSub = $("advantage-sub");
+      const chartLegend = $("chart-legend");
+      const viewSwitch = $("view-switch");
+      const wakeEl = $("wake");
+      const clockEl = $("clock");
+      const chartCanvas = $("chart");
+      const chartCtx = chartCanvas.getContext("2d");
+
+      const state = {
+        kills: 0,
+        deaths: 0,
+        assists: 0,
+        aliveSelf: 0,
+        aliveEnemy: 0,
+        teamKills: 0,
+        teamDeaths: 0,
+        battleT: 0,
+        timer: null,
+        active: false,
+        lastVictim: "",
+        streak: 0,
+        objective: null,
+      };
+
+      let lastKills = 0;
+      let lastDeaths = 0;
+      let hasBaseline = false;
+      let chartMode = "team";
+      try {
+        const saved = localStorage.getItem("s3si.companion.view");
+        if (saved === "team" || saved === "personal" || saved === "kd") {
+          chartMode = saved;
+        }
+      } catch {
+        // Private mode / disabled storage: keep the default.
+      }
+
+      const num = (value) => {
+        const n = Number(value);
+        return Number.isFinite(n) ? n : null;
+      };
+
+      function fmtClock(total) {
+        if (!Number.isFinite(total) || total <= 0) return "--:--";
+        const secs = Math.floor(total % 3600);
+        return `${String(Math.floor(secs / 60)).padStart(2, "0")}:${
+          String(secs % 60).padStart(2, "0")
+        }`;
+      }
+
+      function fmtRatio(kills, deaths) {
+        if (deaths === 0) return kills > 0 ? `${kills}.00` : "0.00";
+        return (kills / deaths).toFixed(2);
+      }
+
+      // ------------------------------------------------------- momentum chart
+      let chartPoints = [];
+      let lastChartT = 0;
+      let chartW = 0;
+      let chartH = 0;
+      const CHART_FONT =
+        "-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif";
+
+      function fmtChartTime(sec) {
+        const total = Math.max(0, Math.round(sec));
+        return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
+      }
+
+      function addChartPoint(t, k, d, tk, td) {
+        if (!Number.isFinite(t)) return;
+        if (t < lastChartT - 2) {
+          chartPoints = [];
+          lastChartT = 0;
+        }
+        if (t < lastChartT) t = lastChartT;
+        if (chartPoints.length === 0 && t > 0.5) {
+          chartPoints.push({ t: 0, k: 0, d: 0, tk: 0, td: 0 });
+        }
+        lastChartT = Math.max(lastChartT, t);
+        const last = chartPoints[chartPoints.length - 1];
+        if (
+          last && Math.abs(last.t - t) < 0.01 && last.k === k && last.d === d &&
+          last.tk === tk && last.td === td
+        ) return;
+        chartPoints.push({ t, k, d, tk, td });
+        if (chartPoints.length > 900) chartPoints.shift();
+        drawChart();
+        updateAdvantage();
+      }
+
+      function resetChart() {
+        chartPoints = [];
+        lastChartT = 0;
+        drawChart();
+        updateAdvantage();
+      }
+
+      function lastPoint() {
+        return chartPoints.length ? chartPoints[chartPoints.length - 1] : null;
+      }
+
+      function niceMax(value) {
+        return Math.max(4, Math.ceil(Math.abs(value) / 2) * 2);
+      }
+
+      function signed(value) {
+        return `${value > 0 ? "+" : ""}${value}`;
+      }
+
+      function roundRect(ctx, x, y, w, h, r) {
+        const radius = Math.min(r, h / 2, w / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      function drawTimeAxis(ctx, X, padT, plotH, padB, xMax, compact) {
+        const xStep = xMax <= 180 ? 30 : 60;
+        ctx.font = `600 ${compact ? 9 : 10}px ${CHART_FONT}`;
+        for (let t = 0; t <= xMax; t += xStep) {
+          const x = X(t);
+          ctx.strokeStyle = "rgba(126,152,207,.10)";
+          ctx.lineWidth = 1;
+          ctx.beginPath();
+          ctx.moveTo(x, padT);
+          ctx.lineTo(x, padT + plotH);
+          ctx.stroke();
+          if (t % 60 === 0 || xStep === 30) {
+            ctx.fillStyle = "rgba(154,168,199,.62)";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "top";
+            ctx.fillText(fmtChartTime(t), x, padT + plotH + padB * 0.42);
+          }
+        }
+      }
+
+      function drawSignedArea(ctx, points, X, Y, zeroY, padT, plotH, valueOf) {
+        if (!points.length) return;
+        const path = new Path2D();
+        points.forEach((p, i) => {
+          const x = X(p.t);
+          const y = Y(valueOf(p));
+          if (i === 0) path.moveTo(x, y);
+          else path.lineTo(x, y);
+        });
+        path.lineTo(X(points[points.length - 1].t), zeroY);
+        path.lineTo(X(points[0].t), zeroY);
+        path.closePath();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, padT, chartW, zeroY - padT);
+        ctx.clip();
+        const topGrad = ctx.createLinearGradient(0, zeroY, 0, padT);
+        topGrad.addColorStop(0, "rgba(125,255,158,.02)");
+        topGrad.addColorStop(1, "rgba(57,216,255,.34)");
+        ctx.fillStyle = topGrad;
+        ctx.fill(path);
+        ctx.restore();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, zeroY, chartW, padT + plotH - zeroY);
+        ctx.clip();
+        const bottomGrad = ctx.createLinearGradient(0, zeroY, 0, padT + plotH);
+        bottomGrad.addColorStop(0, "rgba(255,95,126,.02)");
+        bottomGrad.addColorStop(1, "rgba(255,46,136,.34)");
+        ctx.fillStyle = bottomGrad;
+        ctx.fill(path);
+        ctx.restore();
+      }
+
+      function drawSignedLine(ctx, points, X, Y, zeroY, padT, plotH, valueOf) {
+        if (!points.length) return;
+        const draw = (clipTop) => {
+          ctx.save();
+          ctx.beginPath();
+          if (clipTop) ctx.rect(0, padT, chartW, zeroY - padT);
+          else ctx.rect(0, zeroY, chartW, padT + plotH - zeroY);
+          ctx.clip();
+          ctx.beginPath();
+          points.forEach((p, i) => {
+            const x = X(p.t);
+            const y = Y(valueOf(p));
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.strokeStyle = clipTop ? "#7dff9e" : "#ff5f7e";
+          ctx.lineWidth = 2.8;
+          ctx.lineJoin = "round";
+          ctx.lineCap = "round";
+          ctx.shadowColor = clipTop
+            ? "rgba(125,255,158,.55)"
+            : "rgba(255,95,126,.55)";
+          ctx.shadowBlur = 8;
+          ctx.stroke();
+          ctx.restore();
+        };
+        draw(true);
+        draw(false);
+      }
+
+      function drawAuxLine(
+        ctx,
+        points,
+        X,
+        Y,
+        valueOf,
+        color,
+        width = 1.4,
+        dash = [],
+      ) {
+        if (!points.length) return;
+        ctx.save();
+        ctx.beginPath();
+        points.forEach((p, i) => {
+          const x = X(p.t);
+          const y = Y(valueOf(p));
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = color;
+        ctx.lineWidth = width;
+        ctx.globalAlpha = 0.95;
+        ctx.setLineDash(dash);
+        ctx.lineJoin = "round";
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawEndBadge(ctx, x, y, value, padT, plotH, zeroY) {
+        const text = signed(value);
+        ctx.font = `800 12px ${CHART_FONT}`;
+        const width = Math.max(30, ctx.measureText(text).width + 14);
+        const height = 20;
+        let bx = x + 10;
+        if (bx + width > chartW - 4) bx = x - width - 10;
+        bx = Math.max(4, Math.min(chartW - width - 4, bx));
+        let by = y - height / 2;
+        by = Math.max(padT + 2, Math.min(padT + plotH - height - 2, by));
+        const color = value > 0 ? "#7dff9e" : value < 0 ? "#ff5f7e" : "#aab6d2";
+        ctx.save();
+        ctx.globalAlpha = 0.18;
+        ctx.fillStyle = color;
+        roundRect(ctx, bx, by, width, height, 7);
+        ctx.fill();
+        ctx.globalAlpha = 0.85;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1;
+        roundRect(ctx, bx, by, width, height, 7);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = color;
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(text, bx + width / 2, by + height / 2 + 0.5);
+        ctx.restore();
+      }
+
+      function drawChart() {
+        const W = chartW;
+        const H = chartH;
+        if (!W || !H) return;
+        const ctx = chartCtx;
+        ctx.clearRect(0, 0, W, H);
+        const compact = W < 520;
+        const padL = compact ? 30 : 38;
+        const padR = compact ? 30 : 38;
+        const padT = Math.max(18, compact ? 18 : 20);
+        const padB = Math.max(28, compact ? 28 : 30);
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+        if (plotW < 30 || plotH < 30) return;
+
+        ctx.textBaseline = "middle";
+        if (chartPoints.length === 0) {
+          ctx.fillStyle = "rgba(154,168,199,.58)";
+          ctx.font = `600 ${compact ? 10 : 12}px ${CHART_FONT}`;
+          ctx.textAlign = "center";
+          ctx.fillText(L.chartEmpty, W / 2, H / 2);
+          return;
+        }
+
+        const xMax = lastChartT > 180
+          ? Math.ceil((lastChartT + 10) / 60) * 60
+          : Math.max(60, Math.ceil((lastChartT + 10) / 30) * 30);
+        const X = (t) => padL + (t / xMax) * plotW;
+
+        if (chartMode === "kd") {
+          drawKdChart(ctx, X, padL, padR, padT, padB, plotW, plotH, xMax, compact);
+          return;
+        }
+
+        const team = (p) => p.tk - p.td;
+        const personal = (p) => p.k - p.d;
+        const maxAbs = niceMax(
+          Math.max(
+            ...chartPoints.map((p) => Math.abs(team(p))),
+            ...chartPoints.map((p) => Math.abs(personal(p))),
+          ),
+        );
+        const zeroY = padT + plotH / 2;
+        const Y = (v) => zeroY - (v / maxAbs) * (plotH / 2);
+
+        // Symmetric ticks: +max / +half / 0 / -half / -max.
+        ctx.lineWidth = 1;
+        ctx.font = `600 ${compact ? 8.5 : 10}px ${CHART_FONT}`;
+        for (let i = -2; i <= 2; i++) {
+          const value = (maxAbs * i) / 2;
+          const y = Y(value);
+          ctx.strokeStyle = i === 0
+            ? "rgba(170,182,210,.38)"
+            : "rgba(126,152,207,.10)";
+          ctx.setLineDash(i === 0 ? [5, 5] : []);
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(padL + plotW, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = i === 0
+            ? "rgba(220,230,250,.8)"
+            : "rgba(154,168,199,.58)";
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillText(signed(value), 4, y);
+        }
+        ctx.textBaseline = "middle";
+
+        drawTimeAxis(ctx, X, padT, plotH, padB, xMax, compact);
+
+        const primary = chartMode === "team" ? team : personal;
+        const aux = chartMode === "team" ? personal : team;
+        drawSignedArea(ctx, chartPoints, X, Y, zeroY, padT, plotH, primary);
+        drawSignedLine(ctx, chartPoints, X, Y, zeroY, padT, plotH, primary);
+        if (chartMode === "team") {
+          drawAuxLine(ctx, chartPoints, X, Y, personal, "#b9c7ff", 1.8);
+        } else {
+          drawAuxLine(ctx, chartPoints, X, Y, team, "#ffc247", 1.8, [4, 3]);
+        }
+
+        const last = lastPoint();
+        if (last) {
+          const value = primary(last);
+          const x = X(last.t);
+          const y = Y(value);
+          ctx.fillStyle = value >= 0 ? "#7dff9e" : "#ff5f7e";
+          ctx.beginPath();
+          ctx.arc(x, y, compact ? 3 : 3.6, 0, Math.PI * 2);
+          ctx.fill();
+          drawEndBadge(ctx, x, y, value, padT, plotH, zeroY);
+        }
+
+        // Auxiliary endpoint, tiny, so the thin line is readable at a glance.
+        if (last) {
+          const value = aux(last);
+          ctx.fillStyle = chartMode === "team" ? "#9fb4ff" : "#ffc247";
+          ctx.beginPath();
+          ctx.arc(X(last.t), Y(value), 2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+
+      function drawKdChart(
+        ctx,
+        X,
+        padL,
+        padR,
+        padT,
+        padB,
+        plotW,
+        plotH,
+        xMax,
+        compact,
+      ) {
+        const personalMax = Math.max(
+          4,
+          ...chartPoints.map((p) => Math.max(p.k, p.d)),
+        );
+        const teamMax = Math.max(
+          4,
+          ...chartPoints.map((p) => Math.max(p.tk, p.td)),
+        );
+        const yMaxP = niceMax(personalMax);
+        const yMaxT = niceMax(teamMax);
+        const Yp = (v) => padT + plotH - (v / yMaxP) * plotH;
+        const Yt = (v) => padT + plotH - (v / yMaxT) * plotH;
+
+        ctx.lineWidth = 1;
+        ctx.font = `600 ${compact ? 8.5 : 10}px ${CHART_FONT}`;
+        for (let i = 0; i <= 4; i++) {
+          const y = padT + (plotH * i) / 4;
+          ctx.strokeStyle = "rgba(126,152,207,.10)";
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(padL + plotW, y);
+          ctx.stroke();
+        }
+        ctx.fillStyle = "rgba(125,255,158,.85)";
+        ctx.textAlign = "left";
+        ctx.fillText(String(yMaxP), 4, padT + 3);
+        ctx.fillStyle = "rgba(57,216,255,.85)";
+        ctx.textAlign = "right";
+        ctx.fillText(String(yMaxT), chartW - 4, padT + 3);
+        drawTimeAxis(ctx, X, padT, plotH, padB, xMax, compact);
+
+        const line = (valueOf, color, width, scale, dash = [], alpha = 1) => {
+          ctx.save();
+          ctx.beginPath();
+          chartPoints.forEach((p, i) => {
+            const x = X(p.t);
+            const y = scale(valueOf(p));
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          ctx.globalAlpha = alpha;
+          ctx.setLineDash(dash);
+          ctx.lineJoin = "round";
+          ctx.stroke();
+          ctx.restore();
+        };
+        line((p) => p.tk, "#39d8ff", 1.3, Yt, [4, 3], 0.65);
+        line((p) => p.td, "#ffc247", 1.3, Yt, [4, 3], 0.65);
+        line((p) => p.k, "#7dff9e", 2.4, Yp);
+        line((p) => p.d, "#ff5f7e", 2.4, Yp);
+
+        const last = lastPoint();
+        if (last) {
+          drawEndBadge(
+            ctx,
+            X(last.t),
+            Yp(last.k),
+            last.k,
+            padT,
+            plotH,
+            padT + plotH,
+          );
+        }
+      }
+
+      function resizeChart() {
+        const rect = chartCanvas.getBoundingClientRect();
+        const dpr = Math.min(2, window.devicePixelRatio || 1);
+        const width = Math.max(1, Math.round(rect.width));
+        const height = Math.max(1, Math.round(rect.height));
+        chartCanvas.width = Math.round(width * dpr);
+        chartCanvas.height = Math.round(height * dpr);
+        chartW = width;
+        chartH = height;
+        chartCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        drawChart();
+      }
+
+      if (typeof ResizeObserver === "function") {
+        new ResizeObserver(resizeChart).observe(chartCanvas);
+      } else {
+        window.addEventListener("resize", resizeChart);
+      }
+
+      // ------------------------------------------------------------ render
+      function buildDots(container, alive, total) {
+        if (container.childElementCount !== total) {
+          container.textContent = "";
+          for (let i = 0; i < total; i++) {
+            container.appendChild(document.createElement("i"));
+          }
+        }
+        const count = Math.max(0, Math.min(total, alive));
+        for (let i = 0; i < total; i++) {
+          container.children[i].classList.toggle("on", i < count);
+        }
+      }
+
+      function readObjective(raw) {
+        const o = raw && typeof raw === "object" ? raw.objective : null;
+        if (!o || typeof o !== "object") return null;
+        const ours = num(
+          o.ours ?? o.my_team ?? o.mine ?? o.self ?? o.ally ?? o.left,
+        );
+        const theirs = num(
+          o.theirs ?? o.enemy ?? o.opponent ?? o.right,
+        );
+        if (ours === null || theirs === null) return null;
+        return { ours, theirs };
+      }
+
+      function renderObjective() {
+        const o = state.objective;
+        if (!o || !state.active) {
+          objectiveEl.hidden = true;
+          return;
+        }
+        objectiveEl.hidden = false;
+        objOurs.textContent = String(Math.round(o.ours));
+        objTheirs.textContent = String(Math.round(o.theirs));
+        const total = o.ours + o.theirs;
+        const pct = total > 0
+          ? Math.max(6, Math.min(94, (o.ours / total) * 100))
+          : 50;
+        objFill.style.width = `${pct}%`;
+        objMarker.style.left = `${pct}%`;
+      }
+
+      function renderAdvantage() {
+        const last = lastPoint();
+        advantageTitle.classList.remove("positive", "negative", "even");
+        if (!last) {
+          advantageTitle.textContent = state.active ? L.even : L.waiting;
+          advantageTitle.classList.add("even");
+          advantageSub.textContent = L.none;
+          return;
+        }
+        if (chartMode === "team") {
+          const diff = last.tk - last.td;
+          advantageTitle.textContent = diff > 0
+            ? `${L.advantage} ${signed(diff)}`
+            : diff < 0
+            ? `${L.behind} ${signed(diff)}`
+            : `${L.even} 0`;
+          advantageTitle.classList.add(
+            diff > 0 ? "positive" : diff < 0 ? "negative" : "even",
+          );
+          advantageSub.textContent = `${L.teamDiff} · ${L.legendPersonal} ${
+            signed(last.k - last.d)
+          }`;
+          chartLegend.innerHTML = `
+            <span class="pos"><i></i>${L.legendTeam}</span>
+            <span class="aux"><i></i>${L.legendPersonal}</span>`;
+        } else if (chartMode === "personal") {
+          const diff = last.k - last.d;
+          advantageTitle.textContent = diff > 0
+            ? `${L.advantage} ${signed(diff)}`
+            : diff < 0
+            ? `${L.behind} ${signed(diff)}`
+            : `${L.even} 0`;
+          advantageTitle.classList.add(
+            diff > 0 ? "positive" : diff < 0 ? "negative" : "even",
+          );
+          advantageSub.textContent = `${L.personalDiff} · ${L.legendTeam} ${
+            signed(last.tk - last.td)
+          }`;
+          chartLegend.innerHTML = `
+            <span class="pos"><i></i>${L.legendPersonal}</span>
+            <span class="team"><i></i>${L.legendTeam}</span>`;
+        } else {
+          advantageTitle.textContent = `${L.kdSub} · ${last.k}/${last.d}`;
+          advantageTitle.classList.add("even");
+          advantageSub.textContent =
+            `${L.legendTk} ${last.tk} · ${L.legendTd} ${last.td}`;
+          chartLegend.innerHTML = `
+            <span class="pos"><i></i>${L.legendK}</span>
+            <span class="neg"><i></i>${L.legendD}</span>
+            <span class="team"><i></i>${L.legendTk}</span>
+            <span class="neg"><i></i>${L.legendTd}</span>`;
+        }
+      }
+
+      function updateAdvantage() {
+        renderAdvantage();
+      }
+
+      function render() {
+        kEl.textContent = String(state.kills);
+        dEl.textContent = String(state.deaths);
+        kdSub.textContent = state.assists > 0
+          ? `${L.kills} ${state.kills} + ${state.assists}${L.assistsShort}`
+          : `${L.kills} ${state.kills}`;
+
+        teamK.textContent = String(state.teamKills);
+        teamD.textContent = String(state.teamDeaths);
+        teamSub.textContent = state.active
+          ? `${L.teamKd} ${fmtRatio(state.teamKills, state.teamDeaths)}`
+          : L.none;
+
+        const alive = state.aliveSelf > 0;
+        selfStatus.textContent = state.active
+          ? (alive ? L.alive : L.dead)
+          : L.waiting;
+        selfStatus.classList.toggle("alive", state.active && alive);
+        selfStatus.classList.toggle("dead", state.active && !alive);
+        selfStatus.classList.toggle("idle", !state.active);
+        streakSub.textContent = state.active
+          ? (state.streak >= 2
+            ? `${state.streak} ${L.streak}`
+            : alive
+            ? L.surviving
+            : L.respawning)
+          : L.waitingHint;
+
+        battleTime.textContent = state.timer !== null
+          ? fmtClock(state.timer)
+          : fmtClock(state.battleT);
+        oursAlive.textContent = String(state.aliveSelf);
+        theirsAlive.textContent = String(state.aliveEnemy);
+        buildDots(oursDots, state.aliveSelf, 4);
+        buildDots(theirsDots, state.aliveEnemy, 4);
+        renderObjective();
+        renderAdvantage();
+      }
+
+      function applyState(raw) {
+        if (!raw || typeof raw !== "object") return;
+        const kills = num(raw.kills_total) ?? num(raw.kills);
+        const deaths = num(raw.deaths);
+        const nextKills = kills ?? state.kills;
+        const nextDeaths = deaths ?? state.deaths;
+        if (!hasBaseline) {
+          // A companion joining mid-battle must not treat the current score as
+          // a kill streak or a fresh death.
+          hasBaseline = true;
+        } else {
+          if (nextKills > lastKills) state.streak += nextKills - lastKills;
+          if (nextDeaths > lastDeaths) state.streak = 0;
+        }
+        lastKills = nextKills;
+        lastDeaths = nextDeaths;
+
+        state.kills = nextKills;
+        state.deaths = nextDeaths;
+        state.assists = num(raw.assists) ?? state.assists;
+        state.aliveSelf = num(raw.alive_self) ?? state.aliveSelf;
+        state.aliveEnemy = num(raw.alive_enemy) ?? state.aliveEnemy;
+        state.teamKills = num(raw.team_kills) ?? state.teamKills;
+        state.teamDeaths = num(raw.team_deaths) ?? state.teamDeaths;
+        state.battleT = num(raw.battle_t) ?? state.battleT;
+        if ("timer" in raw) {
+          state.timer = num(raw.timer);
+        }
+        state.active = Boolean(raw.active);
+        const objective = readObjective(raw);
+        if (objective) state.objective = objective;
+        if (state.active) {
+          addChartPoint(
+            state.battleT,
+            state.kills,
+            state.deaths,
+            state.teamKills,
+            state.teamDeaths,
+          );
+        }
+        render();
+      }
+
+      function applyEvent(msg) {
+        state.kills = num(msg.kills) ?? state.kills;
+        state.deaths = num(msg.deaths) ?? state.deaths;
+        state.aliveSelf = num(msg.alive_self) ?? state.aliveSelf;
+        state.aliveEnemy = num(msg.alive_enemy) ?? state.aliveEnemy;
+        state.teamKills = num(msg.team_kills) ?? state.teamKills;
+        state.teamDeaths = num(msg.team_deaths) ?? state.teamDeaths;
+        state.battleT = num(msg.battle_t) ?? state.battleT;
+        state.active = true;
+        if (msg.victim) state.lastVictim = String(msg.victim);
+        applyState({
+          ...msg,
+          kills: state.kills,
+          deaths: state.deaths,
+          alive_self: state.aliveSelf,
+          alive_enemy: state.aliveEnemy,
+          team_kills: state.teamKills,
+          team_deaths: state.teamDeaths,
+          battle_t: state.battleT,
+          active: true,
+        });
+      }
+
+      function reset() {
+        state.kills = 0;
+        state.deaths = 0;
+        state.assists = 0;
+        state.teamKills = 0;
+        state.teamDeaths = 0;
+        state.aliveSelf = 0;
+        state.aliveEnemy = 0;
+        state.battleT = 0;
+        state.timer = null;
+        state.active = false;
+        state.lastVictim = "";
+        state.streak = 0;
+        state.objective = null;
+        lastKills = 0;
+        lastDeaths = 0;
+        hasBaseline = false;
+        resetChart();
+        render();
+      }
+
+      // ------------------------------------------------------- view switch
+      viewSwitch.addEventListener("click", (event) => {
+        const button = event.target.closest("button[data-view]");
+        if (!button) return;
+        chartMode = button.getAttribute("data-view");
+        try {
+          localStorage.setItem("s3si.companion.view", chartMode);
+        } catch {
+          // Storage may be unavailable; the view still switches.
+        }
+        for (const item of viewSwitch.querySelectorAll("button")) {
+          item.classList.toggle("active", item === button);
+        }
+        drawChart();
+        updateAdvantage();
+      });
+      for (const item of viewSwitch.querySelectorAll("button")) {
+        item.classList.toggle(
+          "active",
+          item.getAttribute("data-view") === chartMode,
+        );
+      }
+
+      // ------------------------------------------------------------ network
+      function setConn(kind, text) {
+        conn.classList.remove("online", "connecting", "offline");
+        conn.classList.add(kind);
+        connText.textContent = text;
+      }
+
+      const token = new URLSearchParams(location.search).get("t") || "";
+      const wsUrl = () => {
+        const proto = location.protocol === "https:" ? "wss:" : "ws:";
+        const q = token ? `?t=${encodeURIComponent(token)}` : "";
+        return `${proto}//${location.host}/companion/ws${q}`;
+      };
+
+      let socket = null;
+      let retry = 0;
+      let retryTimer = 0;
+      let closedByPage = false;
+
+      function connect() {
+        window.clearTimeout(retryTimer);
+        setConn("connecting", retry === 0 ? L.connecting : L.reconnecting);
+        try {
+          socket = new WebSocket(wsUrl());
+        } catch {
+          scheduleRetry();
+          return;
+        }
+        socket.addEventListener("open", () => {
+          retry = 0;
+          setConn("online", L.online);
+        });
+        socket.addEventListener("message", (event) => {
+          let msg;
+          try {
+            msg = JSON.parse(event.data);
+          } catch {
+            return;
+          }
+          if (!msg || typeof msg !== "object") return;
+          if (msg.type === "event") {
+            if (msg.event === "kill" || msg.event === "death") applyEvent(msg);
+            return;
+          }
+          if (msg.type === "reset") {
+            reset();
+            return;
+          }
+          if (msg.type === "hydrate") {
+            const points = Array.isArray(msg.chartPoints) ? msg.chartPoints : [];
+            chartPoints = points
+              .filter((p) => p && Number.isFinite(Number(p.t)))
+              .map((p) => ({
+                t: Number(p.t),
+                k: Number(p.k) || 0,
+                d: Number(p.d) || 0,
+                tk: Number(p.tk) || 0,
+                td: Number(p.td) || 0,
+              }));
+            lastChartT = chartPoints.length
+              ? chartPoints[chartPoints.length - 1].t
+              : 0;
+            // Reconstruct the current kill streak from the replayed history so
+            // a companion joining mid-battle shows "3 streak", not zero.
+            let streak = 0;
+            let prevK = 0;
+            let prevD = 0;
+            for (const p of chartPoints) {
+              if (p.d > prevD) streak = 0;
+              if (p.k > prevK) streak += p.k - prevK;
+              prevK = p.k;
+              prevD = p.d;
+            }
+            state.streak = streak;
+            hasBaseline = true;
+            lastKills = state.kills;
+            lastDeaths = state.deaths;
+            drawChart();
+            render();
+            return;
+          }
+          if (msg.type === "name") return;
+          applyState(msg);
+        });
+        socket.addEventListener("close", () => {
+          socket = null;
+          if (closedByPage) return;
+          setConn("offline", L.offline);
+          scheduleRetry();
+        });
+        socket.addEventListener("error", () => {
+          try {
+            socket && socket.close();
+          } catch {
+            // ignore
+          }
+        });
+      }
+
+      function scheduleRetry() {
+        retry += 1;
+        const delay = Math.min(5000, 500 * Math.pow(1.7, Math.min(retry, 6)));
+        window.clearTimeout(retryTimer);
+        setConn("connecting", L.reconnecting);
+        retryTimer = window.setTimeout(connect, delay);
+      }
+
+      // ----------------------------------------------------------- wake lock
+      let wakeLock = null;
+      let wakeWanted = true;
+
+      async function requestWakeLock() {
+        if (!wakeWanted) return;
+        if (!("wakeLock" in navigator)) {
+          wakeEl.textContent = `☾ ${L.wakeOff}`;
+          wakeEl.classList.remove("lock-on");
+          return;
+        }
+        try {
+          wakeLock = await navigator.wakeLock.request("screen");
+          wakeEl.textContent = `☾ ${L.wake}`;
+          wakeEl.classList.add("lock-on");
+          wakeLock.addEventListener("release", () => {
+            wakeLock = null;
+          });
+        } catch {
+          wakeEl.textContent = `☾ ${L.wakeOff}`;
+          wakeEl.classList.remove("lock-on");
+        }
+      }
+
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") {
+          requestWakeLock();
+          if (!socket) connect();
+        }
+      });
+
+      // ----------------------------------------------------------- fullscreen
+      const fsButton = $("fullscreen");
+      fsButton.addEventListener("click", async () => {
+        try {
+          if (document.fullscreenElement) {
+            await document.exitFullscreen();
+          } else if (document.documentElement.requestFullscreen) {
+            await document.documentElement.requestFullscreen({
+              navigationUI: "hide",
+            });
+          }
+        } catch {
+          // iOS Safari only allows fullscreen on video elements.
+        }
+      });
+
+      document.addEventListener("fullscreenchange", () => {
+        const on = Boolean(document.fullscreenElement);
+        fsButton.setAttribute("aria-pressed", on ? "true" : "false");
+        const label = fsButton.querySelector("span");
+        if (label) label.textContent = on ? "⤢" : L.fullscreen;
+      });
+
+      function tick() {
+        if (state.active) {
+          state.battleT += 1;
+          if (state.timer !== null) state.timer = Math.max(0, state.timer - 1);
+          battleTime.textContent = state.timer !== null
+            ? fmtClock(state.timer)
+            : fmtClock(state.battleT);
+        }
+        const now = new Date();
+        clockEl.textContent = `${String(now.getHours()).padStart(2, "0")}:${
+          String(now.getMinutes()).padStart(2, "0")
+        }`;
+      }
+      window.setInterval(tick, 1000);
+
+      window.addEventListener("pagehide", () => {
+        closedByPage = true;
+        window.clearTimeout(retryTimer);
+        if (socket) socket.close();
+      });
+
+      resizeChart();
+      render();
+      tick();
+      requestWakeLock();
+      connect();
+    })();
+    </script>
+  </body>
+</html>

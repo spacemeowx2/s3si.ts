@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -101,6 +100,9 @@ func normalizeLiveSettings(in LiveSettings) LiveSettings {
 	in.ModelsBaseURL = strings.TrimSpace(in.ModelsBaseURL)
 	in.FFmpegPath = strings.Trim(strings.TrimSpace(in.FFmpegPath), "\"")
 	in.FFmpegBaseURL = strings.TrimSpace(in.FFmpegBaseURL)
+	in.LanIP = strings.TrimSpace(in.LanIP)
+	in.LanToken = strings.TrimSpace(in.LanToken)
+	in = ensureLanToken(in)
 	if in.OffsetX < -400 {
 		in.OffsetX = -400
 	}
@@ -135,6 +137,7 @@ type liveSession struct {
 	port       int
 	sourceKind string
 	source     string
+	lan        bool
 	startedAt  time.Time
 	stopping   atomic.Bool
 	readers    sync.WaitGroup
@@ -178,6 +181,10 @@ type LiveManager struct {
 	cacheMu  sync.Mutex
 	sources  []LiveSource
 	sourceAt time.Time
+
+	lanMu       sync.Mutex
+	lanIPsCache []string
+	lanIPsAt    time.Time
 }
 
 func NewLiveManager(c *Core) *LiveManager {
@@ -460,11 +467,13 @@ func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
 		source = s.File
 	}
 	startedAt := m.startedAt
+	lanActive := false
 	if m.session != nil {
 		port = m.session.port
 		sourceKind = m.session.sourceKind
 		source = m.session.source
 		startedAt = m.session.startedAt
+		lanActive = m.session.lan
 	}
 	if port > 0 {
 		url = fmt.Sprintf("http://127.0.0.1:%d/", port)
@@ -472,6 +481,14 @@ func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
 			// File replay also exposes a scrub-able player view.
 			replayURL = fmt.Sprintf("http://127.0.0.1:%d/player", port)
 		}
+	}
+	companionURLValue := ""
+	if s.LanCompanion {
+		companionURLValue = companionURL(
+			lanIPFor(m.lanIPs(), s.LanIP),
+			port,
+			s.LanToken,
+		)
 	}
 	var health *LiveHealth
 	if m.health != nil {
@@ -484,25 +501,27 @@ func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
 		progress = &cp
 	}
 	st := LiveStatus{
-		State:       m.state,
-		Message:     m.message,
-		Error:       m.lastError,
-		Running:     m.session != nil || m.preparing,
-		URL:         url,
-		ReplayURL:   replayURL,
-		Port:        port,
-		SourceKind:  sourceKind,
-		Source:      source,
-		StartedAt:   timeString(timePtr(startedAt)),
-		Clients:     m.clients,
-		Mode:        m.mode,
-		Health:      health,
-		Progress:    progress,
-		ModelsReady: m.modelsReady,
-		ModelsBytes: m.modelsBytes,
-		ModelsTotal: m.modelsTotal,
-		LogPath:     m.logPath,
-		AutoRestart: s.AutoRestart,
+		State:           m.state,
+		Message:         m.message,
+		Error:           m.lastError,
+		Running:         m.session != nil || m.preparing,
+		URL:             url,
+		ReplayURL:       replayURL,
+		Port:            port,
+		SourceKind:      sourceKind,
+		Source:          source,
+		StartedAt:       timeString(timePtr(startedAt)),
+		Clients:         m.clients,
+		Mode:            m.mode,
+		Health:          health,
+		Progress:        progress,
+		ModelsReady:     m.modelsReady,
+		ModelsBytes:     m.modelsBytes,
+		ModelsTotal:     m.modelsTotal,
+		LogPath:         m.logPath,
+		AutoRestart:     s.AutoRestart,
+		CompanionURL:    companionURLValue,
+		CompanionActive: lanActive,
 	}
 	if !startedAt.IsZero() {
 		st.UptimeSeconds = int(time.Since(startedAt).Seconds())
@@ -632,8 +651,9 @@ func (m *LiveManager) Info() LiveInfo {
 		RuntimeRoot:      m.runtimeRoot(),
 		LogPath:          m.logPath,
 		Port:             s.Port,
-		PortAvailable:    livePortAvailable(s.Port),
+		PortAvailable:    livePortAvailableOn(bindHostFor(s), s.Port),
 		ConfiguredSource: s.Source,
+		LanIPs:           m.lanIPs(),
 	}
 	switch runtime.GOOS {
 	case "windows":
@@ -1202,7 +1222,7 @@ func (m *LiveManager) preflightStart(s LiveSettings, requestCamera bool) error {
 			return err
 		}
 	}
-	if !livePortAvailable(s.Port) {
+	if !livePortAvailableOn(bindHostFor(s), s.Port) {
 		return fmt.Errorf("端口 %d 已被占用，请换一个端口", s.Port)
 	}
 	if _, _, err := m.resolveFFmpeg(); err != nil {
@@ -1315,7 +1335,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 			return err
 		}
 	}
-	if !livePortAvailable(s.Port) {
+	if !livePortAvailableOn(bindHostFor(s), s.Port) {
 		return fmt.Errorf("端口 %d 已被占用，请换一个端口", s.Port)
 	}
 	ff, _, err := m.resolveFFmpeg()
@@ -1383,6 +1403,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		port:       s.Port,
 		sourceKind: s.SourceKind,
 		source:     source,
+		lan:        s.LanCompanion,
 		startedAt:  time.Now(),
 		done:       make(chan struct{}),
 	}
@@ -1587,9 +1608,15 @@ func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool) []string {
 func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
 	args := []string{
 		"run", "-A", script,
-		"--host", "127.0.0.1",
+		"--host", bindHostFor(s),
 		"--port", strconv.Itoa(s.Port),
 		"--fps", strconv.Itoa(s.FPS),
+	}
+	if s.LanCompanion {
+		args = append(args, "--lan")
+		if s.LanToken != "" {
+			args = append(args, "--lan-token", s.LanToken)
+		}
 	}
 	if layoutFile != "" {
 		args = append(args, "--layout-file", layoutFile)
@@ -1932,16 +1959,4 @@ func (m *LiveManager) PickFile() (string, error) {
 		return "", errors.New("已取消")
 	}
 	return paths[0], nil
-}
-
-func livePortAvailable(port int) bool {
-	if port < 1 || port > 65535 {
-		return false
-	}
-	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
-	if err != nil {
-		return false
-	}
-	_ = ln.Close()
-	return true
 }

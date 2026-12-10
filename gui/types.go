@@ -250,6 +250,16 @@ type LiveSettings struct {
 	FFmpegBaseURL string `json:"ffmpegBaseUrl"`
 	StartOnLaunch bool   `json:"startOnLaunch"`
 	AutoRestart   bool   `json:"autoRestart"`
+	// LanCompanion serves the read-only /companion screen to phones and
+	// tablets on the local network. Off by default: the live server stays
+	// bound to 127.0.0.1 unless the streamer opts in.
+	LanCompanion bool `json:"lanCompanion"`
+	// LanIP is the private IPv4 advertised in the scan URL. Empty means "pick
+	// the best active interface", which also covers a network change.
+	LanIP string `json:"lanIP"`
+	// LanToken is the short per-install secret embedded in the scan URL. It is
+	// only enforced for non-loopback peers, so the OBS overlay is unaffected.
+	LanToken string `json:"lanToken"`
 }
 
 // OverlayModuleLayout is one overlay panel's offset, scale and visibility.
@@ -348,6 +358,12 @@ type LiveStatus struct {
 	ModelsTotal   int64         `json:"modelsTotal"`
 	LogPath       string        `json:"logPath"`
 	AutoRestart   bool          `json:"autoRestart"`
+	// CompanionURL is the LAN scan address (token included) when the companion
+	// is enabled; empty when it is off. The overlay URL above stays loopback.
+	CompanionURL string `json:"companionUrl"`
+	// CompanionActive reports that the running server was actually started
+	// with --lan. Toggling the setting mid-session needs a restart.
+	CompanionActive bool `json:"companionActive"`
 }
 
 // LiveInfo is the preflight report shown before starting.
@@ -378,4 +394,7 @@ type LiveInfo struct {
 	Port                int    `json:"port"`
 	PortAvailable       bool   `json:"portAvailable"`
 	ConfiguredSource    string `json:"configuredSource"`
+	// LanIPs lists active private IPv4 addresses, best candidate first, for
+	// the companion picker. Virtual adapters, loopback and CGNAT are filtered.
+	LanIPs []string `json:"lanIPs"`
 }

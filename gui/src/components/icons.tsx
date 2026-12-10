@@ -23,6 +23,7 @@ export type IconName =
   | "broadcast"
   | "search"
   | "keyboard"
+  | "wifi"
   | "more";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
@@ -141,6 +142,14 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
       <circle cx="5.5" cy="12" r="1.2" />
       <circle cx="12" cy="12" r="1.2" />
       <circle cx="18.5" cy="12" r="1.2" />
+    </>
+  ),
+  wifi: (
+    <>
+      <path d="M3.5 8.5a13 13 0 0 1 17 0" />
+      <path d="M6.5 11.8a8.5 8.5 0 0 1 11 0" />
+      <path d="M9.4 15.2a4 4 0 0 1 5.2 0" />
+      <circle cx="12" cy="18.5" r="1.1" />
     </>
   ),
 };

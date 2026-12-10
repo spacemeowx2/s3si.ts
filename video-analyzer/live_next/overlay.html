@@ -213,6 +213,29 @@
       letter-spacing: .16em;
       color: var(--orange-soft);
     }
+    .chart-diff {
+      margin-left: auto;
+      margin-right: 12px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      border: 1px solid rgba(125,255,158,.35);
+      background: rgba(125,255,158,.10);
+      color: #7dff9e;
+      font-size: 15px;
+      font-weight: 900;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: .02em;
+    }
+    .chart-diff.negative {
+      border-color: rgba(255,95,126,.38);
+      background: rgba(255,95,126,.12);
+      color: #ff5f7e;
+    }
+    .chart-diff.even {
+      border-color: rgba(170,182,210,.28);
+      background: rgba(170,182,210,.08);
+      color: rgba(255,255,255,.75);
+    }
     .legend {
       display: flex;
       flex-wrap: wrap;
@@ -244,6 +267,12 @@
     .legend .td {
       background: var(--blue-soft);
       opacity: .65;
+    }
+    .legend .team {
+      background: #39d8ff;
+    }
+    .legend .self {
+      background: #b9c7ff;
     }
     #chart {
       display: block;
@@ -449,12 +478,11 @@
 
       <div id="chart-panel" class="panel">
         <div class="chart-head">
-          <span class="chart-title">K/D TIMELINE</span>
+          <span class="chart-title">TEAM ADVANTAGE</span>
+          <span class="chart-diff" id="chart-diff">0</span>
           <span class="legend">
-            <span><i class="k"></i>K</span>
-            <span><i class="d"></i>D</span>
-            <span><i class="tk"></i>TEAM K</span>
-            <span><i class="td"></i>TEAM D</span>
+            <span><i class="team"></i>TEAM Δ</span>
+            <span><i class="self"></i>SELF Δ</span>
           </span>
         </div>
         <canvas id="chart" width="1000" height="520"></canvas>
@@ -1127,50 +1155,95 @@
         drawChart();
       }
 
+      function chartRoundRect(x, y, w, h, r) {
+        const radius = Math.min(r, h / 2, w / 2);
+        ctx.beginPath();
+        ctx.moveTo(x + radius, y);
+        ctx.arcTo(x + w, y, x + w, y + h, radius);
+        ctx.arcTo(x + w, y + h, x, y + h, radius);
+        ctx.arcTo(x, y + h, x, y, radius);
+        ctx.arcTo(x, y, x + w, y, radius);
+        ctx.closePath();
+      }
+
+      // Zero-axis momentum chart: team kill diff (Team K - Team D) as a
+      // signed area, with the personal net (K - D) as a thin auxiliary line.
+      // Positive area is our colour, negative is the enemy warning colour.
       function drawChart() {
         const W = chart.width;
         const H = chart.height;
-        const padL = 62;
-        const padR = 62;
-        const padT = 18;
-        const padB = 46;
+        const padL = 96;
+        const padR = 96;
+        const padT = 38;
+        const padB = 76;
         const plotW = W - padL - padR;
         const plotH = H - padT - padB;
+        const diffEl = document.getElementById("chart-diff");
         ctx.clearRect(0, 0, W, H);
+
         if (chartPoints.length === 0) {
-          chartPoints = [{ t: 0, k: 0, d: 0, tk: 0, td: 0 }];
+          ctx.fillStyle = "rgba(255,255,255,.42)";
+          ctx.font = "700 30px 'Segoe UI', sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText("WAITING FOR BATTLE", W / 2, H / 2);
+          if (diffEl) {
+            diffEl.textContent = "0";
+            diffEl.className = "chart-diff even";
+          }
+          return;
         }
 
+        const team = (p) => (p.tk ?? 0) - (p.td ?? 0);
+        const personal = (p) => p.k - p.d;
         const xMax = lastChartT > 180
           ? Math.ceil((lastChartT + 10) / 60) * 60
           : Math.max(60, Math.ceil((lastChartT + 10) / 30) * 30);
-        // Two independent scales: personal K/D on the left, team K/D on the
-        // right. Team totals dwarf personal counts, so one shared axis would
-        // flatten the personal lines.
-        const personalMax = Math.max(
+        const maxAbs = Math.max(
           4,
-          ...chartPoints.map((p) => Math.max(p.k, p.d)),
+          Math.ceil(
+            Math.max(
+              ...chartPoints.map((p) => Math.abs(team(p))),
+              ...chartPoints.map((p) => Math.abs(personal(p))),
+            ) / 2,
+          ) * 2,
         );
-        const teamMax = Math.max(
-          4,
-          ...chartPoints.map((p) => Math.max(p.tk ?? 0, p.td ?? 0)),
-        );
-        const yMaxP = Math.ceil(personalMax / 2) * 2;
-        const yMaxT = Math.ceil(teamMax / 2) * 2;
-
+        const zeroY = padT + plotH / 2;
         const X = (t) => padL + (t / xMax) * plotW;
-        const Yp = (v) => padT + plotH - (v / yMaxP) * plotH;
-        const Yt = (v) => padT + plotH - (v / yMaxT) * plotH;
+        const Y = (v) => zeroY - (v / maxAbs) * (plotH / 2);
 
+        // Symmetric ticks and a bright dashed zero baseline.
         ctx.lineWidth = 1;
-        ctx.font = "600 20px 'Segoe UI', sans-serif";
+        ctx.font = "700 30px 'Segoe UI', sans-serif";
         ctx.textBaseline = "middle";
+        for (let i = -2; i <= 2; i++) {
+          const value = (maxAbs * i) / 2;
+          const y = Y(value);
+          ctx.strokeStyle = i === 0
+            ? "rgba(255,255,255,.42)"
+            : "rgba(255,255,255,.10)";
+          ctx.setLineDash(i === 0 ? [10, 8] : []);
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(padL + plotW, y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = i === 0
+            ? "rgba(255,255,255,.82)"
+            : "rgba(255,255,255,.55)";
+          ctx.textAlign = "left";
+          ctx.fillText(
+            `${value > 0 ? "+" : ""}${value}`,
+            8,
+            y,
+          );
+        }
 
-        // Grid + time labels.
         const xStep = xMax <= 180 ? 30 : 60;
+        ctx.font = "600 26px 'Segoe UI', sans-serif";
         for (let t = 0; t <= xMax; t += xStep) {
           const x = X(t);
-          ctx.strokeStyle = "rgba(255,255,255,.10)";
+          ctx.strokeStyle = "rgba(255,255,255,.08)";
           ctx.beginPath();
           ctx.moveTo(x, padT);
           ctx.lineTo(x, padT + plotH);
@@ -1178,84 +1251,138 @@
           if (t % 60 === 0 || xStep === 30) {
             ctx.fillStyle = "rgba(255,255,255,.55)";
             ctx.textAlign = "center";
-            ctx.fillText(formatTime(t), x, H - 20);
+            ctx.textBaseline = "top";
+            ctx.fillText(formatTime(t), x, padT + plotH + 30);
           }
         }
+        ctx.textBaseline = "middle";
 
-        // A few unlabelled horizontal guides; only the two scale maxima are
-        // printed, one on each side.
-        for (let i = 0; i <= 4; i++) {
-          const y = padT + (plotH * i) / 4;
-          ctx.strokeStyle = "rgba(255,255,255,.08)";
-          ctx.beginPath();
-          ctx.moveTo(padL, y);
-          ctx.lineTo(padL + plotW, y);
-          ctx.stroke();
-        }
-        ctx.font = "700 18px 'Segoe UI', sans-serif";
-        ctx.fillStyle = "rgba(255,255,255,.72)";
-        ctx.textAlign = "left";
-        ctx.fillText(String(yMaxP), 10, padT + 8);
-        ctx.textAlign = "right";
-        ctx.fillText(String(yMaxT), W - 10, padT + 8);
-        ctx.font = "700 11px 'Segoe UI', sans-serif";
-        ctx.fillStyle = "rgba(255,255,255,.42)";
-        ctx.textAlign = "left";
-        ctx.fillText("SELF", 10, padT + 26);
-        ctx.textAlign = "right";
-        ctx.fillText("TEAM", W - 10, padT + 26);
+        // Signed area, clipped above/below the zero axis so the fill colour
+        // switches exactly where the line crosses zero.
+        const area = new Path2D();
+        chartPoints.forEach((p, i) => {
+          const x = X(p.t);
+          const y = Y(team(p));
+          if (i === 0) area.moveTo(x, y);
+          else area.lineTo(x, y);
+        });
+        area.lineTo(X(chartPoints[chartPoints.length - 1].t), zeroY);
+        area.lineTo(X(chartPoints[0].t), zeroY);
+        area.closePath();
 
-        const line = (
-          key,
-          color,
-          dash = false,
-          width = 5,
-          alpha = 1,
-          scale = Yp,
-        ) => {
-          ctx.strokeStyle = color;
-          ctx.lineWidth = width;
-          ctx.lineJoin = "round";
-          ctx.lineCap = "round";
-          ctx.globalAlpha = alpha;
-          ctx.setLineDash(dash ? [12, 9] : []);
-          ctx.shadowColor = color;
-          ctx.shadowBlur = dash ? 0 : 10;
-          ctx.beginPath();
-          chartPoints.forEach((p, i) => {
-            const x = X(p.t);
-            const y = scale(p[key] ?? 0);
-            if (i === 0) ctx.moveTo(x, y);
-            else ctx.lineTo(x, y);
-          });
-          ctx.stroke();
-          ctx.setLineDash([]);
-          ctx.globalAlpha = 1;
-          ctx.shadowBlur = 0;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, padT, W, zeroY - padT);
+        ctx.clip();
+        const posGrad = ctx.createLinearGradient(0, zeroY, 0, padT);
+        posGrad.addColorStop(0, "rgba(125,255,158,.03)");
+        posGrad.addColorStop(0.55, "rgba(57,216,255,.22)");
+        posGrad.addColorStop(1, "rgba(57,216,255,.46)");
+        ctx.fillStyle = posGrad;
+        ctx.fill(area);
+        ctx.restore();
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(0, zeroY, W, padT + plotH - zeroY);
+        ctx.clip();
+        const negGrad = ctx.createLinearGradient(0, zeroY, 0, padT + plotH);
+        negGrad.addColorStop(0, "rgba(255,95,126,.03)");
+        negGrad.addColorStop(1, "rgba(255,46,136,.44)");
+        ctx.fillStyle = negGrad;
+        ctx.fill(area);
+        ctx.restore();
+
+        const signedLine = (valueOf, width) => {
+          const paint = (clipTop) => {
+            ctx.save();
+            ctx.beginPath();
+            if (clipTop) ctx.rect(0, padT, W, zeroY - padT);
+            else ctx.rect(0, zeroY, W, padT + plotH - zeroY);
+            ctx.clip();
+            ctx.beginPath();
+            chartPoints.forEach((p, i) => {
+              const x = X(p.t);
+              const y = Y(valueOf(p));
+              if (i === 0) ctx.moveTo(x, y);
+              else ctx.lineTo(x, y);
+            });
+            ctx.strokeStyle = clipTop ? "#7dff9e" : "#ff5f7e";
+            ctx.lineWidth = width;
+            ctx.lineJoin = "round";
+            ctx.lineCap = "round";
+            ctx.shadowColor = clipTop
+              ? "rgba(125,255,158,.55)"
+              : "rgba(255,95,126,.55)";
+            ctx.shadowBlur = 12;
+            ctx.stroke();
+            ctx.restore();
+          };
+          paint(true);
+          paint(false);
         };
-        line("tk", "#ffb347", true, 3, .8, Yt);
-        line("td", "#7aa7ff", true, 3, .8, Yt);
-        line("k", "#ff8a00");
-        line("d", "#7aa7ff");
+        signedLine(team, 6);
 
-        // Event dots, only where the count changed.
-        let prevK = -1;
-        let prevD = -1;
-        for (const p of chartPoints) {
-          if (p.k !== prevK) {
-            ctx.fillStyle = "#ff8a00";
-            ctx.beginPath();
-            ctx.arc(X(p.t), Yp(p.k), 4, 0, Math.PI * 2);
-            ctx.fill();
-            prevK = p.k;
-          }
-          if (p.d !== prevD) {
-            ctx.fillStyle = "#7aa7ff";
-            ctx.beginPath();
-            ctx.arc(X(p.t), Yp(p.d), 4, 0, Math.PI * 2);
-            ctx.fill();
-            prevD = p.d;
-          }
+        // Thin personal net line on top, so it stays legible over the area.
+        ctx.save();
+        ctx.beginPath();
+        chartPoints.forEach((p, i) => {
+          const x = X(p.t);
+          const y = Y(personal(p));
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.strokeStyle = "#b9c7ff";
+        ctx.lineWidth = 3;
+        ctx.globalAlpha = 0.9;
+        ctx.lineJoin = "round";
+        ctx.stroke();
+        ctx.restore();
+
+        const last = chartPoints[chartPoints.length - 1];
+        const diff = team(last);
+        const endX = X(last.t);
+        const endY = Y(diff);
+        ctx.fillStyle = diff >= 0 ? "#7dff9e" : "#ff5f7e";
+        ctx.beginPath();
+        ctx.arc(endX, endY, 8, 0, Math.PI * 2);
+        ctx.fill();
+
+        const badgeText = `${diff > 0 ? "+" : ""}${diff}`;
+        ctx.font = "900 32px 'Segoe UI', sans-serif";
+        const badgeW = Math.max(64, ctx.measureText(badgeText).width + 34);
+        const badgeH = 46;
+        let bx = endX + 16;
+        if (bx + badgeW > W - 6) bx = endX - badgeW - 16;
+        bx = Math.max(6, Math.min(W - badgeW - 6, bx));
+        const by = Math.max(
+          padT + 2,
+          Math.min(padT + plotH - badgeH - 2, endY - badgeH / 2),
+        );
+        ctx.save();
+        ctx.globalAlpha = 0.18;
+        ctx.fillStyle = diff >= 0 ? "#7dff9e" : "#ff5f7e";
+        chartRoundRect(bx, by, badgeW, badgeH, 12);
+        ctx.fill();
+        ctx.globalAlpha = 0.9;
+        ctx.strokeStyle = diff >= 0 ? "#7dff9e" : "#ff5f7e";
+        ctx.lineWidth = 1.5;
+        chartRoundRect(bx, by, badgeW, badgeH, 12);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = diff >= 0 ? "#7dff9e" : "#ff5f7e";
+        ctx.textAlign = "center";
+        ctx.textBaseline = "middle";
+        ctx.fillText(badgeText, bx + badgeW / 2, by + badgeH / 2 + 1);
+        ctx.restore();
+
+        if (diffEl) {
+          diffEl.textContent = badgeText;
+          diffEl.className = diff > 0
+            ? "chart-diff"
+            : diff < 0
+            ? "chart-diff negative"
+            : "chart-diff even";
         }
       }
 

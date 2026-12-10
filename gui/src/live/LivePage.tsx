@@ -23,6 +23,7 @@ import type { Toast } from "../profiles/model";
 import { baseName, fmtBytes, fmtLiveDuration, liveStateLabel, liveTone } from "./model";
 import { LiveAdvancedPanel, LiveLogsPanel, type AdvancedCheck } from "./LiveAdvancedPanel";
 import { LiveLayoutCard } from "./LiveLayoutCard";
+import { LanCompanionCard } from "./LanCompanionCard";
 import { ReplayPlayerCard } from "./ReplayPlayerCard";
 import { Combobox } from "../components/combobox";
 
@@ -72,7 +73,12 @@ export function LivePage({
 
   const save = useDebouncedTask<LiveSettings>(400, async (next) => {
     try {
-      await S3SI.saveLiveSettings(next);
+      const saved = await S3SI.saveLiveSettings(next);
+      // Go mints the LAN companion token on first enable, so adopt the saved
+      // value or the QR would encode a URL the server rejects off-loopback.
+      setSettings((current) =>
+        current ? { ...current, lanToken: saved.lanToken } : saved
+      );
       await refreshInfo();
     } catch (err) {
       notify("error", errText(err));
@@ -905,6 +911,14 @@ export function LivePage({
       </section>
 
       <LiveLayoutCard running={running} url={url} notify={notify} />
+
+      <LanCompanionCard
+        settings={settings}
+        info={info}
+        status={status}
+        notify={notify}
+        onUpdate={update}
+      />
 
       <LiveAdvancedPanel
         info={info}

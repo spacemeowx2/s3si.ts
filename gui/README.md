@@ -63,6 +63,13 @@ recording replay works everywhere.
   build into `<user data>/runtime/ffmpeg/` or use an installed binary.
   `onnxruntime-node` is fetched into `video-analyzer/node_modules` on first
   start.
+- **LAN companion.** The live page's **局域网副屏 / LAN companion** card is
+  opt-in. It binds the server to `0.0.0.0` and shares only the read-only
+  `/companion` page and its WebSocket; layout writes, `/ws`, `/media`,
+  `/healthz` and the OBS overlay keep rejecting non-loopback peers. The card
+  mints a short token, lists private IPv4 addresses (virtual adapters, loopback,
+  link-local and 100.64/10 filtered), and renders a QR locally for phones and
+  tablets on the same Wi-Fi.
 - **Overlay layout.** The live page's **悬浮层布局** card runs the overlay
   locally in edit mode, so panels can be dragged, scaled, hidden, compacted or
   reset even while the live server is stopped. Layouts live in
@@ -173,6 +180,7 @@ gui/
   splatnet.go        per-profile SplatNet window and cookies
   runtime.go         bundled Deno/s3si resolution and update downloads
   live.go            live overlay process, models, ffmpeg and health polling
+  lan.go             private LAN IPv4 discovery, companion token and bind host
   service.go         bindings exposed to the frontend as `S3SI`
   types.go           payloads shared with TypeScript
   resources/         icon, tray icon, bundled Deno, s3si and live scripts

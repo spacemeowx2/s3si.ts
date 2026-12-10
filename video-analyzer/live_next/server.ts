@@ -28,6 +28,11 @@ import {
 } from "./media.ts";
 import { PostMatchLinger } from "./post-match-linger.ts";
 import {
+  companionTokenFrom,
+  decideAccess,
+  resolveLiveRoute,
+} from "./companion.ts";
+import {
   LivePipeline,
   type PipelineEvent,
   type PipelineState,
@@ -36,6 +41,7 @@ import {
 const HERE = import.meta.dirname ?? ".";
 const OVERLAY_PATH = join(HERE, "overlay.html");
 const REPLAY_PATH = join(HERE, "replay.html");
+const COMPANION_PATH = join(HERE, "companion.html");
 
 type Args = {
   host: string;
@@ -58,6 +64,10 @@ type Args = {
   autoLayout: boolean;
   /** File the GUI layout editor reads/writes; in-memory when absent. */
   layoutFile?: string;
+  /** Serve the read-only companion screen to LAN peers on 0.0.0.0. */
+  lan: boolean;
+  /** Optional short token required from non-loopback peers. */
+  lanToken?: string;
 };
 
 function parseOffset(value: string): LayoutOffset {
@@ -83,6 +93,7 @@ function parseArgs(argv: string[]): Args {
     llmModel: "auto/glm-5.3-flash",
     autoLayout: false,
     layoutFile: Deno.env.get("S3SI_OVERLAY_LAYOUT") || undefined,
+    lan: Deno.env.get("S3SI_LAN_COMPANION") === "1",
   };
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
@@ -159,6 +170,13 @@ function parseArgs(argv: string[]): Args {
         args.layoutFile = value;
         i++;
         break;
+      case "--lan":
+        args.lan = true;
+        break;
+      case "--lan-token":
+        args.lanToken = value;
+        i++;
+        break;
       case "--help":
       case "-h":
         console.log(
@@ -167,7 +185,7 @@ function parseArgs(argv: string[]): Args {
             "[--port 8765] [--match m1129] [--no-team] [--no-llm] " +
             "[--ui-lang zh-Hans|zh-Hant|ja|en|auto] " +
             "[--offset dx,dy] [--auto-layout] [--max-buffer-sec 8] " +
-            "[--layout-file path] " +
+            "[--layout-file path] [--lan] [--lan-token token] " +
             "[--llm-url url] [--llm-model model]",
         );
         Deno.exit(0);
@@ -187,6 +205,10 @@ if (!args.source && !args.file) {
   console.error("use --source or --file (see --help)");
   Deno.exit(2);
 }
+// Enabling the companion explicitly widens the bind address; the handler below
+// still rejects non-companion routes from every non-loopback peer.
+if (args.lan) args.host = "0.0.0.0";
+const loopbackHost = "127.0.0.1";
 
 let roster: string[] | null = null;
 if (args.match) {
@@ -204,6 +226,7 @@ if (args.match) {
 
 const overlayHtml = await Deno.readTextFile(OVERLAY_PATH);
 const replayHtml = await Deno.readTextFile(REPLAY_PATH);
+const companionHtml = await Deno.readTextFile(COMPANION_PATH);
 
 // A layout file lets the GUI's editor survive restarts. Without one the
 // overlay still supports live editing, it just cannot persist it.
@@ -244,6 +267,8 @@ overlayLayout = (await readLayoutFile()) ?? overlayLayout;
 const LAYOUT_BODY_LIMIT = 64 * 1024;
 
 const clients = new Set<WebSocket>();
+/** Read-only companion viewers; never receive control and never write back. */
+const companionClients = new Set<WebSocket>();
 let state: PipelineState | null = null;
 let lastStateAt = -Infinity;
 /** Holds the finished battle's panel for the GUI-configured window. */
@@ -356,17 +381,19 @@ function renameVictim(
 
 function broadcast(message: unknown): void {
   const payload = JSON.stringify(message);
-  for (const socket of [...clients]) {
+  const send = (socket: WebSocket, group: Set<WebSocket>) => {
     if (socket.readyState !== WebSocket.OPEN) {
-      clients.delete(socket);
-      continue;
+      group.delete(socket);
+      return;
     }
     try {
       socket.send(payload);
     } catch {
-      clients.delete(socket);
+      group.delete(socket);
     }
-  }
+  };
+  for (const socket of [...clients]) send(socket, clients);
+  for (const socket of [...companionClients]) send(socket, companionClients);
 }
 
 function withEvent(
@@ -581,8 +608,37 @@ state = pipeline.state;
 
 const mediaPath = args.file ? resolve(args.file) : null;
 
-async function handler(request: Request): Promise<Response> {
+async function handler(
+  request: Request,
+  info?: Deno.ServeHandlerInfo,
+): Promise<Response> {
   const url = new URL(request.url);
+  const route = resolveLiveRoute(url.pathname);
+  const remoteHost = info && "hostname" in info.remoteAddr
+    ? info.remoteAddr.hostname
+    : "";
+  const upgrade =
+    (request.headers.get("upgrade") ?? "").toLowerCase() === "websocket";
+  const access = decideAccess({
+    route,
+    method: request.method,
+    remoteHost,
+    lanEnabled: args.lan,
+    lanToken: args.lanToken,
+    token: companionTokenFrom(url),
+    upgrade,
+  });
+  if (!access.allow) {
+    const text = access.reason === "bad-token"
+      ? "invalid companion token"
+      : access.reason === "not-companion"
+      ? "not found"
+      : "forbidden";
+    return new Response(text, {
+      status: access.status,
+      headers: { "cache-control": "no-store" },
+    });
+  }
   if (url.pathname === "/layout.json") {
     if (request.method === "POST" || request.method === "PUT") {
       const body = await request.text();
@@ -660,6 +716,39 @@ async function handler(request: Request): Promise<Response> {
       },
     });
   }
+  if (url.pathname === "/companion" || url.pathname === "/companion.html") {
+    return new Response(request.method === "HEAD" ? null : companionHtml, {
+      headers: {
+        "content-type": "text/html; charset=utf-8",
+        "cache-control": "no-store",
+        "referrer-policy": "no-referrer",
+        "x-frame-options": "DENY",
+        "x-content-type-options": "nosniff",
+        "content-security-policy":
+          "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self' ws: wss:; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      },
+    });
+  }
+  if (url.pathname === "/companion/ws") {
+    const { socket, response } = Deno.upgradeWebSocket(request);
+    socket.onopen = () => {
+      companionClients.add(socket);
+      if (state) socket.send(JSON.stringify(state));
+      if (battleVictims.length || battleChart.length) {
+        socket.send(JSON.stringify({
+          type: "hydrate",
+          battle_id: state?.battle_id ?? 0,
+          victims: battleVictims,
+          chartPoints: battleChart,
+        }));
+      }
+    };
+    // The companion is a read-only mirror: never act on inbound frames.
+    socket.onmessage = () => undefined;
+    socket.onclose = () => companionClients.delete(socket);
+    socket.onerror = () => companionClients.delete(socket);
+    return response;
+  }
   if (url.pathname === "/media") {
     if (!mediaPath) return new Response("not found", { status: 404 });
     try {
@@ -710,7 +799,11 @@ async function handler(request: Request): Promise<Response> {
     return Response.json({
       mode: args.file ? "file" : "live",
       clients: clients.size,
-      replay_url: args.file ? `http://${args.host}:${args.port}/player` : null,
+      companion_clients: companionClients.size,
+      lan_companion: args.lan,
+      replay_url: args.file
+        ? `http://${loopbackHost}:${args.port}/player`
+        : null,
       start: args.start ?? 0,
       ui_lang: pipeline.uiLang,
       media,
@@ -730,6 +823,13 @@ Deno.serve(
       console.log(`source:      ${args.source ?? args.file}`);
       if (args.file) {
         console.log(`replay:      http://${hostname}:${port}/player`);
+      }
+      if (args.lan) {
+        console.log(
+          `companion:   http://<lan-ip>:${port}/companion` +
+            (args.lanToken ? `?t=${args.lanToken}` : "") +
+            " (read-only, LAN only)",
+        );
       }
       if (layoutFile) {
         console.log(`layout:      ${layoutFile}`);
