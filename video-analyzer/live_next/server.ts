@@ -289,13 +289,29 @@ type BattleChartPoint = {
   tk: number;
   td: number;
 };
+/**
+ * Fixed-HUD tactical events (special used/ready, death with special, wipeout)
+ * for the current battle.  Replayed on (re)connect so the chart markers and
+ * the tactical strip survive a Browser Source reload.
+ */
+type BattleEventNode = {
+  event: string;
+  t: number;
+  battle_t: number;
+  side?: "self" | "enemy";
+  slot?: number;
+  is_self?: boolean;
+};
 let battleVictims: BattleVictim[] = [];
 let battleChart: BattleChartPoint[] = [];
+let battleEvents: BattleEventNode[] = [];
 const MAX_CHART_POINTS = 900;
+const MAX_EVENT_NODES = 240;
 
 function resetBattleHistory(): void {
   battleVictims = [];
   battleChart = [];
+  battleEvents = [];
 }
 
 type KillEvent = Extract<PipelineEvent, { victim_id: number }>;
@@ -418,6 +434,34 @@ function withEvent(
     victim: event.type === "kill" ? event.victim : undefined,
     victim_id: event.type === "kill" ? event.victim_id : undefined,
     victim_meaning: event.type === "kill" ? event.victim_meaning : undefined,
+    killer: event.type === "death" ? event.killer ?? undefined : undefined,
+    with_special: event.type === "death" ? event.with_special : undefined,
+    side: "side" in event ? event.side : undefined,
+    slot: "slot" in event ? event.slot : undefined,
+    is_self: event.type === "death_with_special" ? event.is_self : undefined,
+  };
+}
+
+/** Tactical event node for the hydrate replay (markers on the chart). */
+function eventNode(
+  event: PipelineEvent,
+  source: PipelineState,
+): BattleEventNode | null {
+  if (
+    event.type !== "special_ready" && event.type !== "special_used" &&
+    event.type !== "death_with_special" && event.type !== "wipeout"
+  ) return null;
+  const battleT = Math.max(0, source.battle_t - (source.t - event.t));
+  return {
+    event: event.type,
+    t: event.t,
+    battle_t: battleT,
+    side: event.side,
+    ...(event.type === "death_with_special"
+      ? { slot: event.slot, is_self: event.is_self }
+      : event.type === "wipeout"
+      ? {}
+      : { slot: event.slot }),
   };
 }
 
@@ -690,12 +734,13 @@ async function handler(
       // victim list and chart until the next event.  Replay the accumulated
       // battle history so a reload is visually identical to an uninterrupted
       // source.
-      if (battleVictims.length || battleChart.length) {
+      if (battleVictims.length || battleChart.length || battleEvents.length) {
         socket.send(JSON.stringify({
           type: "hydrate",
           battle_id: state?.battle_id ?? 0,
           victims: battleVictims,
           chartPoints: battleChart,
+          events: battleEvents,
         }));
       }
     };
@@ -737,12 +782,13 @@ async function handler(
     socket.onopen = () => {
       companionClients.add(socket);
       if (state) socket.send(JSON.stringify(state));
-      if (battleVictims.length || battleChart.length) {
+      if (battleVictims.length || battleChart.length || battleEvents.length) {
         socket.send(JSON.stringify({
           type: "hydrate",
           battle_id: state?.battle_id ?? 0,
           victims: battleVictims,
           chartPoints: battleChart,
+          events: battleEvents,
         }));
       }
     };
@@ -856,6 +902,15 @@ async function consumePipeline(): Promise<void> {
       }
       if (event.type === "session_end") {
         postMatchLinger.endBattle(event.battle_id, event.t);
+        continue;
+      }
+      const node = eventNode(event, update.state);
+      if (node) {
+        battleEvents.push(node);
+        if (battleEvents.length > MAX_EVENT_NODES) {
+          battleEvents.splice(0, battleEvents.length - MAX_EVENT_NODES);
+        }
+        broadcast(withEvent(event, update.state));
         continue;
       }
       if (event.type !== "kill" && event.type !== "death") continue;

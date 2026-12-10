@@ -41,6 +41,15 @@ import {
 import { NameBook } from "./names.ts";
 import { type LlmNameOptions, recognizeName } from "./llm-name.ts";
 import { bgrToPngDataUrl } from "./png.ts";
+import {
+  cleanKiller,
+  readSpecialTiles,
+  type SpecialEvent,
+  SpecialHudTracker,
+  type SpecialSide,
+  type SpecialTileRead,
+  WipeoutLatch,
+} from "./special_hud.ts";
 import { TeamLedger, type TeamState } from "./team.ts";
 
 export type PipelineOptions = CameraOptions & {
@@ -58,6 +67,11 @@ export type PipelineOptions = CameraOptions & {
   uiLang?: UiLangOption;
   /** Enables the eight-slot icon/map ledger (models_b4). */
   teamModels?: string;
+  /**
+   * Read the native top-HUD tiles for special-ready state and wipeouts.
+   * Default true; it only needs the extra crop, no model.
+   */
+  specialHud?: boolean;
   /** Vision LLM for the canonical victim name and its Chinese meaning. */
   llm?: LlmNameOptions;
   /** Fixed top-HUD calibration offset in nominal 1920x1080 space. */
@@ -111,6 +125,10 @@ export type PipelineEvent =
     episode_id: number;
     deaths: number;
     confidence: number;
+    /** Killer/weapon from the death banner, when the OCR read one. */
+    killer?: string | null;
+    /** The player's own special was ready when they were splatted. */
+    with_special?: boolean;
   }
   | {
     type: "death_end";
@@ -130,7 +148,46 @@ export type PipelineEvent =
     victim_meaning: string | null;
     marker: string;
     kills: number;
+  }
+  | {
+    type: "special_ready";
+    t: number;
+    battle_id: number;
+    side: SpecialSide;
+    /** 0..3 within the side, in top-HUD order. */
+    slot: number;
+  }
+  | {
+    type: "special_used";
+    t: number;
+    battle_id: number;
+    side: SpecialSide;
+    slot: number;
+  }
+  | {
+    type: "death_with_special";
+    t: number;
+    battle_id: number;
+    side: SpecialSide;
+    slot: number;
+    /** `true` when the roster ledger identified this slot as the player. */
+    is_self: boolean;
+  }
+  | {
+    type: "wipeout";
+    t: number;
+    battle_id: number;
+    side: SpecialSide;
+    /** Battle-clock position (0:00 at the bell) for the overlay chart. */
+    battle_t: number;
   };
+
+/** One death-banner killer reading, kept for the recent-cause history. */
+export type DeathLogEntry = {
+  t: number;
+  killer?: string;
+  with_special?: boolean;
+};
 
 export type PipelineState = {
   type: "state";
@@ -171,6 +228,14 @@ export type PipelineState = {
   queue_ms?: number;
   /** Measured or explicit top-HUD offset in nominal 1920x1080 space. */
   layout_offset?: LayoutOffset;
+  /** Ally special-ready flags, top-HUD slot order. */
+  special_ready_self?: boolean[];
+  /** Enemy special-ready flags, top-HUD slot order. */
+  special_ready_enemy?: boolean[];
+  special_ready_self_count?: number;
+  special_ready_enemy_count?: number;
+  /** Most recent personal deaths with the banner killer, newest last. */
+  death_log?: DeathLogEntry[];
 };
 
 type OcrCache = {
@@ -179,6 +244,8 @@ type OcrCache = {
     t: number;
     visible: boolean;
     kind: string | null;
+    /** Killer segment of a personal death banner, raw OCR. */
+    value: string | null;
     confidence: number;
   };
   respawn: { t: number; seconds: number | null; confidence: number };
@@ -266,9 +333,21 @@ export class LivePipeline {
   #fusion: OnlineFusion;
   #team: TeamLedger | null = null;
   #teamState: TeamState | null = null;
+  #special: SpecialHudTracker | null = null;
+  #wipeouts = new WipeoutLatch();
+  /** Personal deaths with the banner killer, newest last. */
+  #deathLog: DeathLogEntry[] = [];
+  /** The player's own special was ready on the last frame before this death. */
+  #deathHadSpecial = false;
   #cache: OcrCache = {
     timer: { t: -Infinity, seconds: null, confidence: 0 },
-    death: { t: -Infinity, visible: false, kind: null, confidence: 0 },
+    death: {
+      t: -Infinity,
+      visible: false,
+      kind: null,
+      value: null,
+      confidence: 0,
+    },
     respawn: { t: -Infinity, seconds: null, confidence: 0 },
     feed: null,
   };
@@ -372,6 +451,10 @@ export class LivePipeline {
       }),
     );
     pipeline.#team = team;
+    // The special tracker needs no model: it reads the native top tiles.
+    if (opts.specialHud !== false) {
+      pipeline.#special = new SpecialHudTracker();
+    }
     return pipeline;
   }
 
@@ -510,6 +593,7 @@ export class LivePipeline {
           t: frame.t,
           visible: false,
           kind: null,
+          value: null,
           confidence: 0,
         };
         this.#deathSig = -1;
@@ -708,6 +792,54 @@ export class LivePipeline {
       [...forcedEvents, ...result.events],
       frame.t,
     );
+    // Fixed-HUD tactical events: the special state machine reads the native
+    // top tiles, and a wipeout is derived from the 4v4 alive counts.  Both run
+    // after the roster update above so this frame uses the same alive state the
+    // overlay is about to show.
+    const tactical: PipelineEvent[] = [];
+    if (this.#special) {
+      // The X-map replaces the whole top strip, so it is not evidence.  Feed
+      // the tracker the same HUD/active gate as the icon ledger.
+      const paused = !active || signals.map_open === true ||
+        signals.hud !== true;
+      const reads: SpecialTileRead[] | null = frame.topHi.byteLength
+        ? readSpecialTiles(frame.topHi)
+        : null;
+      const preReady = this.#special.state();
+      const personalSlot = this.#detectedPlayerSlot;
+      this.#deathHadSpecial = personalSlot !== null
+        ? preReady.self[personalSlot] === true
+        : preReady.self.some(Boolean);
+      for (
+        const event of this.#special.observe(frame.t, reads, {
+          alive: this.#teamState?.slots,
+          paused,
+          personalSlot,
+        })
+      ) {
+        tactical.push(this.#mapTactical(event));
+      }
+    }
+    const session = this.#fusion.sessions[this.#fusion.sessions.length - 1];
+    for (
+      const event of this.#wipeouts.update(
+        frame.t,
+        {
+          self: this.#teamState?.aliveSelf ?? 4,
+          enemy: this.#teamState?.aliveEnemy ?? 4,
+        },
+        this.#fusion.sessionOpen && active,
+      )
+    ) {
+      tactical.push({
+        type: "wipeout",
+        t: event.t,
+        battle_id: this.#battleId,
+        side: event.side,
+        battle_t: this.#battleTime(frame.t, session, active),
+      });
+    }
+    events.push(...tactical);
     // Recover a buzzer-beater personal death cut off by the Finish banner
     // before the game's death card / respawn timer had time to appear (~2.8 s).
     // Only fires when the player's actual ally slot (0..3) was uniquely
@@ -727,6 +859,17 @@ export class LivePipeline {
     ) {
       this.#deaths++;
       this.#lastPersonalDeathT = frame.t;
+      const killer = this.#deathKiller(frame.t);
+      const withSpecial = this.#deathHadSpecial || undefined;
+      this.#deathHadSpecial = false;
+      this.#deathLog.push({
+        t: frame.t,
+        ...(killer ? { killer } : {}),
+        ...(withSpecial ? { with_special: true } : {}),
+      });
+      if (this.#deathLog.length > 12) {
+        this.#deathLog.splice(0, this.#deathLog.length - 12);
+      }
       const deathEvent: PipelineEvent = {
         type: "death",
         t: frame.t,
@@ -737,6 +880,8 @@ export class LivePipeline {
         episode_id: -1,
         deaths: this.#deaths,
         confidence: 0.9,
+        killer,
+        ...(withSpecial ? { with_special: true } : {}),
       };
       if (endIdx >= 0) {
         events.splice(endIdx, 0, deathEvent);
@@ -762,6 +907,11 @@ export class LivePipeline {
       t,
       visible: reading.kind === "cause" || reading.kind === "player",
       kind: reading.kind,
+      // `cause` is the Chinese `因 <weapon> 而阵亡` banner: its value is the
+      // weapon, which is the closest thing to a killer the banner carries.
+      value: reading.kind === "player" || reading.kind === "cause"
+        ? reading.value
+        : null,
       confidence: reading.confidence,
     };
     if (this.#opts.trace) this.#log(`  death ${this.#cache.death.kind}`);
@@ -963,6 +1113,39 @@ export class LivePipeline {
     return out;
   }
 
+  /** Special-HUD event to protocol event (adds the current battle id). */
+  #mapTactical(event: SpecialEvent): PipelineEvent {
+    if (event.type === "death_with_special") {
+      return {
+        type: "death_with_special",
+        t: event.t,
+        battle_id: this.#battleId,
+        side: event.side,
+        slot: event.slot,
+        is_self: event.personal,
+      };
+    }
+    return {
+      type: event.type,
+      t: event.t,
+      battle_id: this.#battleId,
+      side: event.side,
+      slot: event.slot,
+    };
+  }
+
+  /**
+   * Killer for a personal death: the banner text must be fresh (the card stays
+   * up ~4-5 s) and must have parsed as a player death.  Null is a valid answer
+   * and the field is simply omitted.
+   */
+  #deathKiller(t: number): string | null {
+    const death = this.#cache.death;
+    if (death.kind !== "player" && death.kind !== "cause") return null;
+    if (t - death.t > 5.5) return null;
+    return cleanKiller(death.value, this.#ocr.uiLang);
+  }
+
   #mapEvent(event: StepEvent, t: number): PipelineEvent | null {
     switch (event.type) {
       case "session_start": {
@@ -985,6 +1168,10 @@ export class LivePipeline {
         this.#slotDeathVotes = [0, 0, 0, 0];
         this.#detectedPlayerSlot = null;
         this.#lastPersonalDeathT = -Infinity;
+        this.#special?.reset();
+        this.#wipeouts.reset();
+        this.#deathLog = [];
+        this.#deathHadSpecial = false;
         if (this.#autoLayout && !this.#opts.layoutOffset) {
           this.#layoutAggregator = new HudOffsetAggregator(15);
           this.#layoutDone = false;
@@ -997,6 +1184,7 @@ export class LivePipeline {
           t: -Infinity,
           visible: false,
           kind: null,
+          value: null,
           confidence: 0,
         };
         this.#deathSig = -1;
@@ -1049,6 +1237,17 @@ export class LivePipeline {
         this.#detectedPlayerSlot = bestVotes >= 2 && bestVotes > secondVotes
           ? bestSlot
           : null;
+        const killer = this.#deathKiller(event.t);
+        const withSpecial = this.#deathHadSpecial || undefined;
+        this.#deathLog.push({
+          t: event.t,
+          ...(killer ? { killer } : {}),
+          ...(withSpecial ? { with_special: true } : {}),
+        });
+        if (this.#deathLog.length > 12) {
+          this.#deathLog.splice(0, this.#deathLog.length - 12);
+        }
+        this.#deathHadSpecial = false;
         return {
           type: "death",
           t: event.t,
@@ -1057,6 +1256,8 @@ export class LivePipeline {
           episode_id: event.episode_id ?? 0,
           deaths: this.#deaths,
           confidence: event.posterior ?? 0,
+          killer,
+          ...(withSpecial ? { with_special: true } : {}),
         };
       }
       case "death_end":
@@ -1234,6 +1435,15 @@ export class LivePipeline {
       hmm: this.#lastHmm,
       lag_ms: this.#lagMs(),
       process_ms: Math.round(this.#processMs),
+      ...(this.#special
+        ? {
+          special_ready_self: this.#special.state().self,
+          special_ready_enemy: this.#special.state().enemy,
+          special_ready_self_count: this.#special.state().selfCount,
+          special_ready_enemy_count: this.#special.state().enemyCount,
+        }
+        : {}),
+      ...(this.#deathLog.length ? { death_log: [...this.#deathLog] } : {}),
       ...(this.#layoutOffset ? { layout_offset: this.#layoutOffset } : {}),
       ...(!this.#opts.file || this.#droppedBase + this.#droppedInRun > 0
         ? { dropped_frames: this.#droppedBase + this.#droppedInRun }
@@ -1287,6 +1497,7 @@ export class LivePipeline {
       const frame of readCameraFrames({
         ...this.#opts,
         includeTeam: Boolean(this.#opts.teamModels),
+        includeHi: this.#opts.specialHud !== false,
         layoutOffset: this.#opts.layoutOffset,
         clockOriginMs: this.#liveClockOriginMs ?? undefined,
       })

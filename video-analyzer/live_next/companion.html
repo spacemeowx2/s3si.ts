@@ -360,6 +360,57 @@
       background: var(--neg);
       box-shadow: 0 0 8px rgba(255, 95, 126, 0.5);
     }
+    /* Special gauge full: the dot keeps its team colour and gains a bright
+       halo ring, the same read as the squid light on the in-game top HUD. */
+    .alive-dots i.ready {
+      border-color: transparent;
+      box-shadow:
+        0 0 0 2px rgba(255, 255, 255, 0.92),
+        0 0 10px 2px rgba(255, 255, 255, 0.75);
+      transform: scale(1.12);
+    }
+    .alive-dots.ours i.ready {
+      background: var(--pos);
+      box-shadow:
+        0 0 0 2px #ffffff,
+        0 0 12px 3px rgba(125, 255, 158, 0.9);
+    }
+    .alive-dots.theirs i.ready {
+      background: var(--neg);
+      box-shadow:
+        0 0 0 2px #ffffff,
+        0 0 12px 3px rgba(255, 95, 126, 0.9);
+    }
+    .alive-dots i {
+      position: relative;
+    }
+    .alive-dots i.ready::after {
+      content: "";
+      position: absolute;
+      inset: -5px;
+      border-radius: 50%;
+      border: 1.5px solid rgba(255, 255, 255, 0.55);
+      animation: ready-pulse 1.8s ease-out infinite;
+    }
+    @keyframes ready-pulse {
+      0% {
+        transform: scale(0.7);
+        opacity: 0.85;
+      }
+      70% {
+        transform: scale(1.15);
+        opacity: 0;
+      }
+      100% {
+        transform: scale(1.15);
+        opacity: 0;
+      }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .alive-dots i.ready::after {
+        animation: none;
+      }
+    }
 
     /* --------------------------------------------------------- main stack */
     main {
@@ -931,6 +982,8 @@
           legendD: "死亡",
           legendTk: "队 K",
           legendTd: "队 D",
+          wipeoutLabel: "团灭",
+          wipedLabel: "我方团灭",
           streak: "连杀",
           surviving: "存活中",
           respawning: "等待复活",
@@ -984,6 +1037,8 @@
           legendD: "デス",
           legendTk: "チーム K",
           legendTd: "チーム D",
+          wipeoutLabel: "全滅",
+          wipedLabel: "味方全滅",
           streak: "連続キル",
           surviving: "生存中",
           respawning: "復帰待ち",
@@ -1037,6 +1092,8 @@
           legendD: "D",
           legendTk: "Team K",
           legendTd: "Team D",
+          wipeoutLabel: "WIPE",
+          wipedLabel: "WIPED",
           streak: "streak",
           surviving: "Surviving",
           respawning: "Respawning",
@@ -1105,6 +1162,8 @@
         assists: 0,
         aliveSelf: 0,
         aliveEnemy: 0,
+        specialSelf: [false, false, false, false],
+        specialEnemy: [false, false, false, false],
         teamKills: 0,
         teamDeaths: 0,
         battleT: 0,
@@ -1149,6 +1208,8 @@
       // ------------------------------------------------------- momentum chart
       let chartPoints = [];
       let lastChartT = 0;
+      // Tactical markers replayed by hydrate (special casts / wipeouts).
+      let tacticalEvents = [];
       let chartW = 0;
       let chartH = 0;
       const CHART_FONT =
@@ -1184,6 +1245,7 @@
       function resetChart() {
         chartPoints = [];
         lastChartT = 0;
+        tacticalEvents = [];
         drawChart();
         updateAdvantage();
       }
@@ -1354,6 +1416,98 @@
         ctx.restore();
       }
 
+      function rememberTactical(ev) {
+        if (!ev || !Number.isFinite(Number(ev.battle_t))) return;
+        if (
+          ev.event !== "special_used" && ev.event !== "wipeout" &&
+          ev.event !== "death_with_special"
+        ) return;
+        tacticalEvents.push({
+          event: ev.event,
+          t: Math.max(0, Number(ev.battle_t)),
+          side: ev.side === "enemy" ? "enemy" : "self",
+        });
+        tacticalEvents.sort((a, b) => a.t - b.t);
+        if (tacticalEvents.length > 120) tacticalEvents.shift();
+        drawChart();
+      }
+
+      // Wipeout: a full-height dashed line plus a flag at the plot floor.
+      // Special cast: a small diamond tick on the top edge.  Both stay thin
+      // enough that the momentum curve remains the dominant read.
+      function drawTacticalMarkers(
+        ctx,
+        X,
+        padT,
+        padL,
+        plotW,
+        plotH,
+        compact,
+      ) {
+        if (!tacticalEvents.length) return;
+        const left = padL;
+        const right = padL + plotW;
+        const top = padT;
+        const bottom = padT + plotH;
+        ctx.save();
+        for (const ev of tacticalEvents) {
+          const x = X(ev.t);
+          if (x < left - 1 || x > right + 1) continue;
+          if (ev.event === "wipeout") {
+            const good = ev.side === "enemy";
+            const color = good ? "#7dff9e" : "#ff5f7e";
+            ctx.globalAlpha = 0.3;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.4;
+            ctx.setLineDash([4, 5]);
+            ctx.beginPath();
+            ctx.moveTo(x, top);
+            ctx.lineTo(x, bottom);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            const label = good ? L.wipeoutLabel : L.wipedLabel;
+            ctx.globalAlpha = 0.92;
+            ctx.font = `800 ${compact ? 8 : 9}px ${CHART_FONT}`;
+            const textW = ctx.measureText(label).width;
+            const bw = textW + 10;
+            const bh = compact ? 12 : 14;
+            const bx = Math.max(left, Math.min(right - bw, x - bw / 2));
+            const by = bottom - bh - 3;
+            ctx.fillStyle = color;
+            roundRect(ctx, bx, by, bw, bh, 4);
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = "#08131d";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(label, bx + bw / 2, by + bh / 2 + 0.5);
+          } else if (ev.event === "special_used") {
+            const color = ev.side === "enemy" ? "#ff5f7e" : "#39d8ff";
+            const r = compact ? 3 : 4;
+            ctx.globalAlpha = 0.85;
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.moveTo(x, top + 2);
+            ctx.lineTo(x + r, top + 2 + r);
+            ctx.lineTo(x, top + 2 + r * 2);
+            ctx.lineTo(x - r, top + 2 + r);
+            ctx.closePath();
+            ctx.fill();
+          } else {
+            const color = ev.side === "enemy" ? "#ff5f7e" : "#39d8ff";
+            ctx.globalAlpha = 0.7;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1.3;
+            ctx.beginPath();
+            ctx.arc(x, top + 5, compact ? 2.5 : 3.2, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+      }
+
       function drawChart() {
         const W = chartW;
         const H = chartH;
@@ -1435,6 +1589,8 @@
           drawAuxLine(ctx, chartPoints, X, Y, team, "#ffc247", 1.8, [4, 3]);
         }
 
+        drawTacticalMarkers(ctx, X, padT, padL, plotW, plotH, compact);
+
         const last = lastPoint();
         if (last) {
           const value = primary(last);
@@ -1499,6 +1655,7 @@
         ctx.textAlign = "right";
         ctx.fillText(String(yMaxT), chartW - 4, padT + 3);
         drawTimeAxis(ctx, X, padT, plotH, padB, xMax, compact);
+        drawTacticalMarkers(ctx, X, padT, padL, plotW, plotH, compact);
 
         const line = (valueOf, color, width, scale, dash = [], alpha = 1) => {
           ctx.save();
@@ -1556,7 +1713,7 @@
       }
 
       // ------------------------------------------------------------ render
-      function buildDots(container, alive, total) {
+      function buildDots(container, alive, total, ready) {
         if (container.childElementCount !== total) {
           container.textContent = "";
           for (let i = 0; i < total; i++) {
@@ -1565,7 +1722,12 @@
         }
         const count = Math.max(0, Math.min(total, alive));
         for (let i = 0; i < total; i++) {
-          container.children[i].classList.toggle("on", i < count);
+          const dot = container.children[i];
+          dot.classList.toggle("on", i < count);
+          dot.classList.toggle(
+            "ready",
+            i < count && Boolean(ready && ready[i]),
+          );
         }
       }
 
@@ -1690,8 +1852,8 @@
           : fmtClock(state.battleT);
         oursAlive.textContent = String(state.aliveSelf);
         theirsAlive.textContent = String(state.aliveEnemy);
-        buildDots(oursDots, state.aliveSelf, 4);
-        buildDots(theirsDots, state.aliveEnemy, 4);
+        buildDots(oursDots, state.aliveSelf, 4, state.specialSelf);
+        buildDots(theirsDots, state.aliveEnemy, 4, state.specialEnemy);
         renderObjective();
         renderAdvantage();
       }
@@ -1718,6 +1880,16 @@
         state.assists = num(raw.assists) ?? state.assists;
         state.aliveSelf = num(raw.alive_self) ?? state.aliveSelf;
         state.aliveEnemy = num(raw.alive_enemy) ?? state.aliveEnemy;
+        if (Array.isArray(raw.special_ready_self)) {
+          state.specialSelf = [0, 1, 2, 3].map((i) =>
+            raw.special_ready_self[i] === true
+          );
+        }
+        if (Array.isArray(raw.special_ready_enemy)) {
+          state.specialEnemy = [0, 1, 2, 3].map((i) =>
+            raw.special_ready_enemy[i] === true
+          );
+        }
         state.teamKills = num(raw.team_kills) ?? state.teamKills;
         state.teamDeaths = num(raw.team_deaths) ?? state.teamDeaths;
         state.battleT = num(raw.battle_t) ?? state.battleT;
@@ -1762,6 +1934,17 @@
         });
       }
 
+      function applyTactical(msg) {
+        // The event carries the counters at its own timestamp; refresh the
+        // tactical strip and replay the marker without treating it as a kill.
+        state.aliveSelf = num(msg.alive_self) ?? state.aliveSelf;
+        state.aliveEnemy = num(msg.alive_enemy) ?? state.aliveEnemy;
+        state.teamKills = num(msg.team_kills) ?? state.teamKills;
+        state.teamDeaths = num(msg.team_deaths) ?? state.teamDeaths;
+        rememberTactical(msg);
+        render();
+      }
+
       function reset() {
         state.kills = 0;
         state.deaths = 0;
@@ -1770,6 +1953,8 @@
         state.teamDeaths = 0;
         state.aliveSelf = 0;
         state.aliveEnemy = 0;
+        state.specialSelf = [false, false, false, false];
+        state.specialEnemy = [false, false, false, false];
         state.battleT = 0;
         state.timer = null;
         state.active = false;
@@ -1848,6 +2033,12 @@
           if (!msg || typeof msg !== "object") return;
           if (msg.type === "event") {
             if (msg.event === "kill" || msg.event === "death") applyEvent(msg);
+            if (
+              msg.event === "special_used" || msg.event === "wipeout" ||
+              msg.event === "death_with_special"
+            ) {
+              applyTactical(msg);
+            }
             return;
           }
           if (msg.type === "reset") {
@@ -1868,6 +2059,17 @@
             lastChartT = chartPoints.length
               ? chartPoints[chartPoints.length - 1].t
               : 0;
+            tacticalEvents = (Array.isArray(msg.events) ? msg.events : [])
+              .filter((ev) =>
+                ev && Number.isFinite(Number(ev.battle_t)) &&
+                (ev.event === "special_used" || ev.event === "wipeout" ||
+                  ev.event === "death_with_special")
+              )
+              .map((ev) => ({
+                event: ev.event,
+                t: Math.max(0, Number(ev.battle_t)),
+                side: ev.side === "enemy" ? "enemy" : "self",
+              }));
             // Reconstruct the current kill streak from the replayed history so
             // a companion joining mid-battle shows "3 streak", not zero.
             let streak = 0;

@@ -14,6 +14,7 @@ capture / recording
   -> text.ts / names.ts shared text folding + victim identity clustering
   -> llm-name.ts        vision LLM: canonical name, verb, Chinese meaning
   -> team.ts            8-slot top-HUD / X-map icon ledger (team K/D, alive)
+  -> special_hud.ts     fixed-HUD special-ready / cast / death-with-special / wipeout
   -> pipeline.ts        event-scheduled OCR, observations, events, state
   -> server.ts          OBS Browser Source at http://127.0.0.1:8765/ (auto-reconnect + hydrate)
   -> companion.html     /companion: phone/tablet K/D screen (opt-in --lan, read-only)
@@ -76,6 +77,54 @@ already a personal death. English kill feeds contain no death rows. A 3.5 s
 death-start dedupe applies to every language: if the HMM re-enters `dead` after
 a blink, the same death is not counted twice. Chinese keeps the old banner-only
 path.
+
+## Fixed-HUD tactical events
+
+The top strip is also the only place the game shows each player's special gauge.
+`special_hud.ts` reads the eight native tiles (140x104 at native scale, packed
+four per row by `camera.ts`, `--no-team` still keeps them) and turns them into
+slot state plus discrete events. No extra model and no extra ffmpeg pass:
+
+- `special_ready_self` / `special_ready_enemy` (`boolean[4]`) and their counts.
+- `special_ready` – a slot turned ready. The tile is semi-transparent over the
+  world, so the trigger is **relative**: the tile's pastel bloom versus the
+  least-glowing readable tile of the same row. The four tiles share the scene
+  behind the HUD, so a white wall cannot fake a ready slot on its own. Five
+  confirm frames plus the drawn-plate gate (saturated ink still present) reject
+  flashes and the hidden-HUD camera scenes.
+- `special_used` – ready turned off, while the slot is alive, for 0.5 s. A short
+  blink keeps the slot ready; after a cast the slot is blocked for 4 s because
+  no gauge refills that fast, so a still-blooming tile cannot re-arm.
+- `death_with_special` – the slot was ready and its player was splatted. The
+  team ledger's A/D state supplies the death; the flag is reported once per
+  death episode and the ready state survives the respawn (dying does not empty a
+  full gauge).
+- `wipeout` – all four slots of one side down. `WipeoutLatch` debounces the zero
+  count (0.3 s) and enforces a 10 s per-side wave cooldown.
+
+The X-map replaces the whole strip, so those frames pause the tracker (no
+evidence, no events), exactly like the roster ledger's covered frames.
+
+Personal deaths also carry the killer from the centre death banner
+(`killer?: string`, `with_special?: boolean`) and are kept in `state.death_log`.
+Chinese `因 <weapon> 而阵亡` / `被 <name> 击倒`, Japanese `<name> にやられた`
+and English `Splatted by <name>!` are all reduced to the bare name/weapon; an
+unreadable banner leaves the optional field out.
+
+The server replays `special_ready` / `special_used` / `death_with_special` /
+`wipeout` through `hydrate.events` (last 240 per battle), so a Browser Source
+reload keeps the chart markers. The overlay and the companion draw special casts
+as small top-edge diamonds (self/enemy colour) and wipeouts as a dashed vertical
+line with a `WIPE` / `WIPED` flag; the companion's 4v4 alive dots gain a white
+halo ring when that slot's special is ready.
+
+`special_hud_check.ts` runs the same reader on a recording (no models needed)
+for pixel forensics and per-frame cost:
+
+```sh
+deno run -A video-analyzer/live_next/special_hud_check.ts \
+  --file "recordings/2026-12-09 13-19-25.mkv" --start 100 --duration 90 --dump 110
+```
 
 ## Commands
 

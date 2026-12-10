@@ -36,6 +36,26 @@ export const FEED_W = 599;
 export const FEED_H = 278;
 export const TOP_W = 560;
 export const TOP_H = 60;
+/**
+ * Native-resolution top-HUD tiles, packed four per row (560x208).
+ *
+ * The ready marker is a thin pastel bloom around the weapon sticker, so the
+ * special tracker needs the 1120x120 strip before the 2x downscale.  Instead of
+ * widening the whole composite, the eight native tiles are packed into the
+ * usual 620 px column: allies (slots 0..3) on the first row, enemies on the
+ * second.  A tile is 140x104 at native scale, starting 8 px below the strip
+ * top so the plate and the halo just above it stay inside the window.
+ */
+export const TOP_TILE_W = 140;
+export const TOP_TILE_H = 104;
+export const TOP_HI_W = 620;
+export const TOP_HI_H = TOP_TILE_H * 2;
+/**
+ * Native tile anchors inside the 1120x120 strip, measured from the 560x60 top
+ * crop's anchors (`roster.ts` CENTRES) doubled: four allies left of the timer,
+ * then four enemies right of it.
+ */
+export const TOP_TILE_CENTRES = [180, 274, 354, 438, 684, 772, 864, 944];
 export const MAP_W = 480;
 export const MAP_H = 270;
 export const ENEMY_W = 460;
@@ -50,11 +70,17 @@ const ROW_FEED = ROW_DEATH + DEATH_H;
 const ROW_TOP = ROW_FEED + FEED_H;
 const ROW_MAP = ROW_TOP + TOP_H;
 const ROW_ENEMY = ROW_MAP + MAP_H;
+/** Native tiles go last so every existing region keeps its row offset. */
+const ROW_TOP_HI = ROW_ENEMY + ENEMY_H;
 export const FRAME_W = 620;
-/** Full (8-region) composite height. */
-export const FRAME_H = ROW_ENEMY + ENEMY_H;
+/** Full composite height with the native top strip. */
+export const FRAME_H = ROW_TOP_HI + TOP_HI_H;
+/** 8-region composite height (team crops, no native top strip). */
+export const FRAME_H_NO_HI = ROW_TOP_HI;
 /** 5-region composite height when the team crops are skipped. */
 export const FRAME_H_NO_TEAM = ROW_TOP;
+/** 6-region composite height (no team crops, native top strip). */
+export const FRAME_H_NO_TEAM_HI = ROW_TOP + TOP_HI_H;
 
 export type CameraFrame = {
   /** nominal seconds from the source start (video time in file mode) */
@@ -67,6 +93,8 @@ export type CameraFrame = {
   feed: Crop;
   /** 560x60 RGB top HUD: timer + 4v4 player icons */
   top: Uint8Array;
+  /** 620x208 RGB native top tiles, packed 4 per row; empty unless `includeHi`. */
+  topHi: Uint8Array;
   /** 480x270 RGB whole frame: map/death screen */
   map: Uint8Array;
   /** 460x330 RGB enemy loadout panel on the map screen */
@@ -169,6 +197,12 @@ export type CameraOptions = {
    */
   includeTeam?: boolean;
   /**
+   * Pack the eight native top-HUD tiles (four allies then four enemies) so the
+   * special-ready glow is measured before the 2x downscale.  Off by default;
+   * the live pipeline turns it on for the special state machine.
+   */
+  includeHi?: boolean;
+  /**
    * Live latest-frame mailbox: drop stale raw frames instead of decoding a
    * backlog.  Defaults to live capture (`!file`); file mode stays lossless.
    */
@@ -203,6 +237,7 @@ export function cameraFilterGraph(
   fps: number,
   includeTeam = true,
   offset?: LayoutOffset,
+  includeHi = false,
 ): string {
   const pad = (_w: number, h: number, label: string) =>
     `pad=${FRAME_W}:${h}:0:0:black,format=bgr24[${label}1]`;
@@ -219,10 +254,35 @@ export function cameraFilterGraph(
     const sy = Math.min(1080 - h, Math.max(0, y + dy));
     return `crop=${w}:${h}:${sx}:${sy}`;
   };
+  /**
+   * The eight native top tiles, packed four per row.  The strip crop already
+   * carries the layout offset, so the tile anchors are strip-local.
+   */
+  const hiChain = (): string => {
+    const strip = crop(1120, 120, 400, 0);
+    const split = TOP_TILE_CENTRES.map((_, index) => `[th${index}]`).join("");
+    const parts = [`[th]${strip},split=8${split}`];
+    for (let index = 0; index < 8; index++) {
+      const x = TOP_TILE_CENTRES[index] - TOP_TILE_W / 2;
+      parts.push(
+        `[th${index}]crop=${TOP_TILE_W}:${TOP_TILE_H}:${x}:8[thp${index}]`,
+      );
+    }
+    parts.push(
+      "[thp0][thp1][thp2][thp3]hstack=inputs=4[hir0]",
+      "[thp4][thp5][thp6][thp7]hstack=inputs=4[hir1]",
+      `[hir0][hir1]vstack=inputs=2,` +
+        `pad=${FRAME_W}:${TOP_HI_H}:0:0:black,` +
+        "format=bgr24[hi]",
+    );
+    return parts.join(";");
+  };
   if (!includeTeam) {
     return [
       `[0:v]fps=${fps},scale=1920:1080,` +
-      "split=5[ctx][ti][re][de][fe]",
+      (includeHi
+        ? "split=6[ctx][ti][re][de][fe][th]"
+        : "split=5[ctx][ti][re][de][fe]"),
       `[ctx]scale=${CTX_W}:${CTX_H}:flags=area,` + pad(CTX_W, CTX_H, "ctx"),
       `[ti]${crop(TIMER_W, TIMER_H, 878, 34)},` + pad(TIMER_W, TIMER_H, "ti"),
       `[re]${crop(RESPAWN_W, RESPAWN_H, 1570, 952)},` +
@@ -230,12 +290,17 @@ export function cameraFilterGraph(
       `[de]${crop(DEATH_W, DEATH_H, 745, 285)},` +
       pad(DEATH_W, DEATH_H, "de"),
       `[fe]${crop(FEED_W, FEED_H, 686, 790)},` + pad(FEED_W, FEED_H, "fe"),
-      "[ctx1][ti1][re1][de1][fe1]vstack=inputs=5,format=bgr24[out]",
+      ...(includeHi ? [hiChain()] : []),
+      includeHi
+        ? "[ctx1][ti1][re1][de1][fe1][hi]vstack=inputs=6,format=bgr24[out]"
+        : "[ctx1][ti1][re1][de1][fe1]vstack=inputs=5,format=bgr24[out]",
     ].join(";");
   }
   return [
     `[0:v]fps=${fps},scale=1920:1080,` +
-    "split=8[ctx][ti][re][de][fe][to][ma][en]",
+    (includeHi
+      ? "split=9[ctx][ti][re][de][fe][to][ma][en][th]"
+      : "split=8[ctx][ti][re][de][fe][to][ma][en]"),
     `[ctx]scale=${CTX_W}:${CTX_H}:flags=area,` + pad(CTX_W, CTX_H, "ctx"),
     `[ti]${crop(TIMER_W, TIMER_H, 878, 34)},` + pad(TIMER_W, TIMER_H, "ti"),
     `[re]${crop(RESPAWN_W, RESPAWN_H, 1570, 952)},` +
@@ -247,7 +312,12 @@ export function cameraFilterGraph(
     pad(TOP_W, TOP_H, "to"),
     `[ma]scale=${MAP_W}:${MAP_H},` + pad(MAP_W, MAP_H, "ma"),
     `[en]${crop(ENEMY_W, ENEMY_H, 1460, 0)},` + pad(ENEMY_W, ENEMY_H, "en"),
-    "[ctx1][ti1][re1][de1][fe1][to1][ma1][en1]vstack=inputs=8,format=bgr24[out]",
+    ...(includeHi ? [hiChain()] : []),
+    includeHi
+      ? "[ctx1][ti1][re1][de1][fe1][to1][ma1][en1][hi]" +
+        "vstack=inputs=9,format=bgr24[out]"
+      : "[ctx1][ti1][re1][de1][fe1][to1][ma1][en1]" +
+        "vstack=inputs=8,format=bgr24[out]",
   ].join(";");
 }
 
@@ -334,7 +404,12 @@ export function cameraArgs(opts: CameraOptions): string[] {
     "warning",
     ...inputArgs(opts),
     "-filter_complex",
-    cameraFilterGraph(fps, opts.includeTeam !== false, opts.layoutOffset),
+    cameraFilterGraph(
+      fps,
+      opts.includeTeam !== false,
+      opts.layoutOffset,
+      opts.includeHi === true,
+    ),
     "-map",
     "[out]",
     "-f",
@@ -464,6 +539,7 @@ function bgrToRgb(data: Uint8Array): Uint8Array {
 function decodeFrame(
   data: Uint8Array,
   includeTeam: boolean,
+  includeHi: boolean,
 ): Omit<CameraFrame, "t"> {
   const base = {
     context: region(data, ROW_CTX, CTX_W, CTX_H),
@@ -484,13 +560,24 @@ function decodeFrame(
     ),
     feed: new Crop(region(data, ROW_FEED, FEED_W, FEED_H), FEED_W, FEED_H),
   };
+  const topHi = includeHi
+    ? bgrToRgb(
+      region(
+        data,
+        includeTeam ? ROW_TOP_HI : ROW_TOP,
+        TOP_HI_W,
+        TOP_HI_H,
+      ),
+    )
+    : new Uint8Array(0);
   if (!includeTeam) {
     const empty = new Uint8Array(0);
-    return { ...base, top: empty, map: empty, enemies: empty };
+    return { ...base, top: empty, topHi, map: empty, enemies: empty };
   }
   return {
     ...base,
     top: bgrToRgb(region(data, ROW_TOP, TOP_W, TOP_H)),
+    topHi,
     map: bgrToRgb(region(data, ROW_MAP, MAP_W, MAP_H)),
     enemies: bgrToRgb(region(data, ROW_ENEMY, ENEMY_W, ENEMY_H)),
   };
@@ -684,7 +771,10 @@ export async function* readCameraFrames(
   opts: CameraOptions,
 ): AsyncGenerator<CameraFrame> {
   const includeTeam = opts.includeTeam !== false;
-  const frameHeight = includeTeam ? FRAME_H : FRAME_H_NO_TEAM;
+  const includeHi = opts.includeHi === true;
+  const frameHeight = !includeTeam
+    ? (includeHi ? FRAME_H_NO_TEAM_HI : FRAME_H_NO_TEAM)
+    : (includeHi ? FRAME_H : FRAME_H_NO_HI);
   const frameBytes = FRAME_W * frameHeight * 3;
   const dropStale = opts.dropStale ?? !opts.file;
   const child = new Deno.Command(ffmpegCommand(), {
@@ -752,7 +842,7 @@ export async function* readCameraFrames(
         const t = Math.max(0, (capturedAtMs - firstCapturedAt) / 1000);
         yield {
           t,
-          ...decodeFrame(item, includeTeam),
+          ...decodeFrame(item, includeTeam, includeHi),
           capturedAtMs,
           dropped,
           ...(queueDepth !== undefined ? { queueDepth } : {}),
@@ -763,7 +853,7 @@ export async function* readCameraFrames(
         sawFrame = true;
         const t = (opts.start ?? 0) + index / fps;
         index++;
-        yield { t, ...decodeFrame(data, includeTeam) };
+        yield { t, ...decodeFrame(data, includeTeam, includeHi) };
       }
     }
   } finally {

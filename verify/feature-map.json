@@ -49,7 +49,8 @@
         "overlay.html applies per-module offset/scale/visibility from /layout.json; ?edit=1 drags, scales, hides and persists the real panels",
         "LAN companion binds 0.0.0.0 only when enabled and exposes only GET /companion plus the read-only /companion/ws; layout writes, /ws, /media, /healthz and the overlay reject non-loopback peers",
         "The companion token is checked for non-loopback peers only, so the loopback OBS overlay URL keeps working unchanged",
-        "The companion and overlay timeline is a zero-axis team-kill-diff area chart (positive our colour, negative enemy colour) with a thin personal K-D line and a live end badge; x-axis labels keep >=26px bottom padding"
+        "The companion and overlay timeline is a zero-axis team-kill-diff area chart (positive our colour, negative enemy colour) with a thin personal K-D line and a live end badge; x-axis labels keep >=26px bottom padding",
+        "Fixed-HUD special events (special_ready/special_used/death_with_special/wipeout) are replayed by hydrate.events and drawn as chart markers; the companion 4v4 alive dots gain a ready halo ring from special_ready_self/enemy"
       ],
       "uiSelectors": {
         "hud": "#hud",
