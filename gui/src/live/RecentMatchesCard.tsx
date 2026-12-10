@@ -42,10 +42,6 @@ function timeLabel(iso: string, locale: string): string {
   }).format(date);
 }
 
-function metricTone(value: number): string {
-  return value === 0 ? "ok" : value > 0 ? "over" : "under";
-}
-
 /** Pre-fill the reasons the aligned diff already proves, so "supplement"
  * starts from the actual error instead of an empty form. */
 function reasonsFromDiffs(diffs: MatchFieldDiff[]): string[] {
@@ -59,41 +55,13 @@ function reasonsFromDiffs(diffs: MatchFieldDiff[]): string[] {
   return [...out];
 }
 
-function Metric({
-  label,
-  local,
-  truth,
-  delta,
+export function RecentMatchesCard({
+  notify,
+  onOpenSettings,
 }: {
-  label: string;
-  local: number;
-  truth: number | null;
-  delta: number | null;
+  notify: (kind: Toast["kind"], message: string) => void;
+  onOpenSettings: () => void;
 }) {
-  const known = truth !== null;
-  return (
-    <div className={cls("live-recent-metric", known && (delta === 0 ? "match" : "mismatch"))}>
-      <span className="live-recent-metric-label">{label}</span>
-      <strong>{local}</strong>
-      {known ? (
-        <span className="live-recent-metric-truth">
-          <span className="live-recent-metric-arrow" aria-hidden="true">→</span>
-          {truth}
-          {delta !== null && delta !== 0 ? (
-            <em className={`live-recent-delta ${metricTone(delta)}`}>
-              {delta > 0 ? "+" : ""}
-              {delta}
-            </em>
-          ) : (
-            <Icon name="check" size={12} />
-          )}
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
-export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], message: string) => void }) {
   const { locale } = useI18n();
   const [matches, setMatches] = useState<RecentMatch[]>([]);
   const [loading, setLoading] = useState(true);
@@ -131,7 +99,7 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
 
   return (
     <section className="card live-recent-card">
-      <div className="card-head">
+      <div className="card-head live-recent-head">
         <div>
           <h3>{t("live.recent.title")}</h3>
           <p className="card-hint">{t("live.recent.hint")}</p>
@@ -153,116 +121,113 @@ export function RecentMatchesCard({ notify }: { notify: (kind: Toast["kind"], me
           </div>
         </div>
       ) : (
-        <ul className="live-recent-list">
+        <ul className="live-match-list">
           {rows.map((match) => {
             const diffs = match.diffs ?? [];
             const truth = match.truth ?? null;
-            const killDiff = diffs.find((diff) => diff.field === "kills") ?? null;
-            const deathDiff = diffs.find((diff) => diff.field === "deaths") ?? null;
-            const assistDiff = diffs.find((diff) => diff.field === "assists") ?? null;
             const hasTruth = truth !== null;
             const hasDiff = diffs.some((diff) => !diff.match);
             const autoReported = hasTruth && hasDiff && match.telemetry === "sent";
+            const resultTone = !truth
+              ? "idle"
+              : truth.result === "WIN"
+                ? "win"
+                : truth.result === "LOSE"
+                  ? "lose"
+                  : "draw";
+            const resultText = !truth
+              ? t("live.recent.pending")
+              : truth.result === "WIN"
+                ? t("live.recent.win")
+                : truth.result === "LOSE"
+                  ? t("live.recent.lose")
+                  : truth.result || t("live.recent.unknown");
+            const statusTone = autoReported ? "ok" : hasTruth && hasDiff ? "warn" : "idle";
+            const statusText = autoReported
+              ? t("live.recent.autoReported")
+              : hasTruth
+                ? t("live.recent.aligned")
+                : t("live.recent.pending");
+            const diffItems = diffs
+              .filter((diff) => !diff.match)
+              .map((diff) => ({
+                key: diff.field,
+                label: diff.field === "kills" ? "K" : diff.field === "deaths" ? "D" : "A",
+                delta: diff.delta,
+              }));
             return (
-              <li key={match.sampleId} className={cls("live-recent-row", hasTruth && "aligned")}>
-                <div className="live-recent-row-head">
-                  <span className="live-recent-time">{timeLabel(match.startedAt, locale)}</span>
-                  {truth ? (
-                    <span
-                      className={cls(
-                        "live-recent-result",
-                        truth.result === "WIN" ? "win" : truth.result === "LOSE" ? "lose" : "draw",
-                      )}
-                    >
-                      {truth.result === "WIN"
-                        ? t("live.recent.win")
-                        : truth.result === "LOSE"
-                          ? t("live.recent.lose")
-                          : truth.result || t("live.recent.unknown")}
-                    </span>
-                  ) : null}
-                  <span className="live-recent-stage">
-                    {truth
-                      ? [truth.stage, truth.rule].filter(Boolean).join(" · ")
-                      : t("live.recent.waitingTruth")}
-                  </span>
-                  {hasTruth ? (
-                    !hasDiff ? (
-                      <span className="live-recent-badge ok">
-                        <StatusDot tone="ok" />
-                        {t("live.recent.exact")}
-                      </span>
-                    ) : autoReported ? (
-                      <span className="live-recent-badge ok">
-                        <StatusDot tone="ok" />
-                        {t("live.recent.autoReported")}
-                      </span>
-                    ) : (
-                      <span className="live-recent-badge warn">
-                        <StatusDot tone="warn" />
-                        {t("live.recent.diff")}
-                      </span>
-                    )
-                  ) : (
-                    <span className="live-recent-badge idle">
-                      <StatusDot tone="idle" />
-                      {t("live.recent.localOnly")}
-                    </span>
-                  )}
-                </div>
-
-                <div className="live-recent-body">
-                  <div className="live-recent-metrics">
-                    <Metric
-                      label={t("live.recent.kills")}
-                      local={match.recognized.kills}
-                      truth={truth?.kills ?? null}
-                      delta={killDiff?.delta ?? null}
-                    />
-                    <Metric
-                      label={t("live.recent.deaths")}
-                      local={match.recognized.deaths}
-                      truth={truth?.deaths ?? null}
-                      delta={deathDiff?.delta ?? null}
-                    />
-                    <Metric
-                      label={t("live.recent.assists")}
-                      local={match.recognized.assists}
-                      truth={truth?.assists ?? null}
-                      delta={assistDiff?.delta ?? null}
-                    />
+              <li key={match.sampleId} className={cls("live-match-row", hasTruth && "aligned")}>
+                <span className={cls("live-match-result", resultTone)}>{resultText}</span>
+                <div className="live-match-main">
+                  <div className="live-match-title">
+                    <strong>
+                      {truth
+                        ? [truth.stage, truth.rule].filter(Boolean).join(" · ")
+                        : t("live.recent.recognizedMatch")}
+                    </strong>
+                    {truth?.weapon ? <span>{truth.weapon}</span> : null}
                   </div>
-                  <div className="live-recent-side">
-                    <span className="live-recent-team">
+                  <div className="live-match-sub">
+                    <span>{timeLabel(match.startedAt, locale)}</span>
+                    <span className="dot-sep">·</span>
+                    <span>
                       {t("live.recent.team", {
                         kills: match.teamKills,
                         deaths: match.teamDeaths,
                       })}
                     </span>
-                    {truth ? (
-                      <span className="live-recent-special">
-                        {t("live.recent.specials", {
-                          count: truth.specials,
-                          weapon: truth.weapon || "—",
-                        })}
-                      </span>
-                    ) : null}
-                    <button
-                      type="button"
-                      className="btn small ghost live-recent-feedback"
-                      onClick={() => setFeedbackFor(match)}
-                    >
-                      <Icon name="flag" size={14} />
-                      {autoReported ? t("live.recent.details") : t("live.recent.feedback")}
-                    </button>
                   </div>
+                </div>
+                <div className="live-match-score">
+                  <strong>
+                    {match.recognized.kills} / {match.recognized.deaths} / {match.recognized.assists}
+                  </strong>
+                  <small>K / D / A</small>
+                  {!truth ? (
+                    <div className="live-match-waiting">{t("live.recent.waitingAlign")}</div>
+                  ) : !hasDiff ? (
+                    <div className="live-match-exact">
+                      <Icon name="check" size={12} />
+                      {t("live.recent.exact")}
+                    </div>
+                  ) : (
+                    <div className="live-match-truth">
+                      <span>
+                        {t("live.recent.truth")} {truth.kills} / {truth.deaths} / {truth.assists}
+                      </span>
+                      {diffItems.map((diff) => (
+                        <em key={diff.key}>
+                          {diff.label} {diff.delta > 0 ? "+" : ""}
+                          {diff.delta}
+                        </em>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <div className="live-match-side">
+                  <span className={cls("live-match-status", statusTone)}>
+                    <StatusDot tone={statusTone} />
+                    {statusText}
+                  </span>
+                  <button
+                    type="button"
+                    className="live-match-action live-recent-feedback"
+                    onClick={() => setFeedbackFor(match)}
+                  >
+                    {autoReported ? t("live.recent.details") : t("live.recent.feedback")}
+                  </button>
                 </div>
               </li>
             );
           })}
         </ul>
       )}
-      <p className="live-recent-privacy">{t("live.recent.privacy")}</p>
+      <div className="live-recent-foot">
+        <span>{t("live.recent.privacy")}</span>
+        <button type="button" className="text-btn" onClick={onOpenSettings}>
+          {t("live.recent.manage")}
+        </button>
+      </div>
 
       {feedbackFor ? (
         <MatchFeedbackDialog
@@ -348,13 +313,19 @@ function MatchFeedbackDialog({
     >
       <div className="feedback-dialog">
         <div className="feedback-summary">
-          <span>
-            {t("live.feedback.recognized")} <strong>K {match.recognized.kills} / D {match.recognized.deaths} / A {match.recognized.assists}</strong>
-          </span>
+          <div className="feedback-summary-item">
+            <span>{t("live.feedback.recognized")}</span>
+            <strong>
+              K {match.recognized.kills} / D {match.recognized.deaths} / A {match.recognized.assists}
+            </strong>
+          </div>
           {match.truth ? (
-            <span>
-              {t("live.feedback.truth")} <strong>K {match.truth.kills} / D {match.truth.deaths} / A {match.truth.assists}</strong>
-            </span>
+            <div className="feedback-summary-item">
+              <span>{t("live.feedback.truth")}</span>
+              <strong>
+                K {match.truth.kills} / D {match.truth.deaths} / A {match.truth.assists}
+              </strong>
+            </div>
           ) : null}
         </div>
         {autoReported ? (

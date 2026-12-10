@@ -1284,13 +1284,13 @@ export async function runGuiRuntimeVerification(
       await new Promise((r) => setTimeout(r, 300));
       const inv = await checkDomInvariants(page);
       const rowCount = await page.eval<number>(
-        `document.querySelectorAll(".live-recent-row").length`,
+        `document.querySelectorAll(".live-match-row").length`,
       );
       const aligned = await page.eval<number>(
-        `document.querySelectorAll(".live-recent-row.aligned").length`,
+        `document.querySelectorAll(".live-match-row.aligned").length`,
       );
       const hasDiff = await page.eval<boolean>(
-        `Boolean(document.querySelector(".live-recent-metric.mismatch .live-recent-delta"))`,
+        `Boolean(document.querySelector(".live-match-truth em"))`,
       );
       const cardShot = join(screenshotsDir, "03-live-recent-matches-zh.png");
       await page.screenshot(cardShot);

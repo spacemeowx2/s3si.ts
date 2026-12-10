@@ -34,10 +34,12 @@ export function LivePage({
   status,
   notify,
   scrollRef,
+  onOpenSettings,
 }: {
   status: LiveStatus | null;
   notify: (kind: Toast["kind"], message: string, action?: Toast["action"]) => void;
   scrollRef?: RefObject<HTMLDivElement | null>;
+  onOpenSettings: () => void;
 }) {
   const [settings, setSettings] = useState<LiveSettings | null>(null);
   const [info, setInfo] = useState<LiveInfo | null>(null);
@@ -718,7 +720,7 @@ export function LivePage({
         ) : null}
       </div>
 
-      <RecentMatchesCard notify={notify} />
+      <RecentMatchesCard notify={notify} onOpenSettings={onOpenSettings} />
 
       <section className="card form-card live-config">
         <div className="card-head">

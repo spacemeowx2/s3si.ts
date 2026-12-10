@@ -744,7 +744,12 @@ export default function App() {
 
         <main className="main">
           {view === "live" ? (
-            <LivePage status={liveStatus} notify={notify} scrollRef={liveScrollRef} />
+            <LivePage
+              status={liveStatus}
+              notify={notify}
+              scrollRef={liveScrollRef}
+              onOpenSettings={() => setUpdateOpen(true)}
+            />
           ) : !profilesLoaded ? (
             <div className="empty-state loading-state">
               <Spinner size={24} />
