@@ -301,6 +301,9 @@ function resetBattleHistory(): void {
 type KillEvent = Extract<PipelineEvent, { victim_id: number }>;
 
 function recordKill(event: KillEvent): void {
+  // A kill whose card carried no readable victim still counts in K, but it
+  // must not create a phantom "ENEMY" row in the ENEMIES list.
+  if (event.victim_id < 0 && !event.victim && !event.victim_meaning) return;
   let victim = battleVictims.find((item) => item.id === event.victim_id);
   if (!victim) {
     victim = {

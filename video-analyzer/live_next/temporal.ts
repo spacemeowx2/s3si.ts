@@ -7,6 +7,7 @@
  */
 
 import { editDistance, normalizeName } from "./text.ts";
+import { FEED_CARD_PITCH } from "./feed_cards.ts";
 
 export const STATES = [
   "idle",
@@ -56,6 +57,12 @@ export type FeedObservation = {
   confidence?: number;
   /** Vertical position of the row inside the feed crop; disambiguates cards. */
   y?: number;
+  /**
+   * Visual card signature from `feed_cards.ts`.  Two readings with the same
+   * hash are the same physical card even when the OCR spelling changed or the
+   * card moved up one slot.
+   */
+  hash?: number;
 };
 export type Observation = {
   t: number;
@@ -138,7 +145,30 @@ const FEED_GAP_SECONDS = 5.0;
  * A new feed row must be seen for this long before it counts.  The opening
  * frames of a slide-in can decode a truncated name; the real row stays up.
  */
-const MIN_FEED_ROW_SECONDS = 0.25;
+/**
+ * A named card waits a little longer than the two-hit floor so the first,
+ * often truncated, read can be outvoted by the full spelling before the event
+ * is emitted (one 10 Hz card typically yields 2-4 reads in half a second).
+ */
+const NAMED_EMIT_GRACE_SECONDS = 0.5;
+/**
+ * A card whose victim name never decodes still counts as a kill, but wait
+ * this long for a later frame to supply a full name before emitting it.
+ */
+const NAMELESS_EMIT_GRACE_SECONDS = 1.0;
+/**
+ * A card that was already counted cannot emit again at the same slot until
+ * this long after the emit.  The live feed can lose its OCR cache for a beat
+ * (session reset, map flicker) and re-create the same visible card; a hash
+ * change or a 6 px y jitter is not a new kill.
+ */
+const REPEAT_EMIT_WINDOW_SECONDS = 2.5;
+/**
+ * A *different* victim at the same slot is only a replacement card once the
+ * old toast has lived its full ~4 s.  Younger cards treat the new name as OCR
+ * noise, so a one-off garble cannot mint a kill.
+ */
+const REPLACEMENT_MIN_AGE_SECONDS = 3.5;
 const DEATH_GAP_SECONDS = 1.0;
 /**
  * The HMM can leave `dead` for more than DEATH_GAP_SECONDS while one death
@@ -146,14 +176,52 @@ const DEATH_GAP_SECONDS = 1.0;
  * personal respawn is ~5 s, so suppressing starts inside this window removes
  * the duplicate without touching separate deaths.
  */
-export const MIN_DEATH_START_INTERVAL_SECONDS = 3.5;
+export const MIN_DEATH_START_INTERVAL_SECONDS = 4.0;
 
 export function isDuplicateDeathStart(lastStart: number, t: number): boolean {
-  return t - lastStart < MIN_DEATH_START_INTERVAL_SECONDS;
+  return t - lastStart <= MIN_DEATH_START_INTERVAL_SECONDS;
 }
 
 function compact(value: string): string {
   return normalizeName(value);
+}
+
+/**
+ * True when two OCR spellings share at least one letter/number glyph.
+ *
+ * Slot continuity alone must not merge a *different* player who appears at the
+ * same slot after the previous card faded (`Now or Never Seven` -> `帽子`).
+ * Genuine OCR variants of one name (`おTV` -> `おれてキャリーてTV`, `评` ->
+ * `评审`) always share a glyph.
+ */
+function sharesGlyph(name: string, others: Set<string>): boolean {
+  for (const ch of name) {
+    if (!/[\p{L}\p{N}]/u.test(ch)) continue;
+    for (const other of others) {
+      if (other.includes(ch)) return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Most likely victim spelling for one card: the most frequently read variant,
+ * with the longer spelling winning a tie (OCR fragments truncate, it rarely
+ * invents extra glyphs).  Returns null when no frame produced a name.
+ */
+function bestVictim(row: OpenFeedRow): string | null {
+  let best: string | null = null;
+  let bestHits = 0;
+  for (const entry of row.victimHits.values()) {
+    if (
+      entry.hits > bestHits || (entry.hits === bestHits && best !== null &&
+        [...entry.raw].length > [...best].length)
+    ) {
+      best = entry.raw;
+      bestHits = entry.hits;
+    }
+  }
+  return best;
 }
 
 function similarity(a: string, b: string): number {
@@ -404,6 +472,11 @@ type OpenFeedRow = {
   marker: string;
   /** Every OCR variant seen for this on-screen row, not just the latest. */
   victims: Set<string>;
+  /**
+   * How often each normalised spelling was read, with the raw text to keep
+   * the display spelling (case, spaces) of the winning variant.
+   */
+  victimHits: Map<string, { raw: string; hits: number }>;
   keys: Set<string>;
   /** First frame this row was seen; the kill keeps this timestamp. */
   firstT: number;
@@ -414,12 +487,32 @@ type OpenFeedRow = {
   emitted: boolean;
   /** Latest vertical position seen for the card, if the caller supplies it. */
   lastY: number | null;
+  /** Latest visual card signature, if the caller supplies one. */
+  hash: number | null;
+  /**
+   * A different victim name seen at this slot, waiting for a second reading
+   * before it is promoted to its own card.  One garbled frame (`A` -> `日`)
+   * must not mint a kill; a real replacement card persists for seconds.
+   */
+  pendingDiff:
+    | { key: string; raw: string; firstT: number; hits: number }
+    | null;
 };
 
 class FeedTracker {
   #open: OpenFeedRow[] = [];
   events: KillInfo[] = [];
   #maxEvents: number;
+  /**
+   * Slot key -> the last emitted kill at that slot.  Survives session resets:
+   * the same visible card must not be counted twice when the feed tracker is
+   * cleared under it.  A genuinely different victim at the same slot (a new
+   * kill below a shifted card) is not suppressed.
+   */
+  #recentEmit = new Map<
+    number,
+    { t: number; name: string | null; hash: number | null }
+  >();
 
   constructor(maxEvents = Infinity) {
     this.#maxEvents = maxEvents;
@@ -438,8 +531,21 @@ class FeedTracker {
    * short ("あ" + "あいう") collapsed into the first card and only one kill
    * was counted.
    */
+  #slotKey(y: number | null | undefined): number | null {
+    return y === undefined || y === null ? null : Math.round(y / 8);
+  }
+
+  #pruneRecent(t: number): void {
+    for (const [slot, entry] of this.#recentEmit) {
+      if (t - entry.t > REPEAT_EMIT_WINDOW_SECONDS) {
+        this.#recentEmit.delete(slot);
+      }
+    }
+  }
+
   updateFrame(feeds: FeedObservation[], t: number): KillInfo[] {
     this.#closeStale(t);
+    this.#pruneRecent(t);
     const rows = feeds.filter((feed) => feed.marker);
     if (!rows.length) return [];
 
@@ -448,6 +554,7 @@ class FeedTracker {
       marker: feed.marker!,
       victim: feed.victim ? compact(feed.victim) : "",
       key: feed.key ? compact(feed.key) : "",
+      hash: feed.hash,
     }));
 
     type Candidate = {
@@ -456,6 +563,16 @@ class FeedTracker {
       score: number;
       dy: number;
     };
+    // An open card still seen at its own slot this frame cannot also be the
+    // card that shifted up for a new row: the shift rule is only for a card
+    // that disappeared from its old slot.
+    const sameSlotOccupied = this.#open.map((open) =>
+      incoming.some((row) =>
+        row.marker === open.marker &&
+        row.feed.y !== undefined && open.lastY !== null &&
+        Math.abs(row.feed.y - open.lastY) <= 14
+      )
+    );
     const candidates: Candidate[] = [];
     for (let i = 0; i < incoming.length; i++) {
       const row = incoming[i];
@@ -465,15 +582,30 @@ class FeedTracker {
         const hasY = row.feed.y !== undefined && open.lastY !== null;
         const dy = hasY ? Math.abs(row.feed.y! - open.lastY!) : 0;
         let text = this.#textScore(row.victim, row.key, open);
-        // Physical slot continuity: cards sit ~66 px apart and stay at the same
-        // vertical slot until they fade or shift up for a new card underneath.
-        // Two readings within 0.7 s whose vertical centres are within 26 px
-        // (< half a card pitch) with the same marker are the same on-screen
-        // card even when bright background merges into the box edge or OCR
-        // drops glyphs ("おTV" -> "おれてキャリーてTV").
-        if (text < 0.35 && hasY && dy <= 26 && t - open.lastT <= 0.7) {
-          text = 0.36;
-        }
+        // The visual signature identifies the physical card even when OCR
+        // produced a different spelling or dropped the name entirely.
+        const sameCard = row.hash !== undefined && row.hash !== 0 &&
+          open.hash !== null && open.hash !== 0 && row.hash === open.hash;
+        if (sameCard) text = Math.max(text, 0.9);
+        // Physical slot continuity: cards sit ~66 px apart and stay at the
+        // same vertical slot until they fade or shift up for a new card
+        // underneath.  Two readings within 0.7 s whose centres are within
+        // 14 px with the same marker are the same on-screen card even when
+        // bright background merges into the box edge or OCR drops glyphs.
+        const sameSlot = hasY && dy <= 14 && t - open.lastT <= 0.7;
+        // When a new card arrives below, the old one moves up by exactly one
+        // card pitch.  Require an actual upward move and that the old slot is
+        // empty this frame, so two different stacked cards never collapse.
+        const shiftUp = hasY && !sameSlotOccupied[j] &&
+          Math.abs((open.lastY! - row.feed.y!) - FEED_CARD_PITCH) <= 14 &&
+          t - open.lastT <= 1.0;
+        // Slot continuity only bridges *missing* evidence.  When both the open
+        // card and the new row have readable but different names, this is a
+        // new card that appeared after the old one faded at the same slot
+        // (B 20:49.5: `Now or Never Seven` -> `帽子`), not OCR noise.
+        // Slot continuity keeps the assignment one-to-one.  Whether the row
+        // is noise or a replacement card is decided after assignment.
+        if (text < 0.35 && (sameSlot || shiftUp)) text = 0.36;
         if (text < 0.35) continue;
         // A tiny proximity bonus only breaks ties between already-eligible
         // pairs.  Cards may stay put or shift up when a newer card arrives
@@ -506,34 +638,128 @@ class FeedTracker {
       const row = incoming[i];
       const openIndex = assignment.get(i);
       if (openIndex === undefined) {
+        // The same slot was counted moments ago: this is the same visible
+        // card re-created after a feed/session reset, not a new kill.
+        const slot = this.#slotKey(row.feed.y);
+        const recent = slot !== null ? this.#recentEmit.get(slot) : undefined;
+        const sameVisual = recent !== undefined &&
+          t - recent.t <= REPEAT_EMIT_WINDOW_SECONDS &&
+          ((row.hash !== undefined && row.hash !== 0 &&
+            recent.hash !== null && row.hash === recent.hash) ||
+            (row.victim !== "" && recent.name !== null &&
+              similarity(row.victim, recent.name) >= 0.6));
+        const repeat = sameVisual;
         this.#open.push({
           marker: row.marker,
           victims: new Set(row.victim ? [row.victim] : []),
+          victimHits: new Map(
+            row.victim
+              ? [[row.victim, { raw: row.feed.victim ?? row.victim, hits: 1 }]]
+              : [],
+          ),
           keys: new Set(row.key ? [row.key] : []),
           firstT: t,
           lastT: t,
           hits: 1,
-          emitted: false,
+          emitted: repeat,
           lastY: row.feed.y ?? null,
+          hash: row.hash ?? null,
+          pendingDiff: null,
         });
         continue;
       }
       const match = this.#open[openIndex];
+      // A readable name that is unrelated to the open card is a *replacement*
+      // candidate, not OCR noise.  Require a second consecutive reading before
+      // promoting it, so a one-frame garble cannot mint a kill.
+      if (
+        row.victim && match.victims.size > 0 &&
+        this.#textScore(row.victim, row.key, match) < 0.35 &&
+        !sharesGlyph(row.victim, match.victims)
+      ) {
+        // An already-counted, still-young card: the new name is OCR noise.
+        if (
+          match.emitted &&
+          t - match.firstT < REPLACEMENT_MIN_AGE_SECONDS
+        ) {
+          match.pendingDiff = null;
+          match.lastT = t;
+          continue;
+        }
+        const pending = match.pendingDiff;
+        if (pending && pending.key === row.victim) {
+          pending.hits++;
+          if (pending.hits < 2) {
+            match.lastT = t;
+            continue;
+          }
+          match.victims = new Set([row.victim]);
+          match.victimHits = new Map([[
+            row.victim,
+            { raw: row.feed.victim ?? row.victim, hits: 1 },
+          ]]);
+          match.keys = new Set(row.key ? [row.key] : []);
+          match.firstT = pending.firstT;
+          match.hits = 2;
+          match.emitted = false;
+          match.lastY = row.feed.y ?? match.lastY;
+          match.hash = row.hash ?? null;
+          match.pendingDiff = null;
+        } else {
+          match.pendingDiff = {
+            key: row.victim,
+            raw: row.feed.victim ?? row.victim,
+            firstT: t,
+            hits: 1,
+          };
+          match.lastT = t;
+          continue;
+        }
+      } else {
+        match.pendingDiff = null;
+      }
       match.lastT = t;
       if (row.feed.y !== undefined) match.lastY = row.feed.y;
-      if (row.victim) match.victims.add(row.victim);
+      if (row.victim) {
+        match.victims.add(row.victim);
+        const seen = match.victimHits.get(row.victim);
+        if (seen) {
+          seen.hits++;
+          if (row.feed.victim) seen.raw = row.feed.victim;
+        } else {
+          match.victimHits.set(row.victim, {
+            raw: row.feed.victim ?? row.victim,
+            hits: 1,
+          });
+        }
+      }
       if (row.key) match.keys.add(row.key);
+      if (row.hash !== undefined) match.hash = row.hash;
       match.hits++;
       // Two readings plus a quarter second of the same row on screen.  The
       // first frames of a slide-in can decode the same truncated name twice
-      // ("ずだ"); a real row persists for seconds.
-      if (
-        match.emitted || match.hits < 2 ||
-        t - match.firstT < MIN_FEED_ROW_SECONDS
-      ) continue;
+      // ("ずだ"); a real row persists for seconds.  A card whose name never
+      // decodes waits a little longer so a later full read can supply it;
+      // the kill is still counted, only the label stays unknown.
+      const named = match.victims.size > 0;
+      const hold = named
+        ? NAMED_EMIT_GRACE_SECONDS
+        : NAMELESS_EMIT_GRACE_SECONDS;
+      if (match.emitted || match.hits < 2 || t - match.firstT < hold) continue;
       match.emitted = true;
+      const slot = this.#slotKey(match.lastY);
+      if (slot !== null) {
+        this.#recentEmit.set(slot, {
+          t,
+          name: match.victims.size ? compact(bestVictim(match) ?? "") : null,
+          hash: match.hash,
+        });
+      }
+      // Use the accumulated best spelling, not the current frame's read: the
+      // first read of a card is often truncated (`评` for `评审`).
+      const victim = bestVictim(match) ?? row.feed.victim ?? null;
       events.push(
-        this.#emit(match, row.feed.victim ?? null, row.feed.confidence ?? 1),
+        this.#emit(match, victim, row.feed.confidence ?? 1),
       );
     }
     return events;

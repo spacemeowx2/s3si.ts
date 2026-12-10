@@ -7,6 +7,7 @@
  */
 
 import * as ort from "onnxruntime-node";
+import { detectFeedCards, type FeedCard } from "./feed_cards.ts";
 import { editDistance, normalizeName } from "./text.ts";
 
 export type Box = { x1: number; y1: number; x2: number; y2: number };
@@ -765,6 +766,21 @@ export function hasKillfeedCandidate(crop: Crop): boolean {
   return false;
 }
 
+/**
+ * Gate for one feed OCR pass.
+ *
+ * A visual card is the normal path.  The legacy bright-text band stays as a
+ * fallback because the Japanese personal death row (`やられた!`) has no dark
+ * capsule for `feed_cards.ts` to find; dropping that frame would lose the
+ * only death evidence outside the DEATH box.
+ */
+export function hasFeedCandidate(
+  crop: Crop,
+  cards: readonly FeedCard[],
+): boolean {
+  return cards.length > 0 || hasKillfeedCandidate(crop);
+}
+
 /** Grammar-constrained respawn strings, `00`..`30` seconds. */
 export const RESPAWN_CANDIDATES = Array.from(
   { length: 31 },
@@ -816,6 +832,12 @@ export type KillFeedRow = {
   rawJa?: string;
   confidence: number;
   box: Box;
+  /**
+   * Visual card that produced this row: capsule bounds, icon block and the
+   * dynamic text ROI.  Present when the detector found the card, so the
+   * tracker can key the row by the physical card instead of OCR spelling.
+   */
+  card?: FeedCard;
 };
 
 const DIGIT_MAP: Record<string, string> = {
@@ -1111,6 +1133,10 @@ const KILL_PREFIXES = [
   "击倒",
   "打倒了",
   "倒了",
+  // Defensive aliases for a clipped leading 击 (fixed geometrically by the
+  // feed-card ROI, but cheap insurance for degraded captures).
+  "到了",
+  "击了",
   "擊倒了",
   "擊倒",
 ];
@@ -1431,6 +1457,103 @@ export class SplatoonOCR {
   }
 
   async killfeedCrop(
+    crop: Crop,
+    roster: string[] | null,
+    all = false,
+    cards?: readonly FeedCard[],
+  ): Promise<KillFeedRow[]> {
+    const detected = cards ?? detectFeedCards(crop);
+    if (detected.length) {
+      const cardRows = await this.#killfeedCards(crop, roster, detected);
+      if (cardRows.length) {
+        if (all) return cardRows;
+        const marked = cardRows.filter((row) => row.marker);
+        return marked.length ? marked : cardRows;
+      }
+    }
+    return this.#killfeedLegacy(crop, roster, all);
+  }
+
+  /**
+   * Read one visually detected card per row through its dynamic text ROI.
+   *
+   * The ROI starts at the icon's right edge, not at a fixed language column:
+   * the capsule is centred, so a long victim name pushes the text left of the
+   * old 855 column and a fixed crop silently cut the first glyph
+   * (`击倒了Now or Never Seven!` -> `到了...`).
+   */
+  async #killfeedCards(
+    crop: Crop,
+    roster: string[] | null,
+    cards: readonly FeedCard[],
+  ): Promise<KillFeedRow[]> {
+    const rows: KillFeedRow[] = [];
+    for (const card of cards) {
+      const y1 = Math.max(0, card.y1 + 2);
+      const y2 = Math.min(crop.height, card.y2 - 2);
+      let x1 = Math.max(0, card.textX1);
+      const x2 = Math.min(crop.width, card.textX2);
+      if (x2 - x1 < 40 || y2 - y1 < 16) continue;
+      let line = crop.sub(x1, y1, x2, y2);
+      let pad = adaptivePad(line.height);
+      let decoded = await this.#rec.recognizeWithProbs(line, { pad });
+      let text = decoded.result.text;
+      // Detector found the capsule but the dynamic ROI read nothing: retry the
+      // wider legacy column once, so an unusual font still gets a chance
+      // instead of dropping the row.
+      if (!text.trim()) {
+        const retryX1 = Math.max(0, Math.min(x1, card.x1 + 96));
+        if (retryX1 < x1) {
+          const retryLine = crop.sub(retryX1, y1, x2, y2);
+          const retry = await this.#rec.recognizeWithProbs(retryLine, {
+            pad: adaptivePad(retryLine.height),
+          });
+          if (retry.result.text.trim()) {
+            x1 = retryX1;
+            line = retryLine;
+            pad = adaptivePad(retryLine.height);
+            decoded = retry;
+            text = retry.result.text;
+          }
+        }
+      }
+      if (!text.trim()) continue;
+      this.#lang.observe(text);
+      const mark = marker(text, this.#lang.resolved);
+      const rawVictim = victimFromText(text, null, this.#lang.resolved);
+      let victim = rawVictim;
+      if (roster && roster.length) {
+        // Closed-set CTC over the row still owns the canonical spelling; the
+        // dynamic ROI only improves what the recogniser sees.
+        const matched = await this.matchRoster(
+          line,
+          roster,
+          decoded.probs,
+          pad,
+        );
+        if (matched) victim = matched;
+      }
+      rows.push({
+        text: text.trim(),
+        marker: mark,
+        victim,
+        rawVictim,
+        rawZh: decoded.result.text,
+        rawJa: decoded.result.text,
+        confidence: decoded.result.confidence,
+        box: { x1, y1, x2, y2 },
+        card,
+      });
+    }
+    return rows;
+  }
+
+  /**
+   * Legacy text-line path, kept for callers that hand in a crop without the
+   * feed-card layout (synthetic tests, pre-cropped probes, unusual scenes).
+   * The live pipeline uses the visual card path above.
+   */
+  async #killfeedLegacy(
     crop: Crop,
     roster: string[] | null,
     all = false,

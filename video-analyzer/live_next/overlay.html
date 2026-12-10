@@ -1116,6 +1116,9 @@
       }
 
       function addKillVictim(ev) {
+        // A nameless kill (the feed card's OCR never resolved a victim) still
+        // counts in K; it must not add an "ENEMY" row to the list.
+        if (!ev.victim && (ev.victim_id == null || ev.victim_id < 0)) return;
         addVictim({
           text: ev.victim || null,
           meaning: ev.victim_meaning || ev.meaning || null,
