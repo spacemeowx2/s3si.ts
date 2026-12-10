@@ -370,7 +370,10 @@
         "title": "Upload · Nintendo auth",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "upload:auth",
         "caption": "Profile overview while the Nintendo session is being authenticated",
         "waitFor": ".upload-progress"
@@ -380,7 +383,10 @@
         "title": "Upload · fetch battles",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "upload:fetching",
         "caption": "Profile overview while SplatNet battles are fetched",
         "waitFor": ".upload-progress"
@@ -390,7 +396,10 @@
         "title": "Upload · check cache",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "upload:checking",
         "caption": "Profile overview while already-uploaded battles are filtered",
         "waitFor": ".upload-progress"
@@ -400,7 +409,10 @@
         "title": "Upload · export file",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "upload:exporting_file",
         "caption": "Profile overview while the local file exporter writes battles",
         "waitFor": ".upload-progress"
@@ -410,7 +422,10 @@
         "title": "Upload · stat.ink",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "upload:uploading_stat_ink",
         "caption": "Profile overview with determinate stat.ink progress",
         "waitFor": ".upload-progress"
@@ -420,7 +435,10 @@
         "title": "Upload · Salmon Run",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "upload:uploading_coop",
         "caption": "Profile overview while Salmon Run jobs are uploaded",
         "waitFor": ".upload-progress"
@@ -430,7 +448,10 @@
         "title": "Battle history cards",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "history",
         "caption": "Local battle history rows with localized stage, rule and K/D",
         "waitFor": ".battle-row"
@@ -440,7 +461,10 @@
         "title": "OBS overlay HUD",
         "featureId": "analyzer.live-server",
         "kind": "overlay",
-        "viewport": { "width": 1920, "height": 1080 },
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
         "state": "live-hud",
         "caption": "Transparent 1920x1080 OBS overlay with K/D, team and timeline",
         "waitFor": "#kbox b"
@@ -450,10 +474,55 @@
         "title": "LAN companion screen",
         "featureId": "analyzer.live-server",
         "kind": "companion",
-        "viewport": { "width": 390, "height": 844 },
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
         "state": "companion-hud",
         "caption": "Phone-sized read-only companion with K/D, alive dots and chart",
         "waitFor": "#conn.online"
+      },
+      {
+        "id": "gui.live-recent",
+        "title": "Live · Recent Matches",
+        "featureId": "gui.match-feedback",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "live:recent",
+        "caption": "Live tab recent matches with recognized vs SplatNet truth and the feedback action",
+        "waitFor": ".live-recent-card",
+        "baseline": "optional"
+      },
+      {
+        "id": "gui.live-feedback",
+        "title": "Live · Feedback Dialog",
+        "featureId": "gui.match-feedback",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "live:feedback",
+        "caption": "One-click feedback dialog with reasons, note, VOD link and timestamp",
+        "waitFor": ".feedback-dialog",
+        "baseline": "optional"
+      },
+      {
+        "id": "gui.settings-match-data",
+        "title": "Settings · Match Data & Telemetry",
+        "featureId": "gui.match-feedback",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "settings:match-data",
+        "caption": "Settings section with anonymous telemetry toggle, receiver URL and recording folder",
+        "waitFor": ".match-data-settings",
+        "baseline": "optional"
       }
     ]
   }

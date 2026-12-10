@@ -265,7 +265,7 @@ export function UpdateDialog({
           </div>
         </section>
 
-        <section className="card update-section">
+        <section className="card update-section match-data-settings">
           <h3>{t("settings.matchData.title")}</h3>
           <p className="card-hint">{t("settings.matchData.hint")}</p>
           <div className="form-grid">

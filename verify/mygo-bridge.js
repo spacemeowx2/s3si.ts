@@ -143,14 +143,14 @@
     lanIP: "",
     lanToken: "abcd2345",
     telemetryEnabled: true,
-    telemetryEndpoint: "",
+    telemetryEndpoint: "https://s3si-share-receiver.spacemeowx2.workers.dev",
     telemetryToken: "",
     recordingDir: "",
   };
 
   let matchDataSettings = {
     telemetryEnabled: true,
-    telemetryEndpoint: "",
+    telemetryEndpoint: "https://s3si-share-receiver.spacemeowx2.workers.dev",
     telemetryToken: "",
     recordingDir: "",
   };
