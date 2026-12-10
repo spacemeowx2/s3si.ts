@@ -1,0 +1,30 @@
+# s3si share receiver — Cloudflare Worker + R2
+#
+# Deploy:
+#   cd share-receiver-worker
+#   npm install
+#   npx wrangler r2 bucket create s3si-share
+#   npx wrangler deploy
+#
+# Optional shared secret (clients then send X-Share-Token):
+#   npx wrangler secret put SHARE_TOKEN
+#
+# Keep the bucket private. The Worker is the only writer, and there is no
+# public read route: export samples with `wrangler r2 object get` or the
+# scripts/pull_feedback_vods.ts helper.
+
+name = "s3si-share-receiver"
+main = "src/index.ts"
+compatibility_date = "2026-01-01"
+workers_dev = true
+
+[observability]
+enabled = true
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "s3si-share"
+
+# Optional: override with `wrangler secret put SHARE_TOKEN`.
+# [vars]
+# SHARE_TOKEN = "change-me"

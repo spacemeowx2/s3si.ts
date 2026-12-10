@@ -25,6 +25,7 @@ import { LiveAdvancedPanel, LiveLogsPanel, type AdvancedCheck } from "./LiveAdva
 import { LiveLayoutCard } from "./LiveLayoutCard";
 import { LanCompanionCard } from "./LanCompanionCard";
 import { ReplayPlayerCard } from "./ReplayPlayerCard";
+import { RecentMatchesCard } from "./RecentMatchesCard";
 import { Combobox } from "../components/combobox";
 
 const MODELS_PROGRESS_LABELS = new Set(["ffmpeg", "ffmpeg-extract", "运行时组件"]);
@@ -716,6 +717,8 @@ export function LivePage({
           </span>
         ) : null}
       </div>
+
+      <RecentMatchesCard notify={notify} />
 
       <section className="card form-card live-config">
         <div className="card-head">

@@ -16,6 +16,7 @@ var trayIcon []byte
 
 func main() {
 	mygo.App.SetName("s3si")
+	shellVersion = mygo.App.Version()
 	mygo.Use(updater.Plugin)
 	if !mygo.App.RequestSingleInstanceLock() {
 		return

@@ -5265,3 +5265,364 @@ input::placeholder {
   color: var(--text-3);
   box-shadow: none;
 }
+
+/* ---------------------------------------------------------- recent matches */
+
+.recent-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.recent-loading {
+  display: grid;
+  place-items: center;
+  min-height: 72px;
+}
+
+.recent-empty {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 14px 16px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--panel-2);
+  color: var(--text-2);
+}
+
+.recent-empty svg {
+  color: var(--text-3);
+}
+
+.recent-empty strong {
+  display: block;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.recent-empty p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.recent-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.recent-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--panel-2);
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.recent-row.aligned {
+  background: var(--panel);
+}
+
+.recent-row:hover {
+  border-color: var(--border-strong);
+}
+
+.recent-row-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.recent-time {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.recent-result {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  background: var(--panel-3);
+  color: var(--text-2);
+}
+
+.recent-result.win {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.recent-result.lose {
+  background: var(--err-soft);
+  color: var(--err);
+}
+
+.recent-result.draw {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.recent-stage {
+  font-size: 12px;
+  color: var(--text-2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.recent-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: var(--panel-3);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.recent-badge.ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.recent-badge.warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.recent-badge.idle {
+  color: var(--text-3);
+}
+
+.recent-body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.recent-metrics {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.recent-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 64px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--panel-3);
+}
+
+.recent-metric.match {
+  box-shadow: inset 2px 0 0 var(--ok);
+}
+
+.recent-metric.mismatch {
+  box-shadow: inset 2px 0 0 var(--warn);
+  background: var(--warn-soft);
+}
+
+.recent-metric-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-3);
+}
+
+.recent-metric strong {
+  font-size: 17px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+
+.recent-metric-truth {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.recent-metric-arrow {
+  color: var(--text-3);
+}
+
+.recent-delta {
+  margin-left: 2px;
+  font-style: normal;
+  font-weight: 600;
+}
+
+.recent-delta.under {
+  color: var(--err);
+}
+
+.recent-delta.over {
+  color: var(--warn);
+}
+
+.recent-side {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.recent-team,
+.recent-special {
+  font-variant-numeric: tabular-nums;
+}
+
+.recent-feedback {
+  margin-left: auto;
+}
+
+.recent-privacy {
+  margin: 0;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.feedback-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.feedback-summary {
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--panel-2);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.feedback-summary strong {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.feedback-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.feedback-field > span {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.feedback-field textarea,
+.feedback-field input {
+  width: 100%;
+  padding: 9px 11px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  resize: vertical;
+}
+
+.feedback-field textarea:focus,
+.feedback-field input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.feedback-reasons {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.feedback-reason {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.feedback-reason:hover {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.feedback-reason.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.feedback-vod {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 110px;
+  gap: 10px;
+}
+
+.feedback-hint {
+  margin: -6px 0 0;
+  font-size: 11px;
+  color: var(--text-3);
+}
+
+.feedback-error {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  background: var(--err-soft);
+  color: var(--err);
+  font-size: 12px;
+}
+
+@media (max-width: 620px) {
+  .recent-body {
+    align-items: flex-start;
+  }
+
+  .recent-feedback {
+    margin-left: 0;
+  }
+
+  .feedback-vod {
+    grid-template-columns: 1fr;
+  }
+}

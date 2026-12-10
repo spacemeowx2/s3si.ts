@@ -320,6 +320,45 @@
         "static:deno-lint",
         "self:verify"
       ]
+    },
+    {
+      "id": "gui.match-feedback",
+      "title": "Ground-truth alignment, anonymous telemetry & feedback loop",
+      "userFacingName": "Recent Matches, One-click Feedback & Match Bundles",
+      "area": "gui",
+      "ownerPaths": [
+        "gui/live_feedback.go",
+        "gui/live_feedback_test.go",
+        "gui/src/live/RecentMatchesCard.tsx",
+        "gui/src/profiles/UpdateDialog.tsx",
+        "src/ground_truth/",
+        "scripts/pull_feedback_vods.ts",
+        "share-receiver-worker/"
+      ],
+      "description": "The live pipeline records each finished battle, aligns it with the SplatNet record exported for the same account, and shows recognized vs actual K/A/D in the Live tab. Anonymous accuracy telemetry is on by default and can be disabled in Settings. One-click feedback accepts reason checkboxes, a note, and an optional Bilibili/YouTube/Twitch VOD link; a Cloudflare Worker + R2 receiver validates a strict field allow-list. Optional local recordings are paired into match-bundles, and scripts/pull_feedback_vods.ts builds a replay queue for yt-dlp.",
+      "invariants": [
+        "The receiver rejects any field outside its allow-list, caps bodies at 256 KB, and is idempotent by sample_id",
+        "Telemetry and feedback payloads contain no player names, account ids, raw images, or recording bytes",
+        "A finished match is aligned only inside a 20-minute start-time window and never reuses another match's truth",
+        "Telemetry is off when the Settings toggle is off, but explicit feedback submission still works",
+        "Recent matches persist locally across launches and re-run alignment after a delayed SplatNet export",
+        "Recording pairing prefers the file with the largest overlap and records start/end offsets plus the live event stream in match-bundles/<sample_id>.json",
+        "All new Live-tab and Settings copy exists in zh-CN, en, and ja with identical placeholders"
+      ],
+      "uiSelectors": {
+        "recentCard": ".recent-card",
+        "recentRow": ".recent-row",
+        "recentFeedback": ".recent-feedback",
+        "feedbackDialog": ".feedback-dialog",
+        "feedbackReason": ".feedback-reason",
+        "feedbackVod": ".feedback-vod"
+      },
+      "verifiers": [
+        "static:deno-test-core",
+        "static:gui-typecheck",
+        "static:gui-go-test-race",
+        "runtime:gui-live-recent-matches-cdp"
+      ]
     }
   ],
   "visualGate": {

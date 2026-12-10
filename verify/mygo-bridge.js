@@ -142,7 +142,104 @@
     lanCompanion: false,
     lanIP: "",
     lanToken: "abcd2345",
+    telemetryEnabled: true,
+    telemetryEndpoint: "",
+    telemetryToken: "",
+    recordingDir: "",
   };
+
+  let matchDataSettings = {
+    telemetryEnabled: true,
+    telemetryEndpoint: "",
+    telemetryToken: "",
+    recordingDir: "",
+  };
+
+  const recentMatch = (id, minutesAgo, recognized, team, truth, diffs) => {
+    const started = new Date(Date.now() - minutesAgo * 60 * 1000);
+    const ended = new Date(started.getTime() + 4 * 60 * 1000);
+    return {
+      sampleId: id,
+      startedAt: started.toISOString(),
+      endedAt: ended.toISOString(),
+      battleId: minutesAgo,
+      recognized,
+      teamKills: team[0],
+      teamDeaths: team[1],
+      sourceKind: "live",
+      events: [
+        { t: 42, kind: "kill", kills: 1, deaths: 0, assists: 0 },
+        { t: 96, kind: "death", kills: 1, deaths: 1, assists: 0 },
+      ],
+      truth,
+      diffs,
+      alignNote: truth ? "start within 12s" : "",
+      recording: null,
+      telemetry: truth ? "sent" : "unconfigured",
+      feedbackAt: "",
+    };
+  };
+
+  let liveMatches = [
+    recentMatch(
+      "m_20261210_120000_ab12cd34",
+      10,
+      { kills: 4, deaths: 2, assists: 1 },
+      [12, 9],
+      {
+        battleId: "VsHistoryDetail-1",
+        playedAt: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+        mode: "BANKARA",
+        rule: "Area",
+        stage: "MakoMart",
+        weapon: "Splattershot",
+        result: "WIN",
+        duration: 240,
+        kills: 5,
+        deaths: 2,
+        assists: 1,
+        specials: 2,
+      },
+      [
+        { field: "kills", local: 4, truth: 5, delta: -1, match: false },
+        { field: "deaths", local: 2, truth: 2, delta: 0, match: true },
+        { field: "assists", local: 1, truth: 1, delta: 0, match: true },
+      ],
+    ),
+    recentMatch(
+      "m_20261210_114500_ef56ab78",
+      25,
+      { kills: 3, deaths: 3, assists: 2 },
+      [9, 11],
+      null,
+      [],
+    ),
+    recentMatch(
+      "m_20261210_111000_cd34ef90",
+      40,
+      { kills: 6, deaths: 1, assists: 0 },
+      [15, 6],
+      {
+        battleId: "VsHistoryDetail-2",
+        playedAt: new Date(Date.now() - 40 * 60 * 1000).toISOString(),
+        mode: "REGULAR",
+        rule: "Turf War",
+        stage: "Scorch Gorge",
+        weapon: "Splattershot Jr.",
+        result: "WIN",
+        duration: 180,
+        kills: 6,
+        deaths: 1,
+        assists: 0,
+        specials: 3,
+      },
+      [
+        { field: "kills", local: 6, truth: 6, delta: 0, match: true },
+        { field: "deaths", local: 1, truth: 1, delta: 0, match: true },
+        { field: "assists", local: 0, truth: 0, delta: 0, match: true },
+      ],
+    ),
+  ];
 
   let liveInfo = {
     platform: "darwin",
@@ -589,6 +686,22 @@
       emit("runtime:changed", { ...runtimeView });
     },
     "S3SI.LiveStatus": () => ({ ...liveStatus }),
+    "S3SI.LiveMatches": () => liveMatches.map((item) => ({ ...item })),
+    "S3SI.MatchDataSettings": () => ({ ...matchDataSettings }),
+    "S3SI.SaveMatchDataSettings": (input) => {
+      matchDataSettings = { ...matchDataSettings, ...input };
+      liveSettings = { ...liveSettings, ...matchDataSettings };
+      return { ...matchDataSettings };
+    },
+    "S3SI.PickRecordingDir": () => "/tmp/s3si-verify-recordings",
+    "S3SI.SubmitMatchFeedback": (input) => {
+      liveMatches = liveMatches.map((item) =>
+        item.sampleId === input.sampleId
+          ? { ...item, feedbackAt: new Date().toISOString() }
+          : item
+      );
+      return { sampleId: input.sampleId, status: "stored" };
+    },
     "S3SI.LiveSettings": () => ({ ...liveSettings }),
     "S3SI.LiveLayout": () => cloneLiveLayout(),
     "S3SI.SaveLiveLayout": (input) => {
@@ -815,6 +928,12 @@
     setLiveInfo: (patch) => {
       liveInfo = { ...liveInfo, ...patch };
     },
+    setLiveMatches: (items) => {
+      liveMatches = Array.isArray(items)
+        ? items.map((item) => ({ ...item }))
+        : [];
+    },
+    getLiveMatches: () => liveMatches.map((item) => ({ ...item })),
     setLiveStatus: (patch) => {
       liveStatus = { ...liveStatus, ...patch };
       if (patch && patch.health) {

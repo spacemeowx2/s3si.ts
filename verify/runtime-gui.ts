@@ -1275,6 +1275,142 @@ export async function runGuiRuntimeVerification(
       });
     }
 
+    // Scenario 2d: Recent matches card and the one-click feedback dialog.
+    {
+      const t0 = performance.now();
+      await page.eval(
+        `document.querySelector(".recent-card")?.scrollIntoView({ block: "start" })`,
+      );
+      await new Promise((r) => setTimeout(r, 300));
+      const inv = await checkDomInvariants(page);
+      const rowCount = await page.eval<number>(
+        `document.querySelectorAll(".recent-row").length`,
+      );
+      const aligned = await page.eval<number>(
+        `document.querySelectorAll(".recent-row.aligned").length`,
+      );
+      const hasDiff = await page.eval<boolean>(
+        `Boolean(document.querySelector(".recent-metric.mismatch .recent-delta"))`,
+      );
+      const cardShot = join(screenshotsDir, "03-live-recent-matches-zh.png");
+      await page.screenshot(cardShot);
+      screenshots.push({
+        name: "03-live-recent-matches-zh.png",
+        path: cardShot,
+        caption: "Live tab: recent matches with recognized vs SplatNet truth",
+      });
+
+      await page.click(".recent-feedback");
+      await page.waitFor(
+        `Boolean(document.querySelector(".feedback-dialog"))`,
+        3000,
+        "feedback dialog",
+      );
+      await new Promise((r) => setTimeout(r, 200));
+      await page.click(".feedback-reason");
+      await page.eval(
+        `(() => {
+          const note = document.querySelector(".feedback-dialog textarea");
+          if (note) note.focus();
+        })()`,
+      );
+      await page.send("Input.insertText", { text: "第三个击杀漏算了" });
+      await page.eval(
+        `(() => {
+          const input = document.querySelector('.feedback-vod input[type="url"]');
+          if (input) input.focus();
+        })()`,
+      );
+      await page.send("Input.insertText", {
+        text: "https://www.bilibili.com/video/BV1xx411c7mD",
+      });
+      await page.eval(
+        `(() => {
+          const input = document.querySelector(".feedback-time input");
+          if (input) input.focus();
+        })()`,
+      );
+      await page.send("Input.insertText", { text: "12:34" });
+      const dialogShot = join(screenshotsDir, "04-live-feedback-dialog-zh.png");
+      await page.screenshot(dialogShot);
+      screenshots.push({
+        name: "04-live-feedback-dialog-zh.png",
+        path: dialogShot,
+        caption:
+          "Live tab: one-click feedback dialog with reasons, note and VOD link",
+      });
+      const dialogInv = await checkDomInvariants(page);
+      const hasFields = await page.eval<boolean>(
+        `Boolean(
+          document.querySelectorAll(".feedback-reason").length >= 6 &&
+          document.querySelector(".feedback-dialog textarea") &&
+          document.querySelector('.feedback-vod input[type="url"]') &&
+          document.querySelector(".feedback-time input")
+        )`,
+      );
+
+      await page.click(".feedback-dialog .modal-actions .btn.primary");
+      await page.waitFor(
+        `!document.querySelector(".feedback-dialog")`,
+        4000,
+        "feedback submit",
+      );
+      const submitted = await page.eval<boolean>(
+        `globalThis.__verifyBridge.getLiveMatches().some((item) => Boolean(item.feedbackAt))`,
+      );
+
+      const assertions = [
+        {
+          name: "Recent matches card renders persisted rows",
+          passed: rowCount >= 3,
+          detail: `rows=${rowCount}`,
+        },
+        {
+          name: "Aligned rows expose SplatNet truth",
+          passed: aligned >= 2,
+          detail: `aligned=${aligned}`,
+        },
+        {
+          name: "A count mismatch is highlighted",
+          passed: hasDiff,
+        },
+        {
+          name: "Feedback dialog shows reasons, note and VOD fields",
+          passed: hasFields,
+        },
+        {
+          name: "Feedback dialog has zero overflow or clipped controls",
+          passed: dialogInv.horizontalOverflowPx <= 2 &&
+            dialogInv.clippedControls.length === 0 &&
+            dialogInv.leakedPlaceholders.length === 0 &&
+            dialogInv.leakedRawKeys.length === 0,
+          detail: `overflow=${dialogInv.horizontalOverflowPx}px; ${
+            dialogInv.clippedControls.join("; ")
+          }`,
+        },
+        {
+          name: "Submitting marks the local match as reported",
+          passed: submitted,
+        },
+        {
+          name: "Recent matches card has zero horizontal overflow",
+          passed: inv.horizontalOverflowPx <= 2,
+          detail: `overflow=${inv.horizontalOverflowPx}px`,
+        },
+      ];
+      scenarios.push({
+        id: "gui-live-recent-matches-cdp",
+        name: "Live Recent Matches & Feedback Dialog (CDP)",
+        featureId: "gui.live-workspace",
+        status: assertions.every((a) => a.passed) ? "pass" : "fail",
+        durationMs: Math.round(performance.now() - t0),
+        details:
+          "Rendered the recent-matches card, verified recognized-vs-truth diffs, and submitted the feedback dialog with a VOD link.",
+        screenshots: [cardShot, dialogShot],
+        assertions,
+      });
+    }
+
     // Scenario 2a: Layout editing must work while the live server is stopped.
     // The real overlay.html runs in a local srcDoc iframe and the GUI persists
     // through Go, so no capture process or model download is involved.
