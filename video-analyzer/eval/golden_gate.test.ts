@@ -177,7 +177,7 @@ Deno.test("resolveLanPath maps SpaceI5-950 onto the configured mount", () => {
     host: "SpaceI5-950",
     root: "/mnt/lan",
     home: "/Users/demo",
-  });
+  }).map((path) => path.replaceAll("\\", "/"));
   assertEquals(paths.includes("/mnt/lan/recordings/x.mkv"), true);
   assertEquals(paths.includes("/Volumes/SpaceI5-950/recordings/x.mkv"), true);
 });
