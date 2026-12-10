@@ -577,3 +577,53 @@ Deno.test({
     }
   },
 });
+
+Deno.test("republishing from an artifact reuses page-local PNGs", async () => {
+  const { copyAssets } = await import("../scripts/r2-preview.ts");
+  const dir = await Deno.makeTempDir({ prefix: "s3si-assets-" });
+  try {
+    // The evidence records absolute paths from the producing runner, which do
+    // not exist here; the PNGs were downloaded next to the page instead.
+    const evidence = uiEvidence();
+    evidence.screenshots = evidence.screenshots.map((shot) => ({
+      ...shot,
+      beforePath: "/nonexistent/runner/root/shots/before.png",
+      afterPath: "/nonexistent/runner/root/shots/after.png",
+      diffPath: undefined,
+    }));
+    const assetsDir = join(dir, "assets");
+    await Deno.mkdir(assetsDir, { recursive: true });
+    for (const shot of evidence.screenshots) {
+      for (const kind of ["before", "after"]) {
+        await Deno.writeFile(
+          join(assetsDir, shotAssetName(shot.scenarioId, kind)),
+          ONE_PIXEL_PNG,
+        );
+      }
+    }
+    const result = await copyAssets(evidence, assetsDir);
+    assertEquals(result.warnings, []);
+    assertEquals(result.assets.length, evidence.screenshots.length * 2);
+    assertEquals(
+      result.localUrls["gui.upload.auth:before"],
+      "assets/gui.upload.auth-before.png",
+    );
+
+    // A scenario with neither a source file nor a downloaded copy is reported,
+    // not silently dropped.
+    const missing = await copyAssets({
+      ...evidence,
+      screenshots: [{
+        scenarioId: "gui.gone",
+        title: "Gone",
+        status: "pass",
+        beforePath: "/nowhere/before.png",
+        afterPath: "/nowhere/after.png",
+      }],
+    }, join(dir, "empty"));
+    assertEquals(missing.assets.length, 0);
+    assertEquals(missing.warnings.length, 2);
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

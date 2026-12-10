@@ -113,7 +113,7 @@ interface Manifest {
 
 const ASSET_KINDS = ["before", "after", "diff"] as const;
 
-async function copyAssets(
+export async function copyAssets(
   evidence: PrEvidence,
   assetsDir: string,
 ): Promise<{
@@ -149,7 +149,16 @@ async function copyAssets(
       const name = shotAssetName(shot.scenarioId, kind);
       const dest = join(assetsDir, name);
       try {
-        const bytes = await Deno.readFile(source);
+        let bytes: Uint8Array | null = null;
+        try {
+          bytes = await Deno.readFile(source);
+        } catch {
+          // Re-publishing from a downloaded artifact: the evidence records
+          // absolute paths from the producing runner, but the PNGs already sit
+          // next to this page (uploaded as `pr-evidence`).
+          bytes = await Deno.readFile(dest).catch(() => null);
+        }
+        if (!bytes) throw new Error(`not found: ${source}`);
         await Deno.writeFile(dest, bytes);
         assets.push({
           scenarioId: shot.scenarioId,
