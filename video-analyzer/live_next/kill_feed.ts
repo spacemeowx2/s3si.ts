@@ -54,6 +54,13 @@ const CARD_CONFIRM_SECONDS = 0.4;
 const CARD_RELEASE_SECONDS = 0.6;
 const CARD_MAX_LIFETIME_SECONDS = 4.5;
 const CARD_MIN_READS = 2;
+/**
+ * A slot is only reusable after the card was really gone this long.  One
+ * dropped OCR frame or a changed FNV signature is not a new card.
+ */
+const CARD_REPLACE_GAP_SECONDS = 0.6;
+/** Same-slot re-emit cooldown; a new card below must shift the old one up. */
+const CARD_REEMIT_COOLDOWN_SECONDS = 2.5;
 /** Stacked cards are one pitch apart; a quarter pitch is slider jitter. */
 const CARD_SLOT_TOLERANCE = FEED_CARD_PITCH / 4;
 /** Guards 10 Hz timestamps such as 0.9 - 0.3 = 0.6000000001. */
@@ -67,6 +74,8 @@ type Track = {
   y: number | null;
   hash: number | null;
   reads: number;
+  /** Time this track emitted its event; cooldown for same-slot reuse. */
+  emittedAt: number | null;
   /** Consecutive tracker updates without a reading; OCR gaps vs a new card. */
   missed: number;
   labels: Map<string, Label>;
@@ -85,6 +94,32 @@ type Row = {
   y: number | null;
   hash: number | null;
 };
+
+/** Collapse duplicate OCR rows for the same physical slot in one frame. */
+function dedupeRows(rows: Row[]): Row[] {
+  const out: Row[] = [];
+  for (const row of rows) {
+    const seen = out.find((other) =>
+      other.marker === row.marker && other.y !== null && row.y !== null &&
+      Math.abs(other.y - row.y) <= CARD_SLOT_TOLERANCE
+    );
+    if (!seen) {
+      out.push(row);
+      continue;
+    }
+    const longer = [...(row.victim ?? "")].length -
+      [...(seen.victim ?? "")].length;
+    if (
+      row.confidence > seen.confidence ||
+      (row.confidence === seen.confidence && longer > 0)
+    ) {
+      seen.victim = row.victim;
+      seen.confidence = row.confidence;
+      seen.hash = row.hash ?? seen.hash;
+    }
+  }
+  return out;
+}
 
 function readLabel(
   labels: Map<string, Label>,
@@ -171,15 +206,17 @@ export class KillFeedCounter {
     sessionId: number | null,
   ): KillInfo[] {
     this.#prune(t);
-    const rows: Row[] = [...cards, ...inputs.filter((e) => e.source === "card")]
-      .filter((item) => item.marker === "kill" || item.marker === "assist")
-      .map((item) => ({
-        marker: item.marker!,
-        victim: item.victim ?? null,
-        confidence: item.confidence ?? 1,
-        y: item.y ?? null,
-        hash: item.hash ?? null,
-      }));
+    const rows: Row[] = dedupeRows(
+      [...cards, ...inputs.filter((e) => e.source === "card")]
+        .filter((item) => item.marker === "kill" || item.marker === "assist")
+        .map((item) => ({
+          marker: item.marker!,
+          victim: item.victim ?? null,
+          confidence: item.confidence ?? 1,
+          y: item.y ?? null,
+          hash: item.hash ?? null,
+        })),
+    );
     this.#open = this.#open.filter((track) => !this.#reused(track, rows, t));
 
     const assigned = this.#assign(rows);
@@ -200,6 +237,7 @@ export class KillFeedCounter {
           hash: row.hash,
           reads: 1,
           missed: 0,
+          emittedAt: null,
           labels: new Map(),
           event: null,
         };
@@ -221,7 +259,7 @@ export class KillFeedCounter {
         !track.event && track.reads >= CARD_MIN_READS &&
         t - track.firstT + EPS >= CARD_CONFIRM_SECONDS
       )
-      .map((track) => this.#emit(track, sessionId));
+      .map((track) => this.#emit(track, t, sessionId));
 
     for (const input of inputs) {
       if (
@@ -235,20 +273,28 @@ export class KillFeedCounter {
   }
 
   /**
-   * A slot is reusable after an OCR gap or the toast lifetime, but only when
-   * the visual signature changed.  A continuous hash wobble is the same card;
-   * a different signature after a missed update is a new card in that slot.
+   * Same-slot replacement requires a real disappearance gap, a changed visual
+   * signature, and the same-slot cooldown.  A continuous card with FNV hash
+   * jitter is never a new card; a new card below must shift the old one up.
    */
   #reused(track: Track, rows: Row[], t: number): boolean {
     if (track.y === null) return false;
+    const topY = track.y - FEED_CARD_PITCH;
+    if (
+      rows.some((row) =>
+        row.marker === track.marker && row.y !== null &&
+        Math.abs(row.y - topY) <= CARD_SLOT_TOLERANCE
+      )
+    ) return false;
     const changed = rows.some((row) =>
       row.marker === track.marker && row.y !== null &&
       Math.abs(row.y - track.y!) <= CARD_SLOT_TOLERANCE &&
       row.hash !== null && track.hash !== null && row.hash !== track.hash
     );
     if (!changed) return false;
-    const aged = t - track.firstT > CARD_MAX_LIFETIME_SECONDS + EPS;
-    return track.missed > 0 || aged;
+    if (t - track.lastT < CARD_REPLACE_GAP_SECONDS + EPS) return false;
+    return track.emittedAt === null ||
+      t - track.emittedAt > CARD_REEMIT_COOLDOWN_SECONDS + EPS;
   }
 
   #assign(rows: Row[]): Map<number, number> {
@@ -310,7 +356,7 @@ export class KillFeedCounter {
     return assignment;
   }
 
-  #emit(track: Track, sessionId: number | null): KillInfo {
+  #emit(track: Track, t: number, sessionId: number | null): KillInfo {
     const label = bestLabel(track.labels);
     const event: KillInfo = {
       id: this.#nextId++,
@@ -321,6 +367,7 @@ export class KillFeedCounter {
       session_id: sessionId,
     };
     track.event = event;
+    track.emittedAt = t;
     this.#events.push(event);
     this.#trim();
     return event;
@@ -369,13 +416,13 @@ export class KillFeedCounter {
   }
 
   #prune(t: number): void {
-    this.#open = this.#open.filter((track) =>
-      track.event
-        // An emitted card can be re-read after an OCR gap; keep its identity
-        // for the toast lifetime so the same physical card cannot re-count.
-        ? t - track.firstT <= CARD_MAX_LIFETIME_SECONDS + EPS
-        : t - track.lastT <= CARD_RELEASE_SECONDS + EPS
-    );
+    this.#open = this.#open.filter((track) => {
+      if (t - track.lastT <= CARD_RELEASE_SECONDS + EPS) return true;
+      // An emitted card may be re-read after an OCR gap; keep its identity
+      // until the toast lifetime, but not past it once the slot is empty.
+      return track.event !== null &&
+        t - track.firstT <= CARD_MAX_LIFETIME_SECONDS + EPS;
+    });
     for (const [key, item] of this.#external) {
       if (
         t - item.lastT > CARD_RELEASE_SECONDS + EPS ||

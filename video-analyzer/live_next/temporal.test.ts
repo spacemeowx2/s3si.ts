@@ -292,6 +292,43 @@ Deno.test("a truncated read is replaced by the full spelling, not a new kill", (
   assertEquals(fusion.kills[0].victim, "おれてキャリーてTV");
 });
 
+Deno.test("one card with FNV jitter and dropped frames emits once", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  // jp1 226.5–235.0: one row at y=225, the bright-pixel hash changes every
+  // OCR tick, and one frame is occasionally missing.  It is still one card.
+  const hashes = [
+    2219956871,
+    171533539,
+    2643693583,
+    3400734248,
+    192837465,
+    987654321,
+  ];
+  for (let i = 0; i < 80; i++) {
+    const t = 0.3 + i * 0.1;
+    if (i % 11 === 10) {
+      fusion.step(feedFrame(t, []));
+      continue;
+    }
+    fusion.step(
+      feedFrame(t, [killCard("评审", 225, hashes[i % hashes.length])]),
+    );
+  }
+  assertEquals(fusion.kills.length, 1);
+});
+
+Deno.test("duplicate OCR rows in one frame are one kill", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  const row = killCard("评审", 208, 5);
+  fusion.step(feedFrame(0.3, [row, row]));
+  fusion.step(feedFrame(0.9, [row, row]));
+  assertEquals(fusion.kills.length, 1);
+});
+
 Deno.test("a high-confidence single glyph cannot lock out the full name", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 3);
@@ -392,7 +429,7 @@ Deno.test("a double kill with hash jitter still moves the old card up", () => {
   assertEquals(fusion.kills.map((kill) => kill.victim).sort(), ["上", "下"]);
 });
 
-Deno.test("a new card after a short gap reuses the same slot", () => {
+Deno.test("a short same-slot gap inside the cooldown stays one card", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 3);
 
@@ -401,13 +438,28 @@ Deno.test("a new card after a short gap reuses the same slot", () => {
   }
   assertEquals(fusion.kills.length, 1);
 
-  // The first toast is gone for only 0.2 s (< CARD_RELEASE_SECONDS), then a
-  // different card appears at the same slot.  The visual signature changed,
-  // so this is a new physical card despite the short gap.
+  // One OCR tick missing and a changed FNV signature are not a new card.
   fusion.step(feedFrame(1.1, []));
   fusion.step(feedFrame(1.2, []));
   for (let i = 0; i < 6; i++) {
     fusion.step(feedFrame(1.3 + i * 0.1, [killCard("B", 208, 22)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+});
+
+Deno.test("a real same-slot replacement after the cooldown counts", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("A", 208, 11)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // Long enough absence and past the 2.5 s same-slot cooldown.
+  for (let i = 0; i < 26; i++) fusion.step(feedFrame(1.1 + i * 0.1, []));
+  for (let i = 0; i < 6; i++) {
+    fusion.step(feedFrame(3.7 + i * 0.1, [killCard("B", 208, 22)]));
   }
   assertEquals(fusion.kills.length, 2);
   assertEquals(fusion.kills.map((kill) => kill.victim), ["A", "B"]);
@@ -443,10 +495,11 @@ Deno.test("a new card after a fade at the same slot is a second kill", () => {
   }
   assertEquals(fusion.kills.length, 1);
 
-  // It fades and a different card appears at the same slot.  The visual
-  // signature changed after the toast lifetime, so the slot is reused.
-  for (let i = 0; i < 12; i++) {
-    fusion.step(feedFrame(4.9 + i * 0.1, [killCard("帽子", 225, 22)]));
+  // It really disappears from the crop before a different card appears at the
+  // same slot; toast lifetime and replacement gap have both elapsed.
+  for (let i = 0; i < 7; i++) fusion.step(feedFrame(4.8 + i * 0.1, []));
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(5.5 + i * 0.1, [killCard("帽子", 225, 22)]));
   }
   assertEquals(fusion.kills.length, 2);
   assertEquals(
@@ -583,11 +636,77 @@ Deno.test("one death screen re-entered after a blink stays one death", () => {
   assertEquals(ends[0].t, 2.0);
   assertEquals(fusion.deaths.length, 1);
 
-  // A later death is a new episode.
+  // A later death is a new episode (outside the 4 s same-death interval).
   for (let i = 0; i < 4; i++) {
-    push(fusion.step(deathFrame(2.7 + i * 0.1)).events);
+    push(fusion.step(deathFrame(5.0 + i * 0.1)).events);
   }
   assertEquals(starts.length, 2);
+});
+
+Deno.test("a death re-entered inside 4 s is the same death", () => {
+  const fusion = new OnlineFusion();
+  const starts: StepEvent[] = [];
+  const step = (frame: Observation) => {
+    const result = fusion.step(frame);
+    starts.push(
+      ...result.events.filter((event) => event.type === "death_start"),
+    );
+    return result;
+  };
+  openBattle(fusion, 4);
+
+  for (let i = 0; i < 5; i++) step(deathFrame(0.4 + i * 0.1));
+  assertEquals(starts.length, 1);
+
+  // Respawn closes the first death.
+  for (let i = 0; i < 6; i++) step(liveFrame(0.9 + i * 0.1));
+  assertEquals(fusion.deaths.length, 1);
+
+  // jp1 107.7/111.2 s pattern: re-enter 3.3 s after the first start.
+  for (let i = 0; i < 5; i++) step(deathFrame(3.7 + i * 0.1));
+  assertEquals(starts.length, 1);
+
+  // Live evidence clears the blocked latch; a later death is new.
+  for (let i = 0; i < 6; i++) step(liveFrame(4.2 + i * 0.1));
+  for (let i = 0; i < 5; i++) step(deathFrame(5.0 + i * 0.1));
+  assertEquals(starts.length, 2);
+});
+
+Deno.test("respawn closes a death even if the banner is still cached", () => {
+  const fusion = new OnlineFusion();
+  const events: StepEvent[] = [];
+  openBattle(fusion, 4);
+
+  for (let i = 0; i < 7; i++) {
+    events.push(...fusion.step(deathFrame(0.4 + i * 0.1)).events);
+  }
+  assertEquals(fusion.deaths.length, 0);
+
+  // Normal HUD returns while the death banner cache is still true.  The HUD
+  // is positive respawn evidence and must end the episode promptly.
+  for (let i = 0; i < 6; i++) {
+    events.push(
+      ...fusion.step({ ...liveFrame(1.1 + i * 0.1), death_banner: true })
+        .events,
+    );
+  }
+  const end = events.find((event) => event.type === "death_end");
+  assertEquals(end?.t, 1.1);
+  assertEquals(fusion.deaths.length, 1);
+
+  // A genuinely later death (jp2 163 -> 168.5 s) is a second episode.
+  for (let i = 0; i < 6; i++) {
+    events.push(...fusion.step(liveFrame(1.8 + i * 0.1)).events);
+  }
+  for (let i = 0; i < 6; i++) {
+    events.push(...fusion.step(deathFrame(5.0 + i * 0.1)).events);
+  }
+  const starts = events.filter((event) => event.type === "death_start");
+  assertEquals(starts.length, 2);
+  for (let i = 0; i < 6; i++) {
+    events.push(...fusion.step(liveFrame(5.6 + i * 0.1)).events);
+  }
+  assertEquals(fusion.deaths.length, 2);
 });
 
 Deno.test("finish closes an open death episode at the end screen", () => {

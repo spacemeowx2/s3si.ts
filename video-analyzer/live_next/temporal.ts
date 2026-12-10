@@ -99,6 +99,11 @@ const TIME_EPSILON = 1e-6;
 /** A death screen must persist, and only positive live evidence ends it. */
 const DEATH_CONFIRM_FRAMES = 2;
 const DEATH_RELEASE_FRAMES = 5;
+/**
+ * One death screen can blink and re-enter.  Starts closer than this are the
+ * same physical death (jp1 107.7/111.2 s, 217.2/217.9 s).
+ */
+export const MIN_DEATH_START_INTERVAL_SECONDS = 4.0;
 
 function boolValue(value: boolean | Signal | undefined): boolean | null {
   if (value === null || value === undefined) return null;
@@ -111,6 +116,8 @@ type Reading = {
   menu: boolean;
   /** HUD/timer signals disappeared without any end-screen evidence. */
   lost: boolean;
+  /** Positive normal-HUD evidence; overrides a lingering death banner. */
+  hud: boolean;
   live: boolean;
   map: boolean;
   death: boolean;
@@ -141,6 +148,7 @@ function readFrame(frame: Observation): Reading {
     menu: menuScreen,
     lost: known && !live && !mapOpen && !deathScreen && !menuScreen &&
       !finishScreen && !resultScreen,
+    hud: hud === true,
     live,
     map: mapOpen,
     death: deathScreen,
@@ -171,6 +179,8 @@ export class OnlineFusion {
   #lostSince: number | null = null;
   #pendingDeath: number | null = null;
   #deathRun = 0;
+  #lastDeathStart: number | null = null;
+  #deathBlocked = false;
   #liveRun = 0;
   #liveStart: number | null = null;
   #death: EpisodeInfo | null = null;
@@ -204,6 +214,7 @@ export class OnlineFusion {
         });
         this.#pendingStart = null;
         this.#battleRun = 0;
+        this.#lastDeathStart = null;
         this.#trimSessions();
       }
     } else if (this.#session === null) {
@@ -278,7 +289,21 @@ export class OnlineFusion {
       this.#liveStart = null;
       return;
     }
-    if (reading.death) {
+    if (DEAD_STATES.has(this.#state)) {
+      this.#lostSince = null;
+      if (!this.#recovered(reading)) {
+        this.#liveRun = 0;
+        this.#liveStart = null;
+        this.#state = reading.map && this.#session ? "dead_map" : "dead";
+        return;
+      }
+      this.#liveStart ??= t;
+      if (++this.#liveRun >= DEATH_RELEASE_FRAMES) {
+        this.#state = reading.map ? "map" : "live";
+      }
+      return;
+    }
+    if (reading.death && !reading.hud) {
       this.#idleRun = 0;
       this.#lostSince = null;
       this.#liveRun = 0;
@@ -288,18 +313,6 @@ export class OnlineFusion {
         : reading.map
         ? "dead_map"
         : "dead";
-      return;
-    }
-    if (DEAD_STATES.has(this.#state)) {
-      this.#lostSince = null;
-      if (!reading.live) {
-        this.#state = reading.map && this.#session ? "dead_map" : "dead";
-        return;
-      }
-      this.#liveStart ??= t;
-      if (++this.#liveRun >= DEATH_RELEASE_FRAMES) {
-        this.#state = reading.map ? "map" : "live";
-      }
       return;
     }
     if (reading.menu) {
@@ -325,46 +338,69 @@ export class OnlineFusion {
     else if (reading.live) this.#state = "live";
   }
 
+  /** Positive respawn evidence: normal HUD, or live HUD after the banner. */
+  #recovered(reading: Reading): boolean {
+    return reading.hud || (!reading.death && reading.live);
+  }
+
   #trackDeath(reading: Reading, t: number, events: StepEvent[]): void {
     if (this.#session === null || reading.finish || reading.result) return;
-    if (reading.death) {
-      if (this.#death) {
+    if (this.#death) {
+      if (this.#recovered(reading)) {
+        if (this.#liveRun >= DEATH_RELEASE_FRAMES) {
+          this.#closeDeath(this.#liveStart ?? t, events);
+          this.#resetDeath();
+        }
+      } else if (reading.death) {
         this.#death.end = t;
-        return;
       }
-      this.#pendingDeath ??= t;
-      if (++this.#deathRun < DEATH_CONFIRM_FRAMES) return;
-      this.#death = {
-        id: this.#nextDeathId++,
-        session_id: this.#session.id,
-        start: this.#pendingDeath,
-        end: t,
-        confidence: 1,
-      };
-      this.#pendingDeath = null;
-      events.push({
-        type: "death_start",
-        t: this.#death.start,
-        session_id: this.#death.session_id,
-        episode_id: this.#death.id,
-        posterior: 1,
-      });
       return;
     }
-    if (!this.#death) {
+    if (!reading.death || reading.hud) {
+      this.#pendingDeath = null;
+      this.#deathRun = 0;
+      if (this.#deathBlocked && this.#recovered(reading)) {
+        this.#deathBlocked = false;
+      }
+      return;
+    }
+    if (this.#deathBlocked) return;
+    this.#pendingDeath ??= t;
+    if (++this.#deathRun < DEATH_CONFIRM_FRAMES) return;
+    if (
+      this.#lastDeathStart !== null &&
+      this.#pendingDeath - this.#lastDeathStart <=
+        MIN_DEATH_START_INTERVAL_SECONDS
+    ) {
+      // Same death screen re-entered after a blink; wait for live evidence
+      // before another death can start.
+      this.#deathBlocked = true;
       this.#pendingDeath = null;
       this.#deathRun = 0;
       return;
     }
-    if (reading.live && this.#liveRun >= DEATH_RELEASE_FRAMES) {
-      this.#closeDeath(this.#liveStart ?? t, events);
-      this.#resetDeath();
-    }
+    this.#death = {
+      id: this.#nextDeathId++,
+      session_id: this.#session.id,
+      start: this.#pendingDeath,
+      end: t,
+      confidence: 1,
+    };
+    this.#lastDeathStart = this.#death.start;
+    this.#pendingDeath = null;
+    events.push({
+      type: "death_start",
+      t: this.#death.start,
+      session_id: this.#death.session_id,
+      episode_id: this.#death.id,
+      posterior: 1,
+    });
   }
 
   #resetDeath(): void {
     this.#pendingDeath = null;
     this.#deathRun = 0;
+    this.#deathBlocked = false;
     this.#liveRun = 0;
     this.#liveStart = null;
   }
@@ -423,6 +459,7 @@ export class OnlineFusion {
     this.#lostSince = null;
     this.#pendingStart = null;
     this.#battleRun = 0;
+    this.#lastDeathStart = null;
     this.#resetDeath();
     return events;
   }
@@ -444,6 +481,8 @@ export class OnlineFusion {
     }
     this.#feed.finalize();
     this.#state = "idle";
+    this.#lastDeathStart = null;
+    this.#resetDeath();
     return events;
   }
 
