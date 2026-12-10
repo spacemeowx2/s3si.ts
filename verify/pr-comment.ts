@@ -210,7 +210,7 @@ export function renderEvidenceComment(evidence: PrEvidence): string {
     const unchanged = evidence.screenshots.filter((s) =>
       !isChangedScreenshot(s)
     );
-    const hasImages = changed.some((shot) =>
+    const hasImages = evidence.screenshots.some((shot) =>
       assetUrl(evidence, shot, "before") || assetUrl(evidence, shot, "after")
     );
     lines.push("");

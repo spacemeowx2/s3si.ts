@@ -309,6 +309,34 @@ export function mergeChecks(
   };
 }
 
+/**
+ * Keep evidence that this run actually executed over GitHub job names.
+ *
+ * GitHub check names are coarse — a queued `build (macos-latest, 2.x)` job
+ * lands in the "static" bucket and can stay `pending` long after `deno fmt`,
+ * `deno lint` and `deno test` already ran locally. Reporting "pending" there
+ * makes the review page lie about the toolchains we did run, so executed
+ * results win; a GitHub `fail` still wins, and E2E stays GitHub-authoritative
+ * because it needs the runtime job.
+ */
+export function preferExecutedChecks(
+  executed: ChecksEvidence,
+  merged: ChecksEvidence,
+): ChecksEvidence {
+  const pick = (local: CheckState, remote: CheckState): CheckState => {
+    if (remote === "fail") return "fail";
+    return local === "missing" ? remote : local;
+  };
+  return {
+    static: pick(executed.static, merged.static),
+    lint: pick(executed.lint, merged.lint),
+    unit: pick(executed.unit, merged.unit),
+    invariants: pick(executed.invariants, merged.invariants),
+    e2e: merged.e2e,
+    items: merged.items,
+  };
+}
+
 export function summarizeGithubChecks(
   checks: GhCheck[],
   exclude: string[] = [],
@@ -688,7 +716,7 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
       // GitHub is authoritative for E2E freshness: the bundle may have been
       // captured while the runtime job was still pending.
       merged.e2e = githubChecks.e2e;
-      checks = merged;
+      checks = preferExecutedChecks(checks, merged);
     } else {
       checks = githubChecks;
     }
@@ -697,7 +725,10 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
 
   if (args.runChecks) {
     const localChecks = await collectLocalChecks(targetDir);
-    checks = mergeChecks(checks, localChecks);
+    checks = preferExecutedChecks(
+      localChecks,
+      mergeChecks(checks, localChecks),
+    );
   }
 
   const perfRaw = args.perfJson

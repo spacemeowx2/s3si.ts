@@ -246,6 +246,24 @@ Deno.test("changed scenarios render inline; 0% scenarios collapse into details",
   );
 });
 
+Deno.test("pixel-identical scenarios still ship thumbnails inside <details>", () => {
+  const comment = renderEvidenceComment(uiEvidence());
+  const open = comment.indexOf("<details>");
+  const close = comment.indexOf("</details>", open);
+  assert(open > 0 && close > open, "collapsed block missing");
+  const collapsed = comment.slice(open, close);
+  assert(
+    collapsed.includes(
+      '<img src="https://pub-example.r2.dev/pr-301/abc301/assets/b-before.png"',
+    ),
+    "unchanged scenario thumbnails must survive the collapse",
+  );
+  assert(
+    !comment.slice(0, open).includes("b-before.png"),
+    "unchanged thumbnails must not be expanded above the fold",
+  );
+});
+
 Deno.test("comment degrades to artifact-only when no R2 preview exists", () => {
   const comment = renderEvidenceComment(noPreviewEvidence());
   assert(

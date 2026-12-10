@@ -1,5 +1,10 @@
 import { assertEquals } from "../dev_deps.ts";
-import { buildPrEvidence, summarizeGithubChecks } from "./pr-evidence.ts";
+import {
+  buildPrEvidence,
+  mergeChecks,
+  preferExecutedChecks,
+  summarizeGithubChecks,
+} from "./pr-evidence.ts";
 import {
   buildHubPr,
   renderReviewHub,
@@ -199,4 +204,44 @@ Deno.test("GitHub check summary maps categories and treats missing E2E as missin
   assertEquals(checks.unit, "pass");
   assertEquals(checks.invariants, "pass");
   assertEquals(checks.e2e, "missing");
+});
+
+Deno.test("executed checks outrank queued GitHub jobs, but a GitHub fail still wins", () => {
+  const executed: ChecksEvidence = {
+    static: "pass",
+    lint: "pass",
+    unit: "pass",
+    invariants: "pass",
+    e2e: "pending",
+  };
+  const queued: ChecksEvidence = {
+    static: "pending",
+    lint: "pending",
+    unit: "pending",
+    invariants: "pending",
+    e2e: "pending",
+  };
+  const merged = mergeChecks(executed, queued);
+  assertEquals(merged.static, "pending");
+  const preferred = preferExecutedChecks(executed, merged);
+  assertEquals(preferred.static, "pass");
+  assertEquals(preferred.lint, "pass");
+  assertEquals(preferred.unit, "pass");
+  assertEquals(preferred.invariants, "pass");
+  // E2E always mirrors the GitHub runtime job, never the local bundle.
+  assertEquals(preferred.e2e, "pending");
+
+  const broke = preferExecutedChecks(executed, {
+    ...merged,
+    static: "fail",
+    e2e: "fail",
+  });
+  assertEquals(broke.static, "fail");
+  assertEquals(broke.e2e, "fail");
+
+  const noLocalProof = preferExecutedChecks(
+    { ...executed, static: "missing" },
+    merged,
+  );
+  assertEquals(noLocalProof.static, "pending");
 });
