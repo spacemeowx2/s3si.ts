@@ -299,8 +299,8 @@ export class OnlineFusion {
     if (DEAD_STATES.has(this.#state)) {
       this.#lostSince = null;
       if (!this.#recovered(reading)) {
-        this.#liveRun = 0;
-        this.#liveStart = null;
+        // Keep any live frame already seen after the banner: a new banner
+        // onset will close the old episode at that live start (jp2).
         this.#state = reading.map && this.#session ? "dead_map" : "dead";
         return;
       }
@@ -353,41 +353,49 @@ export class OnlineFusion {
   #trackDeath(reading: Reading, t: number, events: StepEvent[]): void {
     if (this.#session === null || reading.finish || reading.result) return;
     if (this.#death) {
-      if (this.#recovered(reading)) {
-        if (this.#liveRun >= DEATH_RELEASE_FRAMES) {
-          this.#closeDeath(this.#liveStart ?? t, events);
-          this.#resetDeath();
+      if (reading.death && this.#liveRun > 0) {
+        // A live frame was seen after the banner dropped; a new banner onset
+        // is a new death, so close the old episode at that live frame first.
+        this.#closeDeath(this.#liveStart ?? t, events);
+        this.#resetDeath();
+        this.#state = reading.map ? "dead_map" : "dead";
+      } else {
+        if (this.#recovered(reading)) {
+          if (this.#liveRun >= DEATH_RELEASE_FRAMES) {
+            this.#closeDeath(this.#liveStart ?? t, events);
+            this.#resetDeath();
+          }
+          return;
         }
-        return;
-      }
-      if (reading.respawn) {
-        this.#sawRespawn = true;
-        this.#respawnGoneRun = 0;
-        this.#respawnGoneAt = null;
-      } else if (this.#sawRespawn && !reading.map) {
-        this.#respawnGoneAt ??= t;
-        if (++this.#respawnGoneRun >= DEATH_RESPAWN_GONE_FRAMES) {
-          // The respawn countdown disappeared while a cached banner lingers:
-          // this episode is over (jp2 163 s -> 168.5 s).
-          this.#closeDeath(this.#respawnGoneAt, events);
+        if (reading.respawn) {
+          this.#sawRespawn = true;
+          this.#respawnGoneRun = 0;
+          this.#respawnGoneAt = null;
+        } else if (this.#sawRespawn && !reading.map) {
+          this.#respawnGoneAt ??= t;
+          if (++this.#respawnGoneRun >= DEATH_RESPAWN_GONE_FRAMES) {
+            // The respawn countdown disappeared while a cached banner lingers:
+            // this episode is over (jp2 163 s -> 168.5 s).
+            this.#closeDeath(this.#respawnGoneAt, events);
+            this.#resetDeath();
+            this.#state = reading.map ? "map" : "live";
+            this.#deathBlocked = true;
+            return;
+          }
+        } else {
+          this.#respawnGoneRun = 0;
+          this.#respawnGoneAt = null;
+        }
+        if (t - this.#death.start + TIME_EPSILON >= DEATH_MAX_SECONDS) {
+          this.#closeDeath(this.#death.start + DEATH_MAX_SECONDS, events);
           this.#resetDeath();
           this.#state = reading.map ? "map" : "live";
           this.#deathBlocked = true;
           return;
         }
-      } else {
-        this.#respawnGoneRun = 0;
-        this.#respawnGoneAt = null;
-      }
-      if (t - this.#death.start + TIME_EPSILON >= DEATH_MAX_SECONDS) {
-        this.#closeDeath(this.#death.start + DEATH_MAX_SECONDS, events);
-        this.#resetDeath();
-        this.#state = reading.map ? "map" : "live";
-        this.#deathBlocked = true;
+        if (reading.death) this.#death.end = t;
         return;
       }
-      if (reading.death) this.#death.end = t;
-      return;
     }
     if (!reading.death) {
       this.#pendingDeath = null;

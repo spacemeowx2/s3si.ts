@@ -121,6 +121,14 @@ function dedupeRows(rows: Row[]): Row[] {
   return out;
 }
 
+/** Same-slot rows whose first normalized glyph differs are different players. */
+function clearlyDifferent(a: string | null, b: string | null): boolean {
+  const left = a ? normalizeName(a) : "";
+  const right = b ? normalizeName(b) : "";
+  if (!left || !right || left === right) return false;
+  return [...left][0] !== [...right][0];
+}
+
 function readLabel(
   labels: Map<string, Label>,
   value: string | null | undefined,
@@ -264,11 +272,19 @@ export class KillFeedCounter {
         t - track.firstT + EPS >= CARD_CONFIRM_SECONDS
       )
       .filter((track) => {
-        if (rows.length !== 1 || track.y === null) return true;
-        const recent = this.#recentSlot(track.marker, track.y, t);
+        if (track.y === null) return true;
+        const label = bestLabel(track.labels);
+        const recent = this.#recentSlot(
+          track.marker,
+          track.y,
+          label?.raw ?? null,
+          t,
+          rows.length === 1,
+        );
         if (!recent) return true;
-        // One visible row whose y jittered 10–17 px is the same physical card;
-        // it continues the previous event and cannot emit again.
+        // One visible row whose y jittered 10–17 px, or the same victim name
+        // re-read in the same slot inside one toast lifetime, continues the
+        // previous event and cannot emit again.
         track.event = recent.event;
         track.emittedAt = recent.t;
         return false;
@@ -300,6 +316,17 @@ export class KillFeedCounter {
         Math.abs(row.y - topY) <= CARD_SLOT_TOLERANCE
       )
     ) return false;
+    const oldName = bestLabel(track.labels)?.raw ?? null;
+    const nameChanged = rows.some((row) =>
+      row.marker === track.marker && row.y !== null &&
+      Math.abs(row.y - track.y!) <= CARD_SLOT_TOLERANCE &&
+      clearlyDifferent(oldName, row.victim)
+    );
+    // A real gap with a clearly different victim is a new card even at 0.6 s
+    // (en1 91.8 `み` -> 92.4 `CCh`), and bypasses the same-card cooldown.
+    if (nameChanged && t - track.lastT + EPS >= CARD_REPLACE_GAP_SECONDS) {
+      return true;
+    }
     const changed = rows.some((row) =>
       row.marker === track.marker && row.y !== null &&
       Math.abs(row.y - track.y!) <= CARD_SLOT_TOLERANCE &&
@@ -373,14 +400,30 @@ export class KillFeedCounter {
   #recentSlot(
     marker: string,
     y: number,
+    victim: string | null,
     t: number,
+    singleRow: boolean,
   ): { t: number; y: number; marker: string; event: KillInfo } | null {
     const half = FEED_CARD_PITCH / 2;
+    const name = victim ? normalizeName(victim) : "";
     for (const recent of this.#recentEmits) {
       if (recent.marker !== marker) continue;
-      if (t - recent.t > CARD_REEMIT_COOLDOWN_SECONDS + EPS) continue;
       if (Math.abs(recent.y - y) > half + EPS) continue;
-      return recent;
+      const recentName = recent.event.victim
+        ? normalizeName(recent.event.victim)
+        : "";
+      if (
+        name && recentName && name === recentName &&
+        t - recent.t <= CARD_MAX_LIFETIME_SECONDS + EPS
+      ) {
+        return recent;
+      }
+      if (
+        singleRow && t - recent.t <= CARD_REEMIT_COOLDOWN_SECONDS + EPS &&
+        !clearlyDifferent(victim, recent.event.victim)
+      ) {
+        return recent;
+      }
     }
     return null;
   }
@@ -405,7 +448,7 @@ export class KillFeedCounter {
         event,
       });
       this.#recentEmits = this.#recentEmits.filter((item) =>
-        t - item.t <= CARD_REEMIT_COOLDOWN_SECONDS + EPS
+        t - item.t <= CARD_MAX_LIFETIME_SECONDS + EPS
       );
     }
     this.#events.push(event);
@@ -464,7 +507,7 @@ export class KillFeedCounter {
         t - track.firstT <= CARD_MAX_LIFETIME_SECONDS + EPS;
     });
     this.#recentEmits = this.#recentEmits.filter((item) =>
-      t - item.t <= CARD_REEMIT_COOLDOWN_SECONDS + EPS
+      t - item.t <= CARD_MAX_LIFETIME_SECONDS + EPS
     );
     for (const [key, item] of this.#external) {
       if (

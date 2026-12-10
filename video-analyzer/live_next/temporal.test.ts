@@ -346,6 +346,42 @@ Deno.test("duplicate OCR rows in one frame are one kill", () => {
   assertEquals(fusion.kills.length, 1);
 });
 
+Deno.test("same slot and same victim after a 3.3 s gap stays one kill", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("さほう", 225, 11)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // jp1 106.9/110.4: OCR pauses 3 s, then re-reads the same name in the same
+  // slot.  Enemy respawn takes at least 8 s, so this is one physical card.
+  for (let i = 0; i < 28; i++) fusion.step(feedFrame(1.1 + i * 0.1, []));
+  for (let i = 0; i < 6; i++) {
+    fusion.step(feedFrame(4.0 + i * 0.1, [killCard("さほう", 225, 12)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+});
+
+Deno.test("a clearly different victim 0.6 s later is a new card", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  for (let i = 0; i < 5; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("み", 225, 11)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // en1 91.8 `み` -> 92.4 `CCh`: exactly the replacement gap, different name.
+  for (let i = 0; i < 5; i++) fusion.step(feedFrame(0.8 + i * 0.1, []));
+  for (let i = 0; i < 6; i++) {
+    fusion.step(feedFrame(1.3 + i * 0.1, [killCard("CCh", 225, 22)]));
+  }
+  assertEquals(fusion.kills.length, 2);
+  assertEquals(fusion.kills.map((kill) => kill.victim), ["み", "CCh"]);
+});
+
 Deno.test("a high-confidence single glyph cannot lock out the full name", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 3);
@@ -632,26 +668,32 @@ Deno.test("one death screen re-entered after a blink stays one death", () => {
   assertEquals(starts.length, 1);
   assertEquals(starts[0].t, 0.5);
 
-  // Four live frames is less than the respawn latch: the same death screen
-  // blinking must not start a second episode.
+  // Four live frames is less than the respawn latch, but the next banner
+  // onset closes the old episode at the first live frame and blocks a
+  // duplicate start via the 4 s same-death interval.
+  const ends: StepEvent[] = [];
   for (let i = 0; i < 4; i++) {
-    push(fusion.step(liveFrame(1.1 + i * 0.1)).events);
+    const result = fusion.step(liveFrame(1.1 + i * 0.1));
+    push(result.events);
+    ends.push(...result.events.filter((event) => event.type === "death_end"));
   }
   for (let i = 0; i < 5; i++) {
-    push(fusion.step(deathFrame(1.5 + i * 0.1)).events);
+    const result = fusion.step(deathFrame(1.5 + i * 0.1));
+    push(result.events);
+    ends.push(...result.events.filter((event) => event.type === "death_end"));
   }
   assertEquals(starts.length, 1);
+  assertEquals(ends.length, 1);
+  assertEquals(ends[0].t, 1.1);
+  assertEquals(fusion.deaths.length, 1);
 
-  // A real respawn is positive live evidence for five frames.
-  const ends: StepEvent[] = [];
+  // No further death_end from the later live frames.
   for (let i = 0; i < 6; i++) {
     const result = fusion.step(liveFrame(2.0 + i * 0.1));
     push(result.events);
     ends.push(...result.events.filter((event) => event.type === "death_end"));
   }
   assertEquals(ends.length, 1);
-  assertEquals(ends[0].t, 2.0);
-  assertEquals(fusion.deaths.length, 1);
 
   // A later death is a new episode (outside the 4 s same-death interval).
   for (let i = 0; i < 4; i++) {
@@ -770,6 +812,34 @@ Deno.test("respawn countdown disappearance closes a lingering banner", () => {
     events.push(...fusion.step(liveFrame(5.6 + i * 0.1)).events);
   }
   assertEquals(fusion.deaths.length, 2);
+});
+
+Deno.test("one live frame then a new banner starts a new death", () => {
+  const fusion = new OnlineFusion();
+  const events: StepEvent[] = [];
+  openBattle(fusion, 4);
+
+  for (let i = 0; i < 6; i++) {
+    events.push(...fusion.step(deathFrame(0.4 + i * 0.1)).events);
+  }
+  assertEquals(
+    events.filter((event) => event.type === "death_start").length,
+    1,
+  );
+
+  // jp2: only one normal-HUD frame between the two death episodes.
+  events.push(...fusion.step(liveFrame(5.0)).events);
+  for (let i = 0; i < 4; i++) {
+    events.push(...fusion.step(deathFrame(5.1 + i * 0.1)).events);
+  }
+
+  const ends = events.filter((event) => event.type === "death_end");
+  assertEquals(ends.length, 1);
+  assertEquals(ends[0].t, 5.0);
+  assertEquals(
+    events.filter((event) => event.type === "death_start").length,
+    2,
+  );
 });
 
 Deno.test("a death banner that never clears is capped at 7 s", () => {
