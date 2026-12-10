@@ -147,6 +147,28 @@ Deno.test("cameraFilterGraph drops the 3 team crops with includeTeam=false", () 
   assertEquals(graph.includes("[en]"), false);
 });
 
+Deno.test("cameraFilterGraph packs the native top tiles with includeHi", () => {
+  const graph = cameraFilterGraph(10, true, undefined, true);
+  assertEquals(graph.includes("split=9"), true);
+  assertEquals(graph.includes("vstack=inputs=9"), true);
+  assertEquals(graph.includes("crop=140:104:110:8"), true);
+  assertEquals(graph.includes("crop=140:104:874:8"), true);
+  assertEquals(graph.includes("[hir0][hir1]vstack=inputs=2"), true);
+  assertEquals(graph.includes("format=bgr24[hi]"), true);
+  // Without the flag the native row is absent (the old 8-region composite).
+  const plain = cameraFilterGraph(10, true);
+  assertEquals(plain.includes("[hi]"), false);
+  assertEquals(plain.includes("split=9"), false);
+});
+
+Deno.test("cameraFilterGraph keeps the native tiles without team crops", () => {
+  const graph = cameraFilterGraph(10, false, undefined, true);
+  assertEquals(graph.includes("split=6"), true);
+  assertEquals(graph.includes("vstack=inputs=6"), true);
+  assertEquals(graph.includes("[hi]"), true);
+  assertEquals(graph.includes("[to]"), false);
+});
+
 Deno.test("latestFrameStream drops stale frames and keeps the newest", async () => {
   // Deterministic handshake: let the consumer receive item 0, then burst items
   // 1..10 before the consumer resumes so intermediate frames must be dropped

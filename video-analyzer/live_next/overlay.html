@@ -519,6 +519,9 @@
       let pendingNames = new Map();
       let chartPoints = [];
       let lastChartT = 0;
+      // Fixed-HUD tactical markers on the zero-axis chart: special casts and
+      // wipeouts, replayed by the server's hydrate message after a reload.
+      let tacticalEvents = [];
       let battleId = 0;
       let lastMsgAt = Date.now();
       let pipelineLag = 0;
@@ -1166,6 +1169,113 @@
         ctx.closePath();
       }
 
+      // Tactical markers: a wipeout is a full-height event (the momentum chart
+      // usually turns right there), so it gets a thin line plus a small flag.
+      // A special cast is a frequent, local event, so it is a tiny top-edge
+      // tick that never crosses the plots' curves.
+      function rememberTactical(ev) {
+        if (!ev || typeof ev.battle_t !== "number") return;
+        if (
+          ev.event !== "special_used" && ev.event !== "wipeout" &&
+          ev.event !== "death_with_special"
+        ) return;
+        tacticalEvents.push({
+          event: ev.event,
+          t: Math.max(0, ev.battle_t),
+          side: ev.side === "enemy" ? "enemy" : "self",
+          slot: typeof ev.slot === "number" ? ev.slot : null,
+        });
+        tacticalEvents.sort((a, b) => a.t - b.t);
+        if (tacticalEvents.length > 120) tacticalEvents.shift();
+        drawChart();
+      }
+
+      function drawChartMarkers(X, padT, padL, plotW, plotH) {
+        if (!tacticalEvents.length) return;
+        const left = padL;
+        const right = padL + plotW;
+        const SELF = "#39d8ff";
+        const ENEMY = "#ff5f7e";
+        const GOOD = "#7dff9e";
+        const BAD = "#ff5f7e";
+        const top = padT;
+        const bottom = padT + plotH;
+        ctx.save();
+        for (const ev of tacticalEvents) {
+          const x = X(ev.t);
+          if (x < left - 1 || x > right + 1) continue;
+          if (ev.event === "wipeout") {
+            const color = ev.side === "enemy" ? GOOD : BAD;
+            ctx.globalAlpha = 0.28;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2;
+            ctx.setLineDash([6, 6]);
+            ctx.beginPath();
+            ctx.moveTo(x, top);
+            ctx.lineTo(x, bottom);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            // Flag on the bassline so it never hides the trend curve.
+            const label = ev.side === "enemy" ? "WIPE" : "WIPED";
+            ctx.globalAlpha = 0.9;
+            ctx.font = "900 20px 'Segoe UI', sans-serif";
+            const textW = ctx.measureText(label).width;
+            const bw = textW + 16;
+            const bh = 26;
+            ctx.fillStyle = color;
+            chartRoundRect(
+              Math.max(left, Math.min(right - bw, x - bw / 2)),
+              bottom - bh - 4,
+              bw,
+              bh,
+              7,
+            );
+            ctx.fill();
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = "#07131f";
+            ctx.textAlign = "center";
+            ctx.textBaseline = "middle";
+            ctx.fillText(
+              label,
+              Math.max(left + bw / 2, Math.min(right - bw / 2, x)),
+              bottom - bh / 2 - 4 + 1,
+            );
+          } else if (ev.event === "special_used") {
+            const color = ev.side === "enemy" ? ENEMY : SELF;
+            ctx.globalAlpha = 0.85;
+            ctx.fillStyle = color;
+            ctx.beginPath();
+            ctx.moveTo(x, top + 3);
+            ctx.lineTo(x + 5, top + 11);
+            ctx.lineTo(x, top + 19);
+            ctx.lineTo(x - 5, top + 11);
+            ctx.closePath();
+            ctx.fill();
+            ctx.globalAlpha = 0.35;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.moveTo(x, top + 19);
+            ctx.lineTo(x, top + 26);
+            ctx.stroke();
+          } else {
+            // A kill on a player who was holding a full special: a hollow ring
+            // at the top edge, coloured by side, so it is distinguishable from
+            // a cast without adding text.
+            const color = ev.side === "enemy" ? ENEMY : SELF;
+            ctx.globalAlpha = 0.7;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.arc(x, top + 11, 6, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+        ctx.textAlign = "left";
+        ctx.textBaseline = "middle";
+      }
+
       // Zero-axis momentum chart: team kill diff (Team K - Team D) as a
       // signed area, with the personal net (K - D) as a thin auxiliary line.
       // Positive area is our colour, negative is the enemy warning colour.
@@ -1339,6 +1449,10 @@
         ctx.stroke();
         ctx.restore();
 
+        // Tactical markers sit above the fills so their flags stay readable,
+        // but below the end badge.
+        drawChartMarkers(X, padT, padL, plotW, plotH);
+
         const last = chartPoints[chartPoints.length - 1];
         const diff = team(last);
         const endX = X(last.t);
@@ -1419,6 +1533,7 @@
         pendingNames = new Map();
         chartPoints = [];
         lastChartT = 0;
+        tacticalEvents = [];
         killTimes = [];
         renderVictims();
         drawChart();
@@ -1476,6 +1591,18 @@
             lastChartT = chartPoints.length
               ? chartPoints[chartPoints.length - 1].t
               : 0;
+            tacticalEvents = (Array.isArray(msg.events) ? msg.events : [])
+              .filter((ev) =>
+                ev && typeof ev.battle_t === "number" &&
+                (ev.event === "special_used" || ev.event === "wipeout" ||
+                  ev.event === "death_with_special")
+              )
+              .map((ev) => ({
+                event: ev.event,
+                t: Math.max(0, Number(ev.battle_t) || 0),
+                side: ev.side === "enemy" ? "enemy" : "self",
+                slot: typeof ev.slot === "number" ? ev.slot : null,
+              }));
             renderVictims();
             drawChart();
             return;
@@ -1519,6 +1646,12 @@
             if (msg.event === "kill") {
               addKillVictim(msg);
               chainKill();
+            }
+            if (
+              msg.event === "special_used" || msg.event === "wipeout" ||
+              msg.event === "death_with_special"
+            ) {
+              rememberTactical(msg);
             }
           }
         };
