@@ -36,7 +36,8 @@ Every 30 minutes it:
    `gh pr merge --match-head-commit`.
 5. Asks one human question per ready Tier 2 PR (`merge` / `hold` / `reject`),
    deduped by `(pr, headSha)`. Nothing Tier 2 merges without an answer.
-6. Starts `live-next-golden-ab` for PRs that touch `video-analyzer/live_next/`.
+6. Does **not** start Golden video runs. Golden is a separate release gate /
+   on-demand tool, never an automatic PR scan.
 
 Dry-run trial (no merges, still scans and asks):
 
@@ -55,23 +56,42 @@ t3 workflow signal --run <runId> --wait ask-pr-152 '{"choice":"hold"}'
 
 ## `live-next-golden-ab`
 
-Triggered when a PR is opened (skipped unless it
-touches`video-analyzer/live_next/`) or manually:
+**No automatic triggers.** It is a release gate and an on-demand PR tool. No
+`pullRequests.opened`, no periodic scan, and `pr-triage-batch-review` never
+starts it.
+
+Release gate (latest release tag vs `main`, or explicit `baseRef`/`headRef`):
 
 ```bash
 t3 workflow start live-next-golden-ab \
-  --key golden-manual-148 \
-  --input '{"pr":148}'
+  --key release-v1 \
+  --input '{"mode":"release"}'
+
+# explicit refs
+t3 workflow start live-next-golden-ab \
+  --key release-v2 \
+  --input '{"baseRef":"main","headRef":"v0.9.0"}'
 ```
 
-It checks out `origin/main` and the PR head into throwaway worktrees under
+Single PR, only when a person asks for it:
+
+```bash
+t3 workflow start live-next-golden-ab \
+  --key golden-pr-143 \
+  --input '{"prNumber":143}'
+```
+
+It checks out the base and head into throwaway worktrees under
 `/Volumes/SSD/t3-workflows`, runs the merged
-`video-analyzer/eval/golden_gate.ts`, and posts/updates one sticky Markdown
-comment per `(pr, headSha)`.
+`video-analyzer/eval/golden_gate.ts`, and either:
+
+- release mode: writes a Markdown report under
+  `/Volumes/SSD/t3-workflows/reports/`; or
+- PR mode: posts/updates one sticky Markdown comment per `(pr, headSha)`.
 
 If the Golden recordings are unreachable (for example `/Volumes/SpaceI5-950` is
-not mounted), the comment and run result say `missing_local_media`. It never
-fabricates a pass.
+not mounted), the report/comment and run result say `missing_local_media`. It
+never fabricates a pass.
 
 Persistent local media is discovered automatically:
 
