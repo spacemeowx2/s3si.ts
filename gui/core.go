@@ -17,12 +17,13 @@ import (
 )
 
 var (
-	ProfilesChanged = mygo.NewEvent[[]ProfileView]("profiles:changed")
-	LogAppended     = mygo.NewEvent[LogEntry]("log:appended")
-	LoginStateEvent = mygo.NewEvent[LoginUpdate]("login:state")
-	NoticeEvent     = mygo.NewEvent[Notice]("notice")
-	RuntimeChanged  = mygo.NewEvent[RuntimeView]("runtime:changed")
-	UpdateEvent     = mygo.NewEvent[UpdateInfo]("update:state")
+	ProfilesChanged     = mygo.NewEvent[[]ProfileView]("profiles:changed")
+	LogAppended         = mygo.NewEvent[LogEntry]("log:appended")
+	LoginStateEvent     = mygo.NewEvent[LoginUpdate]("login:state")
+	NoticeEvent         = mygo.NewEvent[Notice]("notice")
+	RuntimeChanged      = mygo.NewEvent[RuntimeView]("runtime:changed")
+	UpdateEvent         = mygo.NewEvent[UpdateInfo]("update:state")
+	UploadProgressEvent = mygo.NewEvent[UploadProgress]("upload:progress")
 )
 
 // Core owns the profiles, the scheduler and the runtime.
@@ -246,6 +247,10 @@ func (c *Core) Views() []ProfileView {
 
 func (c *Core) broadcastProfiles() {
 	ProfilesChanged.Broadcast(c.Views())
+}
+
+func (c *Core) broadcastUploadProgress(p UploadProgress) {
+	UploadProgressEvent.Broadcast(p)
 }
 
 func (c *Core) notify(kind, msg string) {

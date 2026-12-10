@@ -71,6 +71,15 @@ func (s *Service) Logs(id string, limit int) []LogEntry {
 	return s.core.logs.List(id, p.logPath(), limit)
 }
 
+// UploadProgress returns the last parsed upload phase for one profile.
+func (s *Service) UploadProgress(id string) UploadProgress {
+	p, ok := s.core.profile(id)
+	if !ok {
+		return UploadProgress{}
+	}
+	return p.progress.Snapshot()
+}
+
 func (s *Service) History(id string, limit int) (HistoryView, error) {
 	return s.core.History(id, limit)
 }

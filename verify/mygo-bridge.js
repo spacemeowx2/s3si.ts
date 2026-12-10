@@ -117,6 +117,7 @@
 
   const cloneProfiles = () => profiles.map((p) => ({ ...p }));
   const broadcastProfiles = () => emit("profiles:changed", cloneProfiles());
+  const uploadProgress = new Map();
 
   let liveSettings = {
     sourceKind: "live",
@@ -524,6 +525,18 @@
     "S3SI.Profiles": () => cloneProfiles(),
     "S3SI.Runtime": () => ({ ...runtimeView }),
     "S3SI.Logs": () => [],
+    "S3SI.UploadProgress": (id) =>
+      uploadProgress.get(id) ?? {
+        profileId: id,
+        phase: "",
+        target: "",
+        current: 0,
+        total: 0,
+        percent: 0,
+        message: "",
+        active: false,
+        updatedAt: "",
+      },
     "S3SI.History": (id, limit) => {
       const profile = profiles.find((p) => p.id === id);
       const enabled = Boolean(
@@ -794,6 +807,10 @@
       profile.running = running;
       broadcastProfiles();
       return true;
+    },
+    setUploadProgress: (progress) => {
+      uploadProgress.set(progress.profileId, { ...progress });
+      emit("upload:progress", { ...progress });
     },
     setLiveInfo: (patch) => {
       liveInfo = { ...liveInfo, ...patch };
