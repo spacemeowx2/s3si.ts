@@ -36,7 +36,6 @@ const UI_FILE =
   /(^gui\/|^verify\/feature-map\.json$|\.(?:html?|css|scss|sass|less|tsx|jsx|vue|svelte|astro)$)/i;
 const UI_EXEMPT =
   /(?:^gui\/(?:README|CHANGELOG)|^gui\/(?:docs?|\.github)\/|\.(?:test|spec)\.[cm]?[jt]sx?$)/i;
-const LIVE_NEXT_PREFIX = "video-analyzer/live_next/";
 
 const run = (bin, args, options = {}) =>
   Effect.tryPromise({
@@ -74,6 +73,10 @@ function latestChecks(rollup) {
   const byName = new Map();
   for (const check of rollup ?? []) {
     const name = check.name ?? check.context ?? check.workflowName ?? "check";
+    // macOS runners are currently stalled. Keep them out of the triage
+    // verdict so a queued/cancelled macos job neither blocks Tier 2 questions
+    // nor triggers a self-heal loop. Linux/Windows and E2E still decide.
+    if (/^build \(macos-latest,/i.test(name)) continue;
     const states = byName.get(name) ?? [];
     states.push({
       conclusion: String(check.conclusion ?? "").toUpperCase(),
@@ -216,7 +219,6 @@ const definition = T3.workflow(workflowName, {
       healSkipped: [],
       tier2Asked: [],
       tier2Answered: [],
-      goldenStarted: [],
       errors: [],
     };
 
@@ -332,37 +334,6 @@ const definition = T3.workflow(workflowName, {
       const files = filesResult.outcome === "done" ? filesResult.value : [];
       if (filesResult.outcome !== "done") {
         result.errors.push(`#${number}: changed files: ${filesResult.reason}`);
-      }
-
-      if (files.some((file) => file.startsWith(LIVE_NEXT_PREFIX))) {
-        const started = yield* T3.step.try(
-          `golden-${number}`,
-          {
-            returns: Schema.Json,
-          },
-          Effect.gen(function* () {
-            const { stdout } = yield* run(T3CLI, [
-              "workflow",
-              "start",
-              "live-next-golden-ab",
-              "--key",
-              `golden:${number}:${sha}`,
-              "--input",
-              JSON.stringify({ pr: number, dryRun }),
-              "--json",
-            ]);
-            return JSON.parse(stdout).run;
-          }),
-        );
-        if (started.outcome === "done") {
-          result.goldenStarted.push({
-            pr: number,
-            runId: started.value.runId,
-            status: started.value.status,
-          });
-        } else {
-          result.errors.push(`#${number}: golden: ${started.reason}`);
-        }
       }
 
       const evidenceResult = yield* T3.step.try(

@@ -1,19 +1,25 @@
 // deno-lint-ignore-file no-undef
 /**
- * T3 Code durable workflow: local Golden-clip AB regression for live_next.
+ * T3 Code durable workflow: local Golden-clip AB regression.
  *
- * Runs on the Mac mini T3 server. It checks out origin/main and the PR head
- * into throwaway worktrees under /Volumes/SSD/t3-workflows, runs the merged
- * video-analyzer/eval/golden_gate.ts, and posts one sticky Markdown comment
- * per PR+head.
+ * This workflow has **no automatic triggers**. It is a release gate and an
+ * on-demand PR tool:
+ *
+ *   # release gate: latest release tag vs main (or explicit baseRef/headRef)
+ *   t3 workflow start live-next-golden-ab --key release-v1 \
+ *     --input '{"mode":"release"}'
+ *
+ *   # single PR, only when a person asks for it
+ *   t3 workflow start live-next-golden-ab --key pr-143 \
+ *     --input '{"prNumber":143}'
+ *
+ * It checks out the base and head into throwaway worktrees under
+ * /Volumes/SSD/t3-workflows, runs video-analyzer/eval/golden_gate.ts, and
+ * writes a release Markdown report (or updates one sticky PR comment when a
+ * PR number was given).
  *
  * Honesty rule: when the Golden recordings are not reachable this workflow
  * reports missing_local_media and never claims a pass.
- *
- * Triggers:
- * - pullRequestsOpened (skips PRs that do not touch video-analyzer/live_next/)
- * - manual: t3 workflow start live-next-golden-ab \
- *     --key golden-manual-148 --input '{"pr":148}'
  */
 
 import { execFile } from "node:child_process";
@@ -31,14 +37,16 @@ import { promisify } from "node:util";
 
 const execFileAsync = promisify(execFile);
 
-const PROJECT = "/Users/spacelin/project/s3si.ts";
 const REPO = "spacemeowx2/s3si.ts";
 const GH = "/opt/homebrew/bin/gh";
 const DENO = "/opt/homebrew/bin/deno";
 const CLONE = "/Volumes/SSD/t3-workflows/s3si.ts.git";
 const RUNS = "/Volumes/SSD/t3-workflows/runs";
 const ARTIFACTS = "/Volumes/SSD/t3-workflows/artifacts";
+const REPORTS = "/Volumes/SSD/t3-workflows/reports";
 const MODEL_CACHE = "/Volumes/SSD/t3-workflows/models";
+const MARKER = "<!-- live-next-golden-ab -->";
+const LIVE_NEXT_PREFIX = "video-analyzer/live_next/";
 const MODEL_FILES = [
   "detect/models/context_mnv3s_512.onnx",
   "recognition/models/ch_PP-OCRv5_rec_mobile_infer.onnx",
@@ -48,21 +56,6 @@ const MODEL_FILES = [
   "models_b4/icon3_v2.onnx",
   "models_b4/maprow.onnx",
 ];
-function syncModelCache(dirs) {
-  for (const rel of MODEL_FILES) {
-    const cache = join(MODEL_CACHE, rel);
-    if (existsSync(cache)) continue;
-    for (const dir of dirs) {
-      const source = join(dir, "video-analyzer", rel);
-      if (!existsSync(source)) continue;
-      mkdirSync(dirname(cache), { recursive: true });
-      copyFileSync(source, cache);
-      break;
-    }
-  }
-}
-const MARKER = "<!-- live-next-golden-ab -->";
-const LIVE_NEXT_PREFIX = "video-analyzer/live_next/";
 
 const run = (bin, args, options = {}) =>
   Effect.tryPromise({
@@ -94,8 +87,25 @@ const run = (bin, args, options = {}) =>
 
 const retry = { times: 2, schedule: Schedule.spaced("5 seconds") };
 
+function syncModelCache(dirs) {
+  for (const rel of MODEL_FILES) {
+    const cache = join(MODEL_CACHE, rel);
+    if (existsSync(cache)) continue;
+    for (const dir of dirs) {
+      const source = join(dir, "video-analyzer", rel);
+      if (!existsSync(source)) continue;
+      mkdirSync(dirname(cache), { recursive: true });
+      copyFileSync(source, cache);
+      break;
+    }
+  }
+}
+
+const safeSlug = (value) =>
+  String(value).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
+
 function compactMarkdown(
-  { number, pr, head, mainSha, report, reportPath, mediaRoot },
+  { number, headRef, head, mainSha, report, reportPath, mediaRoot },
 ) {
   const clips = report.clips ?? [];
   const counts = {};
@@ -115,16 +125,24 @@ function compactMarkdown(
   const status = (counts.missing_local_media ?? 0) === clips.length
     ? "missing_local_media"
     : report.verdict;
+  const isPr = Number.isInteger(number);
+  const title = isPr
+    ? `Golden AB gate — PR #${number}`
+    : `Golden AB gate — release \`${headRef}\``;
   const lines = [
     MARKER,
-    `## Golden AB gate — PR #${number}`,
+    `## ${title}`,
     "",
     `**Status** \`${status}\` · verdict **${report.verdict}** · head \`${
       head.slice(0, 11)
     }\``,
-    `**Main** \`${
-      mainSha ? mainSha.slice(0, 11) : "origin/main"
-    }\` vs **PR** \`${pr.title}\``,
+    isPr
+      ? `**Main** \`${
+        mainSha ? mainSha.slice(0, 11) : "origin/main"
+      }\` vs **PR**`
+      : `**Base** \`${
+        mainSha ? mainSha.slice(0, 11) : "base"
+      }\` vs **Head** \`${headRef}\``,
     "",
     `Clips: ${
       Object.entries(counts).map(([key, value]) => `${value} ${key}`).join(
@@ -145,7 +163,7 @@ function compactMarkdown(
   }
   if (rows.length > 0) {
     lines.push(
-      "| clip | mode | lang | status | truth K/A/D | main K/A/D | current K/A/D | current ms/f |",
+      `| clip | mode | lang | status | truth K/A/D | base K/A/D | head K/A/D | head ms/f |`,
       "| --- | --- | --- | --- | --- | --- | --- | --- |",
       ...rows,
       "",
@@ -153,80 +171,97 @@ function compactMarkdown(
   }
   const perf = report.perf ?? {};
   lines.push(
-    `**Perf** main ${perf.main_ms ?? "—"} · current ${
+    `**Perf** base ${perf.main_ms ?? "—"} · head ${
       perf.current_ms ?? "—"
     } ms/frame · ${perf.pass ? "PASS" : "FAIL"}`,
     "",
     `Report: \`${reportPath}\``,
     "",
-    `<sub>Generated by the T3 workflow \`live-next-golden-ab\`.</sub>`,
+    `<sub>Generated by the T3 workflow \`live-next-golden-ab\` (${
+      isPr ? "on-demand PR mode" : "release gate"
+    }).</sub>`,
     "",
   );
   return { status, markdown: lines.join("\n") };
 }
 
 const definition = T3.workflow("live-next-golden-ab", {
-  version: 1,
+  version: 2,
   payload: Schema.Struct({
+    mode: Schema.optional(Schema.Literals(["release", "pr"])),
     pr: Schema.optional(Schema.Number),
-    number: Schema.optional(Schema.Number),
+    prNumber: Schema.optional(Schema.Number),
+    baseRef: Schema.optional(Schema.String),
+    headRef: Schema.optional(Schema.String),
     dryRun: Schema.optional(Schema.Boolean),
     force: Schema.optional(Schema.Boolean),
     harnessDir: Schema.optional(Schema.String),
     reportPath: Schema.optional(Schema.String),
   }),
-  triggers: [T3.pullRequests.opened({ project: PROJECT })],
+  // Deliberately no triggers. Release gate and on-demand PR runs only.
+  triggers: [],
   concurrency: 1,
 }, (input) =>
   Effect.gen(function* () {
-    const requested = input.pr ?? input.number;
-    if (!requested) return yield* T3.skip("no pull request in the payload");
-    const number = Number(requested);
+    const requested = input.pr ?? input.prNumber;
+    const mode = requested ? "pr" : (input.mode ?? "release");
     const dryRun = input.dryRun === true;
+    const number = requested ? Number(requested) : null;
+    let pr = null;
+    let files = [];
+    let head = "";
+    let headRef = input.headRef ?? "";
+    let baseRef = input.baseRef ?? "main";
 
-    const pr = yield* T3.step(
-      "read-pr",
-      {
-        returns: Schema.Json,
-        retry,
-      },
-      Effect.gen(function* () {
-        const { stdout } = yield* run(GH, [
-          "pr",
-          "view",
-          String(number),
-          "--repo",
-          REPO,
-          "--json",
-          "number,title,url,headRefOid,headRefName,baseRefName,state,isDraft",
-        ]);
-        return JSON.parse(stdout);
-      }),
-    );
-    if (pr.state !== "OPEN") {
-      return yield* T3.skip(`PR #${number} is ${pr.state}`);
-    }
-    const head = pr.headRefOid;
-
-    const files = yield* T3.step(
-      "read-files",
-      {
-        returns: Schema.Json,
-        retry,
-      },
-      Effect.gen(function* () {
-        const { stdout } = yield* run(GH, [
-          "api",
-          `repos/${REPO}/pulls/${number}/files`,
-          "--paginate",
-          "--jq",
-          ".[].filename",
-        ]);
-        return stdout.split("\n").map((line) => line.trim()).filter(Boolean);
-      }),
-    );
-    if (!files.some((file) => file.startsWith(LIVE_NEXT_PREFIX))) {
-      return yield* T3.skip(`PR #${number} does not touch ${LIVE_NEXT_PREFIX}`);
+    if (mode === "pr") {
+      if (!number) return yield* T3.skip("PR mode needs pr or prNumber");
+      pr = yield* T3.step(
+        "read-pr",
+        {
+          returns: Schema.Json,
+          retry,
+        },
+        Effect.gen(function* () {
+          const { stdout } = yield* run(GH, [
+            "pr",
+            "view",
+            String(number),
+            "--repo",
+            REPO,
+            "--json",
+            "number,title,url,headRefOid,headRefName,baseRefName,state,isDraft",
+          ]);
+          return JSON.parse(stdout);
+        }),
+      );
+      if (pr.state !== "OPEN") {
+        return yield* T3.skip(`PR #${number} is ${pr.state}`);
+      }
+      head = pr.headRefOid;
+      files = yield* T3.step(
+        "read-files",
+        {
+          returns: Schema.Json,
+          retry,
+        },
+        Effect.gen(function* () {
+          const { stdout } = yield* run(GH, [
+            "api",
+            `repos/${REPO}/pulls/${number}/files`,
+            "--paginate",
+            "--jq",
+            ".[].filename",
+          ]);
+          return stdout.split("\n").map((line) => line.trim()).filter(Boolean);
+        }),
+      );
+      if (!files.some((file) => file.startsWith(LIVE_NEXT_PREFIX))) {
+        return yield* T3.skip(
+          `PR #${number} does not touch ${LIVE_NEXT_PREFIX}`,
+        );
+      }
+      headRef = pr.headRefName;
+      baseRef = pr.baseRefName ?? "main";
     }
 
     const prepared = yield* T3.step(
@@ -244,8 +279,12 @@ const definition = T3.workflow("live-next-golden-ab", {
           try: () => mkdir(ARTIFACTS, { recursive: true }),
           catch: (error) => new Error(`mkdir ${ARTIFACTS}: ${error}`),
         });
-        const cloneExists = existsSync(`${CLONE}/.git/HEAD`);
-        if (!cloneExists) {
+        yield* Effect.tryPromise({
+          try: () => mkdir(REPORTS, { recursive: true }),
+          catch: (error) => new Error(`mkdir ${REPORTS}: ${error}`),
+        });
+
+        if (!existsSync(`${CLONE}/.git/HEAD`)) {
           yield* run("git", [
             "clone",
             "--filter=blob:none",
@@ -254,43 +293,105 @@ const definition = T3.workflow("live-next-golden-ab", {
             CLONE,
           ], { timeout: 10 * 60_000 });
         }
-        yield* run("git", [
-          "-C",
-          CLONE,
-          "fetch",
-          "--depth=1",
-          "origin",
-          "+refs/heads/main:refs/remotes/origin/main",
-        ], { timeout: 5 * 60_000 });
-        yield* run("git", [
-          "-C",
-          CLONE,
-          "fetch",
-          "--depth=1",
-          "origin",
-          `+refs/pull/${number}/head:refs/pr/${number}`,
-        ], { timeout: 5 * 60_000 });
-        const { stdout: mainSha } = yield* run("git", [
-          "-C",
-          CLONE,
-          "rev-parse",
-          "refs/remotes/origin/main",
-        ]);
-        const { stdout: prSha } = yield* run("git", [
-          "-C",
-          CLONE,
-          "rev-parse",
-          `refs/pr/${number}`,
-        ]);
-        const mainDir = `${RUNS}/${number}-main`;
-        const prDir = `${RUNS}/${number}-head`;
-        for (const dir of [mainDir, prDir]) {
-          yield* run("git", ["-C", CLONE, "worktree", "remove", "--force", dir])
-            .pipe(
-              Effect.catch(() => Effect.succeed({ stdout: "", stderr: "" })),
+
+        const fetchRef = (ref) =>
+          Effect.gen(function* () {
+            yield* run("git", [
+              "-C",
+              CLONE,
+              "fetch",
+              "--depth=1",
+              "origin",
+              ref,
+            ], {
+              timeout: 5 * 60_000,
+            });
+            const { stdout } = yield* run("git", [
+              "-C",
+              CLONE,
+              "rev-parse",
+              "FETCH_HEAD",
+            ]);
+            return stdout.trim();
+          });
+
+        let baseSha;
+        let headSha;
+        if (mode === "pr") {
+          yield* run("git", [
+            "-C",
+            CLONE,
+            "fetch",
+            "--depth=1",
+            "origin",
+            "+refs/heads/main:refs/remotes/origin/main",
+          ], { timeout: 5 * 60_000 });
+          const base = yield* run("git", [
+            "-C",
+            CLONE,
+            "rev-parse",
+            "refs/remotes/origin/main",
+          ]);
+          baseSha = base.stdout.trim();
+          yield* run("git", [
+            "-C",
+            CLONE,
+            "fetch",
+            "--depth=1",
+            "origin",
+            `+refs/pull/${number}/head:refs/pr/${number}`,
+          ], { timeout: 5 * 60_000 });
+          const headResult = yield* run("git", [
+            "-C",
+            CLONE,
+            "rev-parse",
+            `refs/pr/${number}`,
+          ]);
+          headSha = headResult.stdout.trim();
+        } else {
+          if (!headRef) {
+            const { stdout } = yield* run("git", [
+              "-C",
+              CLONE,
+              "ls-remote",
+              "--tags",
+              "--refs",
+              "origin",
+            ], { timeout: 5 * 60_000 });
+            const tags = stdout.split("\n").map((line) =>
+              line.split("refs/tags/")[1]
+            ).filter((tag) => tag && /^v?\d/.test(tag));
+            headRef = tags.sort((a, b) =>
+              b.localeCompare(a, undefined, { numeric: true })
+            )[0] ?? "";
+          }
+          if (!headRef) {
+            return yield* Effect.fail(
+              new Error("No release tag found; pass headRef explicitly."),
             );
+          }
+          baseSha = yield* fetchRef(baseRef === "main" ? "main" : baseRef);
+          headSha = yield* fetchRef(headRef);
+          if (baseSha === headSha) {
+            return yield* Effect.fail(
+              new Error(`baseRef and headRef both resolve to ${baseSha}`),
+            );
+          }
+        }
+
+        const slug = mode === "pr"
+          ? String(number)
+          : `release-${safeSlug(headRef)}`;
+        const baseDir = `${RUNS}/${slug}-base`;
+        const headDir = `${RUNS}/${slug}-head`;
+        for (const dir of [baseDir, headDir]) {
+          yield* run("git", ["-C", CLONE, "worktree", "remove", "--force", dir])
+            .pipe(Effect.catch(() =>
+              Effect.succeed({ stdout: "", stderr: "" })
+            ));
           yield* Effect.tryPromise({
-            try: () => rm(dir, { recursive: true, force: true }),
+            try: () =>
+              rm(dir, { recursive: true, force: true }),
             catch: () => new Error("remove failed"),
           }).pipe(Effect.catch(() => Effect.succeed(null)));
         }
@@ -300,64 +401,65 @@ const definition = T3.workflow("live-next-golden-ab", {
           "worktree",
           "add",
           "--detach",
-          mainDir,
-          mainSha.trim(),
-        ], {
-          timeout: 5 * 60_000,
-        });
+          baseDir,
+          baseSha,
+        ], { timeout: 5 * 60_000 });
         yield* run("git", [
           "-C",
           CLONE,
           "worktree",
           "add",
           "--detach",
-          prDir,
-          prSha.trim(),
-        ], {
-          timeout: 5 * 60_000,
-        });
+          headDir,
+          headSha,
+        ], { timeout: 5 * 60_000 });
+
         for (const rel of MODEL_FILES) {
           const cache = join(MODEL_CACHE, rel);
           mkdirSync(dirname(cache), { recursive: true });
-          for (const dir of [mainDir, prDir]) {
+          for (const dir of [baseDir, headDir]) {
             const target = join(dir, "video-analyzer", rel);
             mkdirSync(dirname(target), { recursive: true });
             rmSync(target, { force: true });
             symlinkSync(cache, target);
           }
         }
-        const mainGate = `${mainDir}/video-analyzer/eval/golden_gate.ts`;
-        const prGate = `${prDir}/video-analyzer/eval/golden_gate.ts`;
+
+        const baseGate = `${baseDir}/video-analyzer/eval/golden_gate.ts`;
+        const headGate = `${headDir}/video-analyzer/eval/golden_gate.ts`;
         const harnessGate = input.harnessDir
           ? `${input.harnessDir}/video-analyzer/eval/golden_gate.ts`
-          : mainGate;
+          : baseGate;
         if (
           existsSync(harnessGate) &&
-          (input.harnessDir !== undefined || !existsSync(prGate))
+          (input.harnessDir !== undefined || !existsSync(headGate))
         ) {
-          mkdirSync(dirname(prGate), { recursive: true });
-          copyFileSync(harnessGate, prGate);
+          mkdirSync(dirname(headGate), { recursive: true });
+          copyFileSync(harnessGate, headGate);
         }
+
         return {
-          mainDir,
-          prDir,
-          mainSha: mainSha.trim(),
-          prSha: prSha.trim(),
-          headMatches: prSha.trim() === head,
+          slug,
+          baseDir,
+          headDir,
+          baseSha,
+          headSha,
+          baseRef,
+          headRef,
+          headMatches: mode === "pr" ? headSha === head : true,
         };
       }),
     );
 
-    if (
-      !existsSync(`${prepared.prDir}/video-analyzer/eval/golden_gate.ts`)
-    ) {
+    if (!existsSync(`${prepared.headDir}/video-analyzer/eval/golden_gate.ts`)) {
       return {
         status: "no_golden_gate",
         verdict: null,
+        mode,
         number,
-        head,
+        head: prepared.headSha,
         detail:
-          "This PR head predates video-analyzer/eval/golden_gate.ts; nothing to compare.",
+          "This head predates video-analyzer/eval/golden_gate.ts; nothing to compare.",
         mediaRoot: null,
       };
     }
@@ -388,9 +490,11 @@ const definition = T3.workflow("live-next-golden-ab", {
       catch: () => new Error("media probe failed"),
     }).pipe(Effect.catch(() => Effect.succeed(null)));
 
-    const outDir = `${ARTIFACTS}/${number}-${head.slice(0, 11)}`;
+    const outDir = `${ARTIFACTS}/${prepared.slug}-${
+      prepared.headSha.slice(0, 11)
+    }`;
     if (mediaRoot && existsSync(`${mediaRoot}/golden_clips.json`)) {
-      const evalDir = `${prepared.prDir}/video-analyzer/eval`;
+      const evalDir = `${prepared.headDir}/video-analyzer/eval`;
       mkdirSync(`${evalDir}/truth`, { recursive: true });
       copyFileSync(
         `${mediaRoot}/golden_clips.json`,
@@ -404,6 +508,7 @@ const definition = T3.workflow("live-next-golden-ab", {
         );
       }
     }
+
     const evaluated = yield* T3.step.try(
       "golden-gate",
       {
@@ -435,13 +540,13 @@ const definition = T3.workflow("live-next-golden-ab", {
           "-A",
           "video-analyzer/eval/golden_gate.ts",
           "--main-dir",
-          prepared.mainDir,
+          prepared.baseDir,
           "--out",
           outDir,
           "--max-ms-per-frame",
           "140",
         ], {
-          cwd: prepared.prDir,
+          cwd: prepared.headDir,
           timeout: 3 * 60 * 60_000,
           env: mediaRoot
             ? {
@@ -481,30 +586,32 @@ const definition = T3.workflow("live-next-golden-ab", {
     );
 
     if (evaluated.outcome !== "done") {
-      syncModelCache([prepared.prDir, prepared.mainDir]);
+      syncModelCache([prepared.headDir, prepared.baseDir]);
       return {
         status: "run_error",
         verdict: null,
+        mode,
         number,
-        head,
+        head: prepared.headSha,
         detail: evaluated.reason,
         mediaRoot,
       };
     }
 
-    syncModelCache([prepared.prDir, prepared.mainDir]);
+    syncModelCache([prepared.headDir, prepared.baseDir]);
     const compact = compactMarkdown({
       number,
-      pr,
-      head,
-      mainSha: prepared.mainSha,
+      headRef: prepared.headRef,
+      head: prepared.headSha,
+      mainSha: prepared.baseSha,
       report: evaluated.value.report,
       reportPath: evaluated.value.reportPath,
       mediaRoot,
     });
 
     let posted = null;
-    if (!dryRun) {
+    let reportMarkdownPath = null;
+    if (mode === "pr" && !dryRun) {
       posted = yield* T3.step.try(
         "post-comment",
         {
@@ -559,24 +666,31 @@ const definition = T3.workflow("live-next-golden-ab", {
           return { updated: false };
         }),
       );
+    } else if (mode === "release") {
+      reportMarkdownPath = `${REPORTS}/${prepared.slug}-${
+        prepared.headSha.slice(0, 11)
+      }.md`;
+      yield* Effect.tryPromise({
+        try: () => writeFile(reportMarkdownPath, compact.markdown, "utf8"),
+        catch: (error) =>
+          new Error(`write release report ${reportMarkdownPath}: ${error}`),
+      });
     }
 
     // Best-effort cleanup; kept out of the journal so a failed cleanup never
     // pauses an otherwise complete run.
     yield* Effect.tryPromise({
       try: async () => {
-        for (const dir of [prepared.mainDir, prepared.prDir]) {
-          if (dir) {
-            await execFileAsync("git", [
-              "-C",
-              CLONE,
-              "worktree",
-              "remove",
-              "--force",
-              dir,
-            ]).catch(() => {});
-            await rm(dir, { recursive: true, force: true }).catch(() => {});
-          }
+        for (const dir of [prepared.baseDir, prepared.headDir]) {
+          await execFileAsync("git", [
+            "-C",
+            CLONE,
+            "worktree",
+            "remove",
+            "--force",
+            dir,
+          ]).catch(() => {});
+          await rm(dir, { recursive: true, force: true }).catch(() => {});
         }
       },
       catch: () => new Error("cleanup failed"),
@@ -585,13 +699,16 @@ const definition = T3.workflow("live-next-golden-ab", {
     return {
       status: compact.status,
       verdict: evaluated.value.report.verdict,
+      mode,
       number,
-      head,
+      baseRef: prepared.baseRef,
+      headRef: prepared.headRef,
+      baseSha: prepared.baseSha,
+      headSha: prepared.headSha,
+      headMatches: prepared.headMatches,
       mediaRoot,
       reportPath: evaluated.value.reportPath,
-      mainSha: prepared.mainSha,
-      prSha: prepared.prSha,
-      headMatches: prepared.headMatches,
+      reportMarkdownPath,
       posted: dryRun ? { dryRun: true } : posted,
     };
   }));

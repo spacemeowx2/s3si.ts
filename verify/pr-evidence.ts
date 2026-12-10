@@ -245,7 +245,7 @@ function categorizeCheck(
   if (/\be2e\b|playwright|runtime|cdp|visual/.test(name)) return "e2e";
   if (/lint|fmt|format|eslint|prettier/.test(name)) return "lint";
   if (/model|state|invariant|guardrail/.test(name)) return "invariants";
-  if (/test|unit|vitest|jest|go test/.test(name)) return "unit";
+  if (/\b(?:unit|test)s?\b|vitest|jest|go test/.test(name)) return "unit";
   return "static";
 }
 
@@ -379,11 +379,30 @@ export function summarizeGithubChecks(
     invariants: [],
     e2e: [],
   };
-  const items = filtered.map((check) => {
-    const state = mapBucket(check.bucket, check.state);
-    groups[categorizeCheck(check)].push(state);
+  // GitHub can return several runs of the same check name, including a stale
+  // queued run from a previous workflow run alongside the current success.
+  // Resolve one state per name: a real failure wins, then success, then
+  // pending/skip, so a retired queued duplicate cannot hold the gate open.
+  const byName = new Map<string, { check: GhCheck; states: CheckState[] }>();
+  for (const check of filtered) {
+    const name = check.name ?? "check";
+    const entry = byName.get(name) ?? { check, states: [] };
+    entry.states.push(mapBucket(check.bucket, check.state));
+    byName.set(name, entry);
+  }
+  const resolve = (states: CheckState[]): CheckState => {
+    for (const candidate of ["fail", "pass", "pending", "skip", "missing"]) {
+      if (states.includes(candidate as CheckState)) {
+        return candidate as CheckState;
+      }
+    }
+    return "missing";
+  };
+  const items = [...byName].map(([name, { check, states }]) => {
+    const state = resolve(states);
+    groups[categorizeCheck({ ...check, name })].push(state);
     return {
-      id: check.name ?? "check",
+      id: name,
       status: state,
       detail: check.workflow,
     };

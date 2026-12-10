@@ -187,6 +187,8 @@ jobs:
             --out artifacts/pr-evidence.json \
             --evidence-dir artifacts/pr-evidence \
             --run-checks \
+            --exclude-check "build (macos-latest, 2.x)" \
+            --exclude-check "build (macos-latest, canary)" \
             $PERF_ARGS \
             $UI_ARGS
       - name: Publish interactive review page + screenshots to R2
@@ -268,7 +270,7 @@ jobs:
           for _ in $(seq 1 30); do
             PENDING=$(gh pr checks "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
               --json name,bucket,workflow \
-              --jq '[.[] | select(.workflow != "PR Evidence Gate") | select(.bucket == "pending")] | length' \
+              --jq '[.[] | select(.workflow != "PR Evidence Gate") | select((.name // "") | startswith("build (macos-") | not) | select(.bucket == "pending")] | length' \
               2>/dev/null || echo 0)
             if [ "$PENDING" = "0" ]; then
               break
@@ -296,6 +298,8 @@ jobs:
             --evidence-dir artifacts/pr-evidence \
             --checks-json artifacts/pr-evidence.json \
             --skip-ui \
+            --exclude-check "build (macos-latest, 2.x)" \
+            --exclude-check "build (macos-latest, canary)" \
             $PERF_ARGS \
             $UI_ARGS \
             $REVIEW_ARGS || true
