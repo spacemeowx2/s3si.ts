@@ -72,6 +72,20 @@ type LogEntry struct {
 	Text      string `json:"text"`
 }
 
+// UploadProgress is the live phase of one profile's upload. Phase is a stable
+// key the frontend localizes; Message carries a path or URL when one is known.
+type UploadProgress struct {
+	ProfileID string `json:"profileId"`
+	Phase     string `json:"phase"`
+	Target    string `json:"target"`
+	Current   int    `json:"current"`
+	Total     int    `json:"total"`
+	Percent   int    `json:"percent"`
+	Message   string `json:"message"`
+	Active    bool   `json:"active"`
+	UpdatedAt string `json:"updatedAt"`
+}
+
 // BattlePlayer is one player line in a VS scoreboard.
 type BattlePlayer struct {
 	Name     string `json:"name"`

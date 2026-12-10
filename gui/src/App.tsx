@@ -10,6 +10,7 @@ import {
   type LoginUpdate,
   type ProfileView,
   type RuntimeView,
+  type UploadProgress,
 } from "./mygo";
 import { isLanguage, setLanguage, t, tb, tp, useI18n } from "./i18n";
 import {
@@ -38,6 +39,7 @@ import { BattleDetailDialog } from "./profiles/BattleDetailDialog";
 import { HistoryTab } from "./profiles/HistoryTab";
 import { buildAppCommands } from "./profiles/commands";
 import { UpdateDialog } from "./profiles/UpdateDialog";
+import { uploadShortLabel } from "./profiles/UploadProgress";
 import {
   ConsentDialog,
   CreateProfileDialog,
@@ -55,6 +57,7 @@ export default function App() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null);
   const [profiles, setProfiles] = useState<ProfileView[]>([]);
   const [profilesLoaded, setProfilesLoaded] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<Record<string, UploadProgress>>({});
   const [selectedId, setSelectedId] = useState<string | null>(initialNav.profileId);
   const [runtime, setRuntime] = useState<RuntimeView | null>(null);
   const [view, setView] = useState<AppView>(initialNav.view);
@@ -107,6 +110,14 @@ export default function App() {
   const history = useAsyncResource<HistoryView>(
     selected?.id ?? null,
     (id) => S3SI.history(id, 60),
+  );
+
+  // Live events keep the map current; this one-shot read covers opening the
+  // window (or a profile) while an upload is already in flight.
+  const [initialProgress] = useAsyncValue<UploadProgress | null>(
+    selected?.id ?? null,
+    (id) => S3SI.uploadProgress(id),
+    null,
   );
 
   const notify = useCallback((kind: Toast["kind"], message: string, action?: Toast["action"]) => {
@@ -236,6 +247,9 @@ export default function App() {
     if (selectedIdRef.current === entry.profileId) {
       setLogs((list) => [...list.slice(-599), entry]);
     }
+  });
+  useMyGoEvent(events.uploadProgress, (progress) => {
+    setUploadProgress((map) => ({ ...map, [progress.profileId]: progress }));
   });
 
   useInterval(() => setNow(Date.now()), 1000);
@@ -639,6 +653,7 @@ export default function App() {
           <div className="profile-list" onKeyDown={onProfileListKeyDown}>
             {profiles.map((profile) => {
               const status = profileStatus(profile);
+              const progress = uploadProgress[profile.id];
               return (
                 <button
                   type="button"
@@ -657,7 +672,9 @@ export default function App() {
                     </span>
                     <span className="profile-item-sub">
                       {status.tone === "run"
-                        ? t("nav.uploading")
+                        ? progress && progress.active
+                          ? uploadShortLabel(progress)
+                          : t("nav.uploading")
                         : profile.setupError
                           ? t("nav.waitingSetup")
                           : profile.lastSuccessAt
@@ -886,6 +903,7 @@ export default function App() {
                 {tab === "overview" ? (
                   <Overview
                     profile={selected}
+                    progress={uploadProgress[selected.id] ?? initialProgress}
                     now={now}
                     battles={history.value?.items.slice(0, 3) ?? []}
                     battlesLoading={history.loading}

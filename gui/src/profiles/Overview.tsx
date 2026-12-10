@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { BattleRecord, ProfileView } from "../mygo";
+import type { BattleRecord, ProfileView, UploadProgress } from "../mygo";
 import { t, tb, tp } from "../i18n";
 import {
   cls,
@@ -14,6 +14,7 @@ import { StatusDot } from "../components/ui";
 import { EXPORTERS, profileStatus, type Toast } from "./model";
 import { BattleRow } from "./BattleRow";
 import { QuickSetupCard } from "./QuickSetupCard";
+import { uploadHeadline, uploadTargetLabel, UploadProgressStrip } from "./UploadProgress";
 
 const QUICK_SETUP_DISMISSED_KEY = "s3si.quickSetupDismissed";
 
@@ -37,6 +38,7 @@ function readDismissedQuickSetup(): string[] {
  */
 export function Overview({
   profile,
+  progress,
   now,
   battles,
   battlesLoading,
@@ -52,6 +54,7 @@ export function Overview({
   notify,
 }: {
   profile: ProfileView;
+  progress: UploadProgress | null;
   now: number;
   battles: BattleRecord[];
   battlesLoading: boolean;
@@ -67,6 +70,7 @@ export function Overview({
   notify: (kind: Toast["kind"], message: string) => void;
 }) {
   const status = profileStatus(profile);
+  const upload = profile.running && progress?.active ? progress : null;
   const next = parseTime(profile.nextRunAt);
   const nextText = !profile.enabled
     ? t("overview.nextStatusPaused")
@@ -102,8 +106,11 @@ export function Overview({
               <span className="eyebrow">
                 <StatusDot tone={status.tone} />
                 {status.label}
+                {upload && uploadTargetLabel(upload) ? (
+                  <span className="upload-target">{uploadTargetLabel(upload)}</span>
+                ) : null}
               </span>
-              <h3>{status.detail}</h3>
+              <h3>{upload ? uploadHeadline(upload) : status.detail}</h3>
             </div>
             <div className="console-actions">
               <button type="button" className="btn ghost" onClick={onToggle}>
@@ -112,6 +119,10 @@ export function Overview({
               </button>
             </div>
           </div>
+
+          {upload ? (
+            <UploadProgressStrip progress={upload} onDiagnostics={onDiagnostics} />
+          ) : null}
 
           <dl className="console-metrics">
             <div className="console-metric">

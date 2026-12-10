@@ -400,6 +400,22 @@ export interface UpdateInfo {
   publishedAt: string;
 }
 
+/**
+ * UploadProgress is the live phase of one profile's upload. Phase is a stable
+ * key the frontend localizes; Message carries a path or URL when one is known.
+ */
+export interface UploadProgress {
+  profileId: string;
+  phase: string;
+  target: string;
+  current: number;
+  total: number;
+  percent: number;
+  message: string;
+  active: boolean;
+  updatedAt: string;
+}
+
 // ---- Services ----
 
 /** Service is bound to the frontend as `S3SI`. */
@@ -465,6 +481,8 @@ export const S3SI = {
   startLive: bind<[], void>("S3SI.StartLive", () => []),
   stopLive: bind<[], void>("S3SI.StopLive", () => []),
   submitLoginURL: bind<[string, string], void>("S3SI.SubmitLoginURL", (id: string, rawURL: string) => [id, rawURL]),
+  /** UploadProgress returns the last parsed upload phase for one profile. */
+  uploadProgress: bind<[string], UploadProgress>("S3SI.UploadProgress", (id: string) => [id]),
 } as const;
 
 // ---- Events ----
@@ -477,6 +495,7 @@ export const events = {
   notice: event<Notice>("notice"),
   runtimeChanged: event<RuntimeView>("runtime:changed"),
   updateState: event<UpdateInfo>("update:state"),
+  uploadProgress: event<UploadProgress>("upload:progress"),
   liveChanged: event<LiveStatus>("live:changed"),
   liveLog: event<LogEntry>("live:log"),
 } as const;

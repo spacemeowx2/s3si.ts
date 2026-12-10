@@ -48,6 +48,10 @@ func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 	if !ok {
 		return errBusy
 	}
+	// Every run starts from a clean phase so stale counters from the previous
+	// upload never flash before the new process produces output.
+	p.progress.Reset()
+	r.core.broadcastUploadProgress(p.progress.Snapshot())
 	// Tell the UI the profile is busy before the process starts, not only
 	// when it finishes. Otherwise the overview and buttons keep looking idle
 	// for the whole upload.
@@ -178,6 +182,9 @@ func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 			line := sc.Text()
 			lastActivity.Store(time.Now().UnixNano())
 			r.core.logs.Append(p.ID, p.logPath(), stream, line)
+			if progress, changed := p.progress.Observe(line); changed {
+				r.core.broadcastUploadProgress(progress)
+			}
 			linesMu.Lock()
 			lines = append(lines, line)
 			if len(lines) > 40 {
@@ -280,6 +287,10 @@ func (r *Runner) finish(p *Profile, loginOnly bool, uploaded, exitCode int, line
 	} else {
 		r.core.logs.Append(p.ID, p.logPath(), "run", "✖ "+runErr.Error())
 	}
+	// Keep the last counters available for a final summary, but stop the live
+	// bar: the overview card switches back to its steady state.
+	p.progress.Finish()
+	r.core.broadcastUploadProgress(p.progress.Snapshot())
 	r.core.broadcastProfiles()
 }
 

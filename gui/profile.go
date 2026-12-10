@@ -44,6 +44,9 @@ type Profile struct {
 	runMu   sync.Mutex
 	running atomic.Bool
 
+	// progress is the live phase parsed from this profile's s3si.ts output.
+	progress UploadProgressTracker
+
 	cancelMu sync.Mutex
 	cancel   context.CancelFunc
 }
@@ -64,6 +67,7 @@ func newProfile(id, dir, name string) *Profile {
 			NextRunAt:       &next,
 		},
 	}
+	p.progress.profileID = id
 	return p
 }
 

@@ -304,6 +304,15 @@ export class App {
       this.env.logger.log(message);
     }
   }
+  /**
+   * Emit one compact, parseable line per processed record. The GUI's Go
+   * runner turns these into the live phase and determinate progress bar.
+   */
+  private logProgress(message: string) {
+    if (this.opts.noProgress) {
+      this.env.logger.log(message);
+    }
+  }
   private async exportOnce() {
     const splatnet = new Splatnet3({ profile: this.profile, env: this.env });
     const exporters = await this.getExporters();
@@ -330,6 +339,7 @@ export class App {
         splatnet,
       });
 
+      this.logStage("Exporting VS battles...");
       this.logStage("Fetching VS battle list...");
       const finalRankState = await fetcher.updateRank();
 
@@ -378,6 +388,7 @@ export class App {
       const gameListFetcher = new CoopListFetcher(splatnet);
 
       using bar2 = this.exporterProgress("Export coop games");
+      this.logStage("Exporting coop games...");
       this.logStage("Fetching Coop battle list...");
       const fetcher = new GameFetcher({
         cache: this.opts.cache ?? new FileCache(this.profile.state.cacheDir),
@@ -423,6 +434,7 @@ export class App {
       const gameListFetcher = new SideOrderListFetcher(splatnet);
 
       using bar2 = this.exporterProgress("Export Side Order runs");
+      this.logStage("Exporting Side Order runs...");
       this.logStage("Fetching Side Order runs...");
       const fetcher = new GameFetcher({
         cache: this.opts.cache ?? new FileCache(this.profile.state.cacheDir),
@@ -551,6 +563,7 @@ export class App {
   async run() {
     await this.profile.readState();
 
+    this.logStage("Verifying Nintendo account and SplatNet access...");
     await ensureLogin(this.profile, this.env);
 
     if (this.opts.loginOnly) {
@@ -613,6 +626,21 @@ export class App {
         skipped[result.reason] = (skipped[result.reason] ?? 0) + 1;
       } else {
         const _never: never = result;
+      }
+
+      const urlDetail = result.status === "success" ? ` ${result.url}` : "";
+      if (exporter.name === "file") {
+        this.logProgress(
+          `Local export progress ${stepProgress.done}/${stepProgress.total}${urlDetail}`,
+        );
+      } else if (exporter.name === "stat.ink" && type === "VsInfo") {
+        this.logProgress(
+          `Stat.ink upload progress ${stepProgress.done}/${stepProgress.total}`,
+        );
+      } else if (exporter.name === "stat.ink" && type === "CoopInfo") {
+        this.logProgress(
+          `Stat.ink coop upload progress ${stepProgress.done}/${stepProgress.total}`,
+        );
       }
 
       onStep?.();
