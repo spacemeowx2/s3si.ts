@@ -1,5 +1,35 @@
 # s3si GUI
 
+## 0.9.0
+
+- Stop dropping kills when a match changes stage or the game swaps screens.
+  Feed cards are now read from their own region of the frame instead of one
+  stitched OCR pass, so a stage wipe, a menu sweep or a sudden layout change no
+  longer loses the rows that were scrolling at that moment.
+- Track each feed row as an instance instead of matching text: a kill card that
+  survives the transition is counted once, rows that were cut in half by the
+  change are merged, and deaths without a visible killer no longer widen the
+  dedupe window enough to swallow real kills.
+- Use a phone or tablet as a live companion screen. Turn on the LAN companion
+  in the Live page, pick the private IPv4 the phone can reach, and scan the
+  locally generated QR code: a dark, high-contrast K/D screen with match state,
+  fullscreen and screen-wake-lock follows along on the same Wi-Fi. The token is
+  minted locally and only enforced off loopback, and the OBS overlay server
+  stays loopback-only — LAN peers get 403 on layout, WebSocket, media and
+  overlay.
+- Add a zero-axis team advantage chart to the live overlay: signed team K/D
+  momentum over the match, drawn around a dashed zero baseline with the fill
+  colour switching exactly where the line crosses, so a comeback or a collapse
+  reads at a glance.
+- Read Japanese and English footage. Kill feed, death line and victim names now
+  parse for ja and en next to zh-Hans/zh-Hant, with `--ui-lang
+  zh-Hans|zh-Hant|ja|en|auto` (auto locks on the first readable feed verb) and
+  the detected language reported in the run result and `/healthz`.
+- Hold the final panel after a match instead of hiding it with the result
+  screen: the last K/D and team panel stay for a configurable 15 seconds by
+  default (0–60 s in the live layout card, 0 restores the old behaviour), and a
+  new battle clears the hold immediately so stale stats never carry over.
+
 ## 0.8.0
 
 - Rework the profile workspace around outcomes instead of raw logs: one status
