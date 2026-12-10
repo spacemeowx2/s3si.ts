@@ -23,11 +23,10 @@ import (
 
 // ------------------------------------------------------------------ sharing
 
-// defaultShareEndpoint is the built-in receiver slot. Deploy
-// share-receiver-worker/ and replace this value (or set a per-user override in
-// Settings) to turn the automatic upload on. The example host is treated as
-// "not configured" so an undeployed build never emits network noise.
-const defaultShareEndpoint = "https://s3si-share.example.workers.dev"
+// defaultShareEndpoint is the deployed share receiver. Forks can replace it
+// (or set a per-user override in Settings). Any example.workers.dev host is
+// still treated as "not configured" so an undeployed build emits no traffic.
+const defaultShareEndpoint = "https://s3si-share-receiver.spacemeowx2.workers.dev"
 
 const (
 	matchStoreVersion  = 1

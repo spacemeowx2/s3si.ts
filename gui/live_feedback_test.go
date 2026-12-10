@@ -139,8 +139,11 @@ func TestEndpointConfiguredRejectsPlaceholder(t *testing.T) {
 	if endpointConfigured("") {
 		t.Fatal("empty endpoint must be unconfigured")
 	}
-	if endpointConfigured(defaultShareEndpoint) {
-		t.Fatal("the example placeholder must not receive traffic")
+	if !endpointConfigured(defaultShareEndpoint) {
+		t.Fatal("the deployed built-in endpoint should be configured")
+	}
+	if endpointConfigured("https://s3si-share.example.workers.dev") {
+		t.Fatal("an example placeholder must not receive traffic")
 	}
 	if !endpointConfigured("https://share.example.org") {
 		t.Fatal("a real endpoint should be configured")
