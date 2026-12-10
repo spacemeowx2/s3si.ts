@@ -330,6 +330,8 @@ func (a *AppUI) applyEvent(kind string, payload any) {
 			}
 			if status.State == "running" {
 				a.syncReplayWeb()
+			} else if status.State == liveStopped || status.State == liveError {
+				a.destroyReplayWeb()
 			}
 		}
 	case "liveLog":
