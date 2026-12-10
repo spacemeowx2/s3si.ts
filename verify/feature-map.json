@@ -35,15 +35,20 @@
       "userFacingName": "OBS Live Overlay Server",
       "area": "analyzer",
       "ownerPaths": [
-        "video-analyzer/"
+        "video-analyzer/",
+        "video-analyzer/live_next/companion.ts",
+        "video-analyzer/live_next/companion.html",
+        "video-analyzer/live_next/companion.test.ts"
       ],
-      "description": "5-model ONNX + OCR + HMM Splatoon 3 live pipeline, on-demand model downloader with SHA-256 verification, ffmpeg frame reader, HTTP/WS server, and transparent 1920x1080 OBS overlay.html.",
+      "description": "5-model ONNX + OCR + HMM Splatoon 3 live pipeline, on-demand model downloader with SHA-256 verification, ffmpeg frame reader, HTTP/WS server, and transparent 1920x1080 OBS overlay.html. Optional LAN companion: a token-gated, read-only /companion screen for phones and tablets while every write/control endpoint stays loopback-only.",
       "invariants": [
         "video-analyzer/live_next/ must not import from gui/ or src/",
         "ensureModels verifies exact byte length and SHA-256 before atomic rename and emits throttled JSON progress ticks",
         "camera.ts honors S3SI_FFMPEG env override without breaking default PATH lookup",
         "overlay.html renders K/D, team status, victims, and timeline chart from WS messages with zero console errors",
-        "overlay.html applies per-module offset/scale/visibility from /layout.json; ?edit=1 drags, scales, hides and persists the real panels"
+        "overlay.html applies per-module offset/scale/visibility from /layout.json; ?edit=1 drags, scales, hides and persists the real panels",
+        "LAN companion binds 0.0.0.0 only when enabled and exposes only GET /companion plus the read-only /companion/ws; layout writes, /ws, /media, /healthz and the overlay reject non-loopback peers",
+        "The companion token is checked for non-loopback peers only, so the loopback OBS overlay URL keeps working unchanged"
       ],
       "uiSelectors": {
         "hud": "#hud",
@@ -52,7 +57,12 @@
         "aliveSelf": "#alive-self",
         "aliveEnemy": "#alive-enemy",
         "victimList": "#victim-list",
-        "chart": "#chart"
+        "chart": "#chart",
+        "companionPage": ".screen",
+        "companionKills": "#kd-k",
+        "companionDeaths": "#kd-d",
+        "companionEnemyAlive": "#enemy-alive",
+        "companionConnection": "#conn-text"
       },
       "verifiers": [
         "static:deno-test-analyzer",
@@ -174,7 +184,12 @@
         "gui/src/i18n/",
         "gui/mygo.config.ts",
         "gui/package.json",
-        ".github/workflows/gui.yaml"
+        ".github/workflows/gui.yaml",
+        "gui/lan.go",
+        "gui/lan_test.go",
+        "gui/src/live/LanCompanionCard.tsx",
+        "gui/src/live/QrCode.tsx",
+        "gui/src/live/qr.ts"
       ],
       "description": "First-class Live Overlay workspace inside the MyGo GUI with a beginner 3-step guided setup, plain-language K/D/health stats, an integrated 16:9 /player replay view, collapsible technical diagnostics and logs, on-demand ONNX model + ffmpeg downloads, DirectShow/V4L2/X11/AVFoundation live capture plus file replay, and cancellable crash-fused lifecycle management.",
       "invariants": [
@@ -190,7 +205,9 @@
         "OBS running with zero browser-source clients is labelled as an unattached overlay and shows how to refresh the OBS Browser source",
         "The missing-ffmpeg banner with one-click download and pick actions sits directly below the hero",
         "Live mode shows a 3-step guide (environment, capture source, OBS address) with a combined environment status pill",
-        "The live layout card opens the dedicated offline layout editor feature (gui.live-layout) from the Live workspace"
+        "The live layout card opens the dedicated offline layout editor feature (gui.live-layout) from the Live workspace",
+        "The LAN companion card renders a locally generated QR (no external API), lists active private IPv4 addresses, copies the tokenized URL, and explains same-Wi-Fi and Windows Private-network firewall steps in zh-CN/en/ja",
+        "Virtual adapters, loopback, link-local and 100.64/10 addresses are filtered from the companion IP picker, with 192.168/16 preferred over 10/8 and 172.16/12"
       ],
       "uiSelectors": {
         "liveEntry": ".live-entry",
@@ -208,7 +225,11 @@
         "replayBusy": ".live-replay-busy",
         "obsAttachHint": ".live-obs-hint",
         "advancedPanel": "details.live-advanced",
-        "logsPanel": "details.live-logs-details"
+        "logsPanel": "details.live-logs-details",
+        "lanCard": ".lan-card",
+        "lanQr": ".lan-card .lan-qr",
+        "lanToggle": ".lan-card .toggle",
+        "lanUrl": ".lan-url"
       },
       "states": [
         "stopped",

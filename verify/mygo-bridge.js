@@ -138,6 +138,9 @@
     ffmpegBaseUrl: "",
     startOnLaunch: false,
     autoRestart: true,
+    lanCompanion: false,
+    lanIP: "",
+    lanToken: "abcd2345",
   };
 
   let liveInfo = {
@@ -163,6 +166,7 @@
     port: 8765,
     portAvailable: true,
     configuredSource: "OBS Virtual Camera",
+    lanIPs: ["192.168.1.24", "10.0.0.9"],
   };
 
   let liveStatus = {
@@ -187,6 +191,8 @@
     modelsTotal: 25343486,
     logPath: "/tmp/s3si-verify-data/live.log",
     autoRestart: true,
+    companionUrl: "",
+    companionActive: false,
   };
 
   let liveLogs = [];
@@ -586,7 +592,12 @@
     "S3SI.LiveOverlayHTML": () =>
       liveOverlayHtml || String(globalThis.__VERIFY_OVERLAY_HTML || ""),
     "S3SI.SaveLiveSettings": (input) => {
-      liveSettings = { ...liveSettings, ...input };
+      const next = { ...liveSettings, ...input };
+      // Mirrors Go normalizeLiveSettings: enabling without a token mints one.
+      if (next.lanCompanion && !next.lanToken) {
+        next.lanToken = "m4k7q2xd";
+      }
+      liveSettings = next;
       liveInfo = { ...liveInfo, port: liveSettings.port };
       liveStatus = {
         ...liveStatus,
@@ -600,6 +611,13 @@
           ? liveSettings.file
           : liveSettings.source,
         autoRestart: liveSettings.autoRestart,
+        companionUrl: liveSettings.lanCompanion
+          ? `http://${
+            liveSettings.lanIP || "192.168.1.24"
+          }:${liveSettings.port}/companion?t=${liveSettings.lanToken}`
+          : "",
+        companionActive: liveStatus.companionActive &&
+          liveSettings.lanCompanion,
       };
       emit("live:changed", { ...liveStatus });
       return { ...liveSettings };
@@ -649,6 +667,7 @@
         error: "",
         sourceKind: liveSettings.sourceKind,
         replayUrl,
+        companionActive: liveSettings.lanCompanion,
       };
       emit("live:changed", { ...liveStatus });
     },
@@ -663,6 +682,7 @@
         progress: null,
         clients: 0,
         replayUrl: "",
+        companionActive: false,
       };
       emit("live:changed", { ...liveStatus });
     },
@@ -739,6 +759,15 @@
     },
     getCopiedTexts: () => copiedTexts.slice(),
     getLiveSettings: () => ({ ...liveSettings }),
+    setLiveSettings: (patch) => {
+      liveSettings = { ...liveSettings, ...patch };
+      liveStatus = {
+        ...liveStatus,
+        url: `http://127.0.0.1:${liveSettings.port}/`,
+        port: liveSettings.port,
+      };
+      return { ...liveSettings };
+    },
     getLiveStatus: () => ({ ...liveStatus }),
     getLiveLayout: () => cloneLiveLayout(),
     getLiveOverlayHtml: () => liveOverlayHtml,

@@ -163,6 +163,11 @@ export interface LiveInfo {
   port: number;
   portAvailable: boolean;
   configuredSource: string;
+  /**
+   * LanIPs lists active private IPv4 addresses, best candidate first, for
+   * the companion picker. Virtual adapters, loopback and CGNAT are filtered.
+   */
+  lanIPs: string[];
 }
 
 /** LiveModel progress is shown while models download on demand. */
@@ -197,6 +202,22 @@ export interface LiveSettings {
   ffmpegBaseUrl: string;
   startOnLaunch: boolean;
   autoRestart: boolean;
+  /**
+   * LanCompanion serves the read-only /companion screen to phones and
+   * tablets on the local network. Off by default: the live server stays
+   * bound to 127.0.0.1 unless the streamer opts in.
+   */
+  lanCompanion: boolean;
+  /**
+   * LanIP is the private IPv4 advertised in the scan URL. Empty means "pick
+   * the best active interface", which also covers a network change.
+   */
+  lanIP: string;
+  /**
+   * LanToken is the short per-install secret embedded in the scan URL. It is
+   * only enforced for non-loopback peers, so the OBS overlay is unaffected.
+   */
+  lanToken: string;
 }
 
 /** LiveSource is one capture device reported by the platform backend. */
@@ -232,6 +253,16 @@ export interface LiveStatus {
   modelsTotal: number;
   logPath: string;
   autoRestart: boolean;
+  /**
+   * CompanionURL is the LAN scan address (token included) when the companion
+   * is enabled; empty when it is off. The overlay URL above stays loopback.
+   */
+  companionUrl: string;
+  /**
+   * CompanionActive reports that the running server was actually started
+   * with --lan. Toggling the setting mid-session needs a restart.
+   */
+  companionActive: boolean;
 }
 
 /** LogEntry is one line of an s3si run. */

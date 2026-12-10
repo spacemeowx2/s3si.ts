@@ -16,6 +16,7 @@ capture / recording
   -> team.ts            8-slot top-HUD / X-map icon ledger (team K/D, alive)
   -> pipeline.ts        event-scheduled OCR, observations, events, state
   -> server.ts          OBS Browser Source at http://127.0.0.1:8765/ (auto-reconnect + hydrate)
+  -> companion.html     /companion: phone/tablet K/D screen (opt-in --lan, read-only)
   -> replay.html        /player: video + the same overlay stacked on top, synced by `t`
 ```
 
@@ -105,6 +106,26 @@ deno run -A video-analyzer/live_next/server.ts \
 # same recording as video + overlay in one page (/player, or /replay)
 # http://127.0.0.1:8765/player
 ```
+
+### LAN companion (phone / tablet K/D screen)
+
+```bash
+# opt-in: binds 0.0.0.0 and exposes ONLY the read-only companion
+deno run -A video-analyzer/live_next/server.ts --source "OBS Virtual Camera" \
+  --lan --lan-token m4k7q2xd
+# phone on the same Wi-Fi: http://192.168.x.x:8765/companion?t=m4k7q2xd
+```
+
+The GUI's Live page has a **LAN companion** card that mints the token, lists the
+host's private IPv4 addresses (192.168/16, then 10/8, then 172.16/12; loopback,
+link-local, 100.64/10 and virtual adapters are filtered) and renders the scan QR
+locally, with no external QR service. The page uses the Screen Wake Lock API
+when available, offers a fullscreen button, and reconnects automatically.
+
+The OBS overlay stays loopback-only. Non-loopback peers may request only
+`GET /companion` and upgrade `/companion/ws` (with the token); layout writes,
+`/ws`, `/media`, `/healthz` and `/overlay.html` return 403. Turning `--lan` off
+keeps the historical `127.0.0.1` bind and needs no token.
 
 File mode also serves the recording itself:
 
