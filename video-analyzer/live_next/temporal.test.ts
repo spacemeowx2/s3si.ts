@@ -319,6 +319,23 @@ Deno.test("one card with FNV jitter and dropped frames emits once", () => {
   assertEquals(fusion.kills.length, 1);
 });
 
+Deno.test("one row with 17 px y jitter inside the cooldown emits once", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("评审", 225, 1)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // A single visible row jumps 17 px: beyond the slot tolerance, but still the
+  // same physical card inside the per-slot 2.5 s emit cooldown.
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(1.1 + i * 0.1, [killCard("评审", 242, 2)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+});
+
 Deno.test("duplicate OCR rows in one frame are one kill", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 3);
@@ -672,7 +689,44 @@ Deno.test("a death re-entered inside 4 s is the same death", () => {
   assertEquals(starts.length, 2);
 });
 
-Deno.test("respawn closes a death even if the banner is still cached", () => {
+Deno.test("death_banner=true with a readable HUD still starts and ends", () => {
+  const fusion = new OnlineFusion();
+  const events: StepEvent[] = [];
+  openBattle(fusion, 4);
+
+  // Real death cams keep the timer/HUD readable; that must not suppress the
+  // death.  Only the banner + respawn countdown own this transition.
+  for (let i = 0; i < 6; i++) {
+    events.push(
+      ...fusion.step({ ...liveFrame(0.4 + i * 0.1), death_banner: true })
+        .events,
+    );
+  }
+  assertEquals(
+    events.filter((event) => event.type === "death_start").length,
+    1,
+  );
+
+  for (let i = 0; i < 3; i++) {
+    events.push(
+      ...fusion.step({
+        ...liveFrame(1.0 + i * 0.1),
+        death_banner: true,
+        respawn: { visible: true, seconds: 3 },
+      }).events,
+    );
+  }
+  for (let i = 0; i < 4; i++) {
+    events.push(
+      ...fusion.step({ ...liveFrame(1.3 + i * 0.1), death_banner: true })
+        .events,
+    );
+  }
+  const end = events.find((event) => event.type === "death_end");
+  assertEquals(end?.t, 1.3);
+});
+
+Deno.test("respawn countdown disappearance closes a lingering banner", () => {
   const fusion = new OnlineFusion();
   const events: StepEvent[] = [];
   openBattle(fusion, 4);
@@ -682,21 +736,30 @@ Deno.test("respawn closes a death even if the banner is still cached", () => {
   }
   assertEquals(fusion.deaths.length, 0);
 
-  // Normal HUD returns while the death banner cache is still true.  The HUD
-  // is positive respawn evidence and must end the episode promptly.
-  for (let i = 0; i < 6; i++) {
+  // The respawn countdown is visible, then disappears while the banner cache
+  // is still true.  That is the respawn boundary (jp2 163 -> 168.5 s).
+  for (let i = 0; i < 4; i++) {
     events.push(
-      ...fusion.step({ ...liveFrame(1.1 + i * 0.1), death_banner: true })
+      ...fusion.step({
+        ...liveFrame(1.1 + i * 0.1),
+        death_banner: true,
+        respawn: { visible: true, seconds: 3 },
+      }).events,
+    );
+  }
+  for (let i = 0; i < 4; i++) {
+    events.push(
+      ...fusion.step({ ...liveFrame(1.5 + i * 0.1), death_banner: true })
         .events,
     );
   }
   const end = events.find((event) => event.type === "death_end");
-  assertEquals(end?.t, 1.1);
+  assertEquals(end?.t, 1.5);
   assertEquals(fusion.deaths.length, 1);
 
   // A genuinely later death (jp2 163 -> 168.5 s) is a second episode.
   for (let i = 0; i < 6; i++) {
-    events.push(...fusion.step(liveFrame(1.8 + i * 0.1)).events);
+    events.push(...fusion.step(liveFrame(1.9 + i * 0.1)).events);
   }
   for (let i = 0; i < 6; i++) {
     events.push(...fusion.step(deathFrame(5.0 + i * 0.1)).events);
@@ -707,6 +770,20 @@ Deno.test("respawn closes a death even if the banner is still cached", () => {
     events.push(...fusion.step(liveFrame(5.6 + i * 0.1)).events);
   }
   assertEquals(fusion.deaths.length, 2);
+});
+
+Deno.test("a death banner that never clears is capped at 7 s", () => {
+  const fusion = new OnlineFusion();
+  const events: StepEvent[] = [];
+  openBattle(fusion, 4);
+
+  for (let i = 0; i < 76; i++) {
+    events.push(...fusion.step(deathFrame(0.4 + i * 0.1)).events);
+  }
+  const end = events.find((event) => event.type === "death_end");
+  assertEquals(end?.t, 7.4);
+  assertEquals(end?.duration, 7.0);
+  assertEquals(fusion.deaths.length, 1);
 });
 
 Deno.test("finish closes an open death episode at the end screen", () => {

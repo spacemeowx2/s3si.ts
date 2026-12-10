@@ -99,6 +99,10 @@ const TIME_EPSILON = 1e-6;
 /** A death screen must persist, and only positive live evidence ends it. */
 const DEATH_CONFIRM_FRAMES = 2;
 const DEATH_RELEASE_FRAMES = 5;
+/** A respawn countdown that disappears ends the episode even if the banner lags. */
+const DEATH_RESPAWN_GONE_FRAMES = 3;
+/** Safety cap for a banner that never clears (jp2 merged 163 s into 168.5 s). */
+export const DEATH_MAX_SECONDS = 7.0;
 /**
  * One death screen can blink and re-enter.  Starts closer than this are the
  * same physical death (jp1 107.7/111.2 s, 217.2/217.9 s).
@@ -116,11 +120,11 @@ type Reading = {
   menu: boolean;
   /** HUD/timer signals disappeared without any end-screen evidence. */
   lost: boolean;
-  /** Positive normal-HUD evidence; overrides a lingering death banner. */
-  hud: boolean;
   live: boolean;
   map: boolean;
   death: boolean;
+  /** Respawn countdown is visible (death cam still up). */
+  respawn: boolean;
   finish: boolean;
   result: boolean;
 };
@@ -136,8 +140,8 @@ function readFrame(frame: Observation): Reading {
   const live = hud === true ||
     (timer?.visible !== false && (timer?.seconds ?? 0) > 0);
   const mapOpen = map === true;
-  const deathScreen = death === true ||
-    (frame.respawn?.visible === true && frame.respawn.seconds != null);
+  const respawnUp = frame.respawn?.visible === true;
+  const deathScreen = death === true || respawnUp;
   const finishScreen = finish === true;
   const resultScreen = result === true;
   const menuScreen = menu === true;
@@ -148,10 +152,10 @@ function readFrame(frame: Observation): Reading {
     menu: menuScreen,
     lost: known && !live && !mapOpen && !deathScreen && !menuScreen &&
       !finishScreen && !resultScreen,
-    hud: hud === true,
     live,
     map: mapOpen,
     death: deathScreen,
+    respawn: respawnUp,
     finish: finishScreen,
     result: resultScreen,
   };
@@ -181,6 +185,9 @@ export class OnlineFusion {
   #deathRun = 0;
   #lastDeathStart: number | null = null;
   #deathBlocked = false;
+  #sawRespawn = false;
+  #respawnGoneRun = 0;
+  #respawnGoneAt: number | null = null;
   #liveRun = 0;
   #liveStart: number | null = null;
   #death: EpisodeInfo | null = null;
@@ -303,7 +310,7 @@ export class OnlineFusion {
       }
       return;
     }
-    if (reading.death && !reading.hud) {
+    if (reading.death && !this.#deathBlocked) {
       this.#idleRun = 0;
       this.#lostSince = null;
       this.#liveRun = 0;
@@ -338,9 +345,9 @@ export class OnlineFusion {
     else if (reading.live) this.#state = "live";
   }
 
-  /** Positive respawn evidence: normal HUD, or live HUD after the banner. */
+  /** Positive live evidence: the death banner is gone and HUD/timer is back. */
   #recovered(reading: Reading): boolean {
-    return reading.hud || (!reading.death && reading.live);
+    return !reading.death && reading.live;
   }
 
   #trackDeath(reading: Reading, t: number, events: StepEvent[]): void {
@@ -351,17 +358,41 @@ export class OnlineFusion {
           this.#closeDeath(this.#liveStart ?? t, events);
           this.#resetDeath();
         }
-      } else if (reading.death) {
-        this.#death.end = t;
+        return;
       }
+      if (reading.respawn) {
+        this.#sawRespawn = true;
+        this.#respawnGoneRun = 0;
+        this.#respawnGoneAt = null;
+      } else if (this.#sawRespawn && !reading.map) {
+        this.#respawnGoneAt ??= t;
+        if (++this.#respawnGoneRun >= DEATH_RESPAWN_GONE_FRAMES) {
+          // The respawn countdown disappeared while a cached banner lingers:
+          // this episode is over (jp2 163 s -> 168.5 s).
+          this.#closeDeath(this.#respawnGoneAt, events);
+          this.#resetDeath();
+          this.#state = reading.map ? "map" : "live";
+          this.#deathBlocked = true;
+          return;
+        }
+      } else {
+        this.#respawnGoneRun = 0;
+        this.#respawnGoneAt = null;
+      }
+      if (t - this.#death.start + TIME_EPSILON >= DEATH_MAX_SECONDS) {
+        this.#closeDeath(this.#death.start + DEATH_MAX_SECONDS, events);
+        this.#resetDeath();
+        this.#state = reading.map ? "map" : "live";
+        this.#deathBlocked = true;
+        return;
+      }
+      if (reading.death) this.#death.end = t;
       return;
     }
-    if (!reading.death || reading.hud) {
+    if (!reading.death) {
       this.#pendingDeath = null;
       this.#deathRun = 0;
-      if (this.#deathBlocked && this.#recovered(reading)) {
-        this.#deathBlocked = false;
-      }
+      this.#deathBlocked = false;
       return;
     }
     if (this.#deathBlocked) return;
@@ -372,8 +403,8 @@ export class OnlineFusion {
       this.#pendingDeath - this.#lastDeathStart <=
         MIN_DEATH_START_INTERVAL_SECONDS
     ) {
-      // Same death screen re-entered after a blink; wait for live evidence
-      // before another death can start.
+      // Same death screen re-entered after a blink; wait for the banner to
+      // clear before another death can start.
       this.#deathBlocked = true;
       this.#pendingDeath = null;
       this.#deathRun = 0;
@@ -388,6 +419,9 @@ export class OnlineFusion {
     };
     this.#lastDeathStart = this.#death.start;
     this.#pendingDeath = null;
+    this.#sawRespawn = reading.respawn;
+    this.#respawnGoneRun = 0;
+    this.#respawnGoneAt = null;
     events.push({
       type: "death_start",
       t: this.#death.start,
@@ -401,6 +435,9 @@ export class OnlineFusion {
     this.#pendingDeath = null;
     this.#deathRun = 0;
     this.#deathBlocked = false;
+    this.#sawRespawn = false;
+    this.#respawnGoneRun = 0;
+    this.#respawnGoneAt = null;
     this.#liveRun = 0;
     this.#liveStart = null;
   }

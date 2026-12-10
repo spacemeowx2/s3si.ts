@@ -190,6 +190,10 @@ export class KillFeedCounter {
   #events: KillInfo[] = [];
   #nextId = 0;
   #maxEvents: number;
+  /** Per-slot emit cooldown for single-row y jitter (10–17 px). */
+  #recentEmits: Array<
+    { t: number; y: number; marker: string; event: KillInfo }
+  > = [];
 
   constructor(maxEvents = Infinity) {
     this.#maxEvents = maxEvents;
@@ -259,6 +263,16 @@ export class KillFeedCounter {
         !track.event && track.reads >= CARD_MIN_READS &&
         t - track.firstT + EPS >= CARD_CONFIRM_SECONDS
       )
+      .filter((track) => {
+        if (rows.length !== 1 || track.y === null) return true;
+        const recent = this.#recentSlot(track.marker, track.y, t);
+        if (!recent) return true;
+        // One visible row whose y jittered 10–17 px is the same physical card;
+        // it continues the previous event and cannot emit again.
+        track.event = recent.event;
+        track.emittedAt = recent.t;
+        return false;
+      })
       .map((track) => this.#emit(track, t, sessionId));
 
     for (const input of inputs) {
@@ -356,6 +370,21 @@ export class KillFeedCounter {
     return assignment;
   }
 
+  #recentSlot(
+    marker: string,
+    y: number,
+    t: number,
+  ): { t: number; y: number; marker: string; event: KillInfo } | null {
+    const half = FEED_CARD_PITCH / 2;
+    for (const recent of this.#recentEmits) {
+      if (recent.marker !== marker) continue;
+      if (t - recent.t > CARD_REEMIT_COOLDOWN_SECONDS + EPS) continue;
+      if (Math.abs(recent.y - y) > half + EPS) continue;
+      return recent;
+    }
+    return null;
+  }
+
   #emit(track: Track, t: number, sessionId: number | null): KillInfo {
     const label = bestLabel(track.labels);
     const event: KillInfo = {
@@ -368,6 +397,17 @@ export class KillFeedCounter {
     };
     track.event = event;
     track.emittedAt = t;
+    if (track.y !== null) {
+      this.#recentEmits.push({
+        t,
+        y: track.y,
+        marker: track.marker,
+        event,
+      });
+      this.#recentEmits = this.#recentEmits.filter((item) =>
+        t - item.t <= CARD_REEMIT_COOLDOWN_SECONDS + EPS
+      );
+    }
     this.#events.push(event);
     this.#trim();
     return event;
@@ -423,6 +463,9 @@ export class KillFeedCounter {
       return track.event !== null &&
         t - track.firstT <= CARD_MAX_LIFETIME_SECONDS + EPS;
     });
+    this.#recentEmits = this.#recentEmits.filter((item) =>
+      t - item.t <= CARD_REEMIT_COOLDOWN_SECONDS + EPS
+    );
     for (const [key, item] of this.#external) {
       if (
         t - item.lastT > CARD_RELEASE_SECONDS + EPS ||
@@ -444,6 +487,7 @@ export class KillFeedCounter {
   finalize(): void {
     this.#open = [];
     this.#external.clear();
+    this.#recentEmits = [];
   }
 
   /**
@@ -453,5 +497,6 @@ export class KillFeedCounter {
   resetSession(): void {
     this.#open = this.#open.filter((track) => track.event !== null);
     this.#external.clear();
+    this.#recentEmits = [];
   }
 }
