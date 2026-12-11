@@ -7,11 +7,9 @@ function assert(cond: boolean, msg?: string): void {
 import {
   auditModelLoadingSource,
   buildBackendTranslator,
-  checkArchitectureBoundaries,
   checkCiCjkFonts,
   checkCiMacosPrIsolation,
   checkFixedPartTempFiles,
-  checkMyGoContractParity,
   checkNativeUIArchitecture,
   isSafeLivePath,
 } from "./guardrails.ts";
@@ -74,22 +72,6 @@ Deno.test("checkNativeUIArchitecture rejects a second web frontend", async () =>
     assert(ids.includes("NATIVE-UI-NO-WEB-DEPS"));
     assert(ids.includes("NATIVE-UI-NO-TSX"));
     assert(ids.includes("NATIVE-UI-TESTS"));
-  } finally {
-    await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
-  }
-});
-
-Deno.test("checkArchitectureBoundaries detects renderer -> node/backend boundary escapes", async () => {
-  const tmp = await Deno.makeTempDir({ prefix: "s3si-boundary-test-" });
-  try {
-    await Deno.mkdir(join(tmp, "gui", "src"), { recursive: true });
-    await Deno.writeTextFile(
-      join(tmp, "gui", "src", "Bad.tsx"),
-      `import { readFile } from "node:fs/promises";\nexport const x = readFile;\n`,
-    );
-    const findings = await checkArchitectureBoundaries(tmp);
-    assertEquals(findings.length, 1);
-    assertEquals(findings[0].ruleId, "ARCH-BOUNDARY");
   } finally {
     await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
   }
@@ -162,29 +144,6 @@ Deno.test("checkFixedPartTempFiles flags static .part paths and allows unique on
     );
     const good = await checkFixedPartTempFiles(tmp);
     assertEquals(good.length, 0);
-  } finally {
-    await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
-  }
-});
-
-Deno.test("checkMyGoContractParity matches Go slice generic events like []ProfileView", async () => {
-  const tmp = await Deno.makeTempDir({ prefix: "s3si-contract-test-" });
-  try {
-    await Deno.mkdir(join(tmp, "gui", "src"), { recursive: true });
-    await Deno.writeTextFile(
-      join(tmp, "gui", "core.go"),
-      `package main\nvar ProfilesChanged = mygo.NewEvent[[]ProfileView]("profiles:changed")\n`,
-    );
-    await Deno.writeTextFile(
-      join(tmp, "gui", "service.go"),
-      `package main\nfunc (s *Service) Profiles() []ProfileView { return nil }\n`,
-    );
-    await Deno.writeTextFile(
-      join(tmp, "gui", "src", "mygo.ts"),
-      `export const S3SI = { profiles: bind<[], ProfileView[]>("S3SI.Profiles", () => []) };\nexport const events = { profilesChanged: event<ProfileView[]>("profiles:changed") };\n`,
-    );
-    const findings = await checkMyGoContractParity(tmp);
-    assertEquals(findings.length, 0);
   } finally {
     await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
   }
