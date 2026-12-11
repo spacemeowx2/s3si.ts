@@ -439,6 +439,25 @@ Deno.test("a one-frame visual pulse does not split a continuous capsule", () => 
   assertEquals(fusion.kills.length, 1);
 });
 
+Deno.test("a different NCC card within 0.4 s is a second kill", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  for (let i = 0; i < 5; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("み", 225, 11)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // The old capsule is gone for only 0.4 s, but the new card has a completely
+  // different normalized patch.  Same slot, different physical card.
+  for (let i = 0; i < 3; i++) fusion.step(feedFrame(0.8 + i * 0.1, []));
+  for (let i = 0; i < 6; i++) {
+    fusion.step(feedFrame(1.1 + i * 0.1, [killCard("CCh", 225, 22)]));
+  }
+  assertEquals(fusion.kills.length, 2);
+  assertEquals(fusion.kills.map((kill) => kill.victim), ["み", "CCh"]);
+});
+
 Deno.test("a high-confidence single glyph cannot lock out the full name", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 3);
