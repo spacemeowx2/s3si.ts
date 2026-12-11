@@ -85,6 +85,41 @@ func TestNativeVisualGate(t *testing.T) {
 			c.ui.now.Set(nativeVisualGateTime)
 
 			switch scenario.State {
+			case "live:language":
+				// The Live guide renders the game-UI language picker from settings.
+			case "live:capture":
+				c.ui.liveStatus.Set(&LiveStatus{
+					State: liveRunning, Running: true, Port: 8765,
+					Health: &LiveHealth{
+						Active: true, Status: "dropping", Reason: "capture",
+						CaptureDroppedFrames: 1546, CaptureDropsRecent: 42,
+						FramesTotal: 300, FPSActual: 10, TargetFPS: 10,
+						Kills: 4, Deaths: 2, AliveSelf: 3, AliveEnemy: 2,
+					},
+				})
+			case "live:waiting":
+				c.ui.liveStatus.Set(&LiveStatus{
+					State: liveRunning, Running: true, Port: 8765,
+					Health: &LiveHealth{
+						Active: true, Status: "waiting", FramesTotal: 0,
+						FPSActual: 0, TargetFPS: 10,
+					},
+				})
+			case "live:lagging":
+				c.ui.liveStatus.Set(&LiveStatus{
+					State: liveRunning, Running: true, Port: 8765,
+					Health: &LiveHealth{
+						Active: true, Status: "lagging", Reason: "stall",
+						LastFrameAgeMs: 2400, FPSActual: 4, TargetFPS: 10,
+						Kills: 4, Deaths: 2, AliveSelf: 3, AliveEnemy: 2,
+					},
+				})
+			case "live:layout":
+				c.ui.overlayHTML = "<html></html>"
+				c.ui.layoutEdit.Set(true)
+				layout := defaultLayout()
+				layout.ChartStyle = overlayChartStyleClassic
+				c.ui.layout.Set(layout)
 			case "live:recent", "live:feedback":
 				c.ui.matches.Set(gateRecentMatches())
 				c.ui.matchesLoading.Set(false)
@@ -134,7 +169,10 @@ func TestNativeVisualGate(t *testing.T) {
 				})
 				c.ui.tab.Set(tabOverview)
 			}
-			if scenario.State == "live:recent" || scenario.State == "live:feedback" {
+			if scenario.State == "live:recent" || scenario.State == "live:feedback" ||
+				scenario.State == "live:language" || scenario.State == "live:capture" ||
+				scenario.State == "live:waiting" || scenario.State == "live:lagging" ||
+				scenario.State == "live:layout" {
 				c.ui.view.Set(viewLive)
 			} else {
 				c.ui.view.Set(viewProfiles)
@@ -153,6 +191,8 @@ func TestNativeVisualGate(t *testing.T) {
 				scrollTestLabelToTop(tt, "最近对局", ui.Point{X: 800, Y: 500}, 150)
 			case "settings:match-data":
 				scrollTestLabelToTop(tt, "参与体验改进计划", ui.Point{X: 640, Y: 500}, 200)
+			case "live:layout":
+				scrollTestLabelToTop(tt, "左侧曲线样式", ui.Point{X: 800, Y: 500}, 150)
 			}
 			path := filepath.Join(outDir, scenario.ID+".after.png")
 			if err := writePNG(path, tt.Image()); err != nil {
