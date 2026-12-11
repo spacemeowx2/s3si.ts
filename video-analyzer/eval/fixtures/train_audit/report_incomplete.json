@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "verdict": "pass",
+  "metrics": {
+    "precision": 0.9
+  },
+  "frame_samples": {
+    "hits": ["samples/hit_000123.png"]
+  }
+}

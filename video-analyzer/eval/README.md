@@ -4,6 +4,83 @@ Frame accuracy is not the product metric. A kill is one event, one card, one
 overlay row. This harness matches predicted events to truth with a small time
 tolerance and also compares the final per-match counts.
 
+## Hard gates before training / publishing metrics
+
+Three executable contracts protect visual-model work from silently grading
+itself:
+
+| gate                  | module                | command                                  |
+| --------------------- | --------------------- | ---------------------------------------- |
+| recording leakage     | `train_audit_gate.ts` | `deno task audit:train --manifest …`     |
+| truth-source boundary | `truth_schema.ts`     | unit tests / typed imports               |
+| report completeness   | `eval_report.ts`      | `deno task audit:eval-report --report …` |
+
+### Recording-level leakage gate
+
+The unit of leakage is a **recording**, not a frame. `train_audit_gate.ts`
+derives one `video_id` per dataset entry (content hash first, then explicit
+`video_id`, then a path-derived recording name) and fails when any recording
+appears in more than one split.
+
+```json
+{
+  "splits": {
+    "train": [{ "video_id": "m1129", "frame": "frames/m1129/0001.jpg" }],
+    "val": [{ "path": "recordings/m0810.mkv", "sha256": "<64-hex>" }],
+    "test": [{ "path": "recordings/m0304/frame_0001.jpg" }]
+  }
+}
+```
+
+- `train` must share **zero** `video_id`s with `val` / `test` / `eval`; val/test
+  overlap also fails (`eval_eval`).
+- Exit codes: `0` pass, `1` leakage, `2` incomplete/invalid manifest. A failing
+  audit writes `verdict: "fail"` plus every conflicting id and never a pass.
+- Hold-out / K-fold manifests use `videos` plus `folds`; every recording must
+  appear in exactly one fold's `val` list, and an explicit fold `train` list may
+  not contain its own val videos.
+
+```sh
+deno task audit:train --manifest video-analyzer/detect/data/meta.json
+deno task audit:train --manifest meta.json --out artifacts/train-audit.json
+```
+
+### Truth-source boundary
+
+`truth_schema.ts` makes the two truth sources structurally different:
+
+- `splatnet_truth`: independent pure `kills`, `assists`, `deaths`.
+- `scoreboard_truth`: only `k_plus_a` (the result screen's combined splats and
+  assists) and `deaths`. Pure `kills`/`assists` fields are rejected by the type
+  (`never`) and by the runtime parser.
+
+`computeKillRecall` / `computeAssistRecall` accept only `SplatnetTruth`;
+scoreboard rows can feed only `computeCombinedKillAssistRecall` and
+`computeDeathRecall`. The result-screen counter is never treated as pure `A` (or
+pure `K`) in a recall metric.
+
+### Report completeness contract
+
+A visual evaluation report that claims a pass must include:
+
+- `metrics.precision` and `metrics.recall` in `[0, 1]`,
+- `confidence_jitter` with `mean_abs_delta` / `p95_abs_delta` / `max_abs_delta`
+  / `stddev`, or at least two raw per-frame samples,
+- `frame_samples.hits` and `frame_samples.missed_enemy_death_window` non-empty
+  image paths. The CLI checks that the files exist.
+
+```sh
+deno task audit:eval-report --report artifacts/yolo-eval/report.json
+```
+
+Missing evidence exits `1`; `--no-check-files` only skips the on-disk image
+check (useful for schema-only CI fixtures).
+
+All three contracts run in `deno task verify:self`, `deno task check` typechecks
+their modules, and `verify:static` proves the clean fixture passes, the leaky
+fixture fails with its `video_id`, and an incomplete report is rejected. The
+result is zero UI change and no new runtime dependency.
+
 ## Truth schema
 
 ```json

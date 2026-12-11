@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "videos": ["m1129", "m0810", "m0536", "m0643"],
+  "folds": [
+    {
+      "name": "fold_0",
+      "val": [{ "video_id": "m1129", "frame": "frames/m1129/0001.jpg" }]
+    },
+    {
+      "name": "fold_1",
+      "val": [{ "video_id": "m0810", "frame": "frames/m0810/0001.jpg" }]
+    },
+    {
+      "name": "fold_2",
+      "val": [
+        { "video_id": "m0536", "frame": "frames/m0536/0001.jpg" },
+        { "video_id": "m0643", "frame": "frames/m0643/0001.jpg" }
+      ]
+    }
+  ]
+}
