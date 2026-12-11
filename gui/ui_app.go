@@ -45,10 +45,16 @@ type AppUI struct {
 	profiles *ui.Signal[[]ProfileView]
 	selected *ui.Signal[string]
 	upload   *ui.Signal[map[string]UploadProgress]
-	runtime  *ui.Signal[RuntimeView]
-	view     *ui.Signal[string]
-	tab      *ui.Signal[string]
-	now      *ui.Signal[int64]
+
+	matches        *ui.Signal[[]RecentMatch]
+	matchesLoading *ui.Signal[bool]
+	feedbackMatch  *ui.Signal[*RecentMatch]
+	experienceOpen *ui.Signal[bool]
+	matchData      *ui.Signal[MatchDataSettings]
+	runtime        *ui.Signal[RuntimeView]
+	view           *ui.Signal[string]
+	tab            *ui.Signal[string]
+	now            *ui.Signal[int64]
 
 	logs       *ui.Signal[[]LogEntry]
 	logProfile string
@@ -135,10 +141,16 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 		profiles: ui.NewSignalFunc[[]ProfileView](nil, nil),
 		selected: ui.NewSignal(""),
 		upload:   ui.NewSignalFunc(map[string]UploadProgress{}, nil),
-		runtime:  ui.NewSignal(svc.Runtime()),
-		view:     ui.NewSignal(viewProfiles),
-		tab:      ui.NewSignal(tabOverview),
-		now:      ui.NewSignal(time.Now().UnixMilli()),
+
+		matches:        ui.NewSignalFunc[[]RecentMatch](nil, nil),
+		matchesLoading: ui.NewSignal(true),
+		feedbackMatch:  ui.NewSignal[*RecentMatch](nil),
+		experienceOpen: ui.NewSignal(false),
+		matchData:      ui.NewSignal(MatchDataSettings{}),
+		runtime:        ui.NewSignal(svc.Runtime()),
+		view:           ui.NewSignal(viewProfiles),
+		tab:            ui.NewSignal(tabOverview),
+		now:            ui.NewSignal(time.Now().UnixMilli()),
 
 		logs: ui.NewSignalFunc[[]LogEntry](nil, nil),
 
@@ -228,6 +240,8 @@ func (a *AppUI) Start() {
 	status := a.svc.LiveStatus()
 	a.liveStatus.Set(&status)
 	go a.loadLiveState()
+	go a.loadRecentMatches()
+	go a.loadMatchData()
 	go a.tick()
 
 }
@@ -332,6 +346,13 @@ func (a *AppUI) applyEvent(kind string, payload any) {
 	case "live":
 		if status, ok := payload.(LiveStatus); ok {
 			prev := a.liveStatus.Peek()
+			prevActive := prev != nil && prev.Health != nil && prev.Health.Active
+			nextActive := status.Health != nil && status.Health.Active
+			if prevActive && !nextActive {
+				// The analyzer stops emitting at the result screen; give the
+				// exporter and aligner a moment before reading the match list.
+				a.after(1200*time.Millisecond, a.loadRecentMatches)
+			}
 			a.liveStatus.Set(&status)
 			if prev == nil || prev.State != status.State {
 				go a.refreshLiveInfo()
@@ -1189,6 +1210,7 @@ func (a *AppUI) openUpdate() {
 	r := a.runtime.Peek()
 	_ = r
 	a.updateInfo.Set(nil)
+	a.loadMatchData()
 	a.updateOpen.Set(true)
 }
 
