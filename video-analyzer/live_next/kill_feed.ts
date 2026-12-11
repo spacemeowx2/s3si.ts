@@ -60,12 +60,10 @@ const CARD_MIN_FRAMES = 2;
 const CARD_RELEASE_SECONDS = 0.75;
 /** Same slot is the same capsule unless it was empty this long. */
 const CARD_SLOT_CONTINUITY_SECONDS = 0.6;
-/** A 1-2 frame gap is continuous; the bitmap may still be pulsing. */
-const CARD_SLOT_FAST_SECONDS = 0.2;
 /** A toast never lasts longer than this; force a new track after it. */
 const CARD_MAX_LIFETIME_SECONDS = 4.5;
-/** One pitch is 65 px; a card may jitter up to half a pitch. */
-const CARD_SLOT_TOLERANCE = FEED_CARD_PITCH / 2;
+/** One pitch is 65 px; a card may jitter up to 3/4 of a pitch. */
+const CARD_SLOT_TOLERANCE = FEED_CARD_PITCH * 0.75;
 /** Guards 10 Hz timestamps such as 0.9 - 0.3 = 0.6000000001. */
 const EPS = 1e-6;
 /** Once a confident reading exists, prefer the longer stable spelling. */
@@ -190,7 +188,14 @@ export class KillFeedCounter {
     inputs: EventInput[],
     t: number,
     sessionId: number | null,
+    observed = true,
   ): KillInfo[] {
+    if (!observed) {
+      // HUD/feed can be temporarily unobservable (death cam, menu blip).  That
+      // time is not evidence of card disappearance; pause absence aging.
+      for (const track of this.#tracks) track.lastT = t;
+      return [];
+    }
     this.#prune(t);
     const assigned = this.#assign(cards, t);
     const byTrack = new Map<number, number>();
@@ -261,9 +266,7 @@ export class KillFeedCounter {
         const sim = cardSimilarity(card.fingerprint, track.fingerprint);
         const gap = t - track.lastT;
         const sameSlot = dy <= CARD_SLOT_TOLERANCE &&
-          gap <= CARD_SLOT_CONTINUITY_SECONDS + EPS &&
-          (gap <= CARD_SLOT_FAST_SECONDS + EPS ||
-            sim >= CARD_SIMILARITY_MIN);
+          gap <= CARD_SLOT_CONTINUITY_SECONDS + EPS;
         const topY = track.y - FEED_CARD_PITCH;
         const topTaken = this.#tracks.some((other, k) =>
           k !== j && other.y !== null &&
@@ -385,7 +388,8 @@ export class KillFeedCounter {
 
   #prune(t: number): void {
     this.#tracks = this.#tracks.filter((track) =>
-      t - track.lastT <= CARD_RELEASE_SECONDS + EPS
+      t - track.lastT <= CARD_RELEASE_SECONDS + EPS &&
+      t - track.firstT <= CARD_MAX_LIFETIME_SECONDS + EPS
     );
     for (const [key, item] of this.#external) {
       if (

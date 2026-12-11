@@ -980,6 +980,21 @@ export function isPersonalDeath(text: string, lang: UiLang): boolean {
 }
 
 /**
+ * A feed row that can carry a live kill/assist or a Japanese personal-death
+ * evidence row.  Teammate death rows and non-ja death rows must not open a
+ * death episode; English deaths are parsed in the centre DEATH box.
+ */
+export function isCountedFeedRow(
+  rowMarker: string | null | undefined,
+  text: string,
+  lang: UiLang,
+): boolean {
+  if (rowMarker === "kill" || rowMarker === "assist") return true;
+  return lang === "ja" && rowMarker === "death" &&
+    isPersonalDeath(text, lang);
+}
+
+/**
  * First readable feed/death row decides the UI language when `--ui-lang auto`
  * is selected.  Patterns are deliberately verb-only: player names are
  * arbitrary and must not vote.

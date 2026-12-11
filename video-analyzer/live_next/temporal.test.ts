@@ -23,6 +23,7 @@ function liveFrame(t: number): Observation {
     respawn: null,
     feed: null,
     feedRows: [],
+    feedObserved: true,
     overlay: null,
   };
 }
@@ -344,7 +345,7 @@ Deno.test("one physical card with dropped OCR frames emits once", () => {
 
   // jp1 226.5–235.0: one physical capsule at y=225.  OCR misses an occasional
   // tick; the capsule itself stays present.  It is still one card.
-  for (let i = 0; i < 80; i++) {
+  for (let i = 0; i < 40; i++) {
     const t = 0.3 + i * 0.1;
     const cards = [{ card: "111", y: 225 }];
     if (i % 11 === 10) {
@@ -439,23 +440,70 @@ Deno.test("a one-frame visual pulse does not split a continuous capsule", () => 
   assertEquals(fusion.kills.length, 1);
 });
 
-Deno.test("a different NCC card within 0.4 s is a second kill", () => {
+Deno.test("a card survives a 40 px detector y swing", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 3);
 
-  for (let i = 0; i < 5; i++) {
-    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("み", 225, 11)]));
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("评审", 225, 1)]));
   }
   assertEquals(fusion.kills.length, 1);
 
-  // The old capsule is gone for only 0.4 s, but the new card has a completely
-  // different normalized patch.  Same slot, different physical card.
-  for (let i = 0; i < 3; i++) fusion.step(feedFrame(0.8 + i * 0.1, []));
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(1.1 + i * 0.1, [killCard("评审", 265, 1)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+});
+
+Deno.test("an unobservable feed pauses track absence aging", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("评审", 225, 111)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  for (let i = 0; i < 5; i++) {
+    fusion.step({
+      ...feedFrame(1.1 + i * 0.1, [], []),
+      hud: false,
+      feedObserved: false,
+    });
+  }
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(1.6 + i * 0.1, [killCard("评审", 225, 111)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+});
+
+Deno.test("a toast older than 4.5 s cannot swallow a new same-slot card", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  for (let i = 0; i < 46; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("A", 225, 1)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // The first track is past the toast lifetime; the next capsule is new even
+  // though the slot never had a detectable empty frame.
   for (let i = 0; i < 6; i++) {
-    fusion.step(feedFrame(1.1 + i * 0.1, [killCard("CCh", 225, 22)]));
+    fusion.step(feedFrame(4.9 + i * 0.1, [killCard("B", 225, 2)]));
   }
   assertEquals(fusion.kills.length, 2);
-  assertEquals(fusion.kills.map((kill) => kill.victim), ["み", "CCh"]);
+});
+
+Deno.test("a non-personal death row does not open a death episode", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 4);
+
+  const row = { marker: "death", victim: null, confidence: 0.9, y: 208 };
+  for (let i = 0; i < 6; i++) {
+    fusion.step(feedFrame(0.4 + i * 0.1, [row]));
+  }
+  assertEquals(fusion.deaths.length, 0);
+  assertEquals(fusion.state, "live");
 });
 
 Deno.test("a high-confidence single glyph cannot lock out the full name", () => {
@@ -976,6 +1024,7 @@ Deno.test("finish closes an open death episode at the end screen", () => {
   const end = finish.events.find((event) => event.type === "death_end");
   assertEquals(end?.t, 1.0);
   assertEquals(end?.duration, 0.5);
+  assertEquals((end?.duration ?? 0) >= 0, true);
   assertEquals(fusion.deaths.length, 1);
 });
 

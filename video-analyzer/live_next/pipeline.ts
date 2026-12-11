@@ -31,6 +31,7 @@ import {
   findTextLines,
   hasDeathText,
   hasFeedCandidate,
+  isCountedFeedRow,
   isPersonalDeath,
   SplatoonOCR,
   type UiLang,
@@ -412,6 +413,8 @@ export class LivePipeline {
   };
   /** Physical capsules detected on the current frame; lifecycle truth. */
   #feedCards: FeedCard[] = [];
+  /** True when this frame actually inspected the feed crop. */
+  #feedObserved = false;
   #frames = 0;
   #feedSig = -1;
   #lastFeedOcrT = -Infinity;
@@ -811,6 +814,9 @@ export class LivePipeline {
     // Physical capsules are the event identity; detect them on every frame so
     // an OCR miss or a name change cannot break a track.
     this.#feedCards = [];
+    // HUD-loss frames are not evidence that a feed capsule disappeared; the
+    // death cam / special / transition can hide the HUD while the toast stays.
+    this.#feedObserved = active && feedVisible && signals.hud !== false;
     if (active && feedVisible) {
       const signature = feedSignature(frame.feed);
       const changed = signature !== this.#feedSig;
@@ -862,8 +868,7 @@ export class LivePipeline {
           this.#feedDeathUntil = frame.t + FEED_DEATH_HOLD_SECONDS;
         }
         const marked = rows.filter((item) =>
-          item.marker === "kill" || item.marker === "assist" ||
-          item.marker === "death"
+          isCountedFeedRow(item.marker, item.text, lang)
         );
         this.#cache.feed = marked.length
           ? {
@@ -1319,6 +1324,7 @@ export class LivePipeline {
         y: card.yc,
         fingerprint: card.fingerprint,
       })),
+      feedObserved: this.#feedObserved,
       overlay: null,
     };
   }

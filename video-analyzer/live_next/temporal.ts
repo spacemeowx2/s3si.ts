@@ -53,6 +53,8 @@ export type Observation = {
   feedRows?: FeedObservation[];
   /** Physical capsules detected this frame; these drive kill tracks. */
   feedCards?: PhysicalCard[];
+  /** True when the feed crop was actually inspected this frame. */
+  feedObserved?: boolean;
   /** First-class YOLO / causal inputs; cards may use `feedRows`. */
   events?: EventInput[];
   overlay?: {
@@ -268,6 +270,7 @@ export class OnlineFusion {
         frame.events ?? [],
         t,
         this.#session?.id ?? null,
+        frame.feedObserved ?? true,
       )
     ) {
       events.push({
@@ -512,7 +515,7 @@ export class OnlineFusion {
   #closeDeath(t: number, events: StepEvent[]): void {
     if (!this.#death) return;
     const death = this.#death;
-    death.end = t;
+    death.end = Math.max(t, death.start);
     this.deaths.push(death);
     if (
       Number.isFinite(this.#maxHistory) && this.deaths.length > this.#maxHistory
@@ -521,10 +524,13 @@ export class OnlineFusion {
     }
     events.push({
       type: "death_end",
-      t,
+      t: death.end,
       session_id: death.session_id,
       episode_id: death.id,
-      duration: Math.round((death.end - death.start) * 1000) / 1000,
+      duration: Math.max(
+        0,
+        Math.round((death.end - death.start) * 1000) / 1000,
+      ),
     });
     this.#death = null;
   }
