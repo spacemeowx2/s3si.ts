@@ -56,6 +56,10 @@ rather than long prose rules.
   Never publish previews into the telemetry bucket.
 - `deno task verify:preview` — loads the generated page in Chromium and asserts
   mode switching, slider dragging and zero console errors.
+- Linux screenshots need CJK fonts: install `fonts-noto-cjk` and run
+  `fc-cache -fv` before capturing. `verify:static` enforces this with the
+  `CI-CJK-FONTS` rule — without the package Chinese renders as `□` tofu while
+  the visual gate still passes.
 - `deno task review:hub` — aggregates every open PR into
   `artifacts/pr-review-hub.html` with before/after sliders and batch commands.
 - **Tier 1 auto-merge** needs all four: zero UI change, no perf regression, all

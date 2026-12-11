@@ -1150,6 +1150,7 @@ export async function runStaticGuardrails(
     ...(await checkLivePackagingInvariants(root)),
     ...(await checkI18nInvariants(root)),
     ...(await checkAntiSlopRules(root)),
+    ...(await checkCiCjkFonts(root)),
     ...(await checkLiveNextGuardrails(root)),
   ];
 
@@ -1170,4 +1171,90 @@ export async function runStaticGuardrails(
     commands,
     findings,
   };
+}
+
+/**
+ * Screenshot jobs must install CJK fonts.
+ *
+ * `ubuntu-latest` ships no CJK fonts, so Chromium renders every Chinese,
+ * Japanese and Korean glyph as a `□` tofu box. The screenshots still "pass"
+ * (the diff is stable and the console is clean), which means a preview can look
+ * green while being unreadable — exactly what happened on PR #149. This rule
+ * makes the missing package a hard error instead of a silent visual lie.
+ */
+export const CI_CJK_FONT_PACKAGE = "fonts-noto-cjk";
+
+const SCREENSHOT_COMMANDS = [
+  "verify:ui",
+  "verify:runtime",
+];
+
+export async function checkCiCjkFonts(
+  targetDir: string,
+): Promise<Finding[]> {
+  const root = resolve(targetDir);
+  const workflows = join(root, ".github", "workflows");
+  const findings: Finding[] = [];
+  const entries: string[] = [];
+  try {
+    for await (const entry of Deno.readDir(workflows)) {
+      if (entry.isFile && /\.ya?ml$/.test(entry.name)) entries.push(entry.name);
+    }
+  } catch {
+    return findings;
+  }
+  entries.sort();
+
+  for (const name of entries) {
+    const rel = `.github/workflows/${name}`;
+    const lines = (await Deno.readTextFile(join(workflows, name))).split("\n");
+    let inJobs = false;
+    let job: { name: string; line: number; body: string[] } | null = null;
+    const flush = () => {
+      if (job) {
+        const body = job.body.join("\n");
+        const runsScreenshots = SCREENSHOT_COMMANDS.some((command) =>
+          body.includes(command)
+        );
+        if (runsScreenshots && !body.includes(CI_CJK_FONT_PACKAGE)) {
+          findings.push({
+            ruleId: "CI-CJK-FONTS",
+            severity: "error",
+            file: rel,
+            line: job.line,
+            message:
+              `Workflow job "${job.name}" captures screenshots without ${CI_CJK_FONT_PACKAGE}.`,
+            why:
+              "ubuntu-latest has no CJK fonts, so Chromium renders Chinese/Japanese/Korean text as □ tofu boxes; the visual gate still passes and reviewers get an unreadable preview.",
+            fix:
+              `Install ${CI_CJK_FONT_PACKAGE} (plus \`fc-cache -fv\`) in that job before the screenshot step.`,
+          });
+        }
+      }
+      job = null;
+    };
+
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^jobs:\s*$/.test(line)) {
+        inJobs = true;
+        continue;
+      }
+      if (!inJobs) continue;
+      if (/^[A-Za-z]/.test(line)) {
+        flush();
+        inJobs = false;
+        continue;
+      }
+      const header = line.match(/^ {2}([A-Za-z0-9_-]+):\s*$/);
+      if (header) {
+        flush();
+        job = { name: header[1], line: i + 1, body: [] };
+        continue;
+      }
+      job?.body.push(line);
+    }
+    flush();
+  }
+  return findings;
 }
