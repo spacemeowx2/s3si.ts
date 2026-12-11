@@ -3,6 +3,7 @@ import { S3SI, type OverlayLayout } from "../mygo";
 import { t, type TKey } from "../i18n";
 import { Icon } from "../components/icons";
 import { Spinner } from "../components/ui";
+import { Select } from "../components/select";
 import {
   useDebouncedTask,
   useMountTask,
@@ -17,6 +18,18 @@ type ModuleId = (typeof MODULE_IDS)[number];
 const DEFAULT_POST_MATCH_LINGER_SEC = 15;
 const MIN_POST_MATCH_LINGER_SEC = 0;
 const MAX_POST_MATCH_LINGER_SEC = 60;
+
+/** The two left-timeline renderers that ship in `overlay.html`. */
+const CHART_STYLES = ["advantage", "classic"] as const;
+type ChartStyle = (typeof CHART_STYLES)[number];
+const DEFAULT_CHART_STYLE: ChartStyle = "advantage";
+
+function normalizeChartStyle(value: unknown): ChartStyle {
+  return typeof value === "string" &&
+      (CHART_STYLES as readonly string[]).includes(value)
+    ? value as ChartStyle
+    : DEFAULT_CHART_STYLE;
+}
 
 function normalizeLinger(value: unknown): number {
   const seconds = typeof value === "number" && Number.isFinite(value)
@@ -51,6 +64,7 @@ function defaultLayout(): OverlayLayout {
       multi: moduleAt(),
     },
     postMatchLingerSec: DEFAULT_POST_MATCH_LINGER_SEC,
+    chartStyle: DEFAULT_CHART_STYLE,
   };
 }
 
@@ -68,8 +82,14 @@ function withModule(
   };
 }
 
-function compactLayout(lingerSec: number): OverlayLayout {
-  let next = { ...defaultLayout(), postMatchLingerSec: lingerSec };
+function compactLayout(layout: OverlayLayout): OverlayLayout {
+  // "Compact" hides the timeline and shrinks the panels; it is about panel
+  // size, so the streamer's chart flavour and linger window survive.
+  let next: OverlayLayout = {
+    ...defaultLayout(),
+    postMatchLingerSec: layout.postMatchLingerSec,
+    chartStyle: normalizeChartStyle(layout.chartStyle),
+  };
   next = withModule(next, "chart", { visible: false });
   next = withModule(next, "score", { scale: 0.9 });
   next = withModule(next, "team", { scale: 0.9 });
@@ -120,6 +140,7 @@ export function LiveLayoutCard({
           ? {
             ...saved,
             postMatchLingerSec: normalizeLinger(saved.postMatchLingerSec),
+            chartStyle: normalizeChartStyle(saved.chartStyle),
           }
           : defaultLayout(),
       );
@@ -163,8 +184,12 @@ export function LiveLayoutCard({
     const data = event.data as { type?: string; layout?: unknown } | null;
     if (!data || data.type !== "s3si-overlay-layout") return;
     if (!isOverlayLayout(data.layout)) return;
-    setLayout(data.layout);
-    persist.schedule(data.layout);
+    const next: OverlayLayout = {
+      ...data.layout,
+      chartStyle: normalizeChartStyle(data.layout.chartStyle),
+    };
+    setLayout(next);
+    persist.schedule(next);
   });
 
   const openInBrowser = async () => {
@@ -236,7 +261,7 @@ export function LiveLayoutCard({
                 <button
                   type="button"
                   className="btn small live-layout-compact"
-                  onClick={() => commit(compactLayout(layout.postMatchLingerSec), true)}
+                  onClick={() => commit(compactLayout(layout), true)}
                 >
                   {t("live.layout.compact")}
                 </button>
@@ -272,6 +297,27 @@ export function LiveLayoutCard({
                 />
                 <small>{t("live.layout.postMatchLingerHint")}</small>
               </label>
+              <div className="field live-layout-chart-style">
+                <span>{t("live.layout.chartStyle")}</span>
+                <Select
+                  value={normalizeChartStyle(layout.chartStyle)}
+                  options={CHART_STYLES.map((style) => ({
+                    value: style,
+                    label: t(
+                      style === "classic"
+                        ? "live.layout.chartClassic"
+                        : "live.layout.chartAdvantage",
+                    ),
+                  }))}
+                  onChange={(next) =>
+                    commit(
+                      { ...layout, chartStyle: normalizeChartStyle(next) },
+                      true,
+                    )}
+                  ariaLabel={t("live.layout.chartStyle")}
+                />
+                <small>{t("live.layout.chartStyleHint")}</small>
+              </div>
             </div>
           ) : null}
 

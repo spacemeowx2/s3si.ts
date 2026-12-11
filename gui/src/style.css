@@ -3389,7 +3389,9 @@ input::placeholder {
 
 .live-metrics {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  /* auto-fit: the panel gained a measured-rate tile, and a fixed six-column
+     grid would leave it orphaned on a second row. */
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
   gap: 8px;
   padding: 14px 20px 0;
 }

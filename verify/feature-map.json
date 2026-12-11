@@ -50,6 +50,9 @@
         "LAN companion binds 0.0.0.0 only when enabled and exposes only GET /companion plus the read-only /companion/ws; layout writes, /ws, /media, /healthz and the overlay reject non-loopback peers",
         "The companion token is checked for non-loopback peers only, so the loopback OBS overlay URL keeps working unchanged",
         "The companion and overlay timeline is a zero-axis team-kill-diff area chart (positive our colour, negative enemy colour) with a thin personal K-D line and a live end badge; x-axis labels keep >=26px bottom padding",
+        "overlay.html keeps both timeline renderers: overlay-layout.chartStyle selects 'advantage' (zero-axis team-kill-diff) or 'classic' (two-scale K/D lines); a missing or unknown value renders 'advantage' and the previous layout file keeps working",
+        "The live server defaults --ui-lang to 'auto' and the GUI offers auto / zh-Hans / zh-Hant / ja / en, passing the choice through as --ui-lang; /healthz reports the resolved ui_lang",
+        "/healthz.health is the only source of the 'running smoothly' pill: it reports waiting before the first frame, dropping when ffmpeg/dshow dropped frames upstream in the last 5 s, and lagging when the analysed picture is >=1 s old, process_ms exceeds the 1000/fps frame budget, measured fps stays under 70% of target, or no frame arrived for 2 s",
         "Fixed-HUD special events (special_ready/special_used/death_with_special/wipeout) are replayed by hydrate.events and drawn as chart markers; the companion 4v4 alive dots gain a ready halo ring from special_ready_self/enemy",
         "overlay.html renders PipelineState.objective counters/lead; Turf War and unreadable HUD stay null",
         "companion.html renders the same objective counters, lead and optional penalties from state.objective and clears them when the server sends null",
@@ -520,6 +523,76 @@
         "baseline": "optional"
       },
       {
+        "id": "gui.live-language",
+        "title": "Live · Game UI language",
+        "featureId": "gui.live-workspace",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "live:language",
+        "caption": "Live config with the game-UI-language choice (auto / zh-Hans / zh-Hant / ja / en), defaulting to auto",
+        "waitFor": ".live-lang-grid",
+        "baseline": "optional"
+      },
+      {
+        "id": "gui.live-capture-drops",
+        "title": "Live · Upstream capture drops",
+        "featureId": "gui.live-workspace",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "live:capture",
+        "caption": "Health pill when ffmpeg/dshow dropped 13694 frames upstream (250 in the last 5 s) while the in-process queue and drop counters stayed 0 — the SpaceI5-950 failure",
+        "waitFor": ".live-health-pill.tone-warn",
+        "baseline": "optional"
+      },
+      {
+        "id": "gui.live-waiting",
+        "title": "Live · Waiting for first frame",
+        "featureId": "gui.live-workspace",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "live:waiting",
+        "caption": "Freshly bound live server before the first analysed frame: the pill reads 'waiting for picture' in blue, never green 'running smoothly'",
+        "waitFor": ".live-health-pill.tone-run",
+        "baseline": "optional"
+      },
+      {
+        "id": "gui.live-lagging",
+        "title": "Live · Processing lag warning",
+        "featureId": "gui.live-workspace",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "live:lagging",
+        "caption": "Health pill after a CPU-starved run: no dropped frames and an empty queue, but the analysed picture is 2.4 s old, so it reads 'processing lag 2.4s' instead of 'running smoothly'",
+        "waitFor": ".live-health-pill.tone-warn",
+        "baseline": "optional"
+      },
+      {
+        "id": "gui.live-layout-chart",
+        "title": "Live · Overlay chart style",
+        "featureId": "gui.live-layout",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "live:layout",
+        "caption": "Overlay layout card with the left-chart style switch (zero-axis advantage vs classic K/D lines) and the GUI-local overlay preview",
+        "waitFor": ".live-layout-chart-style",
+        "baseline": "optional"
+      },
+      {
         "id": "gui.settings-match-data",
         "title": "Settings · Match Data & Telemetry",
         "featureId": "gui.match-feedback",
@@ -559,6 +632,23 @@
         "state": "objective",
         "caption": "Overlay with ranked objective counters and lead",
         "waitFor": "#team-status"
+      },
+      {
+        "id": "overlay.classic-chart",
+        "title": "OBS overlay · classic K/D chart",
+        "featureId": "analyzer.live-server",
+        "kind": "overlay",
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
+        "state": "live-hud",
+        "layout": {
+          "chartStyle": "classic"
+        },
+        "caption": "Same HUD with the classic two-scale K/D timeline selected through /layout.json chartStyle",
+        "waitFor": "#chart-panel[data-chart-style='classic']",
+        "baseline": "optional"
       },
       {
         "id": "companion.objective",

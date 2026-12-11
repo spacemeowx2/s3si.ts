@@ -125,6 +125,39 @@ export interface LiveHealth {
   confidence: number;
   lagMs: number;
   processMs: number;
+  /**
+   * Status is the server's own verdict ("smooth" | "waiting" | "lagging" |
+   * "dropping"), so the pill cannot disagree with the lag/frame-budget numbers.
+   * Empty when an older server did not report /healthz.health.
+   */
+  status: string;
+  /**
+   * Reason names the worst symptom ("capture" | "stall" | "lag" |
+   * "processing" | "throughput" | "queue" | "dropped") and picks the label.
+   */
+  reason: string;
+  /**
+   * FrameBudgetMs is 1000 / target fps; ProcessMs above it means the CPU
+   * cannot keep up even with an empty queue.
+   */
+  frameBudgetMs: number;
+  targetFps: number;
+  /** FPSActual is the measured processing rate, never the configured target. */
+  fpsActual: number;
+  /**
+   * FramesTotal is 0 until the first frame is analysed; the pill shows
+   * "waiting for picture" instead of a green "running smoothly" then.
+   */
+  framesTotal: number;
+  /** LastFrameAgeMs is the time since the last frame finished (-1: none yet). */
+  lastFrameAgeMs: number;
+  /**
+   * CaptureDroppedFrames / CaptureDropsRecent count frames ffmpeg (dshow)
+   * dropped upstream before this process saw them, so a starved capture is
+   * visible even with an empty mailbox queue.
+   */
+  captureDroppedFrames: number;
+  captureDropsRecent: number;
   queueDepth: number;
   queueMs: number;
   droppedFrames: number;
@@ -218,6 +251,12 @@ export interface LiveSettings {
    * only enforced for non-loopback peers, so the OBS overlay is unaffected.
    */
   lanToken: string;
+  /**
+   * UILang is the game's display language for the kill-feed / death-banner
+   * grammar: "auto" (default, detected from the first readable rows),
+   * "zh-Hans", "zh-Hant", "ja" or "en". It is passed through as --ui-lang.
+   */
+  uiLang: string;
   /**
    * ExperienceProgramConsent is the explicit three-state choice:
    * "unset" (ask on next launch), "accepted" (anonymous accuracy reports
@@ -391,6 +430,12 @@ export interface OverlayLayout {
    * ends. 0 hides it immediately; the overlay server clamps it to 0-60.
    */
   postMatchLingerSec: number;
+  /**
+   * ChartStyle selects the left-side timeline renderer: "advantage" (the
+   * zero-axis team-kill-diff chart) or "classic" (the original two-scale
+   * K/D line chart). Both renderers ship in overlay.html.
+   */
+  chartStyle: string;
 }
 
 /**

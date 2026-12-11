@@ -63,8 +63,8 @@ counted immediately from the decoded row; the late LLM reading only renames the
 row. `--no-llm` disables the call.
 
 The OCR head is multilingual; only the feed/death grammar is localized. Use
-`--ui-lang zh-Hans` (default, unchanged), `zh-Hant`, `ja`, `en`, or `auto` to
-let the first readable feed row choose. The localized feed verbs are
+`--ui-lang zh-Hans`, `zh-Hant`, `ja`, `en`, or `auto` (the default) to let the
+first readable feed row choose. The localized feed verbs are
 `<name> を たおした!` / `やられた!` (ja) and `Splatted <name>!` /
 `Splatted by <name>!` (en); player names stay arbitrary. ja/en feed text starts
 at x≈816 in the real recordings, so it is read from x=800 instead of the Chinese
@@ -252,8 +252,39 @@ File mode also serves the recording itself:
   browser-unsupported codecs are transcoded to H.264. `?video=h264` forces the
   transcode path (the player retries with it on a media error). The child
   process is killed when the client disconnects.
-- `/healthz` – mode, client count, `replay_url`, media codec/duration and the
-  current state.
+- `/healthz` – mode, client count, `replay_url`, media codec/duration, the
+  resolved `ui_lang`, and the current state. `health` is the pipeline verdict
+  the GUI paints: `status` (`smooth` | `waiting` | `lagging` | `dropping`),
+  `reason`, `lag_ms` (age of the analysed picture), `process_ms` (smoothed
+  per-frame wall time), `frame_budget_ms` (`1000 / target fps`), `target_fps`,
+  `fps_actual` (measured, never the configured rate), `frames_total` (0 until
+  the first frame), `last_frame_age_ms` (time since the last frame finished),
+  `capture_dropped_frames` / `capture_drops_recent` (frames ffmpeg/dshow threw
+  away upstream, session and last 5 s) and the queue/drop counters.
+  - `waiting` before the first analysed frame, so a freshly bound server never
+    paints a green "running smoothly".
+  - `dropping` with `reason: "capture"` as soon as ffmpeg reports recent
+    upstream drops. A starved CPU makes DirectShow discard frames before this
+    process sees them, so the mailbox queue and `dropped_frames` stay 0 while
+    most of the game is unanalysed — the SpaceI5-950 failure mode (1546 explicit
+    `frame dropped!` lines + 12148 repeats in one match).
+  - `lagging` when a frame is >=1 s old, per-frame time exceeds the budget,
+    measured fps stays under 70 % of target, a queue backlog builds, or no frame
+    arrived for 2 s (`reason: "stall"`).
+  - `dropping` with `reason: "dropped"` when this process itself discarded
+    frames.
+- `/layout.json` – the overlay layout document (`modules`, `postMatchLingerSec`,
+  `chartStyle`). `chartStyle: "advantage"` draws the zero-axis team-kill-diff
+  chart, `"classic"` the original two-scale K/D lines; both renderers ship in
+  `overlay.html` and a missing/unknown value keeps `advantage`.
+
+`live.log` carries one diagnostics line every 5 s (plus `session_start` /
+`session_end` lines), so a user report can be diagnosed without replaying the
+match:
+
+```text
+[live] t=42.3 fps_actual=9.8 process_ms=42 lag_ms=120 queue=0 drops_capture=0 drops_pipeline=0 active=true
+```
 
 ## Model files
 

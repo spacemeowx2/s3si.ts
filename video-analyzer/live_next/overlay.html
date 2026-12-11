@@ -282,6 +282,9 @@
       letter-spacing: .06em;
       color: rgba(255,255,255,.7);
     }
+    .legend[hidden] {
+      display: none;
+    }
     .legend i {
       display: inline-block;
       width: 10px;
@@ -519,11 +522,17 @@
 
       <div id="chart-panel" class="panel">
         <div class="chart-head">
-          <span class="chart-title">TEAM ADVANTAGE</span>
+          <span class="chart-title" id="chart-title">TEAM ADVANTAGE</span>
           <span class="chart-diff" id="chart-diff">0</span>
-          <span class="legend">
+          <span class="legend" id="chart-legend-advantage">
             <span><i class="team"></i>TEAM Δ</span>
             <span><i class="self"></i>SELF Δ</span>
+          </span>
+          <span class="legend" id="chart-legend-classic" hidden>
+            <span><i class="k"></i>K</span>
+            <span><i class="d"></i>D</span>
+            <span><i class="tk"></i>TEAM K</span>
+            <span><i class="td"></i>TEAM D</span>
           </span>
         </div>
         <canvas id="chart" width="1000" height="520"></canvas>
@@ -646,6 +655,13 @@
       const DEFAULT_POST_MATCH_LINGER_SEC = 15;
       const MIN_POST_MATCH_LINGER_SEC = 0;
       const MAX_POST_MATCH_LINGER_SEC = 60;
+      // Both timeline renderers ship in this file; `chartStyle` in the layout
+      // document decides which one draws. Older layout files keep the
+      // zero-axis chart they were shipped with.
+      const CHART_STYLES = ["advantage", "classic"];
+      const DEFAULT_CHART_STYLE = "advantage";
+      const normalizeChartStyle = (value) =>
+        CHART_STYLES.includes(value) ? value : DEFAULT_CHART_STYLE;
       const normalizePostMatchLingerSec = (value) => {
         const n = typeof value === "number" && isFinite(value)
           ? Math.round(value)
@@ -659,6 +675,7 @@
           version: 1,
           modules,
           postMatchLingerSec: DEFAULT_POST_MATCH_LINGER_SEC,
+          chartStyle: DEFAULT_CHART_STYLE,
         };
       };
       const normalizeModule = (input) => {
@@ -679,6 +696,7 @@
           out.postMatchLingerSec = normalizePostMatchLingerSec(
             input.postMatchLingerSec,
           );
+          out.chartStyle = normalizeChartStyle(input.chartStyle);
         }
         const modules = input && typeof input === "object" ? input.modules : null;
         if (!modules || typeof modules !== "object") return out;
@@ -728,7 +746,34 @@
             : `${shift} ${scale}`;
           el.classList.toggle("ov-hidden", !mod.visible);
         }
+        applyChartStyle();
         syncEditor();
+      }
+
+      // The left panel keeps both looks: the zero-axis advantage chart and the
+      // original two-scale K/D timeline. Only the head labels differ, so the
+      // switch is one class-free DOM update plus a redraw. Drags and resizes
+      // call applyLayout on every pointer move, so an unchanged style must not
+      // repaint the 900-point timeline.
+      let appliedChartStyle = null;
+      function applyChartStyle() {
+        const style = normalizeChartStyle(layout.chartStyle);
+        const panel = $("chart-panel");
+        if (panel) panel.dataset.chartStyle = style;
+        if (style === appliedChartStyle) return;
+        appliedChartStyle = style;
+        const advantage = style === "advantage";
+        const title = $("chart-title");
+        if (title) {
+          title.textContent = advantage ? "TEAM ADVANTAGE" : "K/D TIMELINE";
+        }
+        const diff = $("chart-diff");
+        if (diff) diff.hidden = !advantage;
+        const advLegend = $("chart-legend-advantage");
+        if (advLegend) advLegend.hidden = !advantage;
+        const classicLegend = $("chart-legend-classic");
+        if (classicLegend) classicLegend.hidden = advantage;
+        drawChart();
       }
 
       function layoutName(id) {
@@ -927,8 +972,10 @@
             // list: drop the timeline and shrink the remaining panels. Keep
             // the post-match linger preference; it is behavior, not layout.
             const lingerSec = layout.postMatchLingerSec;
+            const chartStyle = layout.chartStyle;
             layout = defaultLayout();
             layout.postMatchLingerSec = lingerSec;
+            layout.chartStyle = chartStyle;
             layout.modules.chart.visible = false;
             layout.modules.score.scale = 0.9;
             layout.modules.team.scale = 0.9;
@@ -1381,7 +1428,7 @@
       // Zero-axis momentum chart: team kill diff (Team K - Team D) as a
       // signed area, with the personal net (K - D) as a thin auxiliary line.
       // Positive area is our colour, negative is the enemy warning colour.
-      function drawChart() {
+      function drawAdvantageChart() {
         const W = chart.width;
         const H = chart.height;
         const padL = 96;
@@ -1600,6 +1647,152 @@
             ? "chart-diff negative"
             : "chart-diff even";
         }
+      }
+
+      // Original two-scale K/D timeline: personal K/D on the left axis, team
+      // K/D on the right axis, kept verbatim so every streamer can go back to
+      // the look they streamed before the zero-axis chart landed.
+      function drawClassicChart() {
+        const W = chart.width;
+        const H = chart.height;
+        const padL = 62;
+        const padR = 62;
+        const padT = 18;
+        const padB = 46;
+        const plotW = W - padL - padR;
+        const plotH = H - padT - padB;
+        ctx.clearRect(0, 0, W, H);
+        // Never mutate the shared timeline: switching styles must not change
+        // the data the other renderer draws. An empty battle starts at 0:00.
+        const points = chartPoints.length
+          ? chartPoints
+          : [{ t: 0, k: 0, d: 0, tk: 0, td: 0 }];
+
+        const xMax = lastChartT > 180
+          ? Math.ceil((lastChartT + 10) / 60) * 60
+          : Math.max(60, Math.ceil((lastChartT + 10) / 30) * 30);
+        // Two independent scales: personal K/D on the left, team K/D on the
+        // right. Team totals dwarf personal counts, so one shared axis would
+        // flatten the personal lines.
+        const personalMax = Math.max(
+          4,
+          ...points.map((p) => Math.max(p.k, p.d)),
+        );
+        const teamMax = Math.max(
+          4,
+          ...points.map((p) => Math.max(p.tk ?? 0, p.td ?? 0)),
+        );
+        const yMaxP = Math.ceil(personalMax / 2) * 2;
+        const yMaxT = Math.ceil(teamMax / 2) * 2;
+
+        const X = (t) => padL + (t / xMax) * plotW;
+        const Yp = (v) => padT + plotH - (v / yMaxP) * plotH;
+        const Yt = (v) => padT + plotH - (v / yMaxT) * plotH;
+
+        ctx.lineWidth = 1;
+        ctx.font = "600 20px 'Segoe UI', sans-serif";
+        ctx.textBaseline = "middle";
+
+        // Grid + time labels.
+        const xStep = xMax <= 180 ? 30 : 60;
+        for (let t = 0; t <= xMax; t += xStep) {
+          const x = X(t);
+          ctx.strokeStyle = "rgba(255,255,255,.10)";
+          ctx.beginPath();
+          ctx.moveTo(x, padT);
+          ctx.lineTo(x, padT + plotH);
+          ctx.stroke();
+          if (t % 60 === 0 || xStep === 30) {
+            ctx.fillStyle = "rgba(255,255,255,.55)";
+            ctx.textAlign = "center";
+            ctx.fillText(formatTime(t), x, H - 20);
+          }
+        }
+
+        // A few unlabelled horizontal guides; only the two scale maxima are
+        // printed, one on each side.
+        for (let i = 0; i <= 4; i++) {
+          const y = padT + (plotH * i) / 4;
+          ctx.strokeStyle = "rgba(255,255,255,.08)";
+          ctx.beginPath();
+          ctx.moveTo(padL, y);
+          ctx.lineTo(padL + plotW, y);
+          ctx.stroke();
+        }
+        ctx.font = "700 18px 'Segoe UI', sans-serif";
+        ctx.fillStyle = "rgba(255,255,255,.72)";
+        ctx.textAlign = "left";
+        ctx.fillText(String(yMaxP), 10, padT + 8);
+        ctx.textAlign = "right";
+        ctx.fillText(String(yMaxT), W - 10, padT + 8);
+        ctx.font = "700 11px 'Segoe UI', sans-serif";
+        ctx.fillStyle = "rgba(255,255,255,.42)";
+        ctx.textAlign = "left";
+        ctx.fillText("SELF", 10, padT + 26);
+        ctx.textAlign = "right";
+        ctx.fillText("TEAM", W - 10, padT + 26);
+
+        const line = (
+          key,
+          color,
+          dash = false,
+          width = 5,
+          alpha = 1,
+          scale = Yp,
+        ) => {
+          ctx.strokeStyle = color;
+          ctx.lineWidth = width;
+          ctx.lineJoin = "round";
+          ctx.lineCap = "round";
+          ctx.globalAlpha = alpha;
+          ctx.setLineDash(dash ? [12, 9] : []);
+          ctx.shadowColor = color;
+          ctx.shadowBlur = dash ? 0 : 10;
+          ctx.beginPath();
+          points.forEach((p, i) => {
+            const x = X(p.t);
+            const y = scale(p[key] ?? 0);
+            if (i === 0) ctx.moveTo(x, y);
+            else ctx.lineTo(x, y);
+          });
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+          ctx.shadowBlur = 0;
+        };
+        line("tk", "#ffb347", true, 3, .8, Yt);
+        line("td", "#7aa7ff", true, 3, .8, Yt);
+        line("k", "#ff8a00");
+        line("d", "#7aa7ff");
+
+        // Event dots, only where the count changed.
+        let prevK = -1;
+        let prevD = -1;
+        for (const p of points) {
+          if (p.k !== prevK) {
+            ctx.fillStyle = "#ff8a00";
+            ctx.beginPath();
+            ctx.arc(X(p.t), Yp(p.k), 4, 0, Math.PI * 2);
+            ctx.fill();
+            prevK = p.k;
+          }
+          if (p.d !== prevD) {
+            ctx.fillStyle = "#7aa7ff";
+            ctx.beginPath();
+            ctx.arc(X(p.t), Yp(p.d), 4, 0, Math.PI * 2);
+            ctx.fill();
+            prevD = p.d;
+          }
+        }
+      }
+
+      /** Dispatch on the persisted layout: the streamer owns the look. */
+      function drawChart() {
+        if (normalizeChartStyle(layout.chartStyle) === "classic") {
+          drawClassicChart();
+          return;
+        }
+        drawAdvantageChart();
       }
 
       // ---- multi-kill banner -------------------------------------------------

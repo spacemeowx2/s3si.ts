@@ -375,6 +375,9 @@ export async function verifyOverlayHtmlCdp(
       chart: { x: 0, y: 0, scale: 1, visible: true },
       multi: { x: 0, y: 0, scale: 1, visible: false },
     },
+    // The classic renderer is selected so the runtime artifact proves the
+    // layout switch reaches the Canvas HUD, not just the DOM.
+    chartStyle: "classic",
   };
   const server = Deno.serve(
     {
@@ -500,6 +503,8 @@ export async function verifyOverlayHtmlCdp(
       scoreTransform: string;
       multiHidden: boolean;
       chartTransform: string;
+      chartStyle: string;
+      chartTitle: string;
       objectiveText: string;
       objectiveHidden: boolean;
     }>(`(() => ({
@@ -512,6 +517,8 @@ export async function verifyOverlayHtmlCdp(
       scoreTransform: document.querySelector("#score")?.style.transform || "",
       multiHidden: document.querySelector("#multi-wrap")?.classList.contains("ov-hidden") ?? false,
       chartTransform: document.querySelector("#chart-panel")?.style.transform || "",
+      chartStyle: document.querySelector("#chart-panel")?.dataset.chartStyle || "",
+      chartTitle: document.querySelector("#chart-title")?.textContent || "",
       objectiveText: document.querySelector("#objective-line")?.innerText || "",
       objectiveHidden: document.querySelector("#objective-line")?.hidden ?? true,
     }))()`);
@@ -620,6 +627,12 @@ export async function verifyOverlayHtmlCdp(
         passed: dom.chartTransform.includes("translate(0px, 0px)") &&
           dom.chartTransform.includes("scale(1)"),
         detail: dom.chartTransform,
+      },
+      {
+        name: "Historic layout picks the classic K/D renderer",
+        passed: dom.chartStyle === "classic" &&
+          dom.chartTitle === "K/D TIMELINE",
+        detail: `${dom.chartStyle} · ${dom.chartTitle}`,
       },
       {
         name: "Editor mode shows the toolbar, sample banner and visible HUD",

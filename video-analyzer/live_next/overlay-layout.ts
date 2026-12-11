@@ -35,6 +35,19 @@ export type OverlayModuleLayout = {
   visible: boolean;
 };
 
+/**
+ * Left-side timeline flavour.
+ *
+ * `advantage` is the zero-axis team-kill-diff area chart, `classic` is the
+ * original two-scale K/D line chart. Both renderers stay in `overlay.html`; the
+ * streamer picks one instead of inheriting whichever was shipped last.
+ */
+export const OVERLAY_CHART_STYLES = ["advantage", "classic"] as const;
+
+export type OverlayChartStyle = (typeof OVERLAY_CHART_STYLES)[number];
+
+export const DEFAULT_OVERLAY_CHART_STYLE: OverlayChartStyle = "advantage";
+
 export type OverlayLayout = {
   version: 1;
   modules: Record<OverlayModuleId, OverlayModuleLayout>;
@@ -43,6 +56,8 @@ export type OverlayLayout = {
    * ends. `0` restores the old immediate-hide behavior.
    */
   postMatchLingerSec: number;
+  /** Which renderer draws the left-side timeline. */
+  chartStyle: OverlayChartStyle;
 };
 
 export const OVERLAY_LAYOUT_VERSION = 1;
@@ -56,6 +71,16 @@ export {
   MIN_POST_MATCH_LINGER_SEC,
 } from "./post-match-linger.ts";
 
+/** Unknown/missing values fall back to the shipped `advantage` chart. */
+export function normalizeOverlayChartStyle(
+  value: unknown,
+): OverlayChartStyle {
+  return typeof value === "string" &&
+      (OVERLAY_CHART_STYLES as readonly string[]).includes(value)
+    ? value as OverlayChartStyle
+    : DEFAULT_OVERLAY_CHART_STYLE;
+}
+
 export function defaultOverlayLayout(): OverlayLayout {
   const modules = {} as Record<OverlayModuleId, OverlayModuleLayout>;
   for (const id of OVERLAY_MODULE_IDS) {
@@ -65,6 +90,7 @@ export function defaultOverlayLayout(): OverlayLayout {
     version: OVERLAY_LAYOUT_VERSION,
     modules,
     postMatchLingerSec: DEFAULT_POST_MATCH_LINGER_SEC,
+    chartStyle: DEFAULT_OVERLAY_CHART_STYLE,
   };
 }
 
@@ -114,14 +140,18 @@ function sanitizeModule(input: unknown): OverlayModuleLayout {
 export function sanitizeOverlayLayout(input: unknown): OverlayLayout {
   const out = defaultOverlayLayout();
   if (!input || typeof input !== "object") return out;
+  const record = input as Record<string, unknown>;
   out.postMatchLingerSec = normalizePostMatchLingerSec(
-    (input as { postMatchLingerSec?: unknown }).postMatchLingerSec,
+    record.postMatchLingerSec,
   );
-  const modules = (input as { modules?: unknown }).modules;
+  out.chartStyle = normalizeOverlayChartStyle(record.chartStyle);
+  const modules = record.modules;
   if (!modules || typeof modules !== "object") return out;
-  const record = modules as Record<string, unknown>;
+  const moduleRecord = modules as Record<string, unknown>;
   for (const id of OVERLAY_MODULE_IDS) {
-    if (id in record) out.modules[id] = sanitizeModule(record[id]);
+    if (id in moduleRecord) {
+      out.modules[id] = sanitizeModule(moduleRecord[id]);
+    }
   }
   return out;
 }

@@ -27,6 +27,7 @@ import {
   parseMediaProbe,
 } from "./media.ts";
 import { PostMatchLinger } from "./post-match-linger.ts";
+import { evaluateLiveHealth } from "./health.ts";
 import {
   companionTokenFrom,
   decideAccess,
@@ -90,7 +91,10 @@ function parseArgs(argv: string[]): Args {
     maxBufferSec: 8,
     team: true,
     noLlm: false,
-    uiLang: "zh-Hans",
+    // The game UI may be zh-Hans, zh-Hant, ja or en; the multilingual OCR head
+    // reads all of them and the feed grammar is detected from the first rows.
+    // Hard-coding zh-Hans silently mis-parsed every non-Chinese installation.
+    uiLang: "auto",
     llmUrl: "http://127.0.0.1:3425/v1/chat/completions",
     llmModel: "auto/glm-5.3-flash",
     autoLayout: false,
@@ -915,6 +919,20 @@ async function handler(
         mode: probe.browserPlayable ? "copy" : "h264",
       };
     }
+    // One verdict for the whole pipeline: `/healthz` is polled by the GUI, so
+    // the "running smoothly" pill can never disagree with the reported lag,
+    // frame budget, measured rate or upstream capture drops.
+    const health = evaluateLiveHealth(
+      {
+        ...pipeline.state,
+        last_frame_age_ms: pipeline.lastFrameAgeMs,
+        // Evaluated at request time: the state snapshot is only as fresh as the
+        // last frame, and a stalled pipeline must not keep reporting drops that
+        // already stopped.
+        capture_drops_recent: pipeline.captureDropsRecent,
+      },
+      { wallClock: !args.file || args.realtime },
+    );
     return Response.json({
       mode: args.file ? "file" : "live",
       clients: clients.size,
@@ -925,6 +943,7 @@ async function handler(
         : null,
       start: args.start ?? 0,
       ui_lang: pipeline.uiLang,
+      health,
       media,
       state,
     });
@@ -959,18 +978,35 @@ Deno.serve(
 );
 
 async function consumePipeline(): Promise<void> {
+  // One lightweight diagnostics line every 5 s. When a report like
+  // SpaceI5-950 arrives, the answer ("was the CPU behind the picture, or did
+  // ffmpeg drop frames before we saw them?") has to be readable from live.log
+  // without re-running the match.
+  let lastDiagAt = 0;
   for await (const update of pipeline.run()) {
     // Pick up GUI edits without restarting the server; the overlay page polls
     // /layout.json, which also refreshes `overlayLayout` here.
     postMatchLinger.setSeconds(overlayLayout.postMatchLingerSec);
     for (const event of update.events) {
       if (event.type === "session_start") {
+        console.log(
+          `[live] session_start battle=${event.battle_id} t=${
+            event.t.toFixed(1)
+          }`,
+        );
         postMatchLinger.startBattle();
         resetBattleHistory();
         broadcast({ type: "reset" });
         continue;
       }
       if (event.type === "session_end") {
+        console.log(
+          `[live] session_end battle=${event.battle_id} t=${
+            event.t.toFixed(1)
+          } ` +
+            `kills=${update.state.kills} deaths=${update.state.deaths} ` +
+            `capture_drops=${update.state.capture_dropped_frames ?? 0}`,
+        );
         postMatchLinger.endBattle(event.battle_id, event.t);
         continue;
       }
@@ -1027,6 +1063,18 @@ async function consumePipeline(): Promise<void> {
         }
       }
       broadcast(forGui(state));
+    }
+    const now = performance.now();
+    if (now - lastDiagAt >= 5000) {
+      lastDiagAt = now;
+      const s = update.state;
+      console.log(
+        `[live] t=${s.t.toFixed(1)} fps_actual=${s.effective_fps ?? 0} ` +
+          `process_ms=${s.process_ms ?? 0} lag_ms=${s.lag_ms ?? 0} ` +
+          `queue=${s.queue_depth ?? 0} drops_capture=${
+            s.capture_dropped_frames ?? 0
+          } drops_pipeline=${s.dropped_frames ?? 0} active=${s.active}`,
+      );
     }
   }
 }

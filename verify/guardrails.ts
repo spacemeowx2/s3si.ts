@@ -7,8 +7,9 @@ import { auditEvalReport } from "../video-analyzer/eval/eval_report.ts";
 
 // Live runtime sources plus the two HTML pages; no models or binaries.  The
 // four-mode objective/rule OCR adds ~55 KB of source on top of the special-HUD
-// work, so keep a small headroom while still guaranteeing a sub-1 MB install.
-const LIVE_BUNDLE_MAX_BYTES = 640 * 1024;
+// work, and the capture-drop counter plus the health verdict add ~13 KB, so
+// keep a small headroom while still guaranteeing a sub-1 MB install.
+const LIVE_BUNDLE_MAX_BYTES = 680 * 1024;
 const REACT_FILE_MAX_LINES = 1200;
 const REACT_FRAMEWORK_PREFIX = "gui/src/framework/";
 

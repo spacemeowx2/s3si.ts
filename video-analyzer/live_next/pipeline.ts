@@ -51,6 +51,8 @@ import {
 import { EnemyDeathGate } from "./enemy_death_gate.ts";
 import { NonFiniteModelOutputError } from "./model_manifest.ts";
 import { TwoStageGate } from "./two_stage_gate.ts";
+import { CaptureDropCounter } from "./capture_drops.ts";
+import { Ewma, FrameRateMeter } from "./health.ts";
 import { NameBook } from "./names.ts";
 import { type LlmNameOptions, recognizeName } from "./llm-name.ts";
 import {
@@ -246,7 +248,20 @@ export type PipelineState = {
   team_kills: number;
   team_deaths: number;
   battle_t: number;
+  /** Configured analysis rate (`--fps`), not the measured one. */
   fps: number;
+  /** Frames actually processed per wall-clock second (0 = not measured yet). */
+  effective_fps?: number;
+  /** Frames processed since startup, used to ignore model warm-up. */
+  frames: number;
+  /**
+   * Live capture only: frames ffmpeg/dshow dropped before this process saw
+   * them. Session total plus the trailing 5 s window, so a starved capture
+   * pipeline is visible even when the mailbox is empty and `dropped_frames`
+   * is 0.
+   */
+  capture_dropped_frames?: number;
+  capture_drops_recent?: number;
   source: string;
   active: boolean;
   scene?: string;
@@ -262,7 +277,7 @@ export type PipelineState = {
   hmm?: string;
   /** How far the analysis clock trails the wall clock, in ms. */
   lag_ms?: number;
-  /** Wall time the last frame spent in process(), in ms. */
+  /** Wall time the last frame spent in process(), smoothed over recent frames. */
   process_ms?: number;
   /** Live mailbox: raw frames dropped before they reached the decoders. */
   dropped_frames?: number;
@@ -475,8 +490,18 @@ export class LivePipeline {
   #droppedInRun = 0;
   /** Live buffer: raw frames still queued behind the last decoded frame. */
   #queueDepth: number | undefined;
-  /** Wall time the last process() call took, in ms. */
-  #processMs = 0;
+  /**
+   * Wall time a frame spends in `process()`, smoothed over recent frames, so a
+   * single ONNX stall does not warn but a CPU that is consistently over budget
+   * does (see `health.ts`).
+   */
+  #processMs = new Ewma(0.25);
+  /** Frames actually processed per wall second (trailing window). */
+  #frameRate = new FrameRateMeter(3000);
+  /** ffmpeg/dshow drops, counted from its stderr for the whole run. */
+  #captureDrops = new CaptureDropCounter();
+  /** `performance.now()` when the last frame finished processing. */
+  #lastFrameDoneAt = 0;
   #log: (line: string) => void;
   /** Applied HUD offset; auto-calibration or the explicit option. */
   #layoutOffset: LayoutOffset | undefined;
@@ -573,6 +598,21 @@ export class LivePipeline {
   /** Resolved UI language used for the kill-feed / death grammar. */
   get uiLang(): UiLang {
     return this.#ocr.uiLang;
+  }
+
+  /**
+   * Milliseconds since the last frame finished. `/healthz` reads this so a
+   * frozen pipeline is visible between frames, which no state snapshot can
+   * show. `-1` until the first frame arrives.
+   */
+  get lastFrameAgeMs(): number {
+    if (!this.#lastFrameDoneAt) return -1;
+    return Math.max(0, Math.round(performance.now() - this.#lastFrameDoneAt));
+  }
+
+  /** Upstream drops inside the trailing 5 s window, evaluated right now. */
+  get captureDropsRecent(): number {
+    return this.#captureDrops.recent();
   }
 
   get state(): PipelineState {
@@ -1790,6 +1830,14 @@ export class LivePipeline {
       team_deaths: this.#teamState?.teamDeaths ?? 0,
       battle_t: this.#battleTime(this.#lastT, session, active),
       fps: this.#opts.fps ?? 10,
+      effective_fps:
+        Math.round(this.#frameRate.current(performance.now()) * 10) /
+        10,
+      frames: this.#frames,
+      ...(this.#opts.file ? {} : {
+        capture_dropped_frames: this.#captureDrops.total,
+        capture_drops_recent: this.#captureDrops.recent(),
+      }),
       source: this.#opts.file ?? this.#opts.device ?? "camera",
       active,
       scene,
@@ -1803,7 +1851,7 @@ export class LivePipeline {
       timer: this.#cache.timer.seconds,
       hmm: this.#lastHmm,
       lag_ms: this.#lagMs(),
-      process_ms: Math.round(this.#processMs),
+      process_ms: Math.round(this.#processMs.value),
       ...(this.#special
         ? {
           special_ready_self: this.#special.state().self,
@@ -1858,6 +1906,7 @@ export class LivePipeline {
     // would freeze OCR caches, FeedTracker and RosterLedger time deltas).
     this.#startWall = 0;
     this.#startT = 0;
+    this.#frameRate.reset();
     this.#droppedBase += this.#droppedInRun;
     this.#droppedInRun = 0;
     if (!this.#opts.file && this.#liveClockOriginMs === null) {
@@ -1870,6 +1919,7 @@ export class LivePipeline {
         includeHi: this.#opts.specialHud !== false,
         layoutOffset: this.#opts.layoutOffset,
         clockOriginMs: this.#liveClockOriginMs ?? undefined,
+        captureDrops: this.#captureDrops,
       })
     ) {
       if (!this.#startWall) {
@@ -1878,7 +1928,12 @@ export class LivePipeline {
       }
       const started = performance.now();
       const events = await this.process(frame);
-      this.#processMs = performance.now() - started;
+      const finished = performance.now();
+      // The first frames pay for model warm-up; averaging them in would show a
+      // lag warning for the first seconds of every session.
+      if (this.#frames > 3) this.#processMs.push(finished - started);
+      this.#frameRate.tick(finished);
+      this.#lastFrameDoneAt = finished;
       yield { state: this.state, events };
     }
     const events = this.finish();

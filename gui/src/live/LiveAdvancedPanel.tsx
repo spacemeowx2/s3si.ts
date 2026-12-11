@@ -68,6 +68,13 @@ export function LiveAdvancedPanel({
       value: h ? `${Math.round(h.processMs)} ms` : "—",
     },
     {
+      key: "rate",
+      label: t("live.advanced.metricRate"),
+      value: h
+        ? `${h.fpsActual.toFixed(1)} / ${h.targetFps || h.fps} fps`
+        : "—",
+    },
+    {
       key: "queue",
       label: t("live.advanced.queue"),
       value: h ? `${h.queueDepth} · ${Math.round(h.queueMs)} ms` : "—",
@@ -76,6 +83,13 @@ export function LiveAdvancedPanel({
       key: "dropped",
       label: t("live.stat.dropped"),
       value: h ? String(h.droppedFrames) : "—",
+    },
+    {
+      key: "capture-drops",
+      label: t("live.advanced.captureDrops"),
+      value: h
+        ? `${h.captureDroppedFrames} · ${h.captureDropsRecent}/5s`
+        : "—",
     },
     { key: "clients", label: t("live.stat.clients"), value: String(status?.clients ?? 0) },
     {

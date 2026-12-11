@@ -238,6 +238,7 @@ function startPageServer(
   pagePath: string,
   wsPath: string,
   messages: unknown[],
+  layout?: Record<string, unknown>,
 ): { url: string; close: () => Promise<void> } {
   let port = 0;
   const server = Deno.serve({
@@ -248,6 +249,14 @@ function startPageServer(
     },
   }, async (req) => {
     const pathname = new URL(req.url).pathname;
+    if (pathname === "/layout.json") {
+      // The overlay polls this endpoint, so a variant is captured exactly like
+      // a real OBS browser source: no DOM poking, no query-string shortcuts.
+      if (!layout) return new Response("not found", { status: 404 });
+      return Response.json(layout, {
+        headers: { "cache-control": "no-store" },
+      });
+    }
     if (pathname === wsPath) {
       const { socket, response } = Deno.upgradeWebSocket(req);
       socket.onopen = () => {
@@ -476,6 +485,94 @@ const GUI_UPLOADS: Record<string, GuiUpload> = {
   },
 };
 
+/**
+ * `/healthz.health` fixtures for the Live-page screenshots. Each one reproduces
+ * a state the old pill got wrong: a freshly bound server with no frame yet, a
+ * CPU-starved run (empty queue, no pipeline drops, but a stale picture), and
+ * upstream dshow drops counted from ffmpeg's stderr.
+ */
+function liveHealthFixture(state: string): Record<string, unknown> {
+  const base = {
+    active: true,
+    battleId: 9042,
+    kills: 4,
+    deaths: 2,
+    assists: 1,
+    aliveSelf: 3,
+    aliveEnemy: 2,
+    teamKills: 12,
+    teamDeaths: 9,
+    battleT: 180,
+    timer: 120,
+    hasTimer: true,
+    fps: 10,
+    scene: "battle",
+    context: "battle",
+    hmm: "battle",
+    confidence: 0.93,
+    queueDepth: 0,
+    queueMs: 0,
+    processMs: 42,
+    droppedFrames: 0,
+    lagMs: 80,
+    status: "smooth",
+    reason: "",
+    frameBudgetMs: 100,
+    targetFps: 10,
+    fpsActual: 9.8,
+    framesTotal: 900,
+    lastFrameAgeMs: 90,
+    captureDroppedFrames: 0,
+    captureDropsRecent: 0,
+  };
+  switch (state) {
+    case "live:lagging":
+      return {
+        ...base,
+        lagMs: 2400,
+        processMs: 268,
+        fpsActual: 3.7,
+        status: "lagging",
+        reason: "lag",
+      };
+    case "live:capture":
+      // SpaceI5-950: dshow dropped 1546+12148 frames before the app saw them,
+      // so queue_depth and droppedFrames stayed 0.
+      return {
+        ...base,
+        lagMs: 60,
+        fpsActual: 3.7,
+        captureDroppedFrames: 13694,
+        captureDropsRecent: 250,
+        status: "dropping",
+        reason: "capture",
+      };
+    case "live:waiting":
+      return {
+        ...base,
+        active: false,
+        kills: 0,
+        deaths: 0,
+        assists: 0,
+        battleT: 0,
+        timer: 0,
+        hasTimer: false,
+        scene: "lobby",
+        context: "",
+        hmm: "",
+        confidence: 0,
+        processMs: 0,
+        lagMs: 0,
+        fpsActual: 0,
+        framesTotal: 0,
+        lastFrameAgeMs: -1,
+        status: "waiting",
+      };
+    default:
+      return base;
+  }
+}
+
 async function applyGuiState(page: CdpPage, state: string): Promise<void> {
   await page.eval(
     `window.__verifyBridge.setProfileRunning("prof-main", false)`,
@@ -534,22 +631,74 @@ async function applyGuiState(page: CdpPage, state: string): Promise<void> {
     return;
   }
 
-  if (state === "live:recent" || state === "live:feedback") {
+  if (state === "live:language") {
+    await page.eval(`document.querySelector(".live-entry")?.click()`);
+    await page.waitFor(
+      `Boolean(document.querySelector(".live-lang-grid"))`,
+      5000,
+      "game UI language field",
+    );
+    await page.eval(
+      `document.querySelector(".live-lang-grid")?.scrollIntoView({ block: "center" })`,
+    );
+    await sleep(200);
+    return;
+  }
+
+  if (
+    state === "live:recent" || state === "live:feedback" ||
+    state === "live:lagging" || state === "live:capture" ||
+    state === "live:waiting" || state === "live:layout"
+  ) {
     await page.eval(`window.__verifyBridge.setLiveStatus({
       state: "running",
       running: true,
       url: "http://127.0.0.1:8765/",
       sourceKind: "live",
       source: "OBS Virtual Camera",
-      health: {
-        active: true, battleId: 9042, kills: 4, deaths: 2, assists: 1,
-        aliveSelf: 3, aliveEnemy: 2, teamKills: 12, teamDeaths: 9,
-        battleT: 180, timer: 120, hasTimer: true, fps: 10,
-        scene: "battle", context: "battle", hmm: "battle",
-        confidence: 0.93, queueMs: 18, processMs: 42, droppedFrames: 0
-      }
+      health: ${JSON.stringify(liveHealthFixture(state))}
     })`);
     await page.eval(`document.querySelector(".live-entry")?.click()`);
+    if (
+      state === "live:lagging" || state === "live:capture" ||
+      state === "live:waiting"
+    ) {
+      // The whole point of these three fixtures: the pill must not be green.
+      const tone = state === "live:waiting" ? "tone-run" : "tone-warn";
+      await page.waitFor(
+        `Boolean(document.querySelector(".live-health-strip .live-health-pill.${tone}"))`,
+        5000,
+        `${state} health pill`,
+      );
+      await page.eval(
+        `document.querySelector(".live-health-strip")?.scrollIntoView({ block: "center" })`,
+      );
+      await sleep(200);
+      return;
+    }
+    if (state === "live:layout") {
+      await page.waitFor(
+        `Boolean(document.querySelector(".live-layout-card"))`,
+        5000,
+        "overlay layout card",
+      );
+      await page.eval(
+        `document.querySelector(".live-layout-card")?.scrollIntoView({ block: "start" })`,
+      );
+      await page.eval(
+        `document.querySelector(".live-layout-actions button:last-child")?.click()`,
+      );
+      await page.waitFor(
+        `Boolean(document.querySelector(".live-layout-chart-style"))`,
+        6000,
+        "chart style control",
+      );
+      await page.eval(
+        `document.querySelector(".live-layout-card")?.scrollIntoView({ block: "start" })`,
+      );
+      await sleep(400);
+      return;
+    }
     await page.waitFor(
       `Boolean(document.querySelector(".live-recent-card"))`,
       5000,
@@ -832,6 +981,7 @@ async function captureScenario(
         scenario.state === "objective"
           ? objectiveLiveMessages()
           : liveMessages(),
+        scenario.layout,
       );
       url = server.url;
     } else {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -32,6 +33,7 @@ func TestLiveServerArgsLive(t *testing.T) {
 		"--layout-file", "/data/overlay-layout.json",
 		"--source", "OBS Virtual Camera",
 		"--auto-layout",
+		"--ui-lang", "auto",
 		"--llm-url", "http://127.0.0.1:3425/v1/chat/completions",
 		"--llm-model", "auto/glm-5.3-flash",
 	}
@@ -55,7 +57,7 @@ func TestLiveServerArgsFile(t *testing.T) {
 	args := liveServerArgs(s, "server.ts", "/data/overlay-layout.json")
 	for _, want := range []string{
 		"--file", `C:\clips\battle.mkv`, "--loop", "--no-realtime",
-		"--offset", "4,-3", "--no-team", "--no-llm",
+		"--offset", "4,-3", "--no-team", "--ui-lang", "auto", "--no-llm",
 	} {
 		if !slices.Contains(args, want) {
 			t.Fatalf("args %q missing %q", args, want)
@@ -175,6 +177,133 @@ func TestReadOverlayLayoutToleratesPartialAndCorruptFiles(t *testing.T) {
 	}
 	if missing := readOverlayLayout(filepath.Join(dir, "missing.json")); !missing.Modules.Score.Visible {
 		t.Fatalf("missing file did not fall back: %+v", missing)
+	}
+}
+
+func TestReadOverlayLayoutChartStyle(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "overlay-layout.json")
+	if err := os.WriteFile(path, []byte(`{"modules":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Files written before chartStyle existed must keep the shipped chart.
+	if got := readOverlayLayout(path).ChartStyle; got != overlayChartStyleAdvantage {
+		t.Fatalf("missing chartStyle = %q, want advantage", got)
+	}
+	for style, want := range map[string]string{
+		"classic":   overlayChartStyleClassic,
+		"advantage": overlayChartStyleAdvantage,
+		"":          overlayChartStyleAdvantage,
+		"bar-chart": overlayChartStyleAdvantage,
+	} {
+		body, err := json.Marshal(map[string]any{"chartStyle": style})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if got := readOverlayLayout(path).ChartStyle; got != want {
+			t.Fatalf("chartStyle %q -> %q, want %q", style, got, want)
+		}
+	}
+	if got := normalizeOverlayLayout(OverlayLayout{}).ChartStyle; got != overlayChartStyleAdvantage {
+		t.Fatalf("normalize dropped default: %q", got)
+	}
+}
+
+func TestNormalizeLiveUILang(t *testing.T) {
+	if got := defaultLiveSettings().UILang; got != overlayLangAuto {
+		t.Fatalf("default uiLang = %q, want auto", got)
+	}
+	// An empty value means "never written", which must not force Chinese.
+	if got := normalizeLiveUILang(""); got != overlayLangAuto {
+		t.Fatalf("empty uiLang = %q, want auto", got)
+	}
+	for in, want := range map[string]string{
+		"auto":    overlayLangAuto,
+		"AUTO":    overlayLangAuto,
+		"zh-hans": overlayLangHans,
+		"zh":      overlayLangHans,
+		"zh-Hant": overlayLangHant,
+		"zh-TW":   overlayLangHant,
+		"ja":      overlayLangJA,
+		"jp":      overlayLangJA,
+		"en-US":   overlayLangEN,
+		"fr":      overlayLangAuto,
+	} {
+		if got := normalizeLiveUILang(in); got != want {
+			t.Fatalf("normalizeLiveUILang(%q) = %q, want %q", in, got, want)
+		}
+	}
+	s := defaultLiveSettings()
+	s.UILang = "ja"
+	if args := liveServerArgs(s, "server.ts", ""); !slices.Contains(args, "--ui-lang") ||
+		!slices.Contains(args, "ja") {
+		t.Fatalf("explicit uiLang not passed through: %q", args)
+	}
+}
+
+// The pill must trust the server verdict, because that is where lag, the frame
+// budget, upstream capture drops and the measured rate are combined. A green
+// "smooth" while the analysis trails the game is the bug this guards.
+func TestHealthOKKeepsServerVerdict(t *testing.T) {
+	sess := &liveSession{}
+	m := &LiveManager{state: liveRunning, session: sess}
+	var wire liveHealthzWire
+	body := `{
+		"clients": 1,
+		"health": {
+			"status": "dropping", "reason": "capture",
+			"lag_ms": 60, "process_ms": 40, "frame_budget_ms": 100,
+			"target_fps": 10, "fps_actual": 3.7,
+			"frames_total": 900, "last_frame_age_ms": 90,
+			"capture_dropped_frames": 13694, "capture_drops_recent": 250,
+			"queue_ms": 0, "dropped_frames": 0
+		},
+		"state": {
+			"active": true, "kills": 3, "deaths": 1,
+			"fps": 10, "lag_ms": 60, "process_ms": 40,
+			"dropped_frames": 0
+		}
+	}`
+	if err := json.Unmarshal([]byte(body), &wire); err != nil {
+		t.Fatal(err)
+	}
+	m.healthOK(sess, wire)
+	if m.health == nil {
+		t.Fatal("health not stored")
+	}
+	h := m.health
+	if h.Status != "dropping" || h.Reason != "capture" {
+		t.Fatalf("verdict dropped: %+v", h)
+	}
+	if h.FPSActual != 3.7 || h.FramesTotal != 900 || h.LastFrameAgeMs != 90 {
+		t.Fatalf("measured-rate fields dropped: %+v", h)
+	}
+	if h.CaptureDroppedFrames != 13694 || h.CaptureDropsRecent != 250 {
+		t.Fatalf("capture drops dropped: %+v", h)
+	}
+	if h.FrameBudgetMs != 100 {
+		t.Fatalf("frame budget dropped: %+v", h)
+	}
+}
+
+// A server that predates /healthz.health must not blank the pill.
+func TestHealthOKWithoutVerdictFallsBack(t *testing.T) {
+	sess := &liveSession{}
+	m := &LiveManager{state: liveRunning, session: sess}
+	var wire liveHealthzWire
+	body := `{"state":{"active":true,"fps":10,"lag_ms":120,"process_ms":40,"queue_ms":0,"dropped_frames":0}}`
+	if err := json.Unmarshal([]byte(body), &wire); err != nil {
+		t.Fatal(err)
+	}
+	m.healthOK(sess, wire)
+	if m.health == nil || m.health.Status != "" {
+		t.Fatalf("unexpected verdict on legacy payload: %+v", m.health)
+	}
+	if m.health.LagMs != 120 || m.health.ProcessMs != 40 {
+		t.Fatalf("legacy numbers lost: %+v", m.health)
 	}
 }
 
