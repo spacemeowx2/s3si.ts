@@ -31,6 +31,33 @@ Deno.test("feature map maps changed paths to impacted user features", async () =
   );
 });
 
+Deno.test("a native UI checkout uses native visual scenarios, not web DOM", async () => {
+  const root = new URL("..", import.meta.url).pathname.replace(
+    /^\/([A-Za-z]:)/,
+    "$1",
+  );
+  const native = await Deno.stat(join(root, "gui", "ui_app.go"))
+    .then(() => true)
+    .catch(() => false);
+  if (!native) return;
+  const fm = await loadFeatureMap();
+  const webGui = (fm.visualGate?.scenarios ?? []).filter((scenario) =>
+    scenario.kind === "gui"
+  );
+  assertEquals(
+    webGui,
+    [],
+    "native UI checkouts must render gui.* scenarios with ui.Tester (kind: native)",
+  );
+  const nativeScenarios = (fm.visualGate?.scenarios ?? []).filter((scenario) =>
+    scenario.kind === "native"
+  );
+  assert(
+    nativeScenarios.length > 0,
+    "native UI checkouts need at least one native visual scenario",
+  );
+});
+
 Deno.test("isSafeLivePath blocks traversal, absolute paths, and Windows drives", () => {
   assert(isSafeLivePath("video-analyzer/live_next/server.ts"));
   assert(isSafeLivePath("models.json"));

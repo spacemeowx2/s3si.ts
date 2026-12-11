@@ -1209,6 +1209,63 @@ async function captureBaseRef(
   }
 }
 
+/**
+ * A checkout has the native GUI when the Go view shell exists and the React
+ * renderer does not. The visual gate captures those screenshots with ui.Tester
+ * instead of a web page.
+ */
+async function hasNativeGui(targetDir: string): Promise<boolean> {
+  return await fileExists(join(targetDir, "gui", "ui_app.go")) &&
+    !(await fileExists(join(targetDir, "gui", "src", "App.tsx")));
+}
+
+/**
+ * Render every native visual scenario with go test -run TestNativeVisualGate.
+ * The Go side writes <id>.after.png into the screenshots directory; the
+ * manifest carries the same ids, states and viewports the FeatureMap lists.
+ */
+async function captureNativeScenarios(
+  targetDir: string,
+  outDir: string,
+  scenarios: VisualScenario[],
+): Promise<{ ok: boolean; error?: string }> {
+  const screenshots = join(outDir, "screenshots");
+  await Deno.mkdir(screenshots, { recursive: true });
+  const manifest = join(outDir, "native-visual-scenarios.json");
+  await Deno.writeTextFile(
+    manifest,
+    JSON.stringify(
+      scenarios
+        .filter((scenario) => scenario.kind === "native")
+        .map((scenario) => ({
+          id: scenario.id,
+          state: scenario.state,
+          width: scenario.viewport.width,
+          height: scenario.viewport.height,
+          featureId: scenario.featureId,
+        })),
+      null,
+      2,
+    ),
+  );
+  const res = await runCmd(
+    "go",
+    ["test", "-count=1", "-run", "^TestNativeVisualGate$", "./..."],
+    join(targetDir, "gui"),
+    {
+      S3SI_NATIVE_SHOT: screenshots,
+      S3SI_NATIVE_GATE: manifest,
+    },
+  );
+  if (res.ok) return { ok: true };
+  return {
+    ok: false,
+    error: `native screenshot capture failed: ${
+      (res.stderr || res.stdout).slice(-1600)
+    }`,
+  };
+}
+
 export async function runUiRegression(
   options: UiRegressionOptions = {},
 ): Promise<UiRegressionReport> {
@@ -1252,6 +1309,8 @@ export async function runUiRegression(
 
   const browserPath = options.browserPath ?? await findChromiumBinary();
   const captureOnly = options.captureOnly ?? false;
+  const nativeUI = await hasNativeGui(targetDir);
+  const baseRef = options.baseRef ?? "origin/main";
 
   let beforeSourceDir: string | undefined;
   if (!captureOnly && !options.noBase) {
@@ -1268,7 +1327,9 @@ export async function runUiRegression(
     }
   }
 
-  const guiError = await buildGuiIfNeeded(targetDir, options.buildGui ?? false);
+  const guiError = nativeUI
+    ? null
+    : await buildGuiIfNeeded(targetDir, options.buildGui ?? false);
   const overlayHtml = await Deno.readTextFile(
     join(targetDir, "video-analyzer", "live_next", "overlay.html"),
   ).catch(() => "");
@@ -1279,9 +1340,138 @@ export async function runUiRegression(
   let guiServer: { url: string; close: () => Promise<void> } | null = null;
   if (!guiError) guiServer = startDirServer(join(targetDir, "gui", "dist"));
 
+  let nativeCaptureError: string | undefined;
+  if (
+    nativeUI && gate.scenarios.some((scenario) => scenario.kind === "native")
+  ) {
+    const captured = await captureNativeScenarios(
+      targetDir,
+      outDir,
+      gate.scenarios,
+    );
+    if (!captured.ok) nativeCaptureError = captured.error;
+  }
+
   const scenarios: UiScenarioResult[] = [];
   try {
     for (const scenario of gate.scenarios) {
+      if (scenario.kind === "native") {
+        if (!nativeUI) {
+          scenarios.push({
+            id: scenario.id,
+            title: scenario.title,
+            featureId: scenario.featureId,
+            status: "skip",
+            durationMs: 0,
+            details:
+              "This checkout has the web renderer; no native UI to capture here.",
+            threshold: gate.threshold,
+            caption: scenario.caption,
+          });
+          continue;
+        }
+        if (nativeCaptureError) {
+          scenarios.push({
+            id: scenario.id,
+            title: scenario.title,
+            featureId: scenario.featureId,
+            status: "fail",
+            durationMs: 0,
+            details: nativeCaptureError,
+            threshold: gate.threshold,
+            caption: scenario.caption,
+          });
+          continue;
+        }
+        const afterPath = join(
+          outDir,
+          "screenshots",
+          `${scenario.id}.after.png`,
+        );
+        if (!(await fileExists(afterPath))) {
+          scenarios.push({
+            id: scenario.id,
+            title: scenario.title,
+            featureId: scenario.featureId,
+            status: "fail",
+            durationMs: 0,
+            details:
+              "The native view test did not write this scenario's screenshot.",
+            afterPath,
+            threshold: gate.threshold,
+            caption: scenario.caption,
+          });
+          continue;
+        }
+        const beforePath = beforeSourceDir
+          ? join(beforeSourceDir, `${scenario.id}.png`)
+          : undefined;
+        if (captureOnly || !beforePath || !(await fileExists(beforePath))) {
+          scenarios.push({
+            id: scenario.id,
+            title: scenario.title,
+            featureId: scenario.featureId,
+            status: "pass",
+            durationMs: 0,
+            details: captureOnly
+              ? "Captured a native UI screenshot for the baseline."
+              : `Native UI screenshot captured; ${baseRef} has no native UI to compare with.`,
+            afterPath,
+            threshold: gate.threshold,
+            caption: scenario.caption,
+          });
+          continue;
+        }
+        if (!browserPath) {
+          scenarios.push({
+            id: scenario.id,
+            title: scenario.title,
+            featureId: scenario.featureId,
+            status: "warn",
+            durationMs: 0,
+            details:
+              "A native baseline exists, but no Chromium binary is available for the pixel diff.",
+            afterPath,
+            threshold: gate.threshold,
+            caption: scenario.caption,
+          });
+          continue;
+        }
+        const page = await CdpPage.launch({
+          executablePath: browserPath,
+          width: scenario.viewport.width,
+          height: scenario.viewport.height,
+        });
+        try {
+          const comparison = await compareOrRecord(
+            page,
+            scenario,
+            afterPath,
+            outDir,
+            beforePath,
+            gate.threshold,
+            gate.channelTolerance ?? 12,
+            false,
+          );
+          scenarios.push({
+            id: scenario.id,
+            title: scenario.title,
+            featureId: scenario.featureId,
+            status: comparison.status,
+            durationMs: 0,
+            details: comparison.details,
+            afterPath,
+            beforePath: comparison.beforePath,
+            diffPath: comparison.diffPath,
+            diffRatio: comparison.diffRatio,
+            threshold: gate.threshold,
+            caption: scenario.caption,
+          });
+        } finally {
+          await page.close().catch(() => undefined);
+        }
+        continue;
+      }
       if (!browserPath) {
         scenarios.push({
           id: scenario.id,
