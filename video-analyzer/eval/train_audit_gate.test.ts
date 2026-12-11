@@ -2,12 +2,17 @@ import { assert, assertEquals, fail } from "../../dev_deps.ts";
 import { join } from "node:path";
 import {
   auditManifest,
+  buildModelManifest,
+  evaluateFiniteSmoke,
   parseDatasetManifest,
+  runEmitManifestCli,
   runTrainAuditCli,
+  runVerifyManifestCli,
   type TrainAuditResult,
   videoIdFromPath,
   writeAuditReport,
 } from "./train_audit_gate.ts";
+import { manifestPathForModel } from "../live_next/model_manifest.ts";
 
 const FIXTURES = new URL("./fixtures/train_audit/", import.meta.url);
 
@@ -258,5 +263,244 @@ Deno.test("writeAuditReport refuses a pass row that carries conflicts", async ()
     }
   } finally {
     await Deno.remove(dir, { recursive: true }).catch(() => undefined);
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Model artifact manifest signing / verification
+// ---------------------------------------------------------------------------
+
+const MANIFEST_INPUT = { width: 960, height: 576 } as const;
+
+async function cleanAudit(): Promise<TrainAuditResult> {
+  return auditManifest(await loadFixture("clean.json"));
+}
+
+Deno.test("emit-manifest builds a manifest only from a fully green audit chain", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "manifest-sign-" });
+  try {
+    const onnxPath = join(dir, "assist-yolo.onnx");
+    await Deno.writeTextFile(onnxPath, "fake-onnx-export");
+    const result = await buildModelManifest({
+      audit: await cleanAudit(),
+      report: await loadFixture("report_complete.json"),
+      smoke: { values: [0, 0.25, 1] },
+      onnxPath,
+      modelId: "assist-yolo-v4",
+      input: MANIFEST_INPUT,
+    });
+    assert(result.ok, JSON.stringify(result));
+    if (!result.ok) return;
+    assertEquals(result.manifest.schema_version, 1);
+    assertEquals(result.manifest.model_id, "assist-yolo-v4");
+    assertEquals(result.manifest.input.width, 960);
+    assertEquals(result.manifest.input.height, 576);
+    assertEquals(result.manifest.output.finite_smoke_passed, true);
+    assertEquals(result.manifest.audit.zero_leakage, true);
+    assertEquals(result.manifest.audit.audit_passed, true);
+    assertEquals(result.manifest.audit.holdout_precision, 0.94);
+    assertEquals(result.manifest.audit.holdout_recall, 0.91);
+    assertEquals(result.manifest.onnx_sha256.length, 64);
+    assertEquals(result.onnxSha256, result.manifest.onnx_sha256);
+    assertEquals(result.manifest.audit.train_video_ids_hash.length, 64);
+  } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => undefined);
+  }
+});
+
+Deno.test("emit-manifest rejects leakage, incomplete reports, low precision and NaN smoke", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "manifest-block-" });
+  try {
+    const onnxPath = join(dir, "assist-yolo.onnx");
+    await Deno.writeTextFile(onnxPath, "fake-onnx-export");
+    const complete = await loadFixture("report_complete.json");
+
+    const leak = await buildModelManifest({
+      audit: auditManifest(await loadFixture("leak_train_val.json")),
+      report: complete,
+      smoke: { values: [0, 1] },
+      onnxPath,
+      modelId: "assist-yolo-v4",
+      input: MANIFEST_INPUT,
+    });
+    assert(!leak.ok);
+    if (!leak.ok) {
+      assert(leak.issues.some((issue) => issue.code === "audit.not_passed"));
+      assert(leak.issues.some((issue) => issue.code === "audit.conflicts"));
+    }
+
+    const incomplete = await buildModelManifest({
+      audit: await cleanAudit(),
+      report: await loadFixture("report_incomplete.json"),
+      smoke: { values: [0, 1] },
+      onnxPath,
+      modelId: "assist-yolo-v4",
+      input: MANIFEST_INPUT,
+    });
+    assert(!incomplete.ok);
+    if (!incomplete.ok) {
+      assert(
+        incomplete.issues.some((issue) => issue.code === "report.inadmissible"),
+      );
+    }
+
+    const lowPrecision = await buildModelManifest({
+      audit: await cleanAudit(),
+      report: complete,
+      smoke: { values: [0, 1] },
+      onnxPath,
+      modelId: "assist-yolo-v4",
+      input: MANIFEST_INPUT,
+      minPrecision: 0.99,
+    });
+    assert(!lowPrecision.ok);
+    if (!lowPrecision.ok) {
+      assert(
+        lowPrecision.issues.some((issue) =>
+          issue.code === "report.precision_below_threshold"
+        ),
+      );
+    }
+
+    const nanSmoke = await buildModelManifest({
+      audit: await cleanAudit(),
+      report: complete,
+      smoke: { values: [0, Number.NaN, Number.POSITIVE_INFINITY] },
+      onnxPath,
+      modelId: "assist-yolo-v4",
+      input: MANIFEST_INPUT,
+    });
+    assert(!nanSmoke.ok);
+    if (!nanSmoke.ok) {
+      assert(
+        nanSmoke.issues.some((issue) => issue.code === "smoke.not_passed"),
+      );
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => undefined);
+  }
+});
+
+Deno.test("finite smoke accepts raw values or an explicit upstream verdict", () => {
+  assertEquals(evaluateFiniteSmoke({ values: [0, 1] }).passed, true);
+  assertEquals(evaluateFiniteSmoke({ data: [0, Number.NaN] }).passed, false);
+  assertEquals(
+    evaluateFiniteSmoke({ finite_smoke_passed: true }).passed,
+    true,
+  );
+  assertEquals(
+    evaluateFiniteSmoke({ finite_smoke_passed: false }).passed,
+    false,
+  );
+  assertEquals(evaluateFiniteSmoke({}).passed, false);
+});
+
+Deno.test("CLI signs, re-verifies and detects a tampered ONNX", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "manifest-cli-" });
+  try {
+    const auditPath = join(dir, "audit.json");
+    const reportPath = join(dir, "report.json");
+    const smokePath = join(dir, "smoke.json");
+    const onnxPath = join(dir, "assist-yolo.onnx");
+    await Deno.writeTextFile(auditPath, JSON.stringify(await cleanAudit()));
+    await Deno.writeTextFile(
+      reportPath,
+      JSON.stringify(await loadFixture("report_complete.json")),
+    );
+    await Deno.writeTextFile(smokePath, JSON.stringify({ values: [0, 1] }));
+    await Deno.writeTextFile(onnxPath, "fake-onnx-export");
+
+    const emit = await runEmitManifestCli([
+      "--audit",
+      auditPath,
+      "--report",
+      reportPath,
+      "--smoke",
+      smokePath,
+      "--onnx",
+      onnxPath,
+      "--model-id",
+      "assist-yolo-v4",
+      "--input-width",
+      "960",
+      "--input-height",
+      "576",
+    ]);
+    assertEquals(emit, 0);
+    const manifestPath = manifestPathForModel(onnxPath);
+    const manifest = JSON.parse(await Deno.readTextFile(manifestPath)) as {
+      input: { width: number; height: number };
+      output: { finite_smoke_passed: boolean };
+      audit: { zero_leakage: boolean; audit_passed: boolean };
+    };
+    assertEquals(manifest.input.width, 960);
+    assertEquals(manifest.output.finite_smoke_passed, true);
+    assertEquals(manifest.audit.zero_leakage, true);
+    assertEquals(manifest.audit.audit_passed, true);
+
+    assertEquals(
+      await runVerifyManifestCli([
+        "--manifest",
+        manifestPath,
+        "--onnx",
+        onnxPath,
+      ]),
+      0,
+    );
+
+    // A stale re-export no longer matches the signed bytes.
+    await Deno.writeTextFile(onnxPath, "different-onnx-export");
+    assertEquals(
+      await runVerifyManifestCli([
+        "--manifest",
+        manifestPath,
+        "--onnx",
+        onnxPath,
+      ]),
+      1,
+    );
+  } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => undefined);
+  }
+});
+
+Deno.test("CLI refuses a manifest outside the model directory", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "manifest-loc-" });
+  const other = await Deno.makeTempDir({ prefix: "manifest-other-" });
+  try {
+    const auditPath = join(dir, "audit.json");
+    const reportPath = join(dir, "report.json");
+    const smokePath = join(dir, "smoke.json");
+    const onnxPath = join(dir, "assist-yolo.onnx");
+    await Deno.writeTextFile(auditPath, JSON.stringify(await cleanAudit()));
+    await Deno.writeTextFile(
+      reportPath,
+      JSON.stringify(await loadFixture("report_complete.json")),
+    );
+    await Deno.writeTextFile(smokePath, JSON.stringify({ values: [0, 1] }));
+    await Deno.writeTextFile(onnxPath, "fake-onnx-export");
+
+    const code = await runEmitManifestCli([
+      "--audit",
+      auditPath,
+      "--report",
+      reportPath,
+      "--smoke",
+      smokePath,
+      "--onnx",
+      onnxPath,
+      "--out",
+      join(other, "assist-yolo.manifest.json"),
+      "--model-id",
+      "assist-yolo-v4",
+      "--input-width",
+      "960",
+      "--input-height",
+      "576",
+    ]);
+    assertEquals(code, 2);
+  } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => undefined);
+    await Deno.remove(other, { recursive: true }).catch(() => undefined);
   }
 });

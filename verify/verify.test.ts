@@ -5,6 +5,7 @@ function assert(cond: boolean, msg?: string): void {
   if (!cond) throw new Error(msg ?? "Assertion failed");
 }
 import {
+  auditModelLoadingSource,
   auditReactEffects,
   buildBackendTranslator,
   checkArchitectureBoundaries,
@@ -89,6 +90,41 @@ Deno.test("checkArchitectureBoundaries detects renderer -> node/backend boundary
   } finally {
     await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
   }
+});
+
+Deno.test("model loading guardrail forbids raw ONNX sessions", () => {
+  const bad = `const session = await ort.InferenceSession.create(path, opts);`;
+  const findings = auditModelLoadingSource(
+    "video-analyzer/live_next/new_detector.ts",
+    bad,
+  );
+  assertEquals(findings.length, 1);
+  assertEquals(findings[0].ruleId, "MODEL-MANIFEST-BYPASS");
+
+  const good = `
+    const loaded = await loadVerifiedModelManifest({ modelPath: path });
+    const session = await ort.InferenceSession.create(loaded.modelPath, opts);
+  `;
+  assertEquals(
+    auditModelLoadingSource(
+      "video-analyzer/live_next/new_detector.ts",
+      good,
+    ).length,
+    0,
+  );
+  // The manifest module itself is the loader, and legacy loaders are tracked
+  // in one explicit allowlist instead of silently bypassing the rule.
+  assertEquals(
+    auditModelLoadingSource(
+      "video-analyzer/live_next/model_manifest.ts",
+      bad,
+    ).length,
+    0,
+  );
+  assertEquals(
+    auditModelLoadingSource("video-analyzer/live_next/context.ts", bad).length,
+    0,
+  );
 });
 
 Deno.test("LiveManager BFS model check proves all 7 formal safety invariants", () => {

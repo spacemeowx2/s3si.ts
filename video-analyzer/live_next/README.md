@@ -265,6 +265,40 @@ File mode also serves the recording itself:
   ledger matched team truth exactly on m0810 (28/22) and m0643 (27/35); it is
   enabled by default in `server.ts` and opt-in via `--team` in `run_file.ts`.
 
+### Model artifact manifests (admission contract)
+
+Every new `.onnx` must ship with a sibling `<model>.manifest.json`. The runtime
+never loads a bare ONNX file: `loadVerifiedModelManifest()` verifies the pinned
+SHA-256, the declared input geometry, `zero_leakage`, `audit_passed` and
+`finite_smoke_passed` first. The assist detector reads its input size and
+preprocessing from the manifest, so a 960x576 (or any other) export no longer
+needs a code edit to the runtime.
+
+```sh
+# sign (only with a passing audit + complete report + finite smoke)
+deno task audit:train emit-manifest \
+  --audit artifacts/train-audit.json \
+  --report artifacts/eval-report.json \
+  --smoke artifacts/finite-smoke.json \
+  --onnx models/assist-yolo.onnx \
+  --model-id assist-yolo-v4 \
+  --input-width 960 --input-height 576
+
+# verify the manifest and the exact ONNX bytes
+deno task audit:train verify-manifest \
+  --manifest models/assist-yolo.manifest.json
+```
+
+The two-stage gate (`two_stage_gate.ts`) runs the HUD state machine and
+`enemy_death_gate` on every frame (L1), and only runs the YOLO detector (L2)
+inside an enemy-death / kill-feed activation window. `PipelineState.assist_l2`
+reports `l2_frames_evaluated / total_frames`, so the skipped-frame ratio is
+visible after a run. An output tensor containing NaN or ±Infinity throws a
+structured error instead of decoding to an empty detection set.
+
+Dev-only override: `S3SI_ALLOW_UNVERIFIED_MODEL=1` skips the admission checks
+for an unmanifested model. Never ship with it set.
+
 ## Checks
 
 ```sh

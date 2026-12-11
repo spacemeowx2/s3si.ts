@@ -16,6 +16,19 @@
  *   deno task audit:train --manifest video-analyzer/detect/data/meta.json
  */
 import { dirname, resolve } from "node:path";
+import { auditEvalReport } from "./eval_report.ts";
+import {
+  checkFiniteTensor,
+  fileSha256,
+  isManifestPathBesideModel,
+  loadVerifiedModelManifest,
+  manifestPathForModel,
+  MODEL_MANIFEST_DEFAULT_MIN_PRECISION,
+  type ModelManifest,
+  ModelManifestError,
+  parseModelManifest,
+  videoIdsHash,
+} from "../live_next/model_manifest.ts";
 
 export type SplitRole = "train" | "val" | "test" | "eval";
 export type AuditVerdict = "pass" | "fail" | "incomplete";
@@ -884,16 +897,608 @@ function flagValue(argv: string[], name: string): string | undefined {
   return index >= 0 ? argv[index + 1] : undefined;
 }
 
+// ---------------------------------------------------------------------------
+// Model Artifact Manifest signing / verification
+//
+// A manifest is only issued when every admission gate is green:
+//   1. the leakage audit passed and records zero train/hold-out overlap,
+//   2. the evaluation report is complete and admissible,
+//   3. hold-out precision clears the minimum threshold,
+//   4. the exported ONNX passed a non-NaN / non-Inf finite-value smoke test.
+// The ONNX bytes are hashed at signing time so a later stale copy cannot be
+// loaded under the same manifest.
+// ---------------------------------------------------------------------------
+
+export interface ManifestInputOptions {
+  width: number;
+  height: number;
+  channels?: number;
+  layout?: "nchw" | "nhwc";
+  color_space?: "rgb" | "bgr";
+  normalize?: {
+    scale?: number;
+    mean?: number[];
+    std?: number[];
+  };
+}
+
+export interface ManifestOutputOptions {
+  format?: "yolo-v8-attributes" | "yolo-v8-anchors" | "raw";
+  classes?: number;
+  min_confidence?: number;
+}
+
+export interface EmitManifestOptions {
+  /** Parsed `train_audit_gate` report. */
+  audit: unknown;
+  /** Parsed evaluation report (`metrics`, jitter, galleries). */
+  report: unknown;
+  /** Parsed finite smoke artifact. */
+  smoke: unknown;
+  onnxPath: string;
+  modelId: string;
+  task?: string;
+  input: ManifestInputOptions;
+  output?: ManifestOutputOptions;
+  minPrecision?: number;
+  gateVersion?: number;
+  splitStrategy?: string;
+}
+
+export interface ManifestIssue {
+  code: string;
+  message: string;
+}
+
+export type BuildManifestResult =
+  | { ok: true; manifest: ModelManifest; onnxSha256: string }
+  | { ok: false; issues: ManifestIssue[] };
+
+export interface FiniteSmokeResult {
+  passed: boolean;
+  checked: number;
+  issues: string[];
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : null;
+}
+
+function numericArray(raw: unknown): number[] | null {
+  if (!Array.isArray(raw)) return null;
+  const out: number[] = [];
+  for (const item of raw) {
+    if (typeof item !== "number") return null;
+    out.push(item);
+  }
+  return out;
+}
+
+/**
+ * Accept either a raw output dump (`values` / `data` / flattened `outputs`) or
+ * an explicit upstream verdict (`finite_smoke_passed: true`).  Anything else is
+ * not evidence and therefore does not pass.
+ */
+export function evaluateFiniteSmoke(raw: unknown): FiniteSmokeResult {
+  const record = recordOf(raw);
+  if (!record) {
+    return {
+      passed: false,
+      checked: 0,
+      issues: ["finite smoke artifact must be a JSON object"],
+    };
+  }
+  let values: number[] | null = null;
+  if (Array.isArray(record.values)) values = numericArray(record.values);
+  else if (Array.isArray(record.data)) values = numericArray(record.data);
+  else if (Array.isArray(record.outputs)) {
+    const flat: number[] = [];
+    for (const entry of record.outputs) {
+      const nested = numericArray(entry);
+      if (nested) flat.push(...nested);
+      else if (typeof entry === "number") flat.push(entry);
+      else {
+        flat.length = 0;
+        break;
+      }
+    }
+    values = flat.length > 0 ? flat : null;
+  }
+
+  if (values) {
+    if (values.length === 0) {
+      return {
+        passed: false,
+        checked: 0,
+        issues: ["finite smoke values array is empty"],
+      };
+    }
+    const check = checkFiniteTensor(values);
+    return {
+      passed: check.finite,
+      checked: check.total,
+      issues: check.finite ? [] : [
+        `finite smoke found ${check.nonFinite}/${check.total} non-finite output values`,
+      ],
+    };
+  }
+
+  if (typeof record.finite_smoke_passed === "boolean") {
+    return record.finite_smoke_passed
+      ? { passed: true, checked: 0, issues: [] }
+      : {
+        passed: false,
+        checked: 0,
+        issues: ["finite_smoke_passed is false"],
+      };
+  }
+  if (typeof record.passed === "boolean") {
+    return record.passed
+      ? { passed: true, checked: 0, issues: [] }
+      : { passed: false, checked: 0, issues: ["smoke passed is false"] };
+  }
+  return {
+    passed: false,
+    checked: 0,
+    issues: [
+      "finite smoke needs finite values (values/data/outputs) or an explicit finite_smoke_passed boolean",
+    ],
+  };
+}
+
+function splitVideos(
+  splits: Record<string, unknown>,
+  roles: readonly string[],
+): string[] {
+  const out: string[] = [];
+  for (const role of roles) {
+    const split = recordOf(splits[role]);
+    if (!split) continue;
+    const videos = split.videos;
+    if (!Array.isArray(videos)) continue;
+    for (const id of videos) {
+      if (typeof id === "string" && id.trim()) out.push(id.trim());
+    }
+  }
+  return out;
+}
+
+interface AuditEvidence {
+  trainIds: string[];
+  evalIds: string[];
+  zeroLeakage: boolean;
+  splitStrategy: string;
+}
+
+function readAuditEvidence(
+  raw: unknown,
+  issues: ManifestIssue[],
+): AuditEvidence | null {
+  const report = recordOf(raw);
+  if (!report) {
+    issues.push({
+      code: "audit.invalid",
+      message: "leakage audit report must be a JSON object",
+    });
+    return null;
+  }
+  if (report.verdict !== "pass" || report.exit_code !== 0) {
+    issues.push({
+      code: "audit.not_passed",
+      message: `leakage audit verdict is ${String(report.verdict)} (exit ${
+        String(report.exit_code)
+      }); a manifest needs a passing audit`,
+    });
+  }
+  const conflicts = Array.isArray(report.conflicts) ? report.conflicts : [];
+  if (conflicts.length > 0) {
+    issues.push({
+      code: "audit.conflicts",
+      message:
+        `leakage audit records ${conflicts.length} recording conflict(s)`,
+    });
+  }
+  const foldConflicts = Array.isArray(report.fold_conflicts)
+    ? report.fold_conflicts
+    : [];
+  if (
+    foldConflicts.some((entry) => recordOf(entry)?.severity === "leak")
+  ) {
+    issues.push({
+      code: "audit.fold_conflicts",
+      message: "leakage audit records a K-fold hold-out leak",
+    });
+  }
+
+  const splits = recordOf(report.splits) ?? {};
+  const trainIds = splitVideos(splits, ["train"]);
+  const evalIds = splitVideos(splits, ["val", "test", "eval"]);
+  if (trainIds.length === 0) {
+    issues.push({
+      code: "audit.train_missing",
+      message: "leakage audit has no train recording ids",
+    });
+  }
+  if (evalIds.length === 0) {
+    issues.push({
+      code: "audit.eval_missing",
+      message: "leakage audit has no held-out recording ids",
+    });
+  }
+  const evalSet = new Set(evalIds);
+  const overlap = trainIds.filter((id) => evalSet.has(id));
+  const zeroLeakage = conflicts.length === 0 &&
+    overlap.length === 0 &&
+    report.verdict === "pass";
+  if (!zeroLeakage) {
+    issues.push({
+      code: "audit.zero_leakage",
+      message: overlap.length > 0
+        ? `train recordings also appear in hold-out: ${overlap.join(", ")}`
+        : "leakage audit did not prove zero leakage",
+    });
+  }
+
+  const folds = Array.isArray(report.folds) ? report.folds : [];
+  return {
+    trainIds,
+    evalIds,
+    zeroLeakage,
+    splitStrategy: folds.length > 0 ? "recording-kfold" : "recording-holdout",
+  };
+}
+
+/**
+ * Build (but do not write) an admissible manifest.  Never throws for a red
+ * gate: the caller gets every blocking issue at once.
+ */
+export async function buildModelManifest(
+  options: EmitManifestOptions,
+): Promise<BuildManifestResult> {
+  const issues: ManifestIssue[] = [];
+  const minPrecision = options.minPrecision ??
+    MODEL_MANIFEST_DEFAULT_MIN_PRECISION;
+  if (!(minPrecision >= 0 && minPrecision <= 1)) {
+    issues.push({
+      code: "threshold.invalid",
+      message: `min precision must be in [0, 1], got ${minPrecision}`,
+    });
+  }
+
+  const audit = readAuditEvidence(options.audit, issues);
+  const evalAudit = await auditEvalReport(options.report);
+  if (!evalAudit.admissible || evalAudit.verdict !== "pass") {
+    issues.push({
+      code: "report.inadmissible",
+      message:
+        `evaluation report is not admissible (verdict ${evalAudit.verdict}); ` +
+        evalAudit.issues.map((entry) => entry.code).join(", "),
+    });
+  }
+  if (evalAudit.precision === null) {
+    issues.push({
+      code: "report.precision_missing",
+      message: "evaluation report has no hold-out precision",
+    });
+  } else if (evalAudit.precision < minPrecision) {
+    issues.push({
+      code: "report.precision_below_threshold",
+      message:
+        `hold-out precision ${evalAudit.precision} is below the ${minPrecision} threshold`,
+    });
+  }
+  if (evalAudit.recall === null) {
+    issues.push({
+      code: "report.recall_missing",
+      message: "evaluation report has no hold-out recall",
+    });
+  }
+
+  const smoke = evaluateFiniteSmoke(options.smoke);
+  if (!smoke.passed) {
+    issues.push({
+      code: "smoke.not_passed",
+      message: smoke.issues.join("; "),
+    });
+  }
+
+  if (issues.length > 0 || !audit) return { ok: false, issues };
+
+  let onnxSha256: string;
+  try {
+    onnxSha256 = await fileSha256(options.onnxPath);
+  } catch (error) {
+    issues.push({
+      code: "onnx.unreadable",
+      message: error instanceof Error ? error.message : String(error),
+    });
+    return { ok: false, issues };
+  }
+
+  const input = options.input;
+  const output = options.output ?? {};
+  const channels = input.channels ?? 3;
+  const raw: ModelManifest = {
+    schema_version: 1,
+    model_id: options.modelId,
+    task: options.task ?? "assist-marker",
+    onnx_sha256: onnxSha256,
+    input: {
+      width: input.width,
+      height: input.height,
+      channels,
+      layout: input.layout ?? "nchw",
+      color_space: input.color_space ?? "rgb",
+      normalize: {
+        scale: input.normalize?.scale ?? 1 / 255,
+        mean: input.normalize?.mean ??
+          Array.from({ length: channels }, () => 0),
+        std: input.normalize?.std ?? Array.from({ length: channels }, () => 1),
+      },
+    },
+    output: {
+      format: output.format ?? "yolo-v8-attributes",
+      classes: output.classes ?? 2,
+      min_confidence: output.min_confidence ?? 0.35,
+      finite_smoke_passed: true,
+    },
+    audit: {
+      gate_version: options.gateVersion ?? 1,
+      train_video_ids_hash: await videoIdsHash(audit.trainIds),
+      eval_video_ids_hash: await videoIdsHash(audit.evalIds),
+      zero_leakage: true,
+      split_strategy: options.splitStrategy ?? audit.splitStrategy,
+      holdout_precision: evalAudit.precision ?? 0,
+      holdout_recall: evalAudit.recall ?? 0,
+      audit_passed: true,
+    },
+  };
+  try {
+    return {
+      ok: true,
+      manifest: parseModelManifest(raw),
+      onnxSha256,
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      issues: [{
+        code: "manifest.invalid",
+        message: error instanceof Error ? error.message : String(error),
+      }],
+    };
+  }
+}
+
+async function readJson(path: string, label: string): Promise<unknown> {
+  const text = await Deno.readTextFile(path);
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    throw new ManifestAuditInputError(
+      `${label} ${path}: invalid JSON (${
+        error instanceof Error ? error.message : String(error)
+      })`,
+    );
+  }
+}
+
 function usage(): string {
   return [
     "Train audit gate — reject recording-level train/eval leakage.",
     "",
     "Usage:",
     "  deno run -A video-analyzer/eval/train_audit_gate.ts --manifest <path> [--out <path>] [--json]",
+    "  deno run -A video-analyzer/eval/train_audit_gate.ts emit-manifest --audit <report.json> --report <eval.json> --smoke <smoke.json> --onnx <model.onnx> --model-id <id> --input-width <w> --input-height <h> [--out <model.manifest.json>] [--min-precision 0.8]",
+    "  deno run -A video-analyzer/eval/train_audit_gate.ts verify-manifest --manifest <model.manifest.json> [--onnx <model.onnx>]",
     "",
     "The manifest may declare `splits` or recording-level `folds`.",
-    "Exit codes: 0 pass, 1 leakage, 2 incomplete/invalid input.",
+    "Exit codes: 0 pass, 1 leakage / admission failure, 2 incomplete/invalid input.",
   ].join("\n");
+}
+
+function flagNumber(
+  argv: string[],
+  name: string,
+): number | undefined {
+  const raw = flagValue(argv, name);
+  if (raw === undefined) return undefined;
+  const value = Number(raw);
+  return Number.isFinite(value) ? value : Number.NaN;
+}
+
+function inputOptionsFromFlags(
+  argv: string[],
+  issues: ManifestIssue[],
+): ManifestInputOptions {
+  const width = flagNumber(argv, "--input-width");
+  const height = flagNumber(argv, "--input-height");
+  if (width === undefined) {
+    issues.push({
+      code: "input.width_missing",
+      message: "--input-width is required (no hard-coded resolution)",
+    });
+  } else if (!Number.isInteger(width) || width < 8) {
+    issues.push({
+      code: "input.width_invalid",
+      message: "--input-width must be an integer >= 8",
+    });
+  }
+  if (height === undefined) {
+    issues.push({
+      code: "input.height_missing",
+      message: "--input-height is required (no hard-coded resolution)",
+    });
+  } else if (!Number.isInteger(height) || height < 8) {
+    issues.push({
+      code: "input.height_invalid",
+      message: "--input-height must be an integer >= 8",
+    });
+  }
+  const channels = flagNumber(argv, "--channels");
+  return {
+    width: width ?? 0,
+    height: height ?? 0,
+    channels: channels === undefined ? 3 : channels,
+    layout: flagValue(argv, "--layout") === "nhwc" ? "nhwc" : "nchw",
+    color_space: flagValue(argv, "--color-space") === "bgr" ? "bgr" : "rgb",
+  };
+}
+
+/** `emit-manifest`: sign a manifest from green audit/report/smoke artifacts. */
+export async function runEmitManifestCli(argv: string[]): Promise<number> {
+  const issues: ManifestIssue[] = [];
+  const auditPath = flagValue(argv, "--audit");
+  const reportPath = flagValue(argv, "--report");
+  const smokePath = flagValue(argv, "--smoke");
+  const onnxPath = flagValue(argv, "--onnx");
+  const modelId = flagValue(argv, "--model-id");
+  if (!auditPath || !reportPath || !smokePath || !onnxPath) {
+    console.error(usage());
+    return 2;
+  }
+  if (!modelId) {
+    issues.push({
+      code: "model_id.missing",
+      message: "--model-id is required",
+    });
+  }
+  const input = inputOptionsFromFlags(argv, issues);
+  const outPath = flagValue(argv, "--out") ?? manifestPathForModel(onnxPath);
+  if (!isManifestPathBesideModel(onnxPath, outPath)) {
+    issues.push({
+      code: "manifest.location",
+      message:
+        `manifest must live beside the model as <model>.manifest.json: ${outPath}`,
+    });
+  }
+  if (issues.length > 0) {
+    for (const issue of issues) {
+      console.error(`[${issue.code}] ${issue.message}`);
+    }
+    return 2;
+  }
+
+  let audit: unknown;
+  let report: unknown;
+  let smoke: unknown;
+  try {
+    audit = await readJson(auditPath, "audit report");
+    report = await readJson(reportPath, "eval report");
+    smoke = await readJson(smokePath, "finite smoke");
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    return 2;
+  }
+
+  const minPrecision = flagNumber(argv, "--min-precision");
+  if (Number.isNaN(minPrecision)) {
+    console.error("--min-precision must be a number");
+    return 2;
+  }
+  const result = await buildModelManifest({
+    audit,
+    report,
+    smoke,
+    onnxPath,
+    modelId: modelId ?? "",
+    task: flagValue(argv, "--task") ?? "assist-marker",
+    input,
+    output: {
+      format: (flagValue(argv, "--output-format") as
+        | "yolo-v8-attributes"
+        | "yolo-v8-anchors"
+        | "raw"
+        | undefined) ?? "yolo-v8-attributes",
+      classes: flagNumber(argv, "--classes") ?? 2,
+      min_confidence: flagNumber(argv, "--min-confidence") ?? 0.35,
+    },
+    minPrecision,
+    gateVersion: flagNumber(argv, "--gate-version") ?? 1,
+    splitStrategy: flagValue(argv, "--split-strategy"),
+  });
+  if (!result.ok) {
+    for (const issue of result.issues) {
+      console.error(`[${issue.code}] ${issue.message}`);
+    }
+    return 1;
+  }
+
+  await Deno.writeTextFile(
+    outPath,
+    JSON.stringify(result.manifest, null, 2) + "\n",
+  );
+  // Re-read through the runtime loader: signing and admission must agree.
+  try {
+    await loadVerifiedModelManifest({
+      modelPath: onnxPath,
+      manifestPath: outPath,
+    });
+  } catch (error) {
+    console.error(
+      `[verify.failed] ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+    return 1;
+  }
+  console.log(
+    `manifest written: ${outPath} (sha256 ${result.onnxSha256})`,
+  );
+  return 0;
+}
+
+/** `verify-manifest`: check a manifest and the ONNX bytes it pins. */
+export async function runVerifyManifestCli(argv: string[]): Promise<number> {
+  const manifestPath = flagValue(argv, "--manifest");
+  if (!manifestPath) {
+    console.error(usage());
+    return 2;
+  }
+  let onnxPath = flagValue(argv, "--onnx");
+  if (!onnxPath && manifestPath.endsWith(".manifest.json")) {
+    onnxPath = `${manifestPath.slice(0, -".manifest.json".length)}.onnx`;
+  }
+  if (!onnxPath) {
+    console.error("--onnx is required when the manifest name is ambiguous");
+    return 2;
+  }
+  try {
+    const loaded = await loadVerifiedModelManifest({
+      modelPath: onnxPath,
+      manifestPath,
+    });
+    const manifest = loaded.manifest;
+    if (argv.includes("--json")) {
+      console.log(JSON.stringify(
+        {
+          ok: true,
+          manifest_path: loaded.manifestPath,
+          onnx_path: loaded.modelPath,
+          onnx_sha256: loaded.onnxSha256,
+          model_id: manifest?.model_id,
+          input: manifest?.input,
+        },
+        null,
+        2,
+      ));
+    } else {
+      console.log(
+        `manifest OK: ${loaded.manifestPath} (${manifest?.model_id}, ` +
+          `${manifest?.input.width}x${manifest?.input.height})`,
+      );
+    }
+    return 0;
+  } catch (error) {
+    if (error instanceof ModelManifestError) {
+      console.error(`[${error.code}] ${error.message}`);
+      return 1;
+    }
+    console.error(error instanceof Error ? error.message : String(error));
+    return 2;
+  }
 }
 
 /** Testable CLI entry point. Returns the exit code instead of exiting. */
@@ -901,6 +1506,12 @@ export async function runTrainAuditCli(argv: string[]): Promise<number> {
   if (argv.includes("--help") || argv.includes("-h")) {
     console.log(usage());
     return 0;
+  }
+  if (argv[0] === "emit-manifest") {
+    return await runEmitManifestCli(argv.slice(1));
+  }
+  if (argv[0] === "verify-manifest") {
+    return await runVerifyManifestCli(argv.slice(1));
   }
   const manifestPath = flagValue(argv, "--manifest") ??
     flagValue(argv, "--folds");
