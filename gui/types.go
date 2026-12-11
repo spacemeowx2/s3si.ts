@@ -274,6 +274,115 @@ type LiveSettings struct {
 	// LanToken is the short per-install secret embedded in the scan URL. It is
 	// only enforced for non-loopback peers, so the OBS overlay is unaffected.
 	LanToken string `json:"lanToken"`
+	// ExperienceProgramConsent is the explicit three-state choice:
+	// "unset" (ask on next launch), "accepted" (anonymous accuracy reports
+	// may be sent automatically when a mismatch is detected), or "declined"
+	// (never send automatically; explicit single-match feedback still works).
+	ExperienceProgramConsent string `json:"experienceProgramConsent"`
+	// RecordingDir is an optional local folder of gameplay recordings. When
+	// set, a finished match is paired with the overlapping file and written to
+	// match-bundles/<sample_id>.json for offline replay.
+	RecordingDir string `json:"recordingDir"`
+}
+
+// MatchCounts is the slice of a battle the live pipeline actually recognizes.
+// Specials and paint are intentionally absent: the overlay does not count
+// them, and a missing value must not look like a zero.
+type MatchCounts struct {
+	Kills   int `json:"kills"`
+	Deaths  int `json:"deaths"`
+	Assists int `json:"assists"`
+}
+
+// MatchTruth is the SplatNet battle record aligned to a recent match.
+type MatchTruth struct {
+	BattleID string `json:"battleId"`
+	PlayedAt string `json:"playedAt"`
+	Mode     string `json:"mode"`
+	Rule     string `json:"rule"`
+	Stage    string `json:"stage"`
+	Weapon   string `json:"weapon"`
+	Result   string `json:"result"`
+	Duration int    `json:"duration"`
+	Kills    int    `json:"kills"`
+	Deaths   int    `json:"deaths"`
+	Assists  int    `json:"assists"`
+	Specials int    `json:"specials"`
+}
+
+// MatchFieldDiff is one recognized-vs-truth count. Match is true when the two
+// agree exactly, so the renderer can color agreement without re-deriving it.
+type MatchFieldDiff struct {
+	Field string `json:"field"` // kills | deaths | assists
+	Local int    `json:"local"`
+	Truth int    `json:"truth"`
+	Delta int    `json:"delta"`
+	Match bool   `json:"match"`
+}
+
+// MatchEvent is one sparse counter change in battle seconds. It is the
+// desensitized timeline sent with experience-program reports and stored in the
+// local bundle.
+type MatchEvent struct {
+	T       float64 `json:"t"`
+	Kind    string  `json:"kind"` // kill | death | assist
+	Kills   int     `json:"kills"`
+	Deaths  int     `json:"deaths"`
+	Assists int     `json:"assists"`
+}
+
+// RecordingRef points at the local recording paired with a match.
+type RecordingRef struct {
+	Path           string  `json:"path"`
+	FileName       string  `json:"fileName"`
+	StartOffsetSec float64 `json:"startOffsetSec"`
+	EndOffsetSec   float64 `json:"endOffsetSec"`
+	DurationSec    float64 `json:"durationSec"`
+}
+
+// RecentMatch is one finished live battle shown in the Live tab. It is
+// persisted locally; nothing here is uploaded except the whitelisted
+// telemetry/feedback fields built from it.
+type RecentMatch struct {
+	SampleID   string           `json:"sampleId"`
+	StartedAt  string           `json:"startedAt"`
+	EndedAt    string           `json:"endedAt"`
+	BattleID   int              `json:"battleId"`
+	Recognized MatchCounts      `json:"recognized"`
+	TeamKills  int              `json:"teamKills"`
+	TeamDeaths int              `json:"teamDeaths"`
+	SourceKind string           `json:"sourceKind"`
+	Events     []MatchEvent     `json:"events"`
+	Truth      *MatchTruth      `json:"truth"`
+	Diffs      []MatchFieldDiff `json:"diffs"`
+	AlignNote  string           `json:"alignNote"`
+	Recording  *RecordingRef    `json:"recording"`
+	Telemetry  string           `json:"telemetry"` // pending|sent|exact|unset|declined|unconfigured|error
+	FeedbackAt string           `json:"feedbackAt"`
+}
+
+// MatchDataSettings is the Settings → experience program slice. It is stored
+// in live.json, next to the other live preferences. The receiver endpoint is
+// intentionally not user-editable; S3SI_SHARE_ENDPOINT overrides it for
+// development.
+type MatchDataSettings struct {
+	ExperienceProgramConsent string `json:"experienceProgramConsent"`
+	RecordingDir             string `json:"recordingDir"`
+}
+
+// MatchFeedbackInput is what the one-click "not accurate" dialog submits.
+type MatchFeedbackInput struct {
+	SampleID     string   `json:"sampleId"`
+	Reasons      []string `json:"reasons"`
+	Note         string   `json:"note"`
+	VodURL       string   `json:"vodUrl"`
+	VodTimestamp string   `json:"vodTimestamp"`
+}
+
+// MatchFeedbackResult reports where the report went without echoing secrets.
+type MatchFeedbackResult struct {
+	SampleID string `json:"sampleId"`
+	Status   string `json:"status"` // stored | duplicate
 }
 
 // OverlayModuleLayout is one overlay panel's offset, scale and visibility.

@@ -34,6 +34,7 @@ import { ShortcutsDialog } from "./components/ShortcutsDialog";
 import { EXPORTERS, profileStatus, type Tab, type Toast } from "./profiles/model";
 import { Overview } from "./profiles/Overview";
 import { ProfileSettings } from "./profiles/ProfileSettings";
+import { ExperienceProgramDialog } from "./profiles/ExperienceProgramDialog";
 import { DiagnosticsDialog } from "./profiles/DiagnosticsDialog";
 import { BattleDetailDialog } from "./profiles/BattleDetailDialog";
 import { HistoryTab } from "./profiles/HistoryTab";
@@ -84,6 +85,7 @@ export default function App() {
   const [deleteBusy, setDeleteBusy] = useState(false);
 
   const [updateOpen, setUpdateOpen] = useState(false);
+  const [experiencePrompt, setExperiencePrompt] = useState(false);
   const updateRef = useRef<HTMLDivElement | null>(null);
 
   const contentRef = useRef<HTMLDivElement | null>(null);
@@ -221,6 +223,17 @@ export default function App() {
       setLiveStatus(await S3SI.liveStatus());
     } catch {
       // The live page reports its own errors.
+    }
+  });
+
+  useMountTask(async (signal) => {
+    try {
+      const settings = await S3SI.matchDataSettings();
+      if (!signal.aborted && settings.experienceProgramConsent === "unset") {
+        setExperiencePrompt(true);
+      }
+    } catch {
+      // Settings are optional at boot; the prompt can appear next launch.
     }
   });
 
@@ -731,7 +744,12 @@ export default function App() {
 
         <main className="main">
           {view === "live" ? (
-            <LivePage status={liveStatus} notify={notify} scrollRef={liveScrollRef} />
+            <LivePage
+              status={liveStatus}
+              notify={notify}
+              scrollRef={liveScrollRef}
+              onOpenSettings={() => setUpdateOpen(true)}
+            />
           ) : !profilesLoaded ? (
             <div className="empty-state loading-state">
               <Spinner size={24} />
@@ -955,6 +973,13 @@ export default function App() {
           )}
         </main>
       </div>
+
+      {experiencePrompt ? (
+        <ExperienceProgramDialog
+          notify={notify}
+          onDone={() => setExperiencePrompt(false)}
+        />
+      ) : null}
 
       {creating ? (
         <CreateProfileDialog

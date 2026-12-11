@@ -1,1 +1,1 @@
-export { assertEquals, fail } from "jsr:@std/assert";
+export { assert, assertEquals, fail } from "jsr:@std/assert";

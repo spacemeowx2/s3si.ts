@@ -1,5 +1,11 @@
 import { useState, type RefObject } from "react";
-import { S3SI, type AppInfo, type RuntimeView, type UpdateInfo } from "../mygo";
+import {
+  S3SI,
+  type AppInfo,
+  type MatchDataSettings,
+  type RuntimeView,
+  type UpdateInfo,
+} from "../mygo";
 import {
   getLanguage,
   isLanguagePreference,
@@ -11,6 +17,7 @@ import {
   type TKey,
 } from "../i18n";
 import { cls, errText } from "../utils/format";
+import { useMountTask } from "../framework/hooks";
 import { Icon } from "../components/icons";
 import { Modal, Spinner, Toggle } from "../components/ui";
 import { Select } from "../components/select";
@@ -52,6 +59,20 @@ export function UpdateDialog({
   );
   const [languageBusy, setLanguageBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [matchData, setMatchData] = useState<MatchDataSettings>({
+    experienceProgramConsent: "unset",
+    recordingDir: "",
+  });
+  const [matchSaving, setMatchSaving] = useState(false);
+
+  useMountTask(async (signal) => {
+    try {
+      const saved = await S3SI.matchDataSettings();
+      if (!signal.aborted) setMatchData(saved);
+    } catch {
+      // The section keeps its safe defaults when live.json is unreadable.
+    }
+  });
 
   const changeLanguage = async (value: string) => {
     if (!isLanguagePreference(value)) return;
@@ -86,6 +107,29 @@ export function UpdateDialog({
       notify("error", errText(err));
     } finally {
       setLoginModeBusy(false);
+    }
+  };
+
+  const saveMatchData = async () => {
+    setMatchSaving(true);
+    try {
+      const saved = await S3SI.saveMatchDataSettings(matchData);
+      setMatchData(saved);
+      notify("success", t("update.settingsSaved"));
+    } catch (err) {
+      notify("error", errText(err));
+    } finally {
+      setMatchSaving(false);
+    }
+  };
+
+  const pickRecordingDir = async () => {
+    try {
+      const dir = await S3SI.pickRecordingDir();
+      if (dir) setMatchData((current) => ({ ...current, recordingDir: dir }));
+    } catch (err) {
+      const message = errText(err);
+      if (!/取消|cancel/i.test(message)) notify("error", message);
     }
   };
 
@@ -216,6 +260,64 @@ export function UpdateDialog({
               />
               <small>{t("update.languageHint")}</small>
             </div>
+          </div>
+        </section>
+
+        <section className="card update-section match-data-settings">
+          <h3>{t("settings.matchData.title")}</h3>
+          <p className="card-hint">{t("settings.matchData.hint")}</p>
+          <div className="form-grid">
+            <div className="field">
+              <span>{t("settings.matchData.telemetry")}</span>
+              <div className="switch-row">
+                <Toggle
+                  checked={matchData.experienceProgramConsent === "accepted"}
+                  onChange={(value) =>
+                    setMatchData((current) => ({
+                      ...current,
+                      experienceProgramConsent: value ? "accepted" : "declined",
+                    }))
+                  }
+                  label={t("settings.matchData.telemetry")}
+                />
+                <small>
+                  {matchData.experienceProgramConsent === "accepted"
+                    ? t("settings.matchData.telemetryOn")
+                    : t("settings.matchData.telemetryOff")}
+                </small>
+              </div>
+            </div>
+            <div className="field">
+              <span>{t("settings.matchData.recordingDir")}</span>
+              <div className="live-input-row">
+                <input
+                  type="text"
+                  value={matchData.recordingDir}
+                  onChange={(event) =>
+                    setMatchData((current) => ({ ...current, recordingDir: event.target.value }))
+                  }
+                  placeholder="~/Videos/Splatoon"
+                  spellCheck={false}
+                />
+                <button type="button" className="btn small" onClick={() => void pickRecordingDir()}>
+                  <Icon name="folder" size={15} />
+                  {t("settings.matchData.pickDir")}
+                </button>
+              </div>
+              <small>{t("settings.matchData.recordingDirHint")}</small>
+            </div>
+          </div>
+          <p className="card-hint">{t("settings.matchData.privacy")}</p>
+          <div className="form-actions">
+            <button
+              type="button"
+              className="btn small primary"
+              onClick={() => void saveMatchData()}
+              disabled={matchSaving}
+            >
+              {matchSaving ? <Spinner size={14} /> : <Icon name="check" size={15} />}
+              {t("common.save")}
+            </button>
           </div>
         </section>
 

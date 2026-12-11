@@ -70,6 +70,10 @@ func defaultLiveSettings() LiveSettings {
 		LLMUrl:     "http://127.0.0.1:3425/v1/chat/completions",
 		LLMModel:   "auto/glm-5.3-flash",
 		Realtime:   true,
+		// New installs and upgrades start "unset": the GUI asks once before
+		// any automatic accuracy report. A decline keeps automatic uploads off
+		// while explicit single-match feedback stays available.
+		ExperienceProgramConsent: experienceConsentUnset,
 	}
 }
 
@@ -103,6 +107,8 @@ func normalizeLiveSettings(in LiveSettings) LiveSettings {
 	in.LanIP = strings.TrimSpace(in.LanIP)
 	in.LanToken = strings.TrimSpace(in.LanToken)
 	in = ensureLanToken(in)
+	in.ExperienceProgramConsent = normalizeExperienceConsent(in.ExperienceProgramConsent)
+	in.RecordingDir = strings.Trim(strings.TrimSpace(in.RecordingDir), "\"")
 	if in.OffsetX < -400 {
 		in.OffsetX = -400
 	}
@@ -185,6 +191,16 @@ type LiveManager struct {
 	lanMu       sync.Mutex
 	lanIPsCache []string
 	lanIPsAt    time.Time
+
+	matches     matchStore
+	matchMu     sync.Mutex
+	matchActive bool
+	matchStart  time.Time
+	matchBattle int
+	matchEvents []MatchEvent
+	matchLast   MatchCounts
+
+	recordingTried map[string]bool
 }
 
 func NewLiveManager(c *Core) *LiveManager {
@@ -398,6 +414,7 @@ func (m *LiveManager) liveScript() string {
 // start-on-launch gets the same asynchronous startup the button uses.
 func (m *LiveManager) Init() {
 	m.loadSettings()
+	m.matches.load(m.matchesPath())
 	m.refreshModels()
 	m.broadcast()
 	if m.Settings().StartOnLaunch {
@@ -1781,6 +1798,9 @@ func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
 		m.mu.Unlock()
 		return
 	}
+	prev := m.health
+	started := prev != nil && !prev.Active && h.Active
+	ended := prev != nil && prev.Active && !h.Active
 	m.health = h
 	m.clients = wire.Clients
 	m.mode = wire.Mode
@@ -1790,7 +1810,19 @@ func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
 		m.state = liveRunning
 		m.message = ""
 	}
+	if h.Active {
+		m.trackMatchLocked(h, started)
+	}
+	var finished *RecentMatch
+	if ended {
+		// Use the last active snapshot: the payload that turned Active off is
+		// usually the idle reset (all counters zero).
+		finished = m.finishMatchLocked(*prev)
+	}
 	m.mu.Unlock()
+	if finished != nil {
+		go m.recordMatch(*finished)
+	}
 	m.broadcast()
 }
 

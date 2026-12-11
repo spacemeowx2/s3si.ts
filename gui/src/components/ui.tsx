@@ -89,20 +89,28 @@ export function Modal({
   children,
   onClose,
   wide,
+  closable = true,
 }: {
   title: string;
   subtitle?: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  /** First-run consent needs an explicit choice, not a backdrop dismissal. */
+  closable?: boolean;
 }) {
-  useWindowKey("Escape", onClose);
+  useWindowKey("Escape", () => {
+    if (closable) onClose();
+  });
   const panelRef = useRef<HTMLDivElement | null>(null);
   const titleId = useId();
   useFocusTrap(panelRef, true);
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div
+      className="modal-backdrop"
+      onMouseDown={(e) => closable && e.target === e.currentTarget && onClose()}
+    >
       <div
         ref={panelRef}
         className={cls("modal", wide && "modal-wide")}
@@ -116,9 +124,11 @@ export function Modal({
             <h2 id={titleId}>{title}</h2>
             {subtitle ? <p>{subtitle}</p> : null}
           </div>
-          <button type="button" className="icon-btn" onClick={onClose} aria-label={t("common.close")}>
-            <Icon name="x" />
-          </button>
+          {closable ? (
+            <button type="button" className="icon-btn" onClick={onClose} aria-label={t("common.close")}>
+              <Icon name="x" />
+            </button>
+          ) : null}
         </header>
         <div className="modal-body">{children}</div>
       </div>

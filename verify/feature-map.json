@@ -320,6 +320,48 @@
         "static:deno-lint",
         "self:verify"
       ]
+    },
+    {
+      "id": "gui.match-feedback",
+      "title": "Ground-truth alignment, anonymous telemetry & feedback loop",
+      "userFacingName": "Recent Matches, One-click Feedback & Match Bundles",
+      "area": "gui",
+      "ownerPaths": [
+        "gui/live_feedback.go",
+        "gui/live_feedback_test.go",
+        "gui/src/live/RecentMatchesCard.tsx",
+        "gui/src/profiles/UpdateDialog.tsx",
+        "src/ground_truth/",
+        "scripts/pull_feedback_vods.ts",
+        "share-receiver-worker/"
+      ],
+      "description": "The live pipeline records each finished battle, aligns it with the SplatNet record exported for the same account, and shows recognized vs actual K/A/D in the Live tab. A one-time experience-program consent asks before any automatic upload; accepted consent auto-reports only mismatches, declined consent never auto-uploads but still allows explicit single-match feedback. One-click details accept reason checkboxes, a note, and an optional Bilibili/YouTube/Twitch VOD link; a Cloudflare Worker + R2 receiver validates a strict field allow-list. Optional local recordings are paired into match-bundles, and scripts/pull_feedback_vods.ts builds a replay queue for yt-dlp.",
+      "invariants": [
+        "The receiver rejects any field outside its allow-list, caps bodies at 256 KB, and is idempotent by sample_id",
+        "Consent is tri-state (unset/accepted/declined); unset prompts once and neither unset nor declined may auto-upload",
+        "Accepted consent auto-reports only matches whose recognized counts differ from SplatNet truth",
+        "Telemetry and feedback payloads contain no player names, account ids, raw images, or recording bytes",
+        "A finished match is aligned only inside a 20-minute start-time window and never reuses another match's truth",
+        "Telemetry is off when the Settings toggle is off, but explicit feedback submission still works",
+        "Recent matches persist locally across launches and re-run alignment after a delayed SplatNet export",
+        "Recording pairing prefers the file with the largest overlap and records start/end offsets plus the live event stream in match-bundles/<sample_id>.json",
+        "All new Live-tab and Settings copy exists in zh-CN, en, and ja with identical placeholders"
+      ],
+      "uiSelectors": {
+        "liveRecentCard": ".live-recent-card",
+        "liveRecentRow": ".live-recent-row",
+        "liveRecentFeedback": ".live-recent-feedback",
+        "feedbackDialog": ".feedback-dialog",
+        "feedbackReason": ".feedback-reason",
+        "feedbackVod": ".feedback-vod",
+        "experienceConsent": ".experience-consent"
+      },
+      "verifiers": [
+        "static:deno-test-core",
+        "static:gui-typecheck",
+        "static:gui-go-test-race",
+        "runtime:gui-live-recent-matches-cdp"
+      ]
     }
   ],
   "visualGate": {
@@ -331,7 +373,10 @@
         "title": "Upload · Nintendo auth",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "upload:auth",
         "caption": "Profile overview while the Nintendo session is being authenticated",
         "waitFor": ".upload-progress"
@@ -341,7 +386,10 @@
         "title": "Upload · fetch battles",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "upload:fetching",
         "caption": "Profile overview while SplatNet battles are fetched",
         "waitFor": ".upload-progress"
@@ -351,7 +399,10 @@
         "title": "Upload · check cache",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "upload:checking",
         "caption": "Profile overview while already-uploaded battles are filtered",
         "waitFor": ".upload-progress"
@@ -361,7 +412,10 @@
         "title": "Upload · export file",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "upload:exporting_file",
         "caption": "Profile overview while the local file exporter writes battles",
         "waitFor": ".upload-progress"
@@ -371,7 +425,10 @@
         "title": "Upload · stat.ink",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "upload:uploading_stat_ink",
         "caption": "Profile overview with determinate stat.ink progress",
         "waitFor": ".upload-progress"
@@ -381,7 +438,10 @@
         "title": "Upload · Salmon Run",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "upload:uploading_coop",
         "caption": "Profile overview while Salmon Run jobs are uploaded",
         "waitFor": ".upload-progress"
@@ -391,7 +451,10 @@
         "title": "Battle history cards",
         "featureId": "gui.profiles",
         "kind": "gui",
-        "viewport": { "width": 1280, "height": 860 },
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
         "state": "history",
         "caption": "Local battle history rows with localized stage, rule and K/D",
         "waitFor": ".battle-row"
@@ -401,7 +464,10 @@
         "title": "OBS overlay HUD",
         "featureId": "analyzer.live-server",
         "kind": "overlay",
-        "viewport": { "width": 1920, "height": 1080 },
+        "viewport": {
+          "width": 1920,
+          "height": 1080
+        },
         "state": "live-hud",
         "caption": "Transparent 1920x1080 OBS overlay with K/D, team and timeline",
         "waitFor": "#kbox b"
@@ -411,10 +477,69 @@
         "title": "LAN companion screen",
         "featureId": "analyzer.live-server",
         "kind": "companion",
-        "viewport": { "width": 390, "height": 844 },
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
         "state": "companion-hud",
         "caption": "Phone-sized read-only companion with K/D, alive dots and chart",
         "waitFor": "#conn.online"
+      },
+      {
+        "id": "gui.live-recent",
+        "title": "Live · Recent Matches",
+        "featureId": "gui.match-feedback",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "live:recent",
+        "caption": "Live tab recent matches with recognized vs SplatNet truth and the feedback action",
+        "waitFor": ".live-recent-card",
+        "baseline": "optional"
+      },
+      {
+        "id": "gui.live-feedback",
+        "title": "Live · Feedback Dialog",
+        "featureId": "gui.match-feedback",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "live:feedback",
+        "caption": "One-click feedback dialog with reasons, note, VOD link and timestamp",
+        "waitFor": ".feedback-dialog",
+        "baseline": "optional"
+      },
+      {
+        "id": "gui.settings-match-data",
+        "title": "Settings · Match Data & Telemetry",
+        "featureId": "gui.match-feedback",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "settings:match-data",
+        "caption": "Settings section with anonymous telemetry toggle, receiver URL and recording folder",
+        "waitFor": ".match-data-settings",
+        "baseline": "optional"
+      },
+      {
+        "id": "gui.experience-consent",
+        "title": "Settings · Experience Program Consent",
+        "featureId": "gui.match-feedback",
+        "kind": "gui",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "consent:first-run",
+        "caption": "First-run experience-program consent with explicit join / decline choices and privacy promises",
+        "waitFor": ".experience-consent",
+        "baseline": "optional"
       }
     ]
   }

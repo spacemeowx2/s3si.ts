@@ -24,7 +24,9 @@ export type IconName =
   | "search"
   | "keyboard"
   | "wifi"
-  | "more";
+  | "more"
+  | "flag"
+  | "send";
 
 const ICON_PATHS: Record<IconName, ReactNode> = {
   plus: <path d="M12 5v14M5 12h14" />,
@@ -135,6 +137,18 @@ const ICON_PATHS: Record<IconName, ReactNode> = {
     <>
       <rect x="3" y="6" width="18" height="12" rx="2" />
       <path d="M7 10h.01M10.5 10h.01M14 10h.01M17 10h.01M7.5 14h9" />
+    </>
+  ),
+  flag: (
+    <>
+      <path d="M5 21V4" />
+      <path d="M5 5c3-2 6 2 9 0 1-.7 2-1 3-1v8c-1 0-2 .3-3 1-3 2-6-2-9 0" />
+    </>
+  ),
+  send: (
+    <>
+      <path d="m21 3-9.5 18-2.7-7.8L1 10.5 21 3Z" />
+      <path d="M21 3 8.8 13.2" />
     </>
   ),
   more: (

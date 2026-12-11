@@ -229,3 +229,40 @@ func (s *Service) PickLiveFile() (string, error) { return s.core.live.PickFile()
 func (s *Service) CopyText(text string) error {
 	return mygo.Clipboard.Write(transfer.TextData(text))
 }
+
+// ------------------------------------------------------------------ service
+
+func (s *Service) LiveMatches() []RecentMatch {
+	return s.core.live.LiveMatches()
+}
+
+func (s *Service) MatchDataSettings() MatchDataSettings {
+	return s.core.live.MatchDataSettings()
+}
+
+func (s *Service) SaveMatchDataSettings(in MatchDataSettings) (MatchDataSettings, error) {
+	return s.core.live.SaveMatchDataSettings(in)
+}
+
+func (s *Service) SetExperienceProgramConsent(consent string) (MatchDataSettings, error) {
+	return s.core.live.SetExperienceProgramConsent(consent)
+}
+
+func (s *Service) SubmitMatchFeedback(in MatchFeedbackInput) (MatchFeedbackResult, error) {
+	return s.core.live.SubmitMatchFeedback(in)
+}
+
+func (s *Service) PickRecordingDir() (string, error) {
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Parent:    s.core.win,
+		Title:     uiText(s.core.Language(), "dialog.recordingDirTitle"),
+		Directory: true,
+	})
+	if err != nil {
+		return "", err
+	}
+	if len(paths) == 0 {
+		return "", errors.New("已取消")
+	}
+	return paths[0], nil
+}

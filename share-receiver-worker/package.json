@@ -1,0 +1,14 @@
+{
+  "name": "s3si-share-receiver",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "deno test src/",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}

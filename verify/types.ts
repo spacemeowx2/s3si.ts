@@ -54,6 +54,12 @@ export interface VisualScenario {
   state: string;
   caption?: string;
   waitFor?: string;
+  /**
+   * `optional` marks a scenario introduced by the PR itself: origin/main has
+   * no matching UI yet, so it is captured but not diffed until a later run
+   * (after merge) finds a baseline.
+   */
+  baseline?: "required" | "optional";
 }
 
 export interface VisualGate {

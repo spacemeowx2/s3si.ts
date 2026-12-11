@@ -20,11 +20,14 @@
     "evidence": "deno run -A ./verify/pr-evidence.ts",
     "preview:r2": "deno run -A ./scripts/r2-preview.ts",
     "review:hub": "deno run -A ./scripts/batch-review-hub.ts",
-    "verify:self": "deno test --allow-read --allow-write --allow-run --allow-net --allow-env verify/"
+    "verify:self": "deno test --allow-read --allow-write --allow-run --allow-net --allow-env verify/",
+    "feedback:pull": "deno run -A ./scripts/pull_feedback_vods.ts",
+    "worker:test": "deno test share-receiver-worker/src/"
   },
   "test": {
     "include": [
-      "src/"
+      "src/",
+      "share-receiver-worker/src/"
     ]
   },
   "fmt": {
@@ -58,7 +61,6 @@
       "profile.json",
       "video-analyzer/models_b4/",
       "video-analyzer/detect/models/",
-      "video-analyzer/recognition/models/",
       "video-analyzer/recognition/gold/",
       "video-analyzer/temporal/models/",
       "video-analyzer/eval/truth/",

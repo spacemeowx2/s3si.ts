@@ -218,6 +218,19 @@ export interface LiveSettings {
    * only enforced for non-loopback peers, so the OBS overlay is unaffected.
    */
   lanToken: string;
+  /**
+   * ExperienceProgramConsent is the explicit three-state choice:
+   * "unset" (ask on next launch), "accepted" (anonymous accuracy reports
+   * may be sent automatically when a mismatch is detected), or "declined"
+   * (never send automatically; explicit single-match feedback still works).
+   */
+  experienceProgramConsent: string;
+  /**
+   * RecordingDir is an optional local folder of gameplay recordings. When
+   * set, a finished match is paired with the overlapping file and written to
+   * match-bundles/<sample_id>.json for offline replay.
+   */
+  recordingDir: string;
 }
 
 /** LiveSource is one capture device reported by the platform backend. */
@@ -282,6 +295,87 @@ export interface LoginUpdate {
   mode: string;
 }
 
+/**
+ * MatchCounts is the slice of a battle the live pipeline actually recognizes.
+ * Specials and paint are intentionally absent: the overlay does not count
+ * them, and a missing value must not look like a zero.
+ */
+export interface MatchCounts {
+  kills: number;
+  deaths: number;
+  assists: number;
+}
+
+/**
+ * MatchDataSettings is the Settings → experience program slice. It is stored
+ * in live.json, next to the other live preferences. The receiver endpoint is
+ * intentionally not user-editable; S3SI_SHARE_ENDPOINT overrides it for
+ * development.
+ */
+export interface MatchDataSettings {
+  experienceProgramConsent: string;
+  recordingDir: string;
+}
+
+/**
+ * MatchEvent is one sparse counter change in battle seconds. It is the
+ * desensitized timeline sent with experience-program reports and stored in the
+ * local bundle.
+ */
+export interface MatchEvent {
+  t: number;
+  /** kill | death | assist */
+  kind: string;
+  kills: number;
+  deaths: number;
+  assists: number;
+}
+
+/** MatchFeedbackInput is what the one-click "not accurate" dialog submits. */
+export interface MatchFeedbackInput {
+  sampleId: string;
+  reasons: string[];
+  note: string;
+  vodUrl: string;
+  vodTimestamp: string;
+}
+
+/** MatchFeedbackResult reports where the report went without echoing secrets. */
+export interface MatchFeedbackResult {
+  sampleId: string;
+  /** stored | duplicate */
+  status: string;
+}
+
+/**
+ * MatchFieldDiff is one recognized-vs-truth count. Match is true when the two
+ * agree exactly, so the renderer can color agreement without re-deriving it.
+ */
+export interface MatchFieldDiff {
+  /** kills | deaths | assists */
+  field: string;
+  local: number;
+  truth: number;
+  delta: number;
+  match: boolean;
+}
+
+/** MatchTruth is the SplatNet battle record aligned to a recent match. */
+export interface MatchTruth {
+  battleId: string;
+  playedAt: string;
+  mode: string;
+  rule: string;
+  stage: string;
+  weapon: string;
+  result: string;
+  duration: number;
+  kills: number;
+  deaths: number;
+  assists: number;
+  specials: number;
+}
+
 /** Notice is a small message for the UI. */
 export interface Notice {
   kind: string;
@@ -292,7 +386,10 @@ export interface Notice {
 export interface OverlayLayout {
   version: number;
   modules: OverlayModules;
-  /** Keep the final panel visible this many seconds after a match; 0 hides immediately. */
+  /**
+   * PostMatchLingerSec keeps the final stats panel on screen after a battle
+   * ends. 0 hides it immediately; the overlay server clamps it to 0-60.
+   */
   postMatchLingerSec: number;
 }
 
@@ -360,6 +457,39 @@ export interface ProfileView {
   running: boolean;
   logPath: string;
   profileSizeLabel: string;
+}
+
+/**
+ * RecentMatch is one finished live battle shown in the Live tab. It is
+ * persisted locally; nothing here is uploaded except the whitelisted
+ * telemetry/feedback fields built from it.
+ */
+export interface RecentMatch {
+  sampleId: string;
+  startedAt: string;
+  endedAt: string;
+  battleId: number;
+  recognized: MatchCounts;
+  teamKills: number;
+  teamDeaths: number;
+  sourceKind: string;
+  events: MatchEvent[];
+  truth: MatchTruth | null;
+  diffs: MatchFieldDiff[];
+  alignNote: string;
+  recording: RecordingRef | null;
+  /** pending|sent|exact|unset|declined|unconfigured|error */
+  telemetry: string;
+  feedbackAt: string;
+}
+
+/** RecordingRef points at the local recording paired with a match. */
+export interface RecordingRef {
+  path: string;
+  fileName: string;
+  startOffsetSec: number;
+  endOffsetSec: number;
+  durationSec: number;
 }
 
 /** RuntimeView describes the bundled Deno and s3si runtime. */
@@ -439,12 +569,14 @@ export const S3SI = {
   liveInfo: bind<[], LiveInfo>("S3SI.LiveInfo", () => []),
   liveLayout: bind<[], OverlayLayout>("S3SI.LiveLayout", () => []),
   liveLogs: bind<[number], LogEntry[]>("S3SI.LiveLogs", (limit: number) => [limit]),
+  liveMatches: bind<[], RecentMatch[]>("S3SI.LiveMatches", () => []),
   liveOverlayHTML: bind<[], string>("S3SI.LiveOverlayHTML", () => []),
   liveSettings: bind<[], LiveSettings>("S3SI.LiveSettings", () => []),
   liveSources: bind<[boolean], LiveSource[]>("S3SI.LiveSources", (force: boolean) => [force]),
   liveStatus: bind<[], LiveStatus>("S3SI.LiveStatus", () => []),
   login: bind<[string], void>("S3SI.Login", (id: string) => [id]),
   logs: bind<[string, number], LogEntry[]>("S3SI.Logs", (id: string, limit: number) => [id, limit]),
+  matchDataSettings: bind<[], MatchDataSettings>("S3SI.MatchDataSettings", () => []),
   /**
    * OpenCameraSettings opens the macOS camera privacy pane so a denied grant
    * can be fixed without hunting through System Settings.
@@ -461,6 +593,7 @@ export const S3SI = {
   pauseAll: bind<[], void>("S3SI.PauseAll", () => []),
   pickFFmpegFile: bind<[], string>("S3SI.PickFFmpegFile", () => []),
   pickLiveFile: bind<[], string>("S3SI.PickLiveFile", () => []),
+  pickRecordingDir: bind<[], string>("S3SI.PickRecordingDir", () => []),
   prepareFFmpeg: bind<[boolean], void>("S3SI.PrepareFFmpeg", (force: boolean) => [force]),
   prepareLive: bind<[boolean], void>("S3SI.PrepareLive", (force: boolean) => [force]),
   profiles: bind<[], ProfileView[]>("S3SI.Profiles", () => []),
@@ -470,9 +603,11 @@ export const S3SI = {
   runtime: bind<[], RuntimeView>("S3SI.Runtime", () => []),
   saveLiveLayout: bind<[OverlayLayout], OverlayLayout>("S3SI.SaveLiveLayout", (in_: OverlayLayout) => [in_]),
   saveLiveSettings: bind<[LiveSettings], LiveSettings>("S3SI.SaveLiveSettings", (in_: LiveSettings) => [in_]),
+  saveMatchDataSettings: bind<[MatchDataSettings], MatchDataSettings>("S3SI.SaveMatchDataSettings", (in_: MatchDataSettings) => [in_]),
   saveProfile: bind<[ProfileInput], ProfileView>("S3SI.SaveProfile", (in_: ProfileInput) => [in_]),
   setAutoCheckUpdate: bind<[boolean], void>("S3SI.SetAutoCheckUpdate", (enabled: boolean) => [enabled]),
   setEnabled: bind<[string, boolean], void>("S3SI.SetEnabled", (id: string, enabled: boolean) => [id, enabled]),
+  setExperienceProgramConsent: bind<[string], MatchDataSettings>("S3SI.SetExperienceProgramConsent", (consent: string) => [consent]),
   /** SetLanguage stores the app-wide interface language. */
   setLanguage: bind<[string], void>("S3SI.SetLanguage", (lang: string) => [lang]),
   /** SetLoginMode stores the app-wide browser/web-view preference. */
@@ -481,6 +616,7 @@ export const S3SI = {
   startLive: bind<[], void>("S3SI.StartLive", () => []),
   stopLive: bind<[], void>("S3SI.StopLive", () => []),
   submitLoginURL: bind<[string, string], void>("S3SI.SubmitLoginURL", (id: string, rawURL: string) => [id, rawURL]),
+  submitMatchFeedback: bind<[MatchFeedbackInput], MatchFeedbackResult>("S3SI.SubmitMatchFeedback", (in_: MatchFeedbackInput) => [in_]),
   /** UploadProgress returns the last parsed upload phase for one profile. */
   uploadProgress: bind<[string], UploadProgress>("S3SI.UploadProgress", (id: string) => [id]),
 } as const;

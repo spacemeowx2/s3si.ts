@@ -213,3 +213,9 @@ JSON structure are unchanged; new exports report `s3siVersion: "0.6.0"`.
 
 - https://github.com/frozenpandaman/s3s
 - https://github.com/fetus-hina/stat.ink
+- [ikuto32/s3-analyzer](https://github.com/ikuto32/s3-analyzer) — we took design
+  inspiration from its live-analysis interface (the multi-track match timeline
+  and real-time panel layout) and found its offline pseudo-label evaluation
+  approach valuable as a reference. The implementation here is clean-room: no
+  code, assets, or datasets from that project are included, and its license does
+  not apply to this repository.

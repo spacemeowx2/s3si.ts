@@ -424,6 +424,88 @@ async function applyGuiState(page: CdpPage, state: string): Promise<void> {
       5000,
       "battle history rows",
     );
+    return;
+  }
+
+  if (state === "consent:first-run") {
+    await page.waitFor(
+      `Boolean(document.querySelector(".experience-consent"))`,
+      5000,
+      "experience program consent",
+    );
+    return;
+  }
+
+  if (state === "live:recent" || state === "live:feedback") {
+    await page.eval(`window.__verifyBridge.setLiveStatus({
+      state: "running",
+      running: true,
+      url: "http://127.0.0.1:8765/",
+      sourceKind: "live",
+      source: "OBS Virtual Camera",
+      health: {
+        active: true, battleId: 9042, kills: 4, deaths: 2, assists: 1,
+        aliveSelf: 3, aliveEnemy: 2, teamKills: 12, teamDeaths: 9,
+        battleT: 180, timer: 120, hasTimer: true, fps: 10,
+        scene: "battle", context: "battle", hmm: "battle",
+        confidence: 0.93, queueMs: 18, processMs: 42, droppedFrames: 0
+      }
+    })`);
+    await page.eval(`document.querySelector(".live-entry")?.click()`);
+    await page.waitFor(
+      `Boolean(document.querySelector(".live-recent-card"))`,
+      5000,
+      "recent matches card",
+    );
+    await page.eval(
+      `document.querySelector(".live-recent-card")?.scrollIntoView({ block: "start" })`,
+    );
+    await sleep(200);
+    if (state === "live:feedback") {
+      await page.eval(
+        `document.querySelector(".live-recent-feedback")?.click()`,
+      );
+      await page.waitFor(
+        `Boolean(document.querySelector(".feedback-dialog"))`,
+        4000,
+        "feedback dialog",
+      );
+      await page.eval(`(() => {
+        const set = (el, value) => {
+          if (!el) return;
+          const proto = el instanceof HTMLTextAreaElement
+            ? HTMLTextAreaElement.prototype
+            : HTMLInputElement.prototype;
+          const desc = Object.getOwnPropertyDescriptor(proto, "value");
+          if (desc && desc.set) desc.set.call(el, value);
+          el.dispatchEvent(new Event("input", { bubbles: true }));
+        };
+        set(document.querySelector(".feedback-dialog textarea"), "第三个击杀漏算了");
+        set(
+          document.querySelector('.feedback-vod input[type="url"]'),
+          "https://www.bilibili.com/video/BV1xx411c7mD",
+        );
+        set(document.querySelector(".feedback-time input"), "12:34");
+        return true;
+      })()`);
+      await sleep(250);
+    }
+    return;
+  }
+
+  if (state === "settings:match-data") {
+    await page.eval(
+      `document.querySelector(".titlebar-actions .icon-btn")?.click()`,
+    );
+    await page.waitFor(
+      `Boolean(document.querySelector(".match-data-settings"))`,
+      5000,
+      "match data settings",
+    );
+    await page.eval(
+      `document.querySelector(".match-data-settings")?.scrollIntoView({ block: "center" })`,
+    );
+    await sleep(200);
   }
 }
 
@@ -515,7 +597,15 @@ async function compareOrRecord(
       details: "Captured baseline-only screenshot for main-branch comparison",
     };
   }
-  if (!beforeSourcePath) {
+  const hasBefore = beforeSourcePath != null &&
+    await fileExists(beforeSourcePath);
+  if (!hasBefore) {
+    if (scenario.baseline === "optional") {
+      return {
+        status: "pass",
+        details: "New UI scenario captured; no origin/main baseline yet",
+      };
+    }
     return {
       status: "fail",
       details:
@@ -613,6 +703,18 @@ async function captureScenario(
     "screenshots",
     `${scenario.id}.after.png`,
   );
+  if (opts.captureOnly && scenario.baseline === "optional") {
+    return {
+      id: scenario.id,
+      title: scenario.title,
+      featureId: scenario.featureId,
+      status: "skip",
+      durationMs: Math.round(performance.now() - t0),
+      details: "New UI scenario has no origin/main baseline yet",
+      threshold: opts.threshold,
+      caption: scenario.caption,
+    };
+  }
   let server: { url: string; close: () => Promise<void> } | null = null;
   let page: CdpPage | null = null;
   let url = "";
@@ -621,6 +723,9 @@ async function captureScenario(
     if (scenario.kind === "gui") {
       if (!opts.guiUrl) throw new Error("GUI bundle is unavailable");
       url = opts.guiUrl;
+      if (scenario.state === "consent:first-run") {
+        url += `${url.includes("?") ? "&" : "?"}consent=unset`;
+      }
     } else if (scenario.kind === "overlay") {
       server = startPageServer(
         join(opts.targetDir, "video-analyzer", "live_next", "overlay.html"),
