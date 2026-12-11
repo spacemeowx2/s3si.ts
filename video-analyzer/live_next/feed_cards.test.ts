@@ -1,5 +1,9 @@
 import { assertEquals } from "../../dev_deps.ts";
-import { detectFeedCards, FEED_CARD_PITCH } from "./feed_cards.ts";
+import {
+  cardSimilarity,
+  detectFeedCards,
+  FEED_CARD_PITCH,
+} from "./feed_cards.ts";
 
 /** Feed crop is 599x278 in the live path (KILLFEED, 1920x1080 space). */
 const W = 599;
@@ -75,7 +79,8 @@ Deno.test("detects one kill card and returns a dynamic text ROI", () => {
   assertEquals(card.textX1 <= 139, true);
   assertEquals(card.textX1 >= 125, true);
   assertEquals(card.textX2 >= 510, true);
-  assertEquals(card.hash !== 0, true);
+  assertEquals(card.fingerprint.bright > 0, true);
+  assertEquals(card.fingerprint.span > 0, true);
 });
 
 Deno.test("short names still get the same icon-based ROI", () => {
@@ -86,6 +91,30 @@ Deno.test("short names still get the same icon-based ROI", () => {
   const cards = detect(frame);
   assertEquals(cards.length, 1);
   assertEquals(cards[0].textX1 <= 139, true);
+});
+
+Deno.test("the perceptual fingerprint survives a 17 px shift", () => {
+  const first = blank();
+  background(first);
+  drawCard(first, 199, 139);
+  const second = blank();
+  background(second);
+  drawCard(second, 216, 139);
+  const a = detect(first)[0];
+  const b = detect(second)[0];
+  assertEquals(cardSimilarity(a.fingerprint, b.fingerprint) >= 0.9, true);
+});
+
+Deno.test("a different victim's fingerprint is clearly different", () => {
+  const first = blank();
+  background(first);
+  drawCard(first, 199, 139, 500);
+  const second = blank();
+  background(second);
+  drawCard(second, 199, 300, 420);
+  const a = detect(first)[0];
+  const b = detect(second)[0];
+  assertEquals(cardSimilarity(a.fingerprint, b.fingerprint) < 0.5, true);
 });
 
 Deno.test("two stacked cards are two instances one pitch apart", () => {

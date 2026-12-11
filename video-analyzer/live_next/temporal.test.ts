@@ -1,9 +1,11 @@
 import { assertEquals } from "../../dev_deps.ts";
+import type { CardFingerprint } from "./feed_cards.ts";
 import {
   type EventInput,
   type FeedObservation,
   type Observation,
   OnlineFusion,
+  type PhysicalCard,
   type StepEvent,
 } from "./temporal.ts";
 
@@ -71,33 +73,79 @@ function lostFrame(t: number): Observation {
   };
 }
 
-function killRow(victim: string, y?: number): FeedObservation {
-  return { marker: "kill", victim, key: victim, confidence: 0.9, y };
+type TestRow = FeedObservation & { card?: string };
+type TestCard = { card: string; y: number };
+
+/** Sparse deterministic fingerprint: same id => identical; different => low IoU. */
+function cardFingerprint(id: string): CardFingerprint {
+  let hash = 2166136261;
+  for (const char of id) {
+    hash ^= char.codePointAt(0) ?? 0;
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  const bits = new Uint8Array(8);
+  for (let row = 0; row < 8; row++) {
+    bits[row] = 1 << ((hash >>> (row * 3)) & 31);
+  }
+  return {
+    bits,
+    bright: 0.02 + ((hash >>> 3) % 40) / 1000,
+    span: 0.3 + ((hash >>> 9) % 50) / 100,
+  };
 }
 
-function killCard(
-  victim: string | null,
-  y: number,
-  hash?: number,
-): FeedObservation {
+function killRow(victim: string, y?: number): TestRow {
   return {
     marker: "kill",
     victim,
     key: victim,
     confidence: 0.9,
     y,
-    hash,
+    card: y === undefined ? victim : String(y),
+  };
+}
+
+function killCard(
+  victim: string | null,
+  y: number,
+  card?: number,
+): TestRow {
+  return {
+    marker: "kill",
+    victim,
+    key: victim,
+    confidence: 0.9,
+    y,
+    card: card === undefined ? String(y) : String(card),
   };
 }
 
 function feedFrame(
   t: number,
-  rows: FeedObservation[],
+  rows: TestRow[],
+  cards?: TestCard[],
 ): Observation {
+  const physical: PhysicalCard[] = cards
+    ? cards.map((item) => ({
+      y: item.y,
+      fingerprint: cardFingerprint(item.card),
+    }))
+    : (() => {
+      const byCard = new Map<string, number>();
+      for (const row of rows) {
+        const id = row.card ?? String(row.y ?? 0);
+        if (!byCard.has(id)) byCard.set(id, row.y ?? 0);
+      }
+      return [...byCard].map(([id, y]) => ({
+        y,
+        fingerprint: cardFingerprint(id),
+      }));
+    })();
   return {
     ...liveFrame(t),
     feed: rows.length ? rows[rows.length - 1] : null,
-    feedRows: rows,
+    feedRows: rows.map(({ card: _card, ...row }) => row),
+    feedCards: physical,
   };
 }
 
@@ -292,29 +340,20 @@ Deno.test("a truncated read is replaced by the full spelling, not a new kill", (
   assertEquals(fusion.kills[0].victim, "おれてキャリーてTV");
 });
 
-Deno.test("one card with FNV jitter and dropped frames emits once", () => {
+Deno.test("one physical card with dropped OCR frames emits once", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 3);
 
-  // jp1 226.5–235.0: one row at y=225, the bright-pixel hash changes every
-  // OCR tick, and one frame is occasionally missing.  It is still one card.
-  const hashes = [
-    2219956871,
-    171533539,
-    2643693583,
-    3400734248,
-    192837465,
-    987654321,
-  ];
+  // jp1 226.5–235.0: one physical capsule at y=225.  OCR misses an occasional
+  // tick; the capsule itself stays present.  It is still one card.
   for (let i = 0; i < 80; i++) {
     const t = 0.3 + i * 0.1;
+    const cards = [{ card: "111", y: 225 }];
     if (i % 11 === 10) {
-      fusion.step(feedFrame(t, []));
+      fusion.step(feedFrame(t, [], cards));
       continue;
     }
-    fusion.step(
-      feedFrame(t, [killCard("评审", 225, hashes[i % hashes.length])]),
-    );
+    fusion.step(feedFrame(t, [killCard("评审", 225, 111)], cards));
   }
   assertEquals(fusion.kills.length, 1);
 });
@@ -331,7 +370,7 @@ Deno.test("one row with 17 px y jitter inside the cooldown emits once", () => {
   // A single visible row jumps 17 px: beyond the slot tolerance, but still the
   // same physical card inside the per-slot 2.5 s emit cooldown.
   for (let i = 0; i < 8; i++) {
-    fusion.step(feedFrame(1.1 + i * 0.1, [killCard("评审", 242, 2)]));
+    fusion.step(feedFrame(1.1 + i * 0.1, [killCard("评审", 242, 1)]));
   }
   assertEquals(fusion.kills.length, 1);
 });
@@ -355,11 +394,13 @@ Deno.test("same slot and same victim after a 3.3 s gap stays one kill", () => {
   }
   assertEquals(fusion.kills.length, 1);
 
-  // jp1 106.9/110.4: OCR pauses 3 s, then re-reads the same name in the same
-  // slot.  Enemy respawn takes at least 8 s, so this is one physical card.
-  for (let i = 0; i < 28; i++) fusion.step(feedFrame(1.1 + i * 0.1, []));
+  // jp1 106.9/110.4: OCR pauses 3 s while the capsule stays on screen.
+  const cards = [{ card: "11", y: 225 }];
+  for (let i = 0; i < 28; i++) {
+    fusion.step(feedFrame(1.1 + i * 0.1, [], cards));
+  }
   for (let i = 0; i < 6; i++) {
-    fusion.step(feedFrame(4.0 + i * 0.1, [killCard("さほう", 225, 12)]));
+    fusion.step(feedFrame(4.0 + i * 0.1, [killCard("さほう", 225, 11)], cards));
   }
   assertEquals(fusion.kills.length, 1);
 });
@@ -373,13 +414,31 @@ Deno.test("a clearly different victim 0.6 s later is a new card", () => {
   }
   assertEquals(fusion.kills.length, 1);
 
-  // en1 91.8 `み` -> 92.4 `CCh`: exactly the replacement gap, different name.
-  for (let i = 0; i < 5; i++) fusion.step(feedFrame(0.8 + i * 0.1, []));
+  // en1 91.7 `み` -> 92.4 `CCh`: a 0.7 s empty slot, different victim.
+  for (let i = 0; i < 6; i++) fusion.step(feedFrame(0.8 + i * 0.1, []));
   for (let i = 0; i < 6; i++) {
-    fusion.step(feedFrame(1.3 + i * 0.1, [killCard("CCh", 225, 22)]));
+    fusion.step(feedFrame(1.4 + i * 0.1, [killCard("CCh", 225, 22)]));
   }
   assertEquals(fusion.kills.length, 2);
   assertEquals(fusion.kills.map((kill) => kill.victim), ["み", "CCh"]);
+});
+
+Deno.test("a one-frame visual pulse does not split a continuous capsule", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("さら", 225, 1)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // jp1 84.5: the capsule pulses to a different internal bitmap for one frame;
+  // the slot is continuously occupied, so this is not a new card.
+  fusion.step(feedFrame(1.1, [killCard("さほう", 225, 2)]));
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(1.2 + i * 0.1, [killCard("さらぼう", 225, 1)]));
+  }
+  assertEquals(fusion.kills.length, 1);
 });
 
 Deno.test("a high-confidence single glyph cannot lock out the full name", () => {
@@ -391,14 +450,12 @@ Deno.test("a high-confidence single glyph cannot lock out the full name", () => 
     victim: "評",
     confidence: 0.99,
     y: 208,
-    hash: 1,
   };
   const full = {
     marker: "kill",
     victim: "評審員A",
     confidence: 0.96,
     y: 208,
-    hash: 1,
   };
   fusion.step(feedFrame(0.3, [short]));
   fusion.step(feedFrame(0.4, [short]));
@@ -474,7 +531,7 @@ Deno.test("a double kill with hash jitter still moves the old card up", () => {
   // A new card takes the bottom slot.  The old card shifts up and its
   // translucent capsule changes the bright-pixel hash, so exact equality
   // must not decide identity.
-  const shifted = [killCard("上", 143, 999), killCard("下", 208, 201)];
+  const shifted = [killCard("上", 143, 100), killCard("下", 208, 201)];
   fusion.step(feedFrame(0.6, shifted));
   fusion.step(feedFrame(0.9, shifted));
   fusion.step(feedFrame(1.2, shifted));
@@ -482,7 +539,7 @@ Deno.test("a double kill with hash jitter still moves the old card up", () => {
   assertEquals(fusion.kills.map((kill) => kill.victim).sort(), ["上", "下"]);
 });
 
-Deno.test("a short same-slot gap inside the cooldown stays one card", () => {
+Deno.test("a short gap with a changed fingerprint is a new card", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 3);
 
@@ -491,13 +548,13 @@ Deno.test("a short same-slot gap inside the cooldown stays one card", () => {
   }
   assertEquals(fusion.kills.length, 1);
 
-  // One OCR tick missing and a changed FNV signature are not a new card.
-  fusion.step(feedFrame(1.1, []));
-  fusion.step(feedFrame(1.2, []));
-  for (let i = 0; i < 6; i++) {
-    fusion.step(feedFrame(1.3 + i * 0.1, [killCard("B", 208, 22)]));
+  // The physical card is gone for 0.7 s, then a visibly different card takes
+  // the slot: the gap ends the old track and the new capsule is its own kill.
+  for (let i = 0; i < 6; i++) fusion.step(feedFrame(1.1 + i * 0.1, []));
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(1.7 + i * 0.1, [killCard("B", 208, 22)]));
   }
-  assertEquals(fusion.kills.length, 1);
+  assertEquals(fusion.kills.length, 2);
 });
 
 Deno.test("a real same-slot replacement after the cooldown counts", () => {
@@ -561,17 +618,15 @@ Deno.test("a new card after a fade at the same slot is a second kill", () => {
   );
 });
 
-Deno.test("a visible emitted card never re-emits on y/hash jitter", () => {
+Deno.test("a visible emitted card never re-emits on y jitter", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 3);
 
-  // One card stays on screen; its y wobbles 225 <-> 219 and the visual hash
-  // changes between OCR ticks (12-01 08-14-23: 336.1 s / 337.8 s).
+  // One physical card stays on screen while its y wobbles 225 <-> 219.
   for (let i = 0; i < 40; i++) {
     const t = 0.3 + i * 0.1;
     const y = i % 7 === 0 ? 219 : 225;
-    const hash = i < 20 ? 111 : 222;
-    fusion.step(feedFrame(t, [killCard("ウイング", y, hash)]));
+    fusion.step(feedFrame(t, [killCard("ウイング", y, 111)]));
   }
   assertEquals(fusion.kills.length, 1);
 });
@@ -585,12 +640,13 @@ Deno.test("an OCR gap on a visible card does not re-count it", () => {
   }
   assertEquals(fusion.kills.length, 1);
 
-  // OCR drops the row for a second while the toast is still on screen, then
-  // reads the same visual card again.  Same signature, same event.
+  // OCR drops the row for a second while the capsule stays on screen, then
+  // reads the same visual card again.  Same fingerprint, same event.
+  const cards = [{ card: "111", y: 225 }];
   for (let i = 0; i < 6; i++) {
-    fusion.step(feedFrame(1.2 + i * 0.1, []));
+    fusion.step(feedFrame(1.2 + i * 0.1, [], cards));
   }
-  fusion.step(feedFrame(1.9, [killCard("ウイング", 225, 111)]));
+  fusion.step(feedFrame(1.9, [killCard("ウイング", 225, 111)], cards));
   assertEquals(fusion.kills.length, 1);
 });
 
@@ -930,7 +986,7 @@ Deno.test("finish and result screens stay inside the battle, then idle ends it",
   assertEquals(fusion.sessionOpen, false);
 });
 
-Deno.test("assist markers are kept instead of being filtered as kills only", () => {
+Deno.test("an external assist is kept but an assist card never counts as kill", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 4);
 
@@ -947,17 +1003,17 @@ Deno.test("assist markers are kept instead of being filtered as kills only", () 
   assertEquals(fusion.kills.length, 1);
   assertEquals(fusion.kills[0].marker, "assist");
 
+  // A physical assist capsule is classified "other" and never escapes as a
+  // kill event; the external assist above remains a protocol-level event.
   const assistCard: FeedObservation = {
     marker: "assist",
     victim: "队友2",
     confidence: 0.9,
     y: 208,
-    hash: 9,
   };
   fusion.step(feedFrame(0.5, [assistCard]));
   fusion.step(feedFrame(0.9, [assistCard]));
-  assertEquals(fusion.kills.length, 2);
-  assertEquals(fusion.kills[1].marker, "assist");
+  assertEquals(fusion.kills.length, 1);
 });
 
 Deno.test("YOLO markers and causal top-death events use the unified tracker", () => {

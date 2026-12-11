@@ -15,9 +15,15 @@ import {
   type FeedObservation,
   KillFeedCounter,
   type KillInfo,
+  type PhysicalCard,
 } from "./kill_feed.ts";
 
-export type { EventInput, FeedObservation, KillInfo } from "./kill_feed.ts";
+export type {
+  EventInput,
+  FeedObservation,
+  KillInfo,
+  PhysicalCard,
+} from "./kill_feed.ts";
 
 export const STATES = [
   "idle",
@@ -45,6 +51,8 @@ export type Observation = {
   respawn?: Signal;
   feed?: FeedObservation | null;
   feedRows?: FeedObservation[];
+  /** Physical capsules detected this frame; these drive kill tracks. */
+  feedCards?: PhysicalCard[];
   /** First-class YOLO / causal inputs; cards may use `feedRows`. */
   events?: EventInput[];
   overlay?: {
@@ -252,10 +260,11 @@ export class OnlineFusion {
     }
     this.#trackDeath(reading, t, events);
 
-    const cards = frame.feedRows ?? (frame.feed ? [frame.feed] : []);
+    const rows = frame.feedRows ?? (frame.feed ? [frame.feed] : []);
     for (
       const event of this.#feed.update(
-        cards,
+        frame.feedCards ?? [],
+        rows,
         frame.events ?? [],
         t,
         this.#session?.id ?? null,

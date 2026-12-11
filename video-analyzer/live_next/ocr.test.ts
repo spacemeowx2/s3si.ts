@@ -75,7 +75,7 @@ Deno.test("hasFeedCandidate keeps the shell-less death-row fallback", () => {
     textX1: 0,
     textX2: 1,
     yc: 0,
-    hash: 1,
+    fingerprint: { bits: new Uint8Array(128), bright: 0.1, span: 0.1 },
   };
   assertEquals(hasFeedCandidate(feedCrop(() => [0, 0, 0]), [card]), true);
 });

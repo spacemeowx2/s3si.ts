@@ -1,15 +1,21 @@
 /**
  * Physical kill-feed counting and OCR label enrichment.
  *
- * This module answers one question: *is this a distinct kill?*  It never asks
- * how a name is spelled.  A kill exists when a visual card track appears,
- * persists, and is confirmed, or when an external causal source (YOLO marker,
- * top-HUD enemy death) supplies a stable physical id.  OCR readings only
- * refresh the label of an event that already exists.
+ * The visual capsule is the event identity.  `feed_cards.ts` detects the
+ * capsules and gives each one a card-relative perceptual fingerprint; this
+ * module owns their lifecycle (appear, persist, shift up, disappear).  OCR
+ * only attaches a category vote (`kill` / `assist` / `death`) and a victim
+ * label to an existing physical track.  A dropped OCR frame, a changed
+ * spelling, or a 17 px jitter can never create or split a kill.
  */
 
+import {
+  CARD_SIMILARITY_MIN,
+  type CardFingerprint,
+  cardSimilarity,
+  FEED_CARD_PITCH,
+} from "./feed_cards.ts";
 import { normalizeName } from "./text.ts";
-import { FEED_CARD_PITCH } from "./feed_cards.ts";
 
 export type FeedObservation = {
   marker?: string | null;
@@ -17,19 +23,19 @@ export type FeedObservation = {
   /** Raw row identity; label folding only. */
   key?: string | null;
   confidence?: number;
-  /** Vertical position inside the feed crop. */
+  /** Vertical centre inside the feed crop. */
   y?: number;
-  /** Visual card signature; disambiguates a shifted card, never identity. */
-  hash?: number;
+};
+
+/** One detected physical capsule; lifecycle is driven by these only. */
+export type PhysicalCard = {
+  y: number;
+  fingerprint: CardFingerprint;
 };
 
 export type EventSource = "card" | "yolo" | "enemy_death";
 
-/**
- * Unified physical/causal event input.  `feedRows` is the pipeline's card
- * shorthand; YOLO and top-HUD gates use the same shape, so PR #143 needs no
- * second counter.  `id` is the stable physical identity for non-card sources.
- */
+/** Unified external physical/causal event input. */
 export type EventInput = {
   source: EventSource;
   id?: string | number;
@@ -37,7 +43,6 @@ export type EventInput = {
   victim?: string | null;
   confidence?: number;
   y?: number;
-  hash?: number;
 };
 
 export type KillInfo = {
@@ -49,35 +54,30 @@ export type KillInfo = {
   session_id: number | null;
 };
 
-/** Game-UI card timing: confirm, fade, and toast lifetime. */
-const CARD_CONFIRM_SECONDS = 0.4;
-const CARD_RELEASE_SECONDS = 0.6;
+/** A new physical capsule is confirmed after two detections. */
+const CARD_MIN_FRAMES = 2;
+/** Detection may miss a frame or two; a real toast stays much longer. */
+const CARD_RELEASE_SECONDS = 0.75;
+/** Same slot is the same capsule unless it was empty this long. */
+const CARD_SLOT_CONTINUITY_SECONDS = 0.6;
+/** A toast never lasts longer than this; force a new track after it. */
 const CARD_MAX_LIFETIME_SECONDS = 4.5;
-const CARD_MIN_READS = 2;
-/**
- * A slot is only reusable after the card was really gone this long.  One
- * dropped OCR frame or a changed FNV signature is not a new card.
- */
-const CARD_REPLACE_GAP_SECONDS = 0.6;
-/** Same-slot re-emit cooldown; a new card below must shift the old one up. */
-const CARD_REEMIT_COOLDOWN_SECONDS = 2.5;
-/** Stacked cards are one pitch apart; a quarter pitch is slider jitter. */
-const CARD_SLOT_TOLERANCE = FEED_CARD_PITCH / 4;
+/** One pitch is 65 px; a card may jitter up to half a pitch. */
+const CARD_SLOT_TOLERANCE = FEED_CARD_PITCH / 2;
 /** Guards 10 Hz timestamps such as 0.9 - 0.3 = 0.6000000001. */
 const EPS = 1e-6;
+/** Once a confident reading exists, prefer the longer stable spelling. */
+const LABEL_CONFIDENCE_FLOOR = 0.85;
 
 type Label = { raw: string; confidence: number; hits: number };
+type Kind = "unknown" | "kill" | "other";
 type Track = {
-  marker: string;
+  y: number;
+  fingerprint: CardFingerprint;
   firstT: number;
   lastT: number;
-  y: number | null;
-  hash: number | null;
-  reads: number;
-  /** Time this track emitted its event; cooldown for same-slot reuse. */
-  emittedAt: number | null;
-  /** Consecutive tracker updates without a reading; OCR gaps vs a new card. */
-  missed: number;
+  seen: number;
+  kind: Kind;
   labels: Map<string, Label>;
   event: KillInfo | null;
 };
@@ -87,53 +87,6 @@ type External = {
   labels: Map<string, Label>;
   event: KillInfo;
 };
-type RecentEmit = {
-  t: number;
-  y: number;
-  marker: string;
-  event: KillInfo;
-};
-type Row = {
-  marker: string;
-  victim: string | null;
-  confidence: number;
-  y: number | null;
-  hash: number | null;
-};
-
-/** Collapse duplicate OCR rows for the same physical slot in one frame. */
-function dedupeRows(rows: Row[]): Row[] {
-  const out: Row[] = [];
-  for (const row of rows) {
-    const seen = out.find((other) =>
-      other.marker === row.marker && other.y !== null && row.y !== null &&
-      Math.abs(other.y - row.y) <= CARD_SLOT_TOLERANCE
-    );
-    if (!seen) {
-      out.push(row);
-      continue;
-    }
-    const longer = [...(row.victim ?? "")].length -
-      [...(seen.victim ?? "")].length;
-    if (
-      row.confidence > seen.confidence ||
-      (row.confidence === seen.confidence && longer > 0)
-    ) {
-      seen.victim = row.victim;
-      seen.confidence = row.confidence;
-      seen.hash = row.hash ?? seen.hash;
-    }
-  }
-  return out;
-}
-
-/** Same-slot rows whose first normalized glyph differs are different players. */
-function clearlyDifferent(a: string | null, b: string | null): boolean {
-  const left = a ? normalizeName(a) : "";
-  const right = b ? normalizeName(b) : "";
-  if (!left || !right || left === right) return false;
-  return [...left][0] !== [...right][0];
-}
 
 function readLabel(
   labels: Map<string, Label>,
@@ -155,17 +108,7 @@ function readLabel(
   }
 }
 
-/** Once a reading is this confident, prefer the longer, stable spelling. */
-const LABEL_CONFIDENCE_FLOOR = 0.85;
-
-/**
- * Best label for one physical card.
- *
- * A one-glyph truncation can out-score the full name slightly (`评` 0.99 vs
- * `评审员A` 0.96), so raw confidence cannot be the primary key.  Above the
- * floor, the longer spelling wins (truncations are prefixes, not inventions);
- * below it, confidence still wins.
- */
+/** Highest confidence, then longest stable spelling, then most readings. */
 function bestLabel(labels: Map<string, Label>): Label | null {
   let best: Label | null = null;
   for (const entry of labels.values()) {
@@ -198,14 +141,38 @@ function bestLabel(labels: Map<string, Label>): Label | null {
   return best;
 }
 
+/** Collapse duplicate OCR rows for the same physical slot. */
+function dedupeRows(rows: FeedObservation[]): FeedObservation[] {
+  const out: FeedObservation[] = [];
+  for (const row of rows) {
+    if (!row.marker) continue;
+    const seen = out.find((other) =>
+      other.y !== undefined && row.y !== undefined &&
+      Math.abs(other.y - row.y) <= CARD_SLOT_TOLERANCE
+    );
+    if (!seen) {
+      out.push({ ...row });
+      continue;
+    }
+    const longer = [...(row.victim ?? "")].length -
+      [...(seen.victim ?? "")].length;
+    if (
+      (row.confidence ?? 1) > (seen.confidence ?? 1) ||
+      ((row.confidence ?? 1) === (seen.confidence ?? 1) && longer > 0)
+    ) {
+      seen.victim = row.victim;
+      seen.confidence = row.confidence;
+    }
+  }
+  return out;
+}
+
 export class KillFeedCounter {
-  #open: Track[] = [];
+  #tracks: Track[] = [];
   #external = new Map<string, External>();
   #events: KillInfo[] = [];
   #nextId = 0;
   #maxEvents: number;
-  /** Per-slot emit cooldown for single-row y jitter (10–17 px). */
-  #recentEmits: RecentEmit[] = [];
 
   constructor(maxEvents = Infinity) {
     this.#maxEvents = maxEvents;
@@ -216,84 +183,59 @@ export class KillFeedCounter {
   }
 
   update(
-    cards: FeedObservation[],
+    cards: PhysicalCard[],
+    rows: FeedObservation[],
     inputs: EventInput[],
     t: number,
     sessionId: number | null,
   ): KillInfo[] {
     this.#prune(t);
-    const rows: Row[] = dedupeRows(
-      [...cards, ...inputs.filter((e) => e.source === "card")]
-        .filter((item) => item.marker === "kill" || item.marker === "assist")
-        .map((item) => ({
-          marker: item.marker!,
-          victim: item.victim ?? null,
-          confidence: item.confidence ?? 1,
-          y: item.y ?? null,
-          hash: item.hash ?? null,
-        })),
-    );
-    this.#open = this.#open.filter((track) => !this.#reused(track, rows, t));
-
-    const assigned = this.#assign(rows);
-    const matched = new Set(assigned.values());
-    for (let j = 0; j < this.#open.length; j++) {
-      if (matched.has(j)) this.#open[j].missed = 0;
-      else this.#open[j].missed++;
-    }
-    for (let i = 0; i < rows.length; i++) {
-      const row = rows[i];
-      const index = assigned.get(i);
-      if (index === undefined) {
-        const track: Track = {
-          marker: row.marker,
-          firstT: t,
-          lastT: t,
-          y: row.y,
-          hash: row.hash,
-          reads: 1,
-          missed: 0,
-          emittedAt: null,
-          labels: new Map(),
-          event: null,
-        };
-        readLabel(track.labels, row.victim, row.confidence);
-        this.#open.push(track);
-        continue;
-      }
-      const track = this.#open[index];
+    const assigned = this.#assign(cards, t);
+    const byTrack = new Map<number, number>();
+    for (const [card, track] of assigned) byTrack.set(track, card);
+    for (let j = 0; j < this.#tracks.length; j++) {
+      const cardIndex = byTrack.get(j);
+      if (cardIndex === undefined) continue;
+      const card = cards[cardIndex];
+      const track = this.#tracks[j];
       track.lastT = t;
-      if (row.y !== null) track.y = row.y;
-      if (row.hash !== null) track.hash = row.hash;
-      track.reads++;
-      readLabel(track.labels, row.victim, row.confidence);
+      track.y = card.y;
+      track.fingerprint = card.fingerprint;
+      track.seen++;
+    }
+    for (let i = 0; i < cards.length; i++) {
+      if (assigned.has(i)) continue;
+      this.#tracks.push({
+        y: cards[i].y,
+        fingerprint: cards[i].fingerprint,
+        firstT: t,
+        lastT: t,
+        seen: 1,
+        kind: "unknown",
+        labels: new Map(),
+        event: null,
+      });
+    }
+
+    for (const row of dedupeRows(rows)) {
+      const track = this.#nearest(row.y, t);
+      if (!track) continue;
+      if (row.marker === "kill") {
+        // A kill reading is sticky for this physical track's lifetime.
+        track.kind = "kill";
+      } else if (track.kind !== "kill") {
+        track.kind = "other";
+      }
+      readLabel(track.labels, row.victim, row.confidence ?? 1);
       if (track.event) this.#refresh(track.event, track.labels);
     }
 
-    const events = this.#open
-      .filter((track) =>
-        !track.event && track.reads >= CARD_MIN_READS &&
-        t - track.firstT + EPS >= CARD_CONFIRM_SECONDS
-      )
-      .filter((track) => {
-        if (track.y === null) return true;
-        const label = bestLabel(track.labels);
-        const recent = this.#recentSlot(
-          track.marker,
-          track.y,
-          label?.raw ?? null,
-          t,
-          rows.length === 1,
-        );
-        if (!recent) return true;
-        // One visible row whose y jittered 10–17 px, or the same victim name
-        // re-read in the same slot inside one toast lifetime, continues the
-        // previous event and cannot emit again.
-        track.event = recent.event;
-        track.emittedAt = recent.t;
-        return false;
-      })
-      .map((track) => this.#emit(track, t, sessionId));
+    const events: KillInfo[] = [];
+    for (const track of this.#tracks) {
+      if (track.kind !== "kill" || track.event !== null) continue;
+      if (track.seen < CARD_MIN_FRAMES) continue;
+      events.push(this.#emit(track, sessionId));
+    }
 
     for (const input of inputs) {
       if (
@@ -306,155 +248,89 @@ export class KillFeedCounter {
     return events;
   }
 
-  /**
-   * Same-slot replacement requires a real disappearance gap, a changed visual
-   * signature, and the same-slot cooldown.  A continuous card with FNV hash
-   * jitter is never a new card; a new card below must shift the old one up.
-   */
-  #reused(track: Track, rows: Row[], t: number): boolean {
-    if (track.y === null) return false;
-    const topY = track.y - FEED_CARD_PITCH;
-    if (
-      rows.some((row) =>
-        row.marker === track.marker && row.y !== null &&
-        Math.abs(row.y - topY) <= CARD_SLOT_TOLERANCE
-      )
-    ) return false;
-    const oldName = bestLabel(track.labels)?.raw ?? null;
-    const nameChanged = rows.some((row) =>
-      row.marker === track.marker && row.y !== null &&
-      Math.abs(row.y - track.y!) <= CARD_SLOT_TOLERANCE &&
-      clearlyDifferent(oldName, row.victim)
-    );
-    // A real gap with a clearly different victim is a new card even at 0.6 s
-    // (en1 91.8 `み` -> 92.4 `CCh`), and bypasses the same-card cooldown.
-    if (nameChanged && t - track.lastT + EPS >= CARD_REPLACE_GAP_SECONDS) {
-      return true;
-    }
-    const changed = rows.some((row) =>
-      row.marker === track.marker && row.y !== null &&
-      Math.abs(row.y - track.y!) <= CARD_SLOT_TOLERANCE &&
-      row.hash !== null && track.hash !== null && row.hash !== track.hash
-    );
-    if (!changed) return false;
-    if (t - track.lastT < CARD_REPLACE_GAP_SECONDS + EPS) return false;
-    return track.emittedAt === null ||
-      t - track.emittedAt > CARD_REEMIT_COOLDOWN_SECONDS + EPS;
-  }
-
-  #assign(rows: Row[]): Map<number, number> {
-    type Candidate = { row: number; track: number; score: number; dy: number };
+  #assign(cards: PhysicalCard[], t: number): Map<number, number> {
+    type Candidate = { card: number; track: number; score: number; dy: number };
     const candidates: Candidate[] = [];
-    for (let i = 0; i < rows.length; i++) {
-      for (let j = 0; j < this.#open.length; j++) {
-        const row = rows[i];
-        const track = this.#open[j];
-        if (row.marker !== track.marker) continue;
-        if (row.y === null || track.y === null) {
-          candidates.push({ row: i, track: j, score: 1, dy: 0 });
-          continue;
-        }
-        const dy = Math.abs(row.y - track.y);
-        const hash = row.hash !== null && track.hash !== null &&
-          row.hash === track.hash;
-        const sameSlot = dy <= CARD_SLOT_TOLERANCE;
+    for (let i = 0; i < cards.length; i++) {
+      for (let j = 0; j < this.#tracks.length; j++) {
+        const card = cards[i];
+        const track = this.#tracks[j];
+        const dy = Math.abs(card.y - track.y);
+        const sim = cardSimilarity(card.fingerprint, track.fingerprint);
+        const sameSlot = dy <= CARD_SLOT_TOLERANCE &&
+          t - track.lastT <= CARD_SLOT_CONTINUITY_SECONDS + EPS;
         const topY = track.y - FEED_CARD_PITCH;
-        const topRow = rows.some((item) =>
-          item.marker === track.marker && item.y !== null &&
-          Math.abs(item.y - topY) <= CARD_SLOT_TOLERANCE
+        const topTaken = this.#tracks.some((other, k) =>
+          k !== j && other.y !== null &&
+          Math.abs(other.y - topY) <= CARD_SLOT_TOLERANCE &&
+          t - other.lastT <= CARD_SLOT_CONTINUITY_SECONDS + EPS
         );
-        const bottomRow = rows.some((item) =>
-          item.marker === track.marker && item.y !== null &&
-          Math.abs(item.y - track.y!) <= CARD_SLOT_TOLERANCE
-        );
-        // If another open track already owns the upper slot, this track has
-        // not shifted; both stacked identities keep their own rows.
-        const topTaken = this.#open.some((other, k) =>
-          k !== j && other.marker === track.marker && other.y !== null &&
-          Math.abs(other.y - topY) <= CARD_SLOT_TOLERANCE
-        );
-        const shiftUp = topRow && !topTaken;
+        const shiftUp = !topTaken &&
+          Math.abs(track.y - card.y - FEED_CARD_PITCH) <=
+            CARD_SLOT_TOLERANCE &&
+          sim >= CARD_SIMILARITY_MIN;
         if (!sameSlot && !shiftUp) continue;
-        // A new card under an old one is the feed queue: prefer matching the
-        // old track to the upper row so the lower row opens a new track.
-        const queueShift = shiftUp && bottomRow;
         candidates.push({
-          row: i,
+          card: i,
           track: j,
-          score: (queueShift ? 4 : 2) + (hash ? 2 : 0),
+          // Slot continuity is the strongest physical signal; a high-similarity
+          // shift-up wins when the old card was pushed to the upper row.
+          score: shiftUp ? 12 + sim : 3 - dy / 1000,
           dy,
         });
       }
     }
     candidates.sort((a, b) =>
-      b.score - a.score || a.dy - b.dy || a.row - b.row || a.track - b.track
+      b.score - a.score || a.dy - b.dy || a.card - b.card ||
+      a.track - b.track
     );
-    const usedRows = new Set<number>();
+    const usedCards = new Set<number>();
     const usedTracks = new Set<number>();
     const assignment = new Map<number, number>();
     for (const item of candidates) {
-      if (usedRows.has(item.row) || usedTracks.has(item.track)) continue;
-      usedRows.add(item.row);
+      if (usedCards.has(item.card) || usedTracks.has(item.track)) continue;
+      usedCards.add(item.card);
       usedTracks.add(item.track);
-      assignment.set(item.row, item.track);
+      assignment.set(item.card, item.track);
     }
     return assignment;
   }
 
-  #recentSlot(
-    marker: string,
-    y: number,
-    victim: string | null,
-    t: number,
-    singleRow: boolean,
-  ): RecentEmit | null {
-    const half = FEED_CARD_PITCH / 2;
-    const name = victim ? normalizeName(victim) : "";
-    for (const recent of this.#recentEmits) {
-      if (recent.marker !== marker) continue;
-      if (Math.abs(recent.y - y) > half + EPS) continue;
-      const recentName = recent.event.victim
-        ? normalizeName(recent.event.victim)
-        : "";
-      if (
-        name && recentName && name === recentName &&
-        t - recent.t <= CARD_MAX_LIFETIME_SECONDS + EPS
-      ) {
-        return recent;
+  #nearest(y: number | undefined, t: number): Track | null {
+    if (y === undefined) return null;
+    let best: Track | null = null;
+    let bestCurrent = false;
+    let bestDy = Infinity;
+    for (const track of this.#tracks) {
+      if (t - track.lastT > CARD_RELEASE_SECONDS + EPS) continue;
+      const dy = Math.abs(track.y - y);
+      if (dy > CARD_SLOT_TOLERANCE) continue;
+      const current = track.lastT === t;
+      if (current && !bestCurrent) {
+        best = track;
+        bestCurrent = true;
+        bestDy = dy;
+        continue;
       }
-      if (
-        singleRow && t - recent.t <= CARD_REEMIT_COOLDOWN_SECONDS + EPS &&
-        !clearlyDifferent(victim, recent.event.victim)
-      ) {
-        return recent;
+      if (current === bestCurrent && dy < bestDy) {
+        best = track;
+        bestDy = dy;
       }
     }
-    return null;
+    return best;
   }
 
-  #emit(track: Track, t: number, sessionId: number | null): KillInfo {
+  #emit(track: Track, sessionId: number | null): KillInfo {
     const label = bestLabel(track.labels);
     const event: KillInfo = {
       id: this.#nextId++,
       t: track.firstT,
-      marker: track.marker,
+      marker: "kill",
       victim: label?.raw ?? null,
       confidence: label?.confidence ?? 1,
       session_id: sessionId,
     };
     track.event = event;
-    track.emittedAt = t;
-    if (track.y !== null) {
-      this.#recentEmits.push({
-        t,
-        y: track.y,
-        marker: track.marker,
-        event,
-      });
-      this.#recentEmits = this.#recentEmits.filter((item) =>
-        t - item.t <= CARD_MAX_LIFETIME_SECONDS + EPS
-      );
-    }
     this.#events.push(event);
     this.#trim();
     return event;
@@ -503,15 +379,8 @@ export class KillFeedCounter {
   }
 
   #prune(t: number): void {
-    this.#open = this.#open.filter((track) => {
-      if (t - track.lastT <= CARD_RELEASE_SECONDS + EPS) return true;
-      // An emitted card may be re-read after an OCR gap; keep its identity
-      // until the toast lifetime, but not past it once the slot is empty.
-      return track.event !== null &&
-        t - track.firstT <= CARD_MAX_LIFETIME_SECONDS + EPS;
-    });
-    this.#recentEmits = this.#recentEmits.filter((item) =>
-      t - item.t <= CARD_MAX_LIFETIME_SECONDS + EPS
+    this.#tracks = this.#tracks.filter((track) =>
+      t - track.lastT <= CARD_RELEASE_SECONDS + EPS
     );
     for (const [key, item] of this.#external) {
       if (
@@ -532,18 +401,13 @@ export class KillFeedCounter {
   }
 
   finalize(): void {
-    this.#open = [];
+    this.#tracks = [];
     this.#external.clear();
-    this.#recentEmits = [];
   }
 
-  /**
-   * Battle boundary: emitted identities survive (the same card may still be
-   * visible), but unconfirmed pre-battle cards and external ids are dropped.
-   */
+  /** Battle boundary: confirmed tracks survive so a visible card is not re-counted. */
   resetSession(): void {
-    this.#open = this.#open.filter((track) => track.event !== null);
+    this.#tracks = this.#tracks.filter((track) => track.event !== null);
     this.#external.clear();
-    this.#recentEmits = [];
   }
 }

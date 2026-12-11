@@ -23,7 +23,7 @@ import {
   MARKER_W,
   readCameraFrames,
 } from "./camera.ts";
-import { detectFeedCards } from "./feed_cards.ts";
+import { detectFeedCards, type FeedCard } from "./feed_cards.ts";
 import { HudOffsetAggregator, type LayoutOffset } from "./layout.ts";
 import { type Observation, OnlineFusion, type StepEvent } from "./temporal.ts";
 import {
@@ -308,8 +308,6 @@ type OcrCache = {
       confidence: number;
       /** Top edge of the row inside the feed crop; disambiguates stacked cards. */
       y: number;
-      /** Visual card signature from `feed_cards.ts`; identifies the card. */
-      hash?: number;
       /** Full-width row image for the vision LLM. */
       card: Crop;
     }>;
@@ -412,6 +410,8 @@ export class LivePipeline {
     respawn: { t: -Infinity, seconds: null, confidence: 0 },
     feed: null,
   };
+  /** Physical capsules detected on the current frame; lifecycle truth. */
+  #feedCards: FeedCard[] = [];
   #frames = 0;
   #feedSig = -1;
   #lastFeedOcrT = -Infinity;
@@ -808,6 +808,9 @@ export class LivePipeline {
     // the next stride tick.  The row tracker needs two readings before it
     // counts a row, so a one-frame slide-in artifact cannot mint a kill; the
     // 0.1 s floor caps an animated feed.
+    // Physical capsules are the event identity; detect them on every frame so
+    // an OCR miss or a name change cannot break a track.
+    this.#feedCards = [];
     if (active && feedVisible) {
       const signature = feedSignature(frame.feed);
       const changed = signature !== this.#feedSig;
@@ -820,6 +823,7 @@ export class LivePipeline {
       // also rejects the X-map's 开始地点 label and bright gameplay ink, and
       // it hands the recogniser a dynamic text ROI (no fixed 855/800 column).
       const cards = detectFeedCards(frame.feed);
+      this.#feedCards = cards;
       if (!hasFeedCandidate(frame.feed, cards)) {
         // Neither a card nor a bright text band: skip PP-OCRv5 entirely.
         this.#cache.feed = null;
@@ -858,9 +862,8 @@ export class LivePipeline {
           this.#feedDeathUntil = frame.t + FEED_DEATH_HOLD_SECONDS;
         }
         const marked = rows.filter((item) =>
-          item.marker === "kill" ||
-          (feedDeathLanguage && item.marker === "death" &&
-            isPersonalDeath(item.text, lang))
+          item.marker === "kill" || item.marker === "assist" ||
+          item.marker === "death"
         );
         this.#cache.feed = marked.length
           ? {
@@ -871,7 +874,6 @@ export class LivePipeline {
               key: item.rawVictim,
               confidence: item.confidence,
               y: Math.round(item.card?.yc ?? (item.box.y1 + item.box.y2) / 2),
-              ...(item.card ? { hash: item.card.hash } : {}),
               card: frame.feed.sub(
                 0,
                 Math.max(0, item.box.y1 - 8),
@@ -1296,7 +1298,6 @@ export class LivePipeline {
         key: row.key,
         confidence: row.confidence,
         y: row.y,
-        hash: row.hash,
       }))
       : [];
 
@@ -1314,6 +1315,10 @@ export class LivePipeline {
         : null,
       feed: feedRows.length ? feedRows[feedRows.length - 1] : null,
       feedRows,
+      feedCards: this.#feedCards.map((card) => ({
+        y: card.yc,
+        fingerprint: card.fingerprint,
+      })),
       overlay: null,
     };
   }
