@@ -3,8 +3,9 @@
  *
  * Static self-check (`verify/review-page.ts`) catches template regressions; this
  * runs the real page in Chromium and asserts the interactions reviewers use:
- * mode switching, slider dragging, command generation — with zero console or
- * page errors. It is the "does it actually work when opened" gate.
+ * mode switching and slider dragging — plus a 390×844 pass that proves nothing
+ * is pinned over the bottom of a phone viewport. It is the "does it actually
+ * work when opened" gate.
  */
 import { pathToFileURL } from "node:url";
 import { CdpPage, findChromiumBinary } from "./cdp.ts";
@@ -74,19 +75,85 @@ export async function runPreviewRuntimeCheck(
       else checks.push("slider-drag");
     }
 
-    await page.click("#copy-cmd");
-    const out = await page.eval<string>(
-      "document.getElementById('cmd-out')?.textContent ?? ''",
-    );
-    const copyOk = out.includes("gh pr review") ||
-      out.includes("gh pr merge") ||
-      out.includes("No PR number");
-    if (!copyOk) {
+    await page.setViewport(390, 844);
+    const mobile = await page.eval<{
+      viewport: string;
+      blockers: string[];
+      bodyPadBottom: number;
+      headerPosition: string;
+      scrolledToBottom: boolean;
+      footerVisible: boolean;
+      footerBottom: number;
+    }>(`(async () => {
+      const vh = window.innerHeight;
+      const blockers = [];
+      for (const el of document.querySelectorAll("body *")) {
+        const style = getComputedStyle(el);
+        if (style.position !== "fixed") continue;
+        if (style.display === "none" || style.visibility === "hidden") continue;
+        if (Number(style.opacity) === 0) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.width === 0 || rect.height === 0) continue;
+        // Only complain about overlays that actually hug the bottom edge.
+        if (rect.bottom < vh - 8 || rect.height < 20) continue;
+        const label = el.id
+          ? "#" + el.id
+          : el.tagName.toLowerCase() + (el.className ? "." + String(el.className).split(" ")[0] : "");
+        blockers.push(label + " " + Math.round(rect.height) + "px");
+      }
+      window.scrollTo(0, document.documentElement.scrollHeight);
+      await new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(resolve))
+      );
+      const foot = document.querySelector("footer.page-foot");
+      const footRect = foot ? foot.getBoundingClientRect() : null;
+      const header = document.querySelector(".topbar");
+      return {
+        viewport: window.innerWidth + "x" + window.innerHeight,
+        blockers,
+        bodyPadBottom: parseFloat(getComputedStyle(document.body).paddingBottom) || 0,
+        headerPosition: header ? getComputedStyle(header).position : "missing",
+        scrolledToBottom: Math.ceil(window.scrollY + vh) >=
+          document.documentElement.scrollHeight - 2,
+        footerVisible: Boolean(footRect) && footRect.top >= 0 &&
+          footRect.bottom <= vh + 1,
+        footerBottom: footRect ? Math.round(footRect.bottom) : -1,
+      };
+    })()`);
+    if (mobile.viewport !== "390x844") {
+      errors.push(`mobile viewport not applied: ${mobile.viewport}`);
+    }
+    if (mobile.blockers.length > 0) {
       errors.push(
-        `copy action produced unexpected output: ${out.slice(0, 120)}`,
+        `fixed overlay(s) cover the mobile viewport bottom: ${
+          mobile.blockers.join(", ")
+        }`,
       );
     } else {
-      checks.push("copy-command");
+      checks.push("mobile-no-bottom-overlay");
+    }
+    if (
+      mobile.headerPosition === "fixed" || mobile.headerPosition === "sticky"
+    ) {
+      errors.push(
+        `header stays pinned at 390px (${mobile.headerPosition}); it should scroll away`,
+      );
+    } else {
+      checks.push("mobile-header-scrolls-away");
+    }
+    if (mobile.bodyPadBottom > 8) {
+      errors.push(
+        `body keeps a ${mobile.bodyPadBottom}px bottom placeholder for a removed bar`,
+      );
+    } else {
+      checks.push("mobile-no-bottom-placeholder");
+    }
+    if (!mobile.scrolledToBottom || !mobile.footerVisible) {
+      errors.push(
+        `page bottom not reachable on mobile (scrolledToBottom=${mobile.scrolledToBottom}, footerBottom=${mobile.footerBottom})`,
+      );
+    } else {
+      checks.push("mobile-scroll-to-footer");
     }
 
     const consoleErrors = page.consoleErrors.map((entry) => entry.text);
