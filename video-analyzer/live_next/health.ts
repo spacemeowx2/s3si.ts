@@ -161,18 +161,22 @@ export function evaluateLiveHealth(
     return { ...report, status: LIVE_HEALTH_WAITING };
   }
   if (opts.wallClock === false) return report;
-  // Startup is not evidence: model warm-up makes the first frames slow.
-  if (typeof sample.frames === "number" && framesTotal < HEALTH_MIN_FRAMES) {
-    return report;
-  }
   // Frames ffmpeg already threw away are the root cause when the CPU starves:
   // they never reach the mailbox, so every counter inside this process is 0.
+  // This is evidence, not warm-up noise, so it outranks the warm-up exemption
+  // even on frames 1-3 (a capture that starts dropping immediately must warn).
   if (captureRecent > 0) {
     return { ...report, status: LIVE_HEALTH_DROPPING, reason: "capture" };
   }
   // No new frame for two seconds means the picture is frozen, not "a bit slow".
+  // A frame that arrived and then stalled is also real evidence during warm-up.
   if (lastFrameAge >= HEALTH_STALL_MS) {
     return { ...report, status: LIVE_HEALTH_LAGGING, reason: "stall" };
+  }
+  // Startup is not evidence: model warm-up makes the first frames slow, so it
+  // only exempts the per-frame numbers below (lag, process time, measured fps).
+  if (typeof sample.frames === "number" && framesTotal < HEALTH_MIN_FRAMES) {
+    return report;
   }
   // A growing picture age is the symptom the streamer sees first, so it wins
   // over the cause (slow inference, short throughput) when both are present.

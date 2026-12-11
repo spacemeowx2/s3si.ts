@@ -210,6 +210,46 @@ Deno.test("a fresh pipeline does not flash a warning during warm-up", () => {
   assertEquals(settled.status, LIVE_HEALTH_LAGGING);
 });
 
+Deno.test("capture drops warn even on the first warm-up frames", () => {
+  // Warm-up only excuses slow per-frame numbers. A capture that starts
+  // dropping immediately is evidence, so frames 1-3 must not report smooth.
+  const report = evaluateLiveHealth({
+    fps: 10,
+    frames: 2,
+    lag_ms: 300,
+    process_ms: 900,
+    effective_fps: 1.2,
+    capture_drops_recent: 40,
+  });
+  assertEquals(report.status, LIVE_HEALTH_DROPPING);
+  assertEquals(report.reason, "capture");
+  assertEquals(report.capture_drops_recent, 40);
+});
+
+Deno.test("a stall warns even on the first warm-up frames", () => {
+  // Frame 1 arrived, then the picture froze for 2 s: that is not warm-up.
+  const report = evaluateLiveHealth({
+    fps: 10,
+    frames: 2,
+    lag_ms: 300,
+    process_ms: 900,
+    effective_fps: 1.2,
+    last_frame_age_ms: HEALTH_STALL_MS + 500,
+  });
+  assertEquals(report.status, LIVE_HEALTH_LAGGING);
+  assertEquals(report.reason, "stall");
+  assertEquals(report.last_frame_age_ms, HEALTH_STALL_MS + 500);
+  // The exemption still holds for slow frames alone.
+  const warm = evaluateLiveHealth({
+    fps: 10,
+    frames: 2,
+    lag_ms: 2600,
+    process_ms: 900,
+    effective_fps: 1.2,
+  });
+  assertEquals(warm.status, LIVE_HEALTH_SMOOTH);
+});
+
 Deno.test("garbage samples degrade to a smooth report", () => {
   for (
     const sample of [
