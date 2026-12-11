@@ -3,7 +3,10 @@ import type { CommandCheckResult, Finding, GuardrailReport } from "./types.ts";
 import { checkLiveNextGuardrails } from "./live-next-lint.ts";
 import { runCmd } from "./worktree.ts";
 
-const LIVE_BUNDLE_MAX_BYTES = 512 * 1024;
+// Live runtime sources plus the two HTML pages; no models or binaries.  The
+// four-mode objective/rule OCR adds ~55 KB of source on top of the special-HUD
+// work, so keep a small headroom while still guaranteeing a sub-1 MB install.
+const LIVE_BUNDLE_MAX_BYTES = 640 * 1024;
 const REACT_FILE_MAX_LINES = 1200;
 const REACT_FRAMEWORK_PREFIX = "gui/src/framework/";
 

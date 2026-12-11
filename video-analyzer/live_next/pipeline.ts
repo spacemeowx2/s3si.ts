@@ -31,6 +31,7 @@ import {
 } from "./temporal.ts";
 import {
   Crop,
+  findTextLines,
   hasDeathText,
   hasFeedCandidate,
   isPersonalDeath,
@@ -40,6 +41,11 @@ import {
 } from "./ocr.ts";
 import { NameBook } from "./names.ts";
 import { type LlmNameOptions, recognizeName } from "./llm-name.ts";
+import {
+  ObjectiveScoreReader,
+  type ObjectiveState,
+} from "./objective_score.ts";
+import { type ModeHint, ModeHintTracker } from "./mode_hint.ts";
 import { bgrToPngDataUrl } from "./png.ts";
 import {
   cleanKiller,
@@ -228,6 +234,12 @@ export type PipelineState = {
   queue_ms?: number;
   /** Measured or explicit top-HUD offset in nominal 1920x1080 space. */
   layout_offset?: LayoutOffset;
+  /**
+   * Ranked objective counters read from the top HUD.  `null` in Turf War, the
+   * lobby, the result screen and before the first confirmed read.
+   * `myLead = enemyRemaining - myRemaining` (positive = our team ahead).
+   */
+  objective?: ObjectiveState | null;
   /** Ally special-ready flags, top-HUD slot order. */
   special_ready_self?: boolean[];
   /** Enemy special-ready flags, top-HUD slot order. */
@@ -270,6 +282,12 @@ type OcrCache = {
 const FEED_STRIDE = 4;
 const TIMER_STRIDE = 5;
 const DEATH_STRIDE = 5;
+/**
+ * Objective counters change at most a few points per second.  Reading them at
+ * half the frame cadence (~5 Hz at 10 fps) halves the extra cost while a
+ * two-read confirmation still lands within ~0.4 s.
+ */
+const OBJECTIVE_STRIDE = 2;
 /**
  * Hold a Japanese personal-death feed row as banner evidence for this long.
  * The row itself can be unreadable for a tick or fade before the respawn, and
@@ -331,6 +349,11 @@ export class LivePipeline {
   #context: ContextClassifier;
   #ocr: SplatoonOCR;
   #fusion: OnlineFusion;
+  #objective: ObjectiveScoreReader | null = null;
+  /** Lobby/VS/result OCR latch for the current Anarchy rotation mode. */
+  #modeHint = new ModeHintTracker();
+  #lastModeOcrT = -Infinity;
+  #lastModeHint: ModeHint | null = null;
   #team: TeamLedger | null = null;
   #teamState: TeamState | null = null;
   #special: SpecialHudTracker | null = null;
@@ -455,6 +478,9 @@ export class LivePipeline {
     if (opts.specialHud !== false) {
       pipeline.#special = new SpecialHudTracker();
     }
+    pipeline.#objective = new ObjectiveScoreReader(
+      (crop) => ocr.recognizeLine(crop, { pad: 2 }),
+    );
     return pipeline;
   }
 
@@ -572,6 +598,50 @@ export class LivePipeline {
       this.#cache.timer.confidence >= MIN_TIMER_CONFIDENCE &&
       frame.t - this.#cache.timer.t <= 2.5;
     this.#maybeCalibrate(signals, prediction, liveTimerNow);
+
+    // The lobby / VS / result screens name the current Anarchy rotation rule.
+    // Latch it before the first HUD frame so Rainmaker/Clam/Zones do not have
+    // to be inferred from the tiny in-battle icon.
+    await this.#readModeHint(frame, prediction);
+
+    // Ranked objective counters.  A readable battle timer proves the HUD is
+    // up even when the context classifier abstains; the X-map, Finish banner,
+    // result and menu all hide the plates, so hold the last confirmed score
+    // there instead of letting background ink produce numbers.
+    const objectiveReadable = active && this.#fusion.sessionOpen &&
+      liveTimerNow && signals.hud !== false &&
+      signals.map_open !== true && signals.finish_banner !== true &&
+      signals.result_screen !== true && signals.menu !== true;
+    if (
+      this.#objective && this.#frames % OBJECTIVE_STRIDE === 0
+    ) {
+      // The camera already shifted the objective crop by the explicit start
+      // offset; only an auto-calibrated refinement still needs to move the
+      // sub-ROIs inside that crop.
+      const dx = (this.#layoutOffset?.dx ?? 0) -
+        (this.#opts.layoutOffset?.dx ?? 0);
+      const dy = (this.#layoutOffset?.dy ?? 0) -
+        (this.#opts.layoutOffset?.dy ?? 0);
+      const objective = await this.#objective.observe(
+        frame.objective,
+        frame.t,
+        this.#battleId,
+        objectiveReadable,
+        dx === 0 && dy === 0 ? undefined : { dx, dy },
+      );
+      if (this.#opts.trace && this.#frames % 10 === 0) {
+        this.#log(
+          `  objective ${
+            objective
+              ? `${objective.myRemaining}:${objective.enemyRemaining}` +
+                (objective.myLead >= 0
+                  ? ` +${objective.myLead}`
+                  : ` ${objective.myLead}`)
+              : "-"
+          }${objectiveReadable ? "" : " (hold)"}`,
+        );
+      }
+    }
 
     const deadNow = this.#deadPosterior() >= 0.5;
     // The feed is also visible on the death cam and the X-map.  Only the
@@ -899,6 +969,51 @@ export class LivePipeline {
     return this.#mapEvents(this.#fusion.finalize(), this.#lastT);
   }
 
+  /**
+   * OCR the rule name from the lobby/VS/result screen.
+   *
+   * The context crop is the only whole-screen view available to the live path;
+   * at 512x288 the large pre-battle rule banner is still readable with the line
+   * recognizer.  Runs at 1 Hz and only outside a battle session, so it costs
+   * almost nothing on the frame loop and cannot confuse in-battle kill text.
+   */
+  async #readModeHint(
+    frame: CameraFrame,
+    prediction: { class: string },
+  ): Promise<void> {
+    const phaseMenu = prediction.class === "menu" ||
+      prediction.class === "result_screen";
+    if (this.#fusion.sessionOpen && !phaseMenu) return;
+    if (frame.t - this.#lastModeOcrT < 1.0) return;
+    this.#lastModeOcrT = frame.t;
+    const ctx = frame.rule;
+    const lines = findTextLines(ctx, { minHeight: 10, maxLines: 6 })
+      .filter((line) =>
+        line.y2 - line.y1 >= 12 && line.y2 - line.y1 <= 90 &&
+        line.x2 - line.x1 >= 20
+      )
+      .sort((a, b) => a.y1 - b.y1)
+      .slice(0, 4);
+    if (!lines.length) return;
+    const texts: string[] = [];
+    for (const line of lines) {
+      const reading = await this.#ocr.recognizeLine(
+        ctx.sub(line.x1, line.y1, line.x2, line.y2),
+        { pad: 1 },
+      );
+      if (reading.confidence >= 0.4 && reading.text.trim()) {
+        texts.push(reading.text.trim());
+      }
+    }
+    if (!texts.length) return;
+    const hint = this.#modeHint.observe(frame.t, texts.join(" "));
+    if (hint && hint !== this.#lastModeHint) {
+      this.#lastModeHint = hint;
+      this.#objective?.setModeHint(hint);
+      this.#log(`[mode] rule hint ${hint} from "${texts.join(" ")}"`);
+    }
+  }
+
   /** One death-banner OCR read, remembering the signature it was read at. */
   async #readDeath(crop: Crop, t: number, signature: number): Promise<void> {
     this.#deathSig = signature;
@@ -1189,6 +1304,7 @@ export class LivePipeline {
         };
         this.#deathSig = -1;
         this.#cache.respawn = { t: -Infinity, seconds: null, confidence: 0 };
+        this.#objective?.reset();
         return {
           type: "session_start",
           t: event.t,
@@ -1197,6 +1313,7 @@ export class LivePipeline {
         };
       }
       case "session_end":
+        this.#objective?.reset();
         return {
           type: "session_end",
           t: event.t,
@@ -1445,6 +1562,7 @@ export class LivePipeline {
         : {}),
       ...(this.#deathLog.length ? { death_log: [...this.#deathLog] } : {}),
       ...(this.#layoutOffset ? { layout_offset: this.#layoutOffset } : {}),
+      objective: active ? this.#objective?.state ?? null : null,
       ...(!this.#opts.file || this.#droppedBase + this.#droppedInRun > 0
         ? { dropped_frames: this.#droppedBase + this.#droppedInRun }
         : {}),

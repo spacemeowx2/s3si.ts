@@ -117,6 +117,41 @@
       line-height: 1;
       color: var(--paper);
     }
+    #team-status .objective {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 7px;
+      padding-left: 14px;
+      border-left: 1px solid rgba(255, 255, 255, .2);
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: .06em;
+    }
+    #team-status .objective[hidden] {
+      display: none;
+    }
+    #objective-mode {
+      font-size: 11px;
+      letter-spacing: .14em;
+      color: rgba(255, 255, 255, .55);
+    }
+    #objective-my {
+      color: var(--green) !important;
+    }
+    #objective-enemy {
+      color: var(--orange) !important;
+    }
+    #objective-lead {
+      font-style: normal;
+      font-size: 12px;
+      color: rgba(255, 255, 255, .7);
+    }
+    #objective-lead.ahead {
+      color: var(--green);
+    }
+    #objective-lead.behind {
+      color: var(--red);
+    }
     #alive-self {
       color: var(--green) !important;
     }
@@ -470,6 +505,11 @@
         <span>ALIVE <b id="alive-self">4</b> : <b id="alive-enemy">4</b></span>
         <span
           class="team-kd">TEAM K <b id="team-kills">0</b> / D <b id="team-deaths">0</b></span>
+        <span class="objective" id="objective-line" hidden>
+          <span id="objective-mode"></span>
+          <b id="objective-my">-</b><span>:</span><b id="objective-enemy">-</b>
+          <em id="objective-lead"></em>
+        </span>
       </div>
 
       <div id="victims" class="panel">
@@ -519,6 +559,7 @@
       let victims = [];
       let pendingNames = new Map();
       let chartPoints = [];
+      let objectivePoints = [];
       let lastChartT = 0;
       // Fixed-HUD tactical markers on the zero-axis chart: special casts and
       // wipeouts, replayed by the server's hydrate message after a reload.
@@ -1005,6 +1046,61 @@
         $("hud").classList.toggle("idle", !visible);
       }
 
+      const OBJECTIVE_MODE_LABELS = (() => {
+        const lang = (navigator.language || "en").toLowerCase();
+        if (lang.startsWith("zh")) {
+          return {
+            zones: "真格区域",
+            tower: "真格塔楼",
+            rainmaker: "真格鱼虎",
+            clam: "真格蛤蜊",
+            unknown: "真格",
+          };
+        }
+        if (lang.startsWith("ja")) {
+          return {
+            zones: "ガチエリア",
+            tower: "ガチヤグラ",
+            rainmaker: "ガチホコ",
+            clam: "ガチアサリ",
+            unknown: "ガチ",
+          };
+        }
+        return {
+          zones: "SPLAT ZONES",
+          tower: "TOWER CONTROL",
+          rainmaker: "RAINMAKER",
+          clam: "CLAM BLITZ",
+          unknown: "RANKED",
+        };
+      })();
+
+      function setObjective(objective) {
+        const line = $("objective-line");
+        if (!objective) {
+          line.hidden = true;
+          return;
+        }
+        const my = Number(objective.myRemaining);
+        const enemy = Number(objective.enemyRemaining);
+        if (!isFinite(my) || !isFinite(enemy)) {
+          line.hidden = true;
+          return;
+        }
+        const lead = Number.isFinite(Number(objective.myLead))
+          ? Number(objective.myLead)
+          : enemy - my;
+        line.hidden = false;
+        $("objective-mode").textContent = OBJECTIVE_MODE_LABELS[objective.mode] ||
+          OBJECTIVE_MODE_LABELS.unknown;
+        $("objective-my").textContent = String(my);
+        $("objective-enemy").textContent = String(enemy);
+        const leadEl = $("objective-lead");
+        leadEl.textContent = `${lead > 0 ? "+" : ""}${lead}`;
+        leadEl.classList.toggle("ahead", lead > 0);
+        leadEl.classList.toggle("behind", lead < 0);
+      }
+
       function setTeam(msg) {
         if (typeof msg.alive_self === "number") aliveSelf = msg.alive_self;
         if (typeof msg.alive_enemy === "number") aliveEnemy = msg.alive_enemy;
@@ -1014,6 +1110,8 @@
         $("alive-enemy").textContent = aliveEnemy;
         $("team-kills").textContent = teamKills;
         $("team-deaths").textContent = teamDeaths;
+        // Only a `state` message carries the field; events leave it alone.
+        if (msg.objective !== undefined) setObjective(msg.objective);
       }
 
       function escapeHtml(s) {
@@ -1533,9 +1631,11 @@
           team_kills: 0,
           team_deaths: 0,
         });
+        setObjective(null);
         victims = [];
         pendingNames = new Map();
         chartPoints = [];
+        objectivePoints = [];
         lastChartT = 0;
         tacticalEvents = [];
         killTimes = [];
@@ -1591,6 +1691,15 @@
               d: Number(p.d) || 0,
               tk: Number(p.tk) || 0,
               td: Number(p.td) || 0,
+            })).slice(-900);
+            const objPoints = Array.isArray(msg.objectivePoints)
+              ? msg.objectivePoints
+              : [];
+            objectivePoints = objPoints.map((p) => ({
+              t: Number(p.t) || 0,
+              myRemaining: Number(p.myRemaining) || 0,
+              enemyRemaining: Number(p.enemyRemaining) || 0,
+              myLead: Number(p.myLead) || 0,
             })).slice(-900);
             lastChartT = chartPoints.length
               ? chartPoints[chartPoints.length - 1].t

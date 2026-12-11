@@ -1306,6 +1306,20 @@ export class SplatoonOCR {
     return this.#lang.detected;
   }
 
+  /**
+   * Recognize one tight text line with the shared PP-OCRv5 head.
+   *
+   * The ranked objective digits are larger than the timer plate and the tiny
+   * digit classifier confuses 99 with 88 at that size, so the objective reader
+   * uses this line recognizer (~3-8 ms on a ~90x50 crop).
+   */
+  recognizeLine(
+    crop: Crop,
+    opts: { pad?: number } = {},
+  ): Promise<{ text: string; confidence: number }> {
+    return this.#rec.recognize(crop, { pad: opts.pad ?? 2 });
+  }
+
   timer(
     frame: Uint8Array,
     width: number,

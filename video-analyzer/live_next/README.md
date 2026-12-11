@@ -10,6 +10,7 @@ capture / recording
   -> context.ts         MobileNetV3-Large screen context (hud/map/finish/result/menu)
   -> layout.ts          zero-cost HUD offset from the context model's `offset` head
   -> ocr.ts             timer, respawn, death banner, kill feed
+  -> objective_score.ts ranked objective counters under the timer (my/enemy + penalties)
   -> temporal.ts        causal 7-state HMM (bounded history) + 1-to-1 feed tracker
   -> text.ts / names.ts shared text folding + victim identity clustering
   -> llm-name.ts        vision LLM: canonical name, verb, Chinese meaning
@@ -31,6 +32,7 @@ triggered by content and by the decoded state instead of running every frame:
 | death     | onset + 2 Hz        | large centre text block, 4-px luma signature changed or 0.5 s stale |
 | respawn   | 2 Hz while dead     | HMM dead posterior or visible banner                                |
 | kill feed | text change + 0.4 s | `hasKillfeedCandidate` text band                                    |
+| objective | 5 Hz                | readable battle timer + HUD; fixed counter bands                    |
 
 `hasKillfeedCandidate` is a sub-millisecond `findTextLines` pass over the feed's
 text column; frames with no bright text band skip PP-OCRv5 entirely. The feed
@@ -124,6 +126,68 @@ for pixel forensics and per-frame cost:
 ```sh
 deno run -A video-analyzer/live_next/special_hud_check.ts \
   --file "recordings/2026-12-09 13-19-25.mkv" --start 100 --duration 90 --dump 110
+```
+
+## Ranked objective score
+
+All four Anarchy/X modes paint both teams' remaining counters under the battle
+timer. `objective_score.ts` crops a normalised region (`OBJECTIVE_BOX`,
+fractions of the 1920x1080 reference rather than pixel constants) with the other
+camera crops and reads the two fixed counter bands with the PP-OCRv5 line head.
+The tiny timer digit model is not used here: the objective glyphs are larger and
+it confuses `99` with `88`. Each band is ~3-8 ms, scheduled at half the frame
+rate.
+
+The `+N` penalty pills are optional and read only when the plus sign and its
+digits are both segmentable in the pill band, which keeps scene text from
+becoming a fake penalty. Two HUD layouts appear in real recordings: the standard
+dark plates and the lower leaf/clam-shaped plates. The reader tries the standard
+counter band first and falls back to the lower band when it is empty, so both
+layouts produce the same `myRemaining`/`enemyRemaining` contract.
+
+Mode is not guessed from the tiny in-battle glyph. The pre-battle lobby / VS /
+result screen paints a large RULE banner (`MODE`, `ルール`, `真格…`); the `rule`
+camera crop (520x320 scaled to 260x160) is OCR'd at 1 Hz while no battle session
+is open. `mode_hint.ts` matches all four rules in Chinese, Japanese and English,
+tolerates the heavy display font (ガチ木 / 州チホ for ガチホコ) and latches
+after two sightings. A Turf War rule clears `objective` so it stays `null`; a
+ranked rule labels every battle in the rotation, including the current one when
+it was detected just before the first HUD frame. The in-battle anchor template
+remains only as a Tower Control fallback when no rule was latched.
+
+Verified against the user's own 1080p recordings on I5950: `BANKARA/CLAM`
+(真格蛤蜊), `BANKARA/LOFT` (真格塔楼), `BANKARA/AREA` (真格区域) and
+`BANKARA/GOAL` (ガチホコ). All four rule hints and the counter streams matched
+the sampled frames, including the lower leaf-plate HUD.
+
+`ObjectiveScoreTracker` enforces the battle contract before publishing:
+
+- both counters must be decoded in the same frame;
+- inside one battle they only decrease (`100 -> 0`); a higher pair is a misread
+  or a stale frame;
+- a new pair needs two agreeing frames; a >8 point drop on a continuously
+  readable HUD is refused outright, while a legitimate jump after the X-map or a
+  death cam is accepted once it repeats;
+- penalties are bounded to `1..99` and need two agreeing frames;
+- a 100/100 pair after a lower score resets the tracker even if the HMM did not
+  split the session;
+- `null` reads hold the last confirmed score through occlusion, and the result
+  screen / lobby / Turf War (no plates) stay `null`.
+
+`PipelineState.objective` carries `myRemaining`, `enemyRemaining`, optional
+`myPenalty`/`enemyPenalty` and `myLead = enemyRemaining - myRemaining` (positive
+means our team is ahead), plus a best-effort `mode`. The server also accumulates
+`objectivePoints: { t, myRemaining, enemyRemaining, myLead }[]` and replays it
+in the `hydrate` message on WebSocket reconnect, so the overlay and the LAN
+companion can draw the score/lead timeline. The OBS overlay shows the live
+counters in the team-status panel.
+
+`objective_check.ts` runs the reader on a real recording and prints every
+published change plus its cost:
+
+```sh
+deno run -A video-analyzer/live_next/objective_check.ts \
+  --file "recordings/ranked.mp4" --start 60 --duration 120
 ```
 
 ## Commands
