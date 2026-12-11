@@ -54,7 +54,8 @@
         "overlay.html renders PipelineState.objective counters/lead; Turf War and unreadable HUD stay null",
         "companion.html renders the same objective counters, lead and optional penalties from state.objective and clears them when the server sends null",
         "objective_score.ts publishes only monotonic ranked counters and replays objectivePoints in the WS hydrate message",
-        "The pre-battle RULE banner is OCR'd (zh/ja/en) and latches all four ranked modes; Turf War clears objective and the lower leaf-plate HUD falls back to a second counter band"
+        "The pre-battle RULE banner is OCR'd (zh/ja/en) and latches all four ranked modes; Turf War clears objective and the lower leaf-plate HUD falls back to a second counter band",
+        "assists come only from the YOLO assist marker and require an unconsumed top-HUD enemy alive->dead transition within ±1.5 s; a feed kill spends one too, and a missing assist model degrades to zero assists instead of failing"
       ],
       "uiSelectors": {
         "hud": "#hud",

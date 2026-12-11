@@ -23,18 +23,29 @@ export type TeamState = RosterState & {
 
 export class TeamLedger {
   #roster: RosterTracker;
-  #map: MapScreenReader;
+  #map: MapScreenReader | null;
 
-  private constructor(roster: RosterTracker, map: MapScreenReader) {
+  private constructor(roster: RosterTracker, map: MapScreenReader | null) {
     this.#roster = roster;
     this.#map = map;
   }
 
-  static async create(modelsDir: string): Promise<TeamLedger> {
-    const [roster, map] = await Promise.all([
-      RosterTracker.create(join(modelsDir, "icon3_v2.onnx")),
-      MapScreenReader.create(modelsDir),
-    ]);
+  /**
+   * `map: false` keeps only the top-HUD icon model.  That is the cheap mode
+   * the assist gate uses when the full ledger is not enabled: ~400 kB of
+   * weights and one 560x60 inference at 5 Hz instead of the map/loadout
+   * reader too.
+   */
+  static async create(
+    modelsDir: string,
+    options: { map?: boolean } = {},
+  ): Promise<TeamLedger> {
+    const roster = await RosterTracker.create(
+      join(modelsDir, "icon3_v2.onnx"),
+    );
+    const map = options.map === false
+      ? null
+      : await MapScreenReader.create(modelsDir);
     return new TeamLedger(roster, map);
   }
 
@@ -62,7 +73,7 @@ export class TeamLedger {
     signals: Signals,
   ): Promise<TeamState> {
     let update: RosterPush | null = null;
-    if (signals.map_open === true) {
+    if (signals.map_open === true && this.#map) {
       const read = await this.#map.read(frame.map, frame.enemies);
       if (read) update = this.#roster.observeMap(frame.t, read);
     } else if (signals.hud === true) {

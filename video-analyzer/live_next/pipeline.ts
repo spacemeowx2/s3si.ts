@@ -18,6 +18,8 @@ import { ContextClassifier, type Signals } from "./context.ts";
 import {
   type CameraFrame,
   type CameraOptions,
+  MARKER_H,
+  MARKER_W,
   readCameraFrames,
 } from "./camera.ts";
 import { detectFeedCards } from "./feed_cards.ts";
@@ -39,6 +41,13 @@ import {
   type UiLang,
   type UiLangOption,
 } from "./ocr.ts";
+import {
+  type AssistEpisode,
+  AssistEpisodeTracker,
+  AssistYoloDetector,
+  defaultAssistModelPath,
+} from "./assist_yolo.ts";
+import { EnemyDeathGate } from "./enemy_death_gate.ts";
 import { NameBook } from "./names.ts";
 import { type LlmNameOptions, recognizeName } from "./llm-name.ts";
 import {
@@ -78,6 +87,11 @@ export type PipelineOptions = CameraOptions & {
    * Default true; it only needs the extra crop, no model.
    */
   specialHud?: boolean;
+  /**
+   * Assist YOLO model.  Defaults to `<models>/assist-yolo.onnx`; when the file
+   * is missing the pipeline logs once and runs with assists disabled.
+   */
+  assistModel?: string;
   /** Vision LLM for the canonical victim name and its Chinese meaning. */
   llm?: LlmNameOptions;
   /** Fixed top-HUD calibration offset in nominal 1920x1080 space. */
@@ -107,6 +121,13 @@ export type PipelineOptions = CameraOptions & {
     },
   ) => void;
 };
+
+/** Enemy slots are indices 4..7 of the eight-slot top-HUD ledger. */
+function enemySlotsOf(slots: readonly string[]): boolean[] {
+  const out: boolean[] = [];
+  for (let i = 4; i < 8; i++) out.push(slots[i] !== "D");
+  return out;
+}
 
 export type PipelineEvent =
   | {
@@ -154,6 +175,7 @@ export type PipelineEvent =
     victim_meaning: string | null;
     marker: string;
     kills: number;
+    assists?: number;
   }
   | {
     type: "special_ready";
@@ -203,6 +225,10 @@ export type PipelineState = {
   kills: number;
   deaths: number;
   assists: number;
+  /** kills + assists: the result screen's combined splat counter. */
+  kills_total: number;
+  /** Assist-shaped hits dropped as fixed HUD (debug/diagnostic only). */
+  assists_filtered: number;
   alive_self: number;
   alive_enemy: number;
   team_kills: number;
@@ -388,6 +414,28 @@ export class LivePipeline {
   #kills = 0;
   #deaths = 0;
   #assists = 0;
+  /** Assist YOLO detector; null when the model has not been shipped yet. */
+  #assist: AssistYoloDetector | null = null;
+  /** Cross-frame episode tracker for raw YOLO hits. */
+  #episodes = new AssistEpisodeTracker();
+  /** Causal gate: an assist marker needs an enemy death to explain it. */
+  #enemyGate = new EnemyDeathGate();
+  /** Icon-only ledger used for the gate when the full team ledger is off. */
+  #enemyReader: TeamLedger | null = null;
+  #enemySlots: boolean[] | null = null;
+  #warnedNoGate = false;
+  /** First frame the gate had no enemy data, for the delayed warning. */
+  #noGateSince = -1;
+  #hudFiltered = 0;
+  /**
+   * Episodes waiting for their ±1.5 s window to close.  The enemy icon lags
+   * the event, so a marker is only judged once the death it explains can
+   * still appear on the HUD.
+   */
+  #pendingAssists: Array<{ episode: AssistEpisode; decideAt: number }> = [];
+  #lastMarkerT = -Infinity;
+  /** Start of the last emitted assist, to collapse pan-split episodes. */
+  #lastAssistT = -Infinity;
   #battleId = 0;
   #battleStart = 0;
   #sessionStart = -1;
@@ -454,14 +502,28 @@ export class LivePipeline {
   }
 
   static async create(opts: PipelineOptions): Promise<LivePipeline> {
-    const [context, ocr, params, team] = await Promise.all([
-      ContextClassifier.create(opts.contextModel, opts.contextCalibration),
-      SplatoonOCR.create(opts.recognitionModels, { uiLang: opts.uiLang }),
-      HMMParams.load(opts.hmm),
-      opts.teamModels
-        ? TeamLedger.create(opts.teamModels)
-        : Promise.resolve(null),
-    ]);
+    const log = opts.log ?? (() => undefined);
+    const [context, ocr, params, team, assist, enemyReader] = await Promise.all(
+      [
+        ContextClassifier.create(opts.contextModel, opts.contextCalibration),
+        SplatoonOCR.create(opts.recognitionModels, { uiLang: opts.uiLang }),
+        HMMParams.load(opts.hmm),
+        opts.teamModels
+          ? TeamLedger.create(opts.teamModels)
+          : Promise.resolve(null),
+        AssistYoloDetector.create({
+          modelPath: opts.assistModel ??
+            defaultAssistModelPath(opts.models),
+          log,
+        }),
+        // Full ledger off: still read the four enemy icons from the top HUD
+        // so the assist gate has ground truth.  Icon-only is ~400 kB and one
+        // 560x60 inference at 5 Hz.
+        opts.teamModels
+          ? Promise.resolve(null)
+          : TeamLedger.create(opts.models, { map: false }),
+      ],
+    );
     const pipeline = new LivePipeline(
       opts,
       context,
@@ -481,6 +543,8 @@ export class LivePipeline {
     pipeline.#objective = new ObjectiveScoreReader(
       (crop) => ocr.recognizeLine(crop, { pad: 2 }),
     );
+    pipeline.#assist = assist;
+    pipeline.#enemyReader = enemyReader;
     return pipeline;
   }
 
@@ -535,6 +599,12 @@ export class LivePipeline {
     const teamPromise = this.#team && active &&
         (signals.hud === true || signals.map_open === true)
       ? this.#team.observe(frame, signals)
+      : null;
+    // Without the full ledger the assist gate still needs the four enemy
+    // icons; the icon-only reader is cheap enough for 5 Hz.
+    const enemyPromise = !this.#team && this.#enemyReader && active &&
+        signals.hud === true && this.#frames % 2 === 0
+      ? this.#enemyReader.observe(frame, signals)
       : null;
 
     const timer = this.#cache.timer;
@@ -846,7 +916,12 @@ export class LivePipeline {
           this.#slotPrevState[s] = cur;
         }
       }
+      this.#enemySlots = enemySlotsOf(this.#teamState.slots);
+    } else if (enemyPromise) {
+      this.#enemySlots = enemySlotsOf((await enemyPromise).slots);
     }
+    // Ground truth for the assist gate: an enemy icon flipping alive -> dead.
+    this.#enemyGate.updateSlots(frame.t, this.#enemySlots);
     const observation = this.#observation(frame.t, signals, active);
     this.#opts.onObservation?.(observation);
     const result = this.#fusion.step(observation);
@@ -910,6 +985,8 @@ export class LivePipeline {
       });
     }
     events.push(...tactical);
+    const markerEvents = await this.#stepAssists(frame, signals, active);
+    if (markerEvents.length) events.push(...markerEvents);
     // Recover a buzzer-beater personal death cut off by the Finish banner
     // before the game's death card / respawn timer had time to appear (~2.8 s).
     // Only fires when the player's actual ally slot (0..3) was uniquely
@@ -1219,6 +1296,118 @@ export class LivePipeline {
     };
   }
 
+  /**
+   * Assist markers: full-frame YOLO at 5 Hz, gated by an enemy death.
+   *
+   * The model proposes round badges; the top-HUD enemy icons decide whether
+   * one actually happened.  A marker is emitted only when it can spend an
+   * unconsumed `alive -> dead` transition from the enemy team inside its
+   * ±1.5 s window, which is what keeps the localised "Nice!" prompt, the
+   * objective plate and teammate deaths out of the count.
+   */
+  async #stepAssists(
+    frame: CameraFrame,
+    signals: Signals,
+    active: boolean,
+  ): Promise<PipelineEvent[]> {
+    const out: PipelineEvent[] = [];
+    // Decide anything whose window has closed before the scene gates return,
+    // so a marker that is still waiting when the map opens is not lost.
+    this.#resolvePendingAssists(frame.t, out);
+
+    // A menu or the result screen ends the playfield for good; an open map or
+    // the death cam only hides it for a moment, so those frames pause the
+    // tracker instead of dropping an assist that is still being voted on.
+    if (
+      !active || signals.menu === true || signals.result_screen === true ||
+      this.#lastHmm === "finish"
+    ) {
+      this.#episodes.suppress();
+      return out;
+    }
+    if (
+      signals.map_open === true || this.#lastHmm === "map" ||
+      this.#lastHmm === "dead_map"
+    ) {
+      this.#episodes.pause(frame.t);
+      return out;
+    }
+    this.#episodes.resume(frame.t);
+    if (!this.#assist) return out;
+    if (!this.#enemyGate.active) {
+      // The icon ledger needs a HUD frame before it reports; only complain
+      // once the battle has been running for a few seconds without data.
+      if (this.#noGateSince < 0) this.#noGateSince = frame.t;
+      if (!this.#warnedNoGate && frame.t - this.#noGateSince > 3) {
+        this.#warnedNoGate = true;
+        this.#log(
+          "assist detection is waiting for top-HUD enemy readings; " +
+            "no assists will be counted until they appear",
+        );
+      }
+      return out;
+    }
+    this.#noGateSince = -1;
+    if (frame.t - this.#lastMarkerT < 0.19) return out;
+    this.#lastMarkerT = frame.t;
+    const detections = await this.#assist.detect({
+      data: frame.marker,
+      width: MARKER_W,
+      height: MARKER_H,
+    });
+    if (!detections.length) return out;
+    for (
+      const episode of this.#episodes.update(frame.t, detections, MARKER_H)
+    ) {
+      // Wait until the enemy icon has had its ±1.5 s to flip before judging.
+      this.#pendingAssists.push({
+        episode,
+        decideAt: episode.endT + 1.5,
+      });
+    }
+    this.#resolvePendingAssists(frame.t, out);
+    return out;
+  }
+
+  /** Pair due episodes with an enemy death; emit or count as filtered. */
+  #resolvePendingAssists(t: number, out: PipelineEvent[]): void {
+    const keep: Array<{ episode: AssistEpisode; decideAt: number }> = [];
+    for (const pending of this.#pendingAssists) {
+      if (pending.decideAt > t) {
+        keep.push(pending);
+        continue;
+      }
+      const episode = pending.episode;
+      // A pan can split one marker into two episodes; one assist per 1.5 s.
+      if (episode.startT - this.#lastAssistT < 1.5) continue;
+      const death = this.#enemyGate.consumeAssist(
+        episode.startT,
+        episode.endT,
+      );
+      if (!death) {
+        this.#hudFiltered++;
+        continue;
+      }
+      this.#assists++;
+      this.#lastAssistT = episode.startT;
+      out.push({
+        type: "assist",
+        t: episode.startT,
+        session_id: this.#fusion.sessions.length
+          ? this.#fusion.sessions[this.#fusion.sessions.length - 1].id
+          : 0,
+        battle_id: this.#battleId,
+        victim: null,
+        victim_id: 0,
+        victim_meaning: null,
+        marker: "assist",
+        kills: this.#kills,
+        assists: this.#assists,
+      });
+    }
+    this.#pendingAssists = keep;
+  }
+
   #mapEvents(events: StepEvent[], t: number): PipelineEvent[] {
     const out: PipelineEvent[] = [];
     for (const event of events) {
@@ -1270,6 +1459,15 @@ export class LivePipeline {
         this.#kills = 0;
         this.#deaths = 0;
         this.#assists = 0;
+        this.#episodes.reset();
+        this.#enemyGate.reset();
+        this.#enemySlots = null;
+        this.#warnedNoGate = false;
+        this.#noGateSince = -1;
+        this.#hudFiltered = 0;
+        this.#pendingAssists = [];
+        this.#lastMarkerT = -Infinity;
+        this.#lastAssistT = -Infinity;
         this.#team?.reset();
         this.#teamState = null;
         this.#names.reset();
@@ -1409,6 +1607,7 @@ export class LivePipeline {
           );
         }
         this.#kills++;
+        this.#enemyGate.consumeKill(event.t);
         return {
           type: "kill",
           t: event.t,
@@ -1532,6 +1731,8 @@ export class LivePipeline {
       kills: this.#kills,
       deaths: this.#deaths,
       assists: this.#assists,
+      kills_total: this.#kills + this.#assists,
+      assists_filtered: this.#hudFiltered,
       alive_self: this.#teamState?.aliveSelf ?? 4,
       alive_enemy: this.#teamState?.aliveEnemy ?? 4,
       team_kills: this.#teamState?.teamKills ?? 0,

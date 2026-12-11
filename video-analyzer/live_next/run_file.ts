@@ -52,6 +52,7 @@ const uiLang = parseUiLangOption(value("--ui-lang"));
 const out = value("--out");
 const obsOut = value("--obs-out");
 const rawOffset = value("--offset");
+const assistModel = value("--assist-model");
 const observations: string[] = [];
 
 let roster: string[] | null = null;
@@ -92,6 +93,7 @@ const pipeline = await LivePipeline.create({
   hmm: join(HERE, "..", "temporal", "models", "hmm.json"),
   roster,
   uiLang,
+  assistModel,
   teamModels: flags.has("--team") ? join(HERE, "..", "models_b4") : undefined,
   layoutOffset: rawOffset ? parseOffset(rawOffset) : undefined,
   autoLayout: flags.has("--auto-layout"),

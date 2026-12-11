@@ -18,6 +18,8 @@ function state(
     kills: 6,
     deaths: 2,
     assists: 0,
+    kills_total: 6,
+    assists_filtered: 0,
     alive_self: 3,
     alive_enemy: 2,
     team_kills: 16,
