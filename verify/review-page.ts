@@ -561,7 +561,7 @@ export function renderReviewPage(model: ReviewPageModel): string {
 <style>
 :root { color-scheme: dark; --bg:#0b0e14; --panel:#121722; --panel2:#171e2c; --line:#263043; --text:#e8eef8; --muted:#94a3b8; --pass:#34d399; --warn:#fbbf24; --fail:#fb7185; --accent:#7dd3fc; }
 * { box-sizing:border-box; }
-body { margin:0; background:radial-gradient(1200px 600px at 15% -10%, #17233a 0, transparent 60%), var(--bg); color:var(--text); font:14px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; padding-bottom:96px; }
+body { margin:0; background:radial-gradient(1200px 600px at 15% -10%, #17233a 0, transparent 60%), var(--bg); color:var(--text); font:14px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
 a { color:var(--accent); text-decoration:none; }
 a:hover { text-decoration:underline; }
 code { background:#1d2637; padding:1px 5px; border-radius:4px; font-size:12px; }
@@ -575,6 +575,9 @@ h3 { font-size:14px; margin:0 0 6px; }
 main { max-width:1180px; margin:0 auto; padding:22px 20px 40px; }
 .hero { display:grid; grid-template-columns:2fr 1fr; gap:16px; margin-bottom:18px; }
 @media (max-width:860px) { .hero { grid-template-columns:1fr; } }
+/* Phones: the header is long enough to eat the viewport while scrolling, so it
+   scrolls away with the page instead of staying pinned. No bottom overlays. */
+@media (max-width:720px) { .topbar { position:static; } }
 .card { background:linear-gradient(180deg,var(--panel2),var(--panel)); border:1px solid var(--line); border-radius:14px; padding:16px; }
 .verdict { border-left:4px solid var(--${
     verdictTone === "pass" ? "pass" : "warn"
@@ -636,24 +639,15 @@ ul.filelist li { display:flex; gap:8px; align-items:center; font-size:12px; min-
 ul.filelist li code { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 ul.filelist li .add { margin-left:auto; }
 .feature-block { margin-bottom:14px; }
-.actionbar { position:fixed; left:0; right:0; bottom:0; background:rgba(10,14,22,.95); backdrop-filter:blur(10px); border-top:1px solid var(--line); padding:10px 20px; z-index:40; }
-.actionbar-inner { max-width:1140px; margin:0 auto; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
-.actionbar label { font-size:12px; color:var(--muted); display:flex; gap:6px; align-items:center; }
-.actionbar textarea { flex:1; min-width:260px; background:#0b111b; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 9px; font:inherit; }
-.actionbar button { background:#1d4ed8; color:#fff; border:0; border-radius:8px; padding:8px 14px; font-weight:700; font-size:12px; cursor:pointer; }
-.actionbar button.secondary { background:#334155; }
-#cmd-out { flex-basis:100%; max-height:110px; overflow:auto; background:#05070c; border:1px solid var(--line); border-radius:8px; padding:8px 10px; margin:0; white-space:pre-wrap; font-size:11px; }
 .notice { margin-top:14px; font-size:12px; color:#fcd34d; background:rgba(251,191,36,.08); border:1px solid rgba(251,191,36,.3); border-radius:10px; padding:10px 12px; }
 .notice code { background:#241f10; }
 footer.page-foot { max-width:1180px; margin:24px auto 0; padding:0 20px; color:var(--muted); font-size:11px; }
 ${COMPARE_CSS}
 </style>
 </head>
-<body data-pr="${model.prNumber ?? ""}" data-repo="${
-    escapeHtml(model.repo ?? "")
-  }" data-eligible="${model.autoMergeEligible}" data-expires="${
+<body data-pr="${model.prNumber ?? ""}" data-expires="${
     escapeHtml(model.expiresAt)
-  }" data-page-url="${escapeHtml(model.pageUrl ?? "")}">
+  }">
 <header class="topbar">
   <span class="brand">s3si.ts · PR review</span>
   <strong>${escapeHtml(prLabel)}</strong>
@@ -797,37 +791,7 @@ ${COMPARE_CSS}
       </div>
     </div>
   </section>
-
-  <section id="actions">
-    <div class="card">
-      <div class="section-head">
-        <h2>Review actions</h2>
-        <span class="muted">generates copy-paste <code>gh</code> commands — nothing runs by itself</span>
-      </div>
-      <div class="section-body">
-        <p class="muted" style="margin-top:0">
-          Pick a decision, add the note you would post on GitHub, then copy the command.
-          Commands are derived from this evidence bundle, not from the web page.
-        </p>
-        <div class="notice">
-          ⏱️ This preview expires <strong>${escapeHtml(expiryDate)}</strong>.
-          To rebuild it locally: <code>${escapeHtml(model.localRepro)}</code>
-        </div>
-      </div>
-    </div>
-  </section>
 </main>
-
-<div class="actionbar">
-  <div class="actionbar-inner">
-    <label><input type="radio" name="decision" value="approve" checked> Approve</label>
-    <label><input type="radio" name="decision" value="request-changes"> Request changes</label>
-    <textarea id="note" rows="1" placeholder="Review note (becomes the gh review body)"></textarea>
-    <button type="button" id="copy-cmd">Copy command</button>
-    <button type="button" class="secondary" id="copy-merge">Copy squash merge</button>
-    <pre id="cmd-out">Choose a decision above.</pre>
-  </div>
-</div>
 
 <footer class="page-foot">
   Generated by <code>deno task preview:r2</code> from <code>artifacts/pr-evidence.json</code>.
@@ -836,14 +800,6 @@ ${COMPARE_CSS}
 <script>
 (function () {
   "use strict";
-  var body = document.body;
-  var pr = body.getAttribute("data-pr") || "";
-  var repo = body.getAttribute("data-repo") || "";
-  var eligible = body.getAttribute("data-eligible") === "true";
-
-  function shellQuote(value) {
-    return "'" + String(value).replace(/'/g, "'\\\\''") + "'";
-  }
 
   // Slider compare: one handler per figure keeps hub parity.
   var figures = Array.prototype.slice.call(
@@ -893,102 +849,6 @@ ${COMPARE_CSS}
     if (event.key === "2") setMode("side");
     if (event.key === "3") setMode("diff");
   });
-
-  function decision() {
-    var picked = document.querySelector('input[name="decision"]:checked');
-    return picked ? picked.value : "approve";
-  }
-
-  function noteText() {
-    var note = document.getElementById("note");
-    var value = note ? String(note.value || "").trim() : "";
-    if (value) return value;
-    return decision() === "approve"
-      ? "Reviewed the interactive evidence page: gates, visual diff, perf and change map look correct."
-      : "Reviewed the interactive evidence page; please address the findings before re-requesting review.";
-  }
-
-  function commandText() {
-    if (!pr) return "No PR number in this bundle — run this against a checkout instead.";
-    var base = repo ? " --repo " + repo : "";
-    var pageLink = body.getAttribute("data-page-url") || "";
-    var note = noteText();
-    if (pageLink) note = note + "\\n\\nContext: " + pageLink;
-    if (decision() === "approve") {
-      return "gh pr review " + pr + base + " --approve --body " + shellQuote(note);
-    }
-    return "gh pr review " + pr + base + " --request-changes --body " +
-      shellQuote(note);
-  }
-
-  function mergeText() {
-    if (!pr) return "No PR number in this bundle.";
-    var base = repo ? " --repo " + repo : "";
-    return eligible
-      ? "gh pr merge " + pr + base + " --squash --auto"
-      : "# Tier " + (eligible ? "1" : "2") +
-        ": auto-merge is blocked until a human approves\\ngh pr merge " + pr +
-        base + " --squash";
-  }
-
-  function render() {
-    var out = document.getElementById("cmd-out");
-    if (out) out.textContent = commandText();
-  }
-
-  var out = document.getElementById("cmd-out");
-  Array.prototype.slice
-    .call(document.querySelectorAll('input[name="decision"]'))
-    .forEach(function (input) {
-      input.addEventListener("change", render);
-    });
-  var note = document.getElementById("note");
-  if (note) note.addEventListener("input", render);
-
-  function copy(text, label) {
-    var fallback = function () {
-      var area = document.createElement("textarea");
-      area.value = text;
-      area.setAttribute("readonly", "true");
-      area.style.position = "fixed";
-      area.style.opacity = "0";
-      document.body.appendChild(area);
-      area.select();
-      try {
-        document.execCommand("copy");
-      } catch (err) {
-        // clipboard unavailable (file:// without permissions)
-      }
-      document.body.removeChild(area);
-    };
-    var done = function () {
-      if (out) out.textContent = label + "\\n\\n" + text;
-    };
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, function () {
-        fallback();
-        done();
-      });
-    } else {
-      fallback();
-      done();
-    }
-  }
-
-  var copyBtn = document.getElementById("copy-cmd");
-  if (copyBtn) {
-    copyBtn.addEventListener("click", function () {
-      copy(commandText(), "Copied review command:");
-    });
-  }
-  var mergeBtn = document.getElementById("copy-merge");
-  if (mergeBtn) {
-    mergeBtn.addEventListener("click", function () {
-      copy(mergeText(), "Copied merge command:");
-    });
-  }
-
-  render();
 })();
 </script>
 </body>
@@ -1020,6 +880,20 @@ export function selfCheckReviewPage(
     if (!html.includes(`data-mode-btn="${mode}"`)) {
       errors.push(`missing ${mode} mode button`);
     }
+  }
+  // Regression guard: the page once pinned a "copy review command" bar to the
+  // bottom of the viewport, which covered most of a phone screen. Never again.
+  if (/position\s*:\s*fixed/i.test(html)) {
+    errors.push("fixed-position overlay present");
+  }
+  if (/class="actionbar/.test(html)) {
+    errors.push("bottom command actionbar present");
+  }
+  if (html.includes("copy-cmd") || html.includes("cmd-out")) {
+    errors.push("copy-command widget present");
+  }
+  if (/body\s*\{[^}]*padding-bottom/i.test(html)) {
+    errors.push("body keeps a bottom padding placeholder");
   }
   if (!html.includes("30-day") && !html.includes("30 day")) {
     errors.push("missing 30-day expiry notice");

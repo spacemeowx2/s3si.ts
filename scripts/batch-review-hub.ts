@@ -382,7 +382,7 @@ export function renderReviewHub(model: HubModel): string {
     :root { color-scheme: dark; --bg:#0b0e14; --panel:#121722; --panel2:#171e2c; --line:#263043; --text:#e8eef8; --muted:#94a3b8; --pass:#34d399; --warn:#fbbf24; --fail:#fb7185; --accent:#7dd3fc; }
     * { box-sizing:border-box; }
     body { margin:0; background:radial-gradient(1200px 600px at 20% -10%, #17233a 0, transparent 60%), var(--bg); color:var(--text); font:14px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
-    main { max-width:1240px; margin:0 auto; padding:28px 22px 120px; }
+    main { max-width:1240px; margin:0 auto; padding:28px 22px 40px; }
     h1 { font-size:24px; margin:0 0 6px; letter-spacing:-.02em; }
     h2 { font-size:18px; margin:30px 0 14px; display:flex; align-items:center; gap:10px; }
     h3 { font-size:15px; margin:0; font-weight:650; }
@@ -434,7 +434,7 @@ export function renderReviewHub(model: HubModel): string {
     .select { font-size:12px; color:var(--muted); display:flex; align-items:center; gap:7px; }
     .note { flex:1; min-width:240px; background:#0b111b; color:var(--text); border:1px solid var(--line); border-radius:8px; padding:7px 9px; font:inherit; }
     .empty { border:1px dashed var(--line); border-radius:12px; padding:22px; color:var(--muted); text-align:center; }
-    .actionbar { position:fixed; left:0; right:0; bottom:0; background:rgba(10,14,22,.94); backdrop-filter:blur(10px); border-top:1px solid var(--line); padding:10px 20px; z-index:20; }
+    .actionbar { margin-top:22px; background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 16px; }
     .actionbar-inner { max-width:1200px; margin:0 auto; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
     button { background:#1d4ed8; color:white; border:0; border-radius:8px; padding:8px 14px; font-weight:700; font-size:12px; cursor:pointer; }
     button.secondary { background:#334155; }
@@ -474,16 +474,16 @@ export function renderReviewHub(model: HubModel): string {
       ? tier2.map((pr) => renderPrCard(pr, "tier2")).join("")
       : `<div class="empty">No PR waiting for review.</div>`
   }
-</main>
 
-<div class="actionbar">
-  <div class="actionbar-inner">
-    <button id="gen-merge">Generate squash merge commands</button>
-    <button id="gen-reject" class="secondary">Generate rejection comments</button>
-    <span class="muted" id="selection-count">0 selected</span>
-    <pre id="batch-output">Select PRs above to build batch commands.</pre>
+  <div class="actionbar">
+    <div class="actionbar-inner">
+      <button id="gen-merge">Generate squash merge commands</button>
+      <button id="gen-reject" class="secondary">Generate rejection comments</button>
+      <span class="muted" id="selection-count">0 selected</span>
+      <pre id="batch-output">Select PRs above to build batch commands.</pre>
+    </div>
   </div>
-</div>
+</main>
 
 <script>
   const HUB = ${inlineJson(model)};
@@ -730,6 +730,11 @@ export function selfCheckHub(html: string, model: HubModel): string[] {
   }
   if (!html.includes('id="gen-merge"') || !html.includes('id="gen-reject"')) {
     errors.push("batch action buttons missing");
+  }
+  // Batch commands belong in normal document flow; a pinned bottom bar hides
+  // the screenshots it is supposed to help review (worst on phones).
+  if (/position\s*:\s*fixed/i.test(html)) {
+    errors.push("fixed-position overlay present");
   }
   if (!html.includes("Batch PR Review Hub")) errors.push("missing title");
   return errors;

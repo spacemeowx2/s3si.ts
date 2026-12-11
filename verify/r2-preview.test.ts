@@ -509,7 +509,22 @@ Deno.test("review page renders all sections and passes the static self-check", (
 
   assert(html.includes("Interactive visual review"), "visual section missing");
   assert(html.includes("Behaviour &amp; change map"), "change map missing");
-  assert(html.includes("Review actions"), "action bar missing");
+  // The bottom "copy review command" bar is gone for good: mobile reviewers
+  // lost most of the viewport to it while scrolling screenshots.
+  assert(
+    !html.includes("Review actions"),
+    "bottom review action panel returned",
+  );
+  assert(!html.includes("copy-cmd"), "copy-command button returned");
+  assert(!html.includes("cmd-out"), "command output panel returned");
+  assert(
+    !/position\s*:\s*fixed/i.test(html),
+    "fixed-position overlay returned to the review page",
+  );
+  assert(
+    !/body\s*\{[^}]*padding-bottom/i.test(html),
+    "body keeps padding for the removed bottom bar",
+  );
   assert(html.includes('data-mode-btn="slider"'), "slider mode missing");
   assert(html.includes('data-mode-btn="side"'), "side mode missing");
   assert(html.includes('data-mode-btn="diff"'), "diff mode missing");
@@ -538,6 +553,46 @@ Deno.test("review page renders all sections and passes the static self-check", (
   );
   assertEquals(model.changedShots.length, 2);
   assertEquals(model.unchangedShots.length, 1);
+});
+
+Deno.test("review page has no fixed bottom bar and keeps the PR link in the header", () => {
+  const evidence = uiEvidence();
+  const model = buildReviewPageModel({
+    evidence,
+    featureMap: FEATURE_MAP,
+    assets: evidence.review?.assets,
+  });
+  const html = renderReviewPage(model);
+  const mainIndex = html.indexOf("<main>");
+  const linkIndex = html.indexOf("GitHub PR ↗");
+  assert(linkIndex > 0, "GitHub PR link missing");
+  assert(
+    linkIndex < mainIndex,
+    "GitHub PR link should sit in the header, not at the bottom",
+  );
+  assert(
+    html.includes("@media (max-width:720px) { .topbar { position:static; } }"),
+    "mobile header should not stay pinned",
+  );
+
+  const pinned = html.replace(
+    "</style>",
+    ".actionbar{position:fixed;left:0;right:0;bottom:0}</style>",
+  );
+  assert(
+    selfCheckReviewPage(pinned, model).some((error) =>
+      error.includes("fixed-position overlay")
+    ),
+    "re-introduced fixed overlay not detected",
+  );
+
+  const padded = html.replace("<style>", "<style>body{padding-bottom:96px}");
+  assert(
+    selfCheckReviewPage(padded, model).some((error) =>
+      error.includes("bottom padding placeholder")
+    ),
+    "re-introduced bottom padding not detected",
+  );
 });
 
 Deno.test("review page self-check rejects a broken page", () => {
@@ -651,7 +706,10 @@ Deno.test({
       assertEquals(result.pageErrors, []);
       assert(result.checks.includes("no-console-errors"));
       assert(result.checks.includes("slider-drag"));
-      assert(result.checks.includes("copy-command"));
+      assert(result.checks.includes("mobile-no-bottom-overlay"));
+      assert(result.checks.includes("mobile-header-scrolls-away"));
+      assert(result.checks.includes("mobile-no-bottom-placeholder"));
+      assert(result.checks.includes("mobile-scroll-to-footer"));
       assert(result.checks.includes("mode:side"));
       assert(result.checks.includes("mode:diff"));
     } finally {
