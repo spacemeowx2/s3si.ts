@@ -559,7 +559,7 @@
         "id": "gui.live-language",
         "title": "Live · Game UI language",
         "featureId": "gui.live-workspace",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -573,7 +573,7 @@
         "id": "gui.live-capture-drops",
         "title": "Live · Upstream capture drops",
         "featureId": "gui.live-workspace",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -587,7 +587,7 @@
         "id": "gui.live-waiting",
         "title": "Live · Waiting for first frame",
         "featureId": "gui.live-workspace",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -601,7 +601,7 @@
         "id": "gui.live-lagging",
         "title": "Live · Processing lag warning",
         "featureId": "gui.live-workspace",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -615,7 +615,7 @@
         "id": "gui.live-layout-chart",
         "title": "Live · Overlay chart style",
         "featureId": "gui.live-layout",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860

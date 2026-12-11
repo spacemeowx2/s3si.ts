@@ -61,6 +61,7 @@ func normalizeLayout(in OverlayLayout) OverlayLayout {
 	one(&in.Modules.Victims)
 	one(&in.Modules.Chart)
 	one(&in.Modules.Multi)
+	in.ChartStyle = normalizeOverlayChartStyle(in.ChartStyle)
 	return in
 }
 
@@ -757,7 +758,15 @@ func (a *AppUI) healthTone() string {
 		}
 		return "run"
 	}
-	if h.QueueMs > 300 || h.DroppedFrames > 0 {
+	switch h.Status {
+	case "smooth":
+		return "ok"
+	case "waiting":
+		return "run"
+	case "lagging", "dropping", "stall":
+		return "warn"
+	}
+	if h.QueueMs > 300 || h.DroppedFrames > 0 || h.CaptureDropsRecent > 0 {
 		return "warn"
 	}
 	return "ok"
@@ -772,11 +781,32 @@ func (a *AppUI) healthLabel() string {
 		return a.liveStateLabel(st.State)
 	}
 	h := st.Health
-	switch {
-	case h.Error != "":
+	if h.Error != "" {
 		return TB(a.lang, h.Error)
+	}
+	switch h.Status {
+	case "waiting":
+		return T(a.lang, "live.health.waiting", nil)
+	case "dropping":
+		if h.Reason == "capture" {
+			return T(a.lang, "live.health.captureDropped", map[string]any{"count": h.CaptureDropsRecent})
+		}
+		return T(a.lang, "live.health.dropped", map[string]any{"count": h.DroppedFrames})
+	case "lagging":
+		if h.Reason == "stall" {
+			return T(a.lang, "live.health.stalled", map[string]any{"seconds": fmt.Sprintf("%.1f", float64(h.LastFrameAgeMs)/1000)})
+		}
+		return T(a.lang, "live.health.slow", map[string]any{
+			"fps": fmt.Sprintf("%.1f", h.FPSActual), "target": fmt.Sprintf("%.0f", h.TargetFPS),
+		})
+	case "smooth":
+		return T(a.lang, "live.health.smooth", nil)
+	}
+	switch {
 	case h.QueueMs > 300:
 		return T(a.lang, "live.health.buffering", map[string]any{"seconds": strings.TrimSuffix(fmtLiveDuration(h.QueueMs/1000), ":00")})
+	case h.CaptureDropsRecent > 0:
+		return T(a.lang, "live.health.captureDropped", map[string]any{"count": h.CaptureDropsRecent})
 	case h.DroppedFrames > 0:
 		return T(a.lang, "live.health.dropped", map[string]any{"count": h.DroppedFrames})
 	default:
@@ -785,6 +815,48 @@ func (a *AppUI) healthLabel() string {
 }
 
 // ------------------------------------------------------------------ config
+
+var liveUILangOptions = []struct {
+	value string
+	key   string
+}{
+	{overlayLangAuto, "live.config.uiLangAuto"},
+	{"zh-Hans", "live.config.uiLangZhHans"},
+	{"zh-Hant", "live.config.uiLangZhHant"},
+	{"ja", "live.config.uiLangJa"},
+	{"en", "live.config.uiLangEn"},
+}
+
+func (a *AppUI) liveUILangField() {
+	settings := a.liveSettings.Peek()
+	if settings == nil {
+		return
+	}
+	labels := make([]string, len(liveUILangOptions))
+	current := labels[0]
+	for i, option := range liveUILangOptions {
+		labels[i] = T(a.lang, option.key, nil)
+		if option.value == normalizeLiveUILang(settings.UILang) {
+			current = labels[i]
+		}
+	}
+	selected := ui.NewSignal(current)
+	ui.Column().Style(s.Gap(5), s.MaxWidth(320)).Children(func() {
+		ui.Text(T(a.lang, "live.config.uiLang", nil)).Style(styleFieldLabel)
+		ui.Select(selected, labels).OnChange(func() {
+			value := selected.Peek()
+			for i, label := range labels {
+				if label == value {
+					a.updateLiveSetting(func(next *LiveSettings) {
+						next.UILang = liveUILangOptions[i].value
+					})
+					return
+				}
+			}
+		})
+		ui.Text(T(a.lang, "live.config.uiLangHint", nil)).Style(styleTiny)
+	})
+}
 
 func (a *AppUI) liveConfig() {
 	ui.Column().Style(styleCardStyle).Children(func() {
@@ -897,6 +969,7 @@ func (a *AppUI) liveGuide() {
 				}
 				return T(a.lang, "live.guide.sourceTip", nil)
 			}).Style(styleSmallMuted)
+			a.liveUILangField()
 			ui.Show(func() bool {
 				return strings.Contains(strings.ToLower(a.liveSourceValue()), "veyra")
 			}, func() {
@@ -1104,6 +1177,7 @@ func (a *AppUI) liveFileGuide() {
 					ui.Text(T(a.lang, "live.config.pickFile", nil))
 				})
 			})
+			a.liveUILangField()
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Wrap(true)).Children(func() {
 			ui.Row().Style(styleRow).Children(func() {
@@ -1659,6 +1733,32 @@ func (a *AppUI) liveLayoutCard() {
 				ui.NumberInput(linger, overlayMinPostMatchLingerSec, overlayMaxPostMatchLingerSec, 1).Label(T(a.lang, "live.layout.postMatchLinger", nil))
 				ui.Text(T(a.lang, "live.layout.postMatchLingerHint", nil)).Style(styleTiny)
 			})
+			chartStyle := ui.NewSignal(normalizeOverlayChartStyle(layout.ChartStyle))
+			ui.Watch(func() OverlayLayout { return a.layout.Get() }, func(next, _ OverlayLayout) {
+				chartStyle.Set(normalizeOverlayChartStyle(next.ChartStyle))
+			})
+			chartLabels := []string{
+				T(a.lang, "live.layout.chartAdvantage", nil),
+				T(a.lang, "live.layout.chartClassic", nil),
+			}
+			initialChart := chartLabels[0]
+			if chartStyle.Peek() == overlayChartStyleClassic {
+				initialChart = chartLabels[1]
+			}
+			chartStyle.Set(initialChart)
+			ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
+				ui.Text(T(a.lang, "live.layout.chartStyle", nil)).Style(s.FontSize(12), s.FontWeight(s.Semibold))
+				ui.Select(chartStyle, chartLabels).OnChange(func() {
+					value := overlayChartStyleAdvantage
+					if chartStyle.Peek() == chartLabels[1] {
+						value = overlayChartStyleClassic
+					}
+					next := a.layout.Peek()
+					next.ChartStyle = value
+					a.layout.Set(next)
+					a.commitLayout(next)
+				}).Style(s.Width(190))
+			})
 			ui.Box().Style(
 				s.Width(s.Fill), s.Height(380), s.Radius(10), s.Overflow(s.Clip),
 				s.Background(s.Hex("#000000")), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
@@ -1699,12 +1799,14 @@ func layoutToggle(sig *ui.Signal[bool], label string, fn func(bool)) ui.Element 
 func defaultLayout() OverlayLayout {
 	next := OverlayLayout{Version: 1}
 	next.PostMatchLingerSec = overlayDefaultPostMatchLingerSec
+	next.ChartStyle = overlayDefaultChartStyle
 	return normalizeLayout(next)
 }
 
 func (a *AppUI) compactLayout() OverlayLayout {
 	next := defaultLayout()
 	next.PostMatchLingerSec = a.layout.Peek().PostMatchLingerSec
+	next.ChartStyle = normalizeOverlayChartStyle(a.layout.Peek().ChartStyle)
 	next.Modules.Chart.Visible = false
 	next.Modules.Score.Scale = 0.9
 	next.Modules.Team.Scale = 0.9
@@ -1760,6 +1862,12 @@ func (a *AppUI) liveAdvanced() {
 					}
 					return "—"
 				})
+				a.metric(T(a.lang, "live.advanced.metricRate", nil), func() string {
+					if h := a.liveHealth(); h != nil {
+						return fmt.Sprintf("%.1f / %.0f fps", h.FPSActual, h.TargetFPS)
+					}
+					return "—"
+				})
 				a.metric(T(a.lang, "live.advanced.queue", nil), func() string {
 					if h := a.liveHealth(); h != nil {
 						return intString(h.QueueDepth) + " · " + intString(int(h.QueueMs)) + " ms"
@@ -1769,6 +1877,12 @@ func (a *AppUI) liveAdvanced() {
 				a.metric(T(a.lang, "live.stat.dropped", nil), func() string {
 					if h := a.liveHealth(); h != nil {
 						return intString(h.DroppedFrames)
+					}
+					return "—"
+				})
+				a.metric(T(a.lang, "live.advanced.captureDrops", nil), func() string {
+					if h := a.liveHealth(); h != nil {
+						return intString(h.CaptureDroppedFrames) + " · " + intString(h.CaptureDropsRecent) + "/5s"
 					}
 					return "—"
 				})
