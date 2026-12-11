@@ -361,6 +361,45 @@ export function preferExecutedChecks(
   };
 }
 
+/**
+ * Refresh a previous evidence bundle with the current GitHub rollup.
+ *
+ * The evidence job captures checks while `Build` is still running, so its
+ * bundle can legitimately say `pending`. The `gate` job re-runs this command
+ * with `--checks-json <that bundle>` once the other jobs settled. Merging with
+ * `mergeChecks()` (worst state wins) kept that stale `pending` forever, which
+ * made every Tier 1 PR look like it still had red/pending checks and pushed
+ * the T3 triage workflow into asking a human for a decision.
+ *
+ * Rules:
+ * - a `fail`/`warn` from either side always sticks (never launder a real
+ *   failure into green);
+ * - a fresh state wins over a stale one (`pending` -> `pass` is a refresh);
+ * - a category with no fresh check falls back to the previous value;
+ * - E2E stays GitHub-authoritative: a runtime job that disappears must block,
+ *   not silently reuse the previous bundle.
+ */
+export function refreshChecks(
+  previous: ChecksEvidence,
+  fresh: ChecksEvidence,
+): ChecksEvidence {
+  const pick = (freshState: CheckState, prior: CheckState): CheckState => {
+    if (prior === "fail" || prior === "warn") return prior;
+    if (freshState === "fail" || freshState === "warn") return freshState;
+    if (freshState === "missing") return prior;
+    if (prior === "missing") return freshState;
+    return freshState;
+  };
+  return {
+    static: pick(fresh.static, previous.static),
+    lint: pick(fresh.lint, previous.lint),
+    unit: pick(fresh.unit, previous.unit),
+    invariants: pick(fresh.invariants, previous.invariants),
+    e2e: fresh.e2e,
+    items: [...(fresh.items ?? []), ...(previous.items ?? [])],
+  };
+}
+
 export function summarizeGithubChecks(
   checks: GhCheck[],
   exclude: string[] = [],
@@ -759,15 +798,7 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
       args.excludeChecks,
       args.repo,
     );
-    if (checksLoaded) {
-      const merged = mergeChecks(checks, githubChecks);
-      // GitHub is authoritative for E2E freshness: the bundle may have been
-      // captured while the runtime job was still pending.
-      merged.e2e = githubChecks.e2e;
-      checks = preferExecutedChecks(checks, merged);
-    } else {
-      checks = githubChecks;
-    }
+    checks = checksLoaded ? refreshChecks(checks, githubChecks) : githubChecks;
     checksLoaded = true;
   }
 

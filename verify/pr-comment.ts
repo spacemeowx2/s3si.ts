@@ -34,6 +34,8 @@ function stateIcon(state: CheckState | string): string {
   if (state === "pass") return "🟢 pass";
   if (state === "skip" || state === "skipped") return "⚪ skipped";
   if (state === "missing") return "⚪ missing";
+  if (state === "n/a" || state === "not-applicable") return "⚪ n/a";
+  if (state === "unmeasured") return "🟡 unmeasured";
   if (state === "warn") return "🟡 warn";
   if (state === "pending") return "🟡 pending";
   return `🔴 ${state}`;
@@ -176,9 +178,14 @@ export function renderEvidenceComment(evidence: PrEvidence): string {
         "performance",
         risk.performance.measured
           ? risk.performance.verdict ?? "unknown"
+          : risk.performance.verdict === "not-applicable"
+          ? "n/a"
           : "unmeasured",
       ],
-      ["visual", evidence.uiGate],
+      // A PR that touches no UI has no visual gate by design. Rendering
+      // "missing" there made every backend-only Tier 1 PR look blocked to
+      // humans and to the triage comment parser.
+      ["visual", evidence.changes.touchesUi ? evidence.uiGate : "n/a"],
     ] as const
   ) {
     lines.push(`| ${name} | ${stateIcon(state)} |`);

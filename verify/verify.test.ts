@@ -9,6 +9,7 @@ import {
   buildBackendTranslator,
   checkArchitectureBoundaries,
   checkCiCjkFonts,
+  checkCiMacosPrIsolation,
   checkFixedPartTempFiles,
   checkMyGoContractParity,
   forbidProductUseEffect,
@@ -225,6 +226,81 @@ jobs:
     );
     const fixed = await checkCiCjkFonts(root);
     assertEquals(fixed, []);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("PR workflows must not run macOS jobs; push/tag-only macOS jobs are allowed", async () => {
+  const root = await Deno.makeTempDir({ prefix: "s3si-ci-macos-" });
+  const dir = join(root, ".github", "workflows");
+  await Deno.mkdir(dir, { recursive: true });
+  try {
+    await Deno.writeTextFile(
+      join(dir, "blocked.yaml"),
+      `name: Blocked
+on: [push, pull_request]
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: \${{ matrix.os }}
+    steps:
+      - run: deno test
+`,
+    );
+    const blocked = await checkCiMacosPrIsolation(root);
+    assertEquals(blocked.length, 1);
+    assertEquals(blocked[0].ruleId, "CI-MACOS-PR-ISOLATION");
+    assertEquals(blocked[0].severity, "error");
+    assertEquals(blocked[0].line, 4);
+
+    await Deno.writeTextFile(
+      join(dir, "blocked.yaml"),
+      `name: Split
+on: [push, pull_request]
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: \${{ matrix.os }}
+    steps:
+      - run: deno test
+  macos:
+    if: >-
+      github.event_name == 'push' &&
+      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))
+    strategy:
+      matrix:
+        os: [macos-latest]
+    runs-on: \${{ matrix.os }}
+    steps:
+      - run: deno test
+  package:
+    if: startsWith(github.ref, 'refs/tags/shell-v') || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    steps:
+      - run: echo package
+`,
+    );
+    assertEquals(await checkCiMacosPrIsolation(root), []);
+
+    await Deno.writeTextFile(
+      join(dir, "blocked.yaml"),
+      `name: Release
+on:
+  push:
+    tags: ["shell-v*"]
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - run: echo release
+`,
+    );
+    assertEquals(await checkCiMacosPrIsolation(root), []);
   } finally {
     await Deno.remove(root, { recursive: true });
   }

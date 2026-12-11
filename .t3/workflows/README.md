@@ -30,14 +30,29 @@ Every 30 minutes it:
 3. Sends a fix/rebase instruction to the linked T3 thread when CI is red or the
    PR conflicts. At most **2** messages per `(pr, headSha)`, tracked in the
    workflow store.
-4. Squash-merges only **Tier 1** PRs: evidence Tier 1, `UI: no`, all gates
-   green, all checks green, `MERGEABLE`, no UI file in the diff, and no
-   auto-merge objection. It re-reads the head and uses
-   `gh pr merge --match-head-commit`.
+4. Squash-merges only **Tier 1** PRs: evidence Tier 1, `UI: no`, every non-macOS
+   gate green, all checks green, `MERGEABLE`, no UI file and no core/governance
+   file in the diff, no requested changes / hold label, and no auto-merge
+   objection. It re-reads the head, uses `gh pr merge --match-head-commit`, then
+   deletes the merged branch (fork branches are left alone).
 5. Asks one human question per ready Tier 2 PR (`merge` / `hold` / `reject`),
-   deduped by `(pr, headSha)`. Nothing Tier 2 merges without an answer.
+   deduped by `(pr, headSha)`. Nothing Tier 2 merges without an answer. Tier 2
+   includes **any** UI file (even one CSS line) and the governance red lines in
+   `.github/workflows/`, `.t3/workflows/`, `verify/`; test-only edits are unit
+   tests, not governance.
 6. Does **not** start Golden video runs. Golden is a separate release gate /
    on-demand tool, never an automatic PR scan.
+
+The Tier decision lives in `lib/pr-triage-lib.mjs`, is mirrored by
+`verify/risk.ts`, and is unit-tested against the real rendered evidence comment
+in `verify/triage-workflow.test.ts`. `deno task workflows:install` copies both
+the workflow and `lib/` into the T3 home.
+
+`macos-latest` is not a PR gate in this repository: the macOS matrix lives in
+`.github/workflows/ci-macos.yaml`, which runs only on pushes to `main` and
+release tags, so PRs never see a macOS check run (not even a skipped one). The
+`CI-MACOS-PR-ISOLATION` guardrail fails `verify:static` if a PR-triggered
+workflow starts a macOS job again.
 
 Dry-run trial (no merges, still scans and asks):
 

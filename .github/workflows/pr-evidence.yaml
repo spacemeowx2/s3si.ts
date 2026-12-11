@@ -270,7 +270,7 @@ jobs:
           for _ in $(seq 1 30); do
             PENDING=$(gh pr checks "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" \
               --json name,bucket,workflow \
-              --jq '[.[] | select(.workflow != "PR Evidence Gate") | select((.name // "") | startswith("build (macos-") | not) | select(.bucket == "pending")] | length' \
+              --jq '[.[] | select(.workflow != "PR Evidence Gate") | select((.name // "") | test("macos"; "i") | not) | select(.bucket == "pending")] | length' \
               2>/dev/null || echo 0)
             if [ "$PENDING" = "0" ]; then
               break

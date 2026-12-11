@@ -119,8 +119,17 @@ const PERF_EXACT = new Set([
   "deps.ts",
 ]);
 
+/**
+ * Governance red lines. A change here can weaken or rewrite the very gates
+ * that decide whether a PR is safe to merge, so it always needs a human even
+ * when every check is green.
+ *
+ * `.t3/` is included because the durable triage workflow is the auto-merge
+ * policy itself: if it were Tier 1, the bot could approve its own new powers.
+ */
 const CORE_RISK_PREFIXES = [
   ".github/workflows/",
+  ".t3/workflows/",
   "verify/",
 ];
 
@@ -128,6 +137,10 @@ const CORE_RISK_EXACT = new Set([
   "deno.json",
   "deno.lock",
   "AGENTS.md",
+  "scripts/install-t3-workflows.ts",
+  "scripts/pr-evidence-gate.ts",
+  "scripts/r2-preview.ts",
+  "scripts/batch-review-hub.ts",
   "video-analyzer/live_next/pipeline.ts",
   "video-analyzer/live_next/server.ts",
   "gui/main.go",
@@ -207,6 +220,10 @@ export function isUiFile(
 
 export function isCoreRiskFile(path: string): boolean {
   const norm = normalizePath(path);
+  if (!norm) return false;
+  // Test-only edits under a governance directory change no gate behaviour;
+  // they are unit tests, not the governance red line itself.
+  if (isTestFile(norm)) return false;
   if (CORE_RISK_EXACT.has(norm)) return true;
   return CORE_RISK_PREFIXES.some((prefix) => norm.startsWith(prefix));
 }

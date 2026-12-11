@@ -1,0 +1,52 @@
+# macOS coverage is post-merge / release signal, never a PR gate.
+#
+# Keeping it in a separate workflow (instead of a job in `ci.yaml`) means a
+# pull request produces no macOS check run at all — not even a skipped one —
+# so `gh pr checks`, the evidence gate's wait loop, auto-merge and
+# `watch_pull_request` can never be held up by `macos-latest` scarcity.
+#
+# The check names intentionally stay `build (macos-latest, 2.x)` / `canary` so
+# branch-protection rules or dashboards that referenced the old matrix keep
+# working on `main` and on release tags.
+name: Build macOS
+on:
+  push:
+    branches: [main]
+    tags: ["*"]
+jobs:
+  build:
+    name: build (${{ matrix.os }}, ${{ matrix.deno }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest]
+        deno: [2.x, canary]
+    steps:
+      - uses: actions/checkout@v3
+      - uses: denoland/setup-deno@v1
+        with:
+          deno-version: ${{ matrix.deno }}
+      - name: Check fmt
+        run: deno fmt --check
+        if: ${{ matrix.deno == '2.x' }}
+      - name: Run lint
+        run: deno lint
+        if: ${{ matrix.deno == '2.x' }}
+      - name: All entries
+        uses: tj-actions/glob@v16
+        id: entries
+        with:
+          files: |
+            s3si.ts
+            initRank.ts
+            ./scripts/*.ts
+      - name: Check entries
+        run: deno check ${{ steps.entries.outputs.paths }}
+      - name: Run tests
+        run: deno test
+      - name: Run video-analyzer live_next tests
+        working-directory: video-analyzer
+        run: deno task test
+        if: ${{ matrix.deno == '2.x' }}

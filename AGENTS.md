@@ -20,6 +20,9 @@ rather than long prose rules.
   product code and allowed only inside `gui/src/framework/`).
 - `verify/`: Automated acceptance pipeline, deterministic guardrails,
   state-machine model checker, and CDP runtime verifier.
+- `.t3/workflows/`: Durable T3 outer-loop workflows. `lib/pr-triage-lib.mjs` is
+  the unit-tested Tier 1/Tier 2 decision logic the running bot uses; install
+  with `deno task workflows:install`.
 
 ## Verification Entry Points
 
@@ -63,8 +66,16 @@ rather than long prose rules.
 - `deno task review:hub` — aggregates every open PR into
   `artifacts/pr-review-hub.html` with before/after sliders and batch commands.
 - **Tier 1 auto-merge** needs all four: zero UI change, no perf regression, all
-  static/lint/unit/invariant checks green, and E2E green.
+  static/lint/unit/invariant checks green, and E2E green. Non-macOS GitHub
+  checks must also be green; macOS is post-merge/release signal, never a PR gate
+  (`CI-MACOS-PR-ISOLATION` guardrail).
 - **Tier 2** is anything else — even a one-line CSS/HTML/TSX edit — and is
-  blocked from auto-merge for batch human review.
+  blocked from auto-merge for batch human review. Core algorithm and governance
+  red lines (`.github/workflows/`, `.t3/workflows/`, `verify/`, `AGENTS.md`,
+  `deno.json`/`deno.lock`, `gui/*.go` core, live pipeline/server) are always
+  Tier 2. Test-only edits are unit tests, not governance.
 - `.github/workflows/pr-evidence.yaml` posts the sticky evidence comment, labels
-  UI PRs `needs-ui-review`, and enables squash auto-merge only for Tier 1.
+  UI PRs `needs-ui-review`, and enables squash auto-merge only for Tier 1. The
+  T3 `pr-triage-batch-review` workflow squash-merges the same Tier 1 set
+  directly, re-checks the head with `--match-head-commit`, then deletes the
+  merged branch.
