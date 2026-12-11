@@ -3,6 +3,7 @@ import {
   type ChecksEvidence,
   classifyRisk,
   evaluatePerformance,
+  isCoreRiskFile,
   isPerfSensitiveFile,
   isUiFile,
   type PerformanceEvidence,
@@ -192,6 +193,41 @@ Deno.test("UI classification is exact for UI, backend, and FeatureMap UI layers"
   assert(!isUiFile("video-analyzer/live_next/temporal.ts", FEATURE_MAP));
   assert(!isUiFile("src/RankTracker.ts", FEATURE_MAP));
   assert(!isUiFile("gui/README.md", FEATURE_MAP));
+});
+
+Deno.test("Tier 2: core algorithm and governance red lines never auto-merge", () => {
+  for (
+    const file of [
+      ".github/workflows/ci.yaml",
+      ".t3/workflows/pr-triage-batch-review.mjs",
+      "verify/guardrails.ts",
+      "scripts/pr-evidence-gate.ts",
+      "AGENTS.md",
+      "deno.json",
+      "video-analyzer/live_next/pipeline.ts",
+      "video-analyzer/live_next/server.ts",
+      "gui/core.go",
+    ]
+  ) {
+    assert(isCoreRiskFile(file), `${file} should be core risk`);
+    const risk = classifyRisk(baseInput([file]));
+    assertEquals(risk.tier, 2, file);
+    assertEquals(risk.autoMergeEligible, false, file);
+  }
+});
+
+Deno.test("Tier 1: test-only edits under governance directories are unit tests", () => {
+  const risk = classifyRisk(baseInput(["verify/risk.test.ts"]));
+  assertEquals(risk.coreRiskFiles, []);
+  assertEquals(risk.tier, 1);
+  assertEquals(risk.autoMergeEligible, true);
+});
+
+Deno.test("Tier 1: non-governance infrastructure scripts stay auto-mergeable", () => {
+  const risk = classifyRisk(baseInput(["scripts/delete.ts"]));
+  assertEquals(risk.coreRiskFiles, []);
+  assertEquals(risk.tier, 1);
+  assertEquals(risk.autoMergeEligible, true);
 });
 
 Deno.test("perf-sensitive classification excludes docs, tests, and UI files", () => {

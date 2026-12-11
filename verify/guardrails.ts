@@ -1151,6 +1151,7 @@ export async function runStaticGuardrails(
     ...(await checkI18nInvariants(root)),
     ...(await checkAntiSlopRules(root)),
     ...(await checkCiCjkFonts(root)),
+    ...(await checkCiMacosPrIsolation(root)),
     ...(await checkLiveNextGuardrails(root)),
   ];
 
@@ -1255,6 +1256,134 @@ export async function checkCiCjkFonts(
       job?.body.push(line);
     }
     flush();
+  }
+  return findings;
+}
+
+/**
+ * PR workflows must not require a macOS runner.
+ *
+ * `macos-latest` capacity regularly starves for hours. A queued macOS job keeps
+ * the PR rollup pending, which blocks the evidence gate's "wait for checks"
+ * loop, auto-merge, and any human using `gh pr checks` — even though Linux,
+ * Windows, check and E2E are green. macOS coverage is release/post-merge
+ * signal, so a macOS job reachable from `pull_request` is a hard error.
+ */
+export const MACOS_RUNNER = /macos-(?:latest|\d+)/i;
+export const MACOS_RUNS_ON =
+  /^\s*(?:-\s*)?(?:os|runs-on):\s*[^\n]*macos-(?:latest|\d+)/mi;
+
+interface WorkflowJob {
+  name: string;
+  line: number;
+  body: string[];
+}
+
+function parseWorkflowJobs(lines: string[]): WorkflowJob[] {
+  const jobs: WorkflowJob[] = [];
+  let inJobs = false;
+  let job: WorkflowJob | null = null;
+  const flush = () => {
+    if (job) jobs.push(job);
+    job = null;
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (/^jobs:\s*$/.test(line)) {
+      inJobs = true;
+      continue;
+    }
+    if (!inJobs) continue;
+    if (/^[A-Za-z]/.test(line)) {
+      flush();
+      inJobs = false;
+      continue;
+    }
+    const header = line.match(/^ {2}([A-Za-z0-9_-]+):\s*$/);
+    if (header) {
+      flush();
+      job = { name: header[1], line: i + 1, body: [] };
+      continue;
+    }
+    job?.body.push(line);
+  }
+  flush();
+  return jobs;
+}
+
+function jobCondition(body: string[]): string {
+  const start = body.findIndex((line) => /^ {4}if:\s*/.test(line));
+  if (start < 0) return "";
+  const first = body[start].replace(/^ {4}if:\s*/, "").trim();
+  if (!/^[>|][-+]?$/.test(first)) return first;
+  const parts: string[] = [];
+  for (let i = start + 1; i < body.length; i++) {
+    if (!/^ {6,}/.test(body[i])) break;
+    parts.push(body[i].trim());
+  }
+  return parts.join(" ");
+}
+
+/**
+ * Does a job-level `if:` allow the job to run for `pull_request`?
+ *
+ * Conservative: unknown expressions count as reachable. Tag-only and
+ * workflow_dispatch-only conditions do not fire on PRs.
+ */
+export function canRunOnPullRequest(condition: string): boolean {
+  const value = condition.trim();
+  if (!value) return true;
+  if (/github\.event_name\s*!=\s*['"]pull_request['"]/i.test(value)) {
+    return false;
+  }
+  if (/github\.event_name\s*==\s*['"]push['"]/i.test(value)) return false;
+  if (
+    !/pull_request/i.test(value) &&
+    /(refs\/tags\/|workflow_dispatch)/.test(value)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+export async function checkCiMacosPrIsolation(
+  targetDir: string,
+): Promise<Finding[]> {
+  const root = resolve(targetDir);
+  const workflows = join(root, ".github", "workflows");
+  const findings: Finding[] = [];
+  const entries: string[] = [];
+  try {
+    for await (const entry of Deno.readDir(workflows)) {
+      if (entry.isFile && /\.ya?ml$/.test(entry.name)) entries.push(entry.name);
+    }
+  } catch {
+    return findings;
+  }
+  entries.sort();
+
+  for (const name of entries) {
+    const rel = `.github/workflows/${name}`;
+    const text = await Deno.readTextFile(join(workflows, name));
+    // Only workflows that can be triggered by a pull request matter here.
+    if (!/\bpull_request\b/.test(text)) continue;
+    for (const job of parseWorkflowJobs(text.split("\n"))) {
+      const body = job.body.filter((line) => !/^\s*#/.test(line));
+      if (!MACOS_RUNS_ON.test(body.join("\n"))) continue;
+      if (!canRunOnPullRequest(jobCondition(body))) continue;
+      findings.push({
+        ruleId: "CI-MACOS-PR-ISOLATION",
+        severity: "error",
+        file: rel,
+        line: job.line,
+        message:
+          `Job "${job.name}" runs on a macOS runner and is reachable from pull_request.`,
+        why:
+          "macos-latest capacity regularly queues for hours; a pending macOS check keeps the PR rollup (and therefore the evidence gate, auto-merge and watch_pull_request) blocked even when Linux/Windows/check/E2E are green.",
+        fix:
+          "Move the macOS job out of the PR path: gate it with `if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))`, or run it in a separate push/tag-only workflow. Keep ubuntu/windows/check/E2E mandatory on PRs.",
+      });
+    }
   }
   return findings;
 }

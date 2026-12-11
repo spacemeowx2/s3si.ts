@@ -4,6 +4,7 @@ import {
   headMismatchIssue,
   mergeChecks,
   preferExecutedChecks,
+  refreshChecks,
   summarizeGithubChecks,
 } from "./pr-evidence.ts";
 import {
@@ -245,6 +246,39 @@ Deno.test("executed checks outrank queued GitHub jobs, but a GitHub fail still w
     merged,
   );
   assertEquals(noLocalProof.static, "pending");
+});
+
+Deno.test("gate refresh upgrades a stale pending snapshot without laundering failures", () => {
+  const pendingSnapshot: ChecksEvidence = {
+    static: "pending",
+    lint: "pass",
+    unit: "pending",
+    invariants: "pass",
+    e2e: "pass",
+  };
+  const settled: ChecksEvidence = {
+    static: "pass",
+    lint: "pass",
+    unit: "pass",
+    invariants: "pass",
+    e2e: "pass",
+    items: [{ id: "build (ubuntu-latest, 2.x)", status: "pass" }],
+  };
+  const refreshed = refreshChecks(pendingSnapshot, settled);
+  assertEquals(refreshed.static, "pass");
+  assertEquals(refreshed.unit, "pass");
+
+  // A real failure from the captured bundle is never upgraded to green.
+  const localFail: ChecksEvidence = { ...pendingSnapshot, static: "fail" };
+  assertEquals(refreshChecks(localFail, settled).static, "fail");
+
+  // A fresh pending check is still pending, even if the old bundle passed.
+  const freshPending: ChecksEvidence = { ...settled, unit: "pending" };
+  assertEquals(refreshChecks(settled, freshPending).unit, "pending");
+
+  // E2E is GitHub-authoritative: it cannot be inherited from the old bundle.
+  const noE2e: ChecksEvidence = { ...settled, e2e: "missing" };
+  assertEquals(refreshChecks(settled, noE2e).e2e, "missing");
 });
 
 Deno.test("stale checkout is flagged instead of publishing evidence for another commit", () => {

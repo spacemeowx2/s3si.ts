@@ -11,16 +11,24 @@
  *
  * Safety boundaries:
  * - Tier 1 squash-merge only when the CI evidence says Tier 1, UI=no, every
- *   gate is green, all checks are green, the PR is MERGEABLE, and the repo
- *   diff itself has no UI file.
- * - Tier 2 (any UI change, missing E2E/perf evidence, or any evidence reason)
- *   never merges without an explicit human answer. Questions are deduped by
+ *   non-macOS gate is green, all checks are green, the PR is MERGEABLE, and
+ *   the repo diff itself has no UI file and no core/governance red line.
+ * - Tier 2 (any UI change, any core algorithm/governance file, missing
+ *   E2E/perf evidence, an explicit hold label, or requested changes) never
+ *   merges without an explicit human answer. Questions are deduped by
  *   (pr, headSha) through the workflow store.
  * - At most 2 self-heal messages per (pr, headSha).
  */
 
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import {
+  isUiFile,
+  latestChecks,
+  parseEvidence,
+  tier1Eligible,
+  tier2Reason,
+} from "./lib/pr-triage-lib.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -31,11 +39,6 @@ const T3CLI = "/Users/spacelin/.local/bin/t3";
 const EVIDENCE_MARKER = "<!-- s3si-pr-evidence -->";
 const RETRY_CAP = 2;
 const RETRY_COOLDOWN_MS = 6 * 60 * 60 * 1000;
-
-const UI_FILE =
-  /(^gui\/|^verify\/feature-map\.json$|\.(?:html?|css|scss|sass|less|tsx|jsx|vue|svelte|astro)$)/i;
-const UI_EXEMPT =
-  /(?:^gui\/(?:README|CHANGELOG)|^gui\/(?:docs?|\.github)\/|\.(?:test|spec)\.[cm]?[jt]sx?$)/i;
 
 const run = (bin, args, options = {}) =>
   Effect.tryPromise({
@@ -64,137 +67,6 @@ const run = (bin, args, options = {}) =>
   });
 
 const retry = { times: 3, schedule: Schedule.spaced("5 seconds") };
-
-function isUiFile(path) {
-  return UI_FILE.test(path) && !UI_EXEMPT.test(path);
-}
-
-function latestChecks(rollup) {
-  const byName = new Map();
-  for (const check of rollup ?? []) {
-    const name = check.name ?? check.context ?? check.workflowName ?? "check";
-    // macOS runners are currently stalled. Keep them out of the triage
-    // verdict so a queued/cancelled macos job neither blocks Tier 2 questions
-    // nor triggers a self-heal loop. Linux/Windows and E2E still decide.
-    if (/^build \(macos-latest,/i.test(name)) continue;
-    const states = byName.get(name) ?? [];
-    states.push({
-      conclusion: String(check.conclusion ?? "").toUpperCase(),
-      state: String(check.state ?? "").toUpperCase(),
-      status: String(check.status ?? "").toUpperCase(),
-    });
-    byName.set(name, states);
-  }
-  const failing = [];
-  const pending = [];
-  const cancelled = [];
-  for (const [name, states] of byName) {
-    const hardFail = states.some((check) =>
-      ["FAILURE", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"]
-        .includes(check.conclusion) ||
-      ["FAILURE", "ERROR"].includes(check.state)
-    );
-    const waiting = states.some((check) =>
-      ["IN_PROGRESS", "QUEUED", "PENDING", "WAITING", "REQUESTED"]
-        .includes(check.status) || check.state === "PENDING"
-    );
-    const succeeded = states.some((check) =>
-      check.conclusion === "SUCCESS" || check.conclusion === "NEUTRAL" ||
-      check.conclusion === "SKIPPED" || check.state === "SUCCESS"
-    );
-    if (hardFail) failing.push(name);
-    else if (waiting) pending.push(name);
-    else if (!succeeded) cancelled.push(name);
-  }
-  return {
-    total: byName.size,
-    failing,
-    pending,
-    cancelled,
-    green: byName.size > 0 && failing.length === 0 && pending.length === 0 &&
-      cancelled.length === 0,
-  };
-}
-
-function parseEvidence(body, headSha) {
-  if (!body || !body.includes(EVIDENCE_MARKER)) return null;
-  const tier = Number(/Tier\s+(\d)/i.exec(body)?.[1] ?? NaN);
-  const ui = (/\*\*UI\*\*\s*(yes|no)/i.exec(body)?.[1] ?? "").toLowerCase();
-  const head = /\*\*Head\*\*\s+`([0-9a-f]{7,40})`/i.exec(body)?.[1] ?? "";
-  const r2 = /(https?:\/\/[^)\s]+r2\.dev[^)\s]*)/i.exec(body)?.[1] ?? null;
-  const gates = {};
-  for (
-    const match of body.matchAll(
-      /^\|\s*(static|lint|unit|invariants|E2E|performance|visual)\s*\|\s*([^|]+)\|/gmi,
-    )
-  ) {
-    const value = match[2].toLowerCase();
-    gates[match[1].toLowerCase()] = value.includes("pass")
-      ? "pass"
-      : value.includes("pending")
-      ? "pending"
-      : value.includes("fail")
-      ? "fail"
-      : value.includes("n/a")
-      ? "n/a"
-      : "unknown";
-  }
-  const why = [];
-  const whyAt = body.indexOf("**Why not auto-merge**");
-  if (whyAt >= 0) {
-    for (const line of body.slice(whyAt).split("\n").slice(1)) {
-      if (line.startsWith("###")) break;
-      if (line.trim().startsWith("- ")) why.push(line.trim().slice(2));
-    }
-  }
-  const gatesGreen = ["static", "lint", "unit", "invariants", "e2e"]
-    .every((key) => gates[key] === "pass") &&
-    ["pass", "n/a"].includes(gates.performance) &&
-    ["pass", "n/a"].includes(gates.visual);
-  return {
-    tier: Number.isFinite(tier) ? tier : null,
-    ui: ui === "yes" ? true : ui === "no" ? false : null,
-    head,
-    r2,
-    gates,
-    gatesGreen,
-    why,
-    stale: head !== "" && !headSha.startsWith(head),
-  };
-}
-
-function tier1Eligible(pr, files, evidence) {
-  return Boolean(
-    evidence &&
-      evidence.tier === 1 &&
-      evidence.ui === false &&
-      !evidence.stale &&
-      evidence.gatesGreen &&
-      evidence.head !== "" &&
-      pr.headRefOid.startsWith(evidence.head) &&
-      pr.checks.green &&
-      pr.mergeable === "MERGEABLE" &&
-      !pr.isDraft &&
-      files.length > 0 &&
-      !files.some(isUiFile) &&
-      evidence.why.length === 0,
-  );
-}
-
-function tier2Reason(files, evidence) {
-  if (!evidence) return "missing PR Evidence comment (no E2E/perf/UI evidence)";
-  if (evidence.stale) return "PR Evidence is stale for the current head";
-  if (evidence.tier !== 1) {
-    return evidence.why.length > 0
-      ? evidence.why.slice(0, 3).join("; ")
-      : "Tier 2 evidence";
-  }
-  if (evidence.ui !== false || files.some(isUiFile)) {
-    return "UI change (forced human review)";
-  }
-  if (!evidence.gatesGreen) return "E2E/perf/static evidence is not all green";
-  return "Tier 1 preconditions not met";
-}
 
 const workflowName = "pr-triage-batch-review";
 
@@ -247,6 +119,7 @@ const definition = T3.workflow(workflowName, {
             "mergeable",
             "headRefOid",
             "headRefName",
+            "isCrossRepository",
             "labels",
             "reviewDecision",
             "statusCheckRollup",
@@ -261,6 +134,7 @@ const definition = T3.workflow(workflowName, {
           mergeable: pr.mergeable ?? "UNKNOWN",
           headRefOid: pr.headRefOid ?? "",
           headRefName: pr.headRefName ?? "",
+          isCrossRepository: pr.isCrossRepository === true,
           labels: (pr.labels ?? []).map((label) => label.name ?? label),
           checks: latestChecks(pr.statusCheckRollup),
           updatedAt: pr.updatedAt,
@@ -484,6 +358,34 @@ const definition = T3.workflow(workflowName, {
         );
         if (mergeResult.outcome === "done" && mergeResult.value.merged) {
           result.tier1Merged.push({ pr: number, head: sha });
+          // Clean up the merged branch so a stale remote branch cannot be
+          // reused by accident. Fork branches live in another repository and
+          // must never be deleted from the base repo.
+          if (!pr.isCrossRepository && pr.headRefName) {
+            const cleanup = yield* T3.step.try(
+              `cleanup-${number}`,
+              {
+                returns: Schema.Json,
+                retry: { times: 1, schedule: Schedule.spaced("5 seconds") },
+              },
+              Effect.gen(function* () {
+                yield* run(GH, [
+                  "api",
+                  "-X",
+                  "DELETE",
+                  `repos/${REPO}/git/refs/heads/${pr.headRefName}`,
+                ]);
+                return { deleted: true, branch: pr.headRefName };
+              }),
+            );
+            if (cleanup.outcome !== "done") {
+              // GitHub may already have deleted the branch (repo setting);
+              // that is not a merge failure, only a note for the next scan.
+              result.errors.push(
+                `#${number}: merged, branch cleanup skipped: ${cleanup.reason}`,
+              );
+            }
+          }
         } else {
           result.errors.push(
             `#${number}: tier1 merge not performed: ${
