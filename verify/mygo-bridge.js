@@ -142,6 +142,7 @@
     lanCompanion: false,
     lanIP: "",
     lanToken: "abcd2345",
+    uiLang: "auto",
     experienceProgramConsent: "accepted",
     recordingDir: "",
   };
@@ -306,6 +307,8 @@
       chart: moduleDefaults(),
       multi: moduleDefaults(),
     },
+    postMatchLingerSec: 15,
+    chartStyle: "advantage",
   };
   // The harness injects the real overlay.html before the bundle boots.
   let liveOverlayHtml = "";
@@ -314,6 +317,8 @@
     modules: Object.fromEntries(
       Object.entries(liveLayout.modules).map(([id, mod]) => [id, { ...mod }]),
     ),
+    postMatchLingerSec: liveLayout.postMatchLingerSec ?? 15,
+    chartStyle: liveLayout.chartStyle ?? "advantage",
   });
 
   // Shape of /healthz as consumed by the live page; patches may set only the
@@ -339,6 +344,15 @@
     confidence: 0,
     lagMs: 0,
     processMs: 0,
+    status: "",
+    reason: "",
+    frameBudgetMs: 0,
+    targetFps: 0,
+    fpsActual: 0,
+    framesTotal: 0,
+    lastFrameAgeMs: -1,
+    captureDroppedFrames: 0,
+    captureDropsRecent: 0,
     queueDepth: 0,
     queueMs: 0,
     droppedFrames: 0,
@@ -720,6 +734,8 @@
             [id, mod],
           ) => [id, { ...mod }]),
         ),
+        postMatchLingerSec: input.postMatchLingerSec ?? 15,
+        chartStyle: input.chartStyle ?? "advantage",
       };
       return cloneLiveLayout();
     },

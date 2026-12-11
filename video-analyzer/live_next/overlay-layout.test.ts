@@ -1,7 +1,10 @@
 import {
+  DEFAULT_OVERLAY_CHART_STYLE,
   defaultOverlayLayout,
   MAX_OVERLAY_SCALE,
   MIN_OVERLAY_SCALE,
+  normalizeOverlayChartStyle,
+  OVERLAY_CHART_STYLES,
   OVERLAY_MODULE_IDS,
   parseOverlayLayout,
   sanitizeOverlayLayout,
@@ -12,11 +15,33 @@ Deno.test("default layout has every module at rest", () => {
   if (layout.postMatchLingerSec !== 15) {
     throw new Error(`unexpected linger default: ${layout.postMatchLingerSec}`);
   }
+  if (layout.chartStyle !== DEFAULT_OVERLAY_CHART_STYLE) {
+    throw new Error(`unexpected chart default: ${layout.chartStyle}`);
+  }
+  if (DEFAULT_OVERLAY_CHART_STYLE !== "advantage") {
+    throw new Error("the shipped zero-axis chart must stay the default");
+  }
   for (const id of OVERLAY_MODULE_IDS) {
     const mod = layout.modules[id];
     if (!mod) throw new Error(`missing module ${id}`);
     if (mod.x !== 0 || mod.y !== 0 || mod.scale !== 1 || !mod.visible) {
       throw new Error(`unexpected default for ${id}: ${JSON.stringify(mod)}`);
+    }
+  }
+});
+
+Deno.test("chart style keeps both renderers and rejects garbage", () => {
+  for (const style of OVERLAY_CHART_STYLES) {
+    if (normalizeOverlayChartStyle(style) !== style) {
+      throw new Error(`chart style ${style} not preserved`);
+    }
+    if (sanitizeOverlayLayout({ chartStyle: style }).chartStyle !== style) {
+      throw new Error(`sanitize dropped chart style ${style}`);
+    }
+  }
+  for (const input of [undefined, null, "", "bar", 42, {}, ["classic"]]) {
+    if (normalizeOverlayChartStyle(input) !== DEFAULT_OVERLAY_CHART_STYLE) {
+      throw new Error(`garbage chart style ${String(input)} not defaulted`);
     }
   }
 });

@@ -55,6 +55,12 @@ export interface VisualScenario {
   caption?: string;
   waitFor?: string;
   /**
+   * Layout document served at `/layout.json` for overlay scenarios, so a
+   * variant (for example `chartStyle: "classic"`) is captured through the same
+   * path a real OBS browser source uses.
+   */
+  layout?: Record<string, unknown>;
+  /**
    * `optional` marks a scenario introduced by the PR itself: origin/main has
    * no matching UI yet, so it is captured but not diffed until a later run
    * (after merge) finds a baseline.

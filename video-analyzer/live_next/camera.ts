@@ -23,6 +23,7 @@
  */
 
 import type { LayoutOffset } from "./layout.ts";
+import { CaptureDropCounter, DSHOW_DROP } from "./capture_drops.ts";
 import { Crop } from "./ocr.ts";
 import { OBJECTIVE_BOX, objectiveCropSize } from "./objective_score.ts";
 
@@ -281,6 +282,12 @@ export type CameraOptions = {
   firstFrameTimeoutMs?: number;
   log?: (line: string) => void;
   signal?: AbortSignal;
+  /**
+   * Optional sink for ffmpeg/dshow drop lines. The pipeline owns it so
+   * `/healthz` can report upstream capture loss that never reaches this
+   * process' frame mailbox.
+   */
+  captureDrops?: CaptureDropCounter;
 };
 
 export function cameraFilterGraph(
@@ -493,13 +500,17 @@ type StderrDrain = { lines: string[]; done: Promise<void> };
  * 60 fps that is up to 3600 lines per minute, which floods `live.log` and
  * hides the diagnostics that matter.  Keep the first line and then at most
  * one per 5 s, appending how many identical lines were suppressed.
+ *
+ * Counting is separate from logging: every line reaches the `CaptureDropCounter`
+ * before the throttle, so a suppressed line still counts as a lost frame. The
+ * drop pattern is shared with the counter so the two can never drift apart.
  */
-const DSHOW_DROP = /real-time buffer .*frame dropped!/i;
 const DSHOW_DROP_LOG_INTERVAL_MS = 5000;
 
 function drainStderr(
   stream: ReadableStream<Uint8Array>,
   log?: (line: string) => void,
+  captureDrops?: CaptureDropCounter,
 ): StderrDrain {
   const lines: string[] = [];
   const decoder = new TextDecoder();
@@ -509,6 +520,7 @@ function drainStderr(
   const record = (line: string) => {
     lines.push(line);
     if (lines.length > 20) lines.shift();
+    captureDrops?.observe(line);
     if (!log) return;
     if (DSHOW_DROP.test(line)) {
       const now = performance.now();
@@ -868,7 +880,7 @@ export async function* readCameraFrames(
     stderr: "piped",
   }).spawn();
 
-  const stderr = drainStderr(child.stderr, opts.log);
+  const stderr = drainStderr(child.stderr, opts.log, opts.captureDrops);
   const onAbort = () => {
     try {
       child.kill("SIGKILL");

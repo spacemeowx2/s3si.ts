@@ -274,6 +274,10 @@ type LiveSettings struct {
 	// LanToken is the short per-install secret embedded in the scan URL. It is
 	// only enforced for non-loopback peers, so the OBS overlay is unaffected.
 	LanToken string `json:"lanToken"`
+	// UILang is the game's display language for the kill-feed / death-banner
+	// grammar: "auto" (default, detected from the first readable rows),
+	// "zh-Hans", "zh-Hant", "ja" or "en". It is passed through as --ui-lang.
+	UILang string `json:"uiLang"`
 	// ExperienceProgramConsent is the explicit three-state choice:
 	// "unset" (ask on next launch), "accepted" (anonymous accuracy reports
 	// may be sent automatically when a mismatch is detected), or "declined"
@@ -410,6 +414,10 @@ type OverlayLayout struct {
 	// PostMatchLingerSec keeps the final stats panel on screen after a battle
 	// ends. 0 hides it immediately; the overlay server clamps it to 0-60.
 	PostMatchLingerSec int `json:"postMatchLingerSec"`
+	// ChartStyle selects the left-side timeline renderer: "advantage" (the
+	// zero-axis team-kill-diff chart) or "classic" (the original two-scale
+	// K/D line chart). Both renderers ship in overlay.html.
+	ChartStyle string `json:"chartStyle"`
 }
 
 // LiveSource is one capture device reported by the platform backend.
@@ -430,32 +438,55 @@ type LiveProgress struct {
 
 // LiveHealth is the slice of /healthz used by the live page.
 type LiveHealth struct {
-	Active        bool    `json:"active"`
-	Error         string  `json:"error"`
-	BattleID      int     `json:"battleId"`
-	Kills         int     `json:"kills"`
-	Deaths        int     `json:"deaths"`
-	Assists       int     `json:"assists"`
-	AliveSelf     int     `json:"aliveSelf"`
-	AliveEnemy    int     `json:"aliveEnemy"`
-	TeamKills     int     `json:"teamKills"`
-	TeamDeaths    int     `json:"teamDeaths"`
-	BattleT       float64 `json:"battleT"`
-	Timer         float64 `json:"timer"`
-	HasTimer      bool    `json:"hasTimer"`
-	FPS           float64 `json:"fps"`
-	Scene         string  `json:"scene"`
-	Context       string  `json:"context"`
-	HMM           string  `json:"hmm"`
-	Confidence    float64 `json:"confidence"`
-	LagMs         float64 `json:"lagMs"`
-	ProcessMs     float64 `json:"processMs"`
-	QueueDepth    int     `json:"queueDepth"`
-	QueueMs       float64 `json:"queueMs"`
-	DroppedFrames int     `json:"droppedFrames"`
-	LayoutX       int     `json:"layoutX"`
-	LayoutY       int     `json:"layoutY"`
-	HasLayout     bool    `json:"hasLayout"`
+	Active     bool    `json:"active"`
+	Error      string  `json:"error"`
+	BattleID   int     `json:"battleId"`
+	Kills      int     `json:"kills"`
+	Deaths     int     `json:"deaths"`
+	Assists    int     `json:"assists"`
+	AliveSelf  int     `json:"aliveSelf"`
+	AliveEnemy int     `json:"aliveEnemy"`
+	TeamKills  int     `json:"teamKills"`
+	TeamDeaths int     `json:"teamDeaths"`
+	BattleT    float64 `json:"battleT"`
+	Timer      float64 `json:"timer"`
+	HasTimer   bool    `json:"hasTimer"`
+	FPS        float64 `json:"fps"`
+	Scene      string  `json:"scene"`
+	Context    string  `json:"context"`
+	HMM        string  `json:"hmm"`
+	Confidence float64 `json:"confidence"`
+	LagMs      float64 `json:"lagMs"`
+	ProcessMs  float64 `json:"processMs"`
+	// Status is the server's own verdict ("smooth" | "waiting" | "lagging" |
+	// "dropping"), so the pill cannot disagree with the lag/frame-budget numbers.
+	// Empty when an older server did not report /healthz.health.
+	Status string `json:"status"`
+	// Reason names the worst symptom ("capture" | "stall" | "lag" |
+	// "processing" | "throughput" | "queue" | "dropped") and picks the label.
+	Reason string `json:"reason"`
+	// FrameBudgetMs is 1000 / target fps; ProcessMs above it means the CPU
+	// cannot keep up even with an empty queue.
+	FrameBudgetMs float64 `json:"frameBudgetMs"`
+	TargetFPS     float64 `json:"targetFps"`
+	// FPSActual is the measured processing rate, never the configured target.
+	FPSActual float64 `json:"fpsActual"`
+	// FramesTotal is 0 until the first frame is analysed; the pill shows
+	// "waiting for picture" instead of a green "running smoothly" then.
+	FramesTotal int `json:"framesTotal"`
+	// LastFrameAgeMs is the time since the last frame finished (-1: none yet).
+	LastFrameAgeMs int `json:"lastFrameAgeMs"`
+	// CaptureDroppedFrames / CaptureDropsRecent count frames ffmpeg (dshow)
+	// dropped upstream before this process saw them, so a starved capture is
+	// visible even with an empty mailbox queue.
+	CaptureDroppedFrames int     `json:"captureDroppedFrames"`
+	CaptureDropsRecent   int     `json:"captureDropsRecent"`
+	QueueDepth           int     `json:"queueDepth"`
+	QueueMs              float64 `json:"queueMs"`
+	DroppedFrames        int     `json:"droppedFrames"`
+	LayoutX              int     `json:"layoutX"`
+	LayoutY              int     `json:"layoutY"`
+	HasLayout            bool    `json:"hasLayout"`
 }
 
 // LiveStatus is the live server state pushed to the page.

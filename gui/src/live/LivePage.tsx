@@ -19,8 +19,17 @@ import { cls, errText } from "../utils/format";
 import { type AppCommand, useCommands } from "../framework/commands";
 import { Icon } from "../components/icons";
 import { Spinner, StatCard, StatusDot, Toggle } from "../components/ui";
+import { Select } from "../components/select";
 import type { Toast } from "../profiles/model";
-import { baseName, fmtBytes, fmtLiveDuration, liveStateLabel, liveTone } from "./model";
+import {
+  baseName,
+  fmtBytes,
+  fmtLiveDuration,
+  GAME_UI_LANG_OPTIONS,
+  liveHealthPill,
+  liveStateLabel,
+  liveTone,
+} from "./model";
 import { LiveAdvancedPanel, LiveLogsPanel, type AdvancedCheck } from "./LiveAdvancedPanel";
 import { LiveLayoutCard } from "./LiveLayoutCard";
 import { LanCompanionCard } from "./LanCompanionCard";
@@ -29,6 +38,36 @@ import { RecentMatchesCard } from "./RecentMatchesCard";
 import { Combobox } from "../components/combobox";
 
 const MODELS_PROGRESS_LABELS = new Set(["ffmpeg", "ffmpeg-extract", "运行时组件"]);
+
+/**
+ * Game-UI language picker. The kill-feed / death-banner grammar is localized,
+ * so the choice applies to a capture device and a replay file alike.
+ */
+function GameLanguageField({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="form-grid live-lang-grid">
+      <div className="field">
+        <span>{t("live.config.uiLang")}</span>
+        <Select
+          value={value}
+          options={GAME_UI_LANG_OPTIONS.map((option) => ({
+            value: option.value,
+            label: t(option.labelKey),
+          }))}
+          onChange={onChange}
+          ariaLabel={t("live.config.uiLang")}
+        />
+        <small>{t("live.config.uiLangHint")}</small>
+      </div>
+    </div>
+  );
+}
 
 export function LivePage({
   status,
@@ -402,28 +441,9 @@ export function LivePage({
                   ? t("live.headline.fileIdle")
                   : t("live.headline.liveIdle");
 
-  const healthTone = !running
-    ? "idle"
-    : h?.error
-      ? "warn"
-      : !h
-        ? state === "reconnecting" ? "warn" : "run"
-        : h.queueMs > 300
-          ? "warn"
-          : h.droppedFrames > 0
-            ? "warn"
-            : "ok";
-  const healthLabel = !running
-    ? t("live.health.idle")
-    : h?.error
-      ? tb(h.error)
-      : !h
-        ? liveStateLabel(state)
-        : h.queueMs > 300
-          ? t("live.health.buffering", { seconds: (h.queueMs / 1000).toFixed(1) })
-          : h.droppedFrames > 0
-            ? t("live.health.dropped", { count: h.droppedFrames })
-            : t("live.health.smooth");
+  const healthPill = liveHealthPill(h, running, state);
+  const healthTone = healthPill.tone;
+  const healthLabel = healthPill.label;
 
   const checks: AdvancedCheck[] = [
     {
@@ -697,7 +717,10 @@ export function LivePage({
       </div>
 
       <div className="live-health-strip">
-        <span className={cls("live-health-pill", `tone-${healthTone}`)}>
+        <span
+          className={cls("live-health-pill", `tone-${healthTone}`)}
+          title={healthPill.detail || undefined}
+        >
           <StatusDot tone={healthTone} />
           {healthLabel}
         </span>
@@ -794,6 +817,10 @@ export function LivePage({
                 <small>
                   {info && !info.supported ? t("live.config.unsupported") : t("live.guide.sourceTip")}
                 </small>
+                <GameLanguageField
+                  value={settings.uiLang}
+                  onChange={(next) => update("uiLang", next)}
+                />
                 {veyraSource ? <small className="live-source-note">{t("live.guide.veyraTip")}</small> : null}
                 {info?.platform === "darwin" && macCameraNote ? (
                   <small className="live-source-note">
@@ -884,6 +911,10 @@ export function LivePage({
                     {t("live.config.pickFile")}
                   </button>
                 </div>
+                <GameLanguageField
+                  value={settings.uiLang}
+                  onChange={(next) => update("uiLang", next)}
+                />
               </div>
             </div>
             <div className="live-toggle-grid">

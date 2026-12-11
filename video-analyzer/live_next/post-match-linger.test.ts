@@ -26,6 +26,7 @@ function state(
     team_deaths: 7,
     battle_t: 180,
     fps: 10,
+    frames: 12,
     source: "camera",
     active: true,
     kills_matched: 6,

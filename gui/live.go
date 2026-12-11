@@ -42,6 +42,35 @@ const (
 	liveLogLimit    = 600
 )
 
+// Live overlay game-UI languages. The GUI persists the canonical form and
+// passes it to server.ts as --ui-lang; "auto" lets the OCR head detect the
+// feed grammar from the first readable rows.
+const (
+	overlayLangAuto = "auto"
+	overlayLangHans = "zh-Hans"
+	overlayLangHant = "zh-Hant"
+	overlayLangJA   = "ja"
+	overlayLangEN   = "en"
+)
+
+// normalizeLiveUILang canonicalizes a stored/UI value. Unknown values (including
+// an empty settings file written before this option existed) mean "auto", never
+// a hard-coded Chinese game.
+func normalizeLiveUILang(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "zh-hans", "zh_cn", "zh-cn", "zh", "cn", "chs":
+		return overlayLangHans
+	case "zh-hant", "zh_tw", "zh-tw", "tw", "cht":
+		return overlayLangHant
+	case "ja", "jp", "ja-jp":
+		return overlayLangJA
+	case "en", "en-us", "en-gb":
+		return overlayLangEN
+	default:
+		return overlayLangAuto
+	}
+}
+
 var errLiveCanceled = errors.New("已取消")
 
 func defaultLiveSource() string {
@@ -70,6 +99,10 @@ func defaultLiveSettings() LiveSettings {
 		LLMUrl:     "http://127.0.0.1:3425/v1/chat/completions",
 		LLMModel:   "auto/glm-5.3-flash",
 		Realtime:   true,
+		// The game may run in any of the four supported UI languages. "auto"
+		// detects the feed grammar from the first readable rows instead of
+		// forcing Chinese, which mis-parsed every other installation.
+		UILang: overlayLangAuto,
 		// New installs and upgrades start "unset": the GUI asks once before
 		// any automatic accuracy report. A decline keeps automatic uploads off
 		// while explicit single-match feedback stays available.
@@ -101,6 +134,7 @@ func normalizeLiveSettings(in LiveSettings) LiveSettings {
 	if in.LLMModel == "" {
 		in.LLMModel = d.LLMModel
 	}
+	in.UILang = normalizeLiveUILang(in.UILang)
 	in.ModelsBaseURL = strings.TrimSpace(in.ModelsBaseURL)
 	in.FFmpegPath = strings.Trim(strings.TrimSpace(in.FFmpegPath), "\"")
 	in.FFmpegBaseURL = strings.TrimSpace(in.FFmpegBaseURL)
@@ -236,7 +270,25 @@ const (
 	overlayDefaultPostMatchLingerSec = 15
 	overlayMinPostMatchLingerSec     = 0
 	overlayMaxPostMatchLingerSec     = 60
+
+	// The two left-timeline renderers that ship in overlay.html: the zero-axis
+	// team-advantage chart and the original two-scale K/D line chart.
+	overlayChartStyleAdvantage = "advantage"
+	overlayChartStyleClassic   = "classic"
+
+	overlayDefaultChartStyle = overlayChartStyleAdvantage
 )
+
+// normalizeOverlayChartStyle keeps a known renderer and falls back to the
+// shipped default for missing or hand-edited values.
+func normalizeOverlayChartStyle(value string) string {
+	switch value {
+	case overlayChartStyleAdvantage, overlayChartStyleClassic:
+		return value
+	default:
+		return overlayDefaultChartStyle
+	}
+}
 
 func defaultOverlayLayout() OverlayLayout {
 	return OverlayLayout{
@@ -249,6 +301,7 @@ func defaultOverlayLayout() OverlayLayout {
 			Multi:   OverlayModuleLayout{Scale: 1, Visible: true},
 		},
 		PostMatchLingerSec: overlayDefaultPostMatchLingerSec,
+		ChartStyle:         overlayDefaultChartStyle,
 	}
 }
 
@@ -301,6 +354,7 @@ func normalizeOverlayLayout(in OverlayLayout) OverlayLayout {
 	out.Modules.Chart = normalizeOverlayModule(in.Modules.Chart)
 	out.Modules.Multi = normalizeOverlayModule(in.Modules.Multi)
 	out.PostMatchLingerSec = normalizePostMatchLingerSec(in.PostMatchLingerSec)
+	out.ChartStyle = normalizeOverlayChartStyle(in.ChartStyle)
 	return out
 }
 
@@ -310,6 +364,7 @@ type overlayLayoutFile struct {
 	Version            int                                `json:"version"`
 	Modules            map[string]overlayLayoutFileModule `json:"modules"`
 	PostMatchLingerSec *int                               `json:"postMatchLingerSec"`
+	ChartStyle         *string                            `json:"chartStyle"`
 }
 
 type overlayLayoutFileModule struct {
@@ -348,6 +403,9 @@ func readOverlayLayout(path string) OverlayLayout {
 	if file.PostMatchLingerSec != nil {
 		out.PostMatchLingerSec = *file.PostMatchLingerSec
 	}
+	if file.ChartStyle != nil {
+		out.ChartStyle = *file.ChartStyle
+	}
 	refs := overlayModuleRefs(&out)
 	for id, raw := range file.Modules {
 		mod, ok := refs[id]
@@ -369,6 +427,7 @@ func readOverlayLayout(path string) OverlayLayout {
 		*mod = normalizeOverlayModule(*mod)
 	}
 	out.PostMatchLingerSec = normalizePostMatchLingerSec(out.PostMatchLingerSec)
+	out.ChartStyle = normalizeOverlayChartStyle(out.ChartStyle)
 	return out
 }
 
@@ -1657,6 +1716,10 @@ func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
 	if !s.Team {
 		args = append(args, "--no-team")
 	}
+	// Always explicit: the server defaults to "auto" too, but the GUI owns the
+	// choice and a streamer-corrected language must reach the OCR head.
+	lang := normalizeLiveUILang(s.UILang)
+	args = append(args, "--ui-lang", lang)
 	if s.LLM {
 		args = append(args, "--llm-url", s.LLMUrl, "--llm-model", s.LLMModel)
 	} else {
@@ -1672,7 +1735,24 @@ type liveHealthzWire struct {
 	Clients    int     `json:"clients"`
 	QueueDepth int     `json:"queue_depth"`
 	QueueMs    float64 `json:"queue_ms"`
-	State      *struct {
+	// Health is the server's own verdict (video-analyzer/live_next/health.ts).
+	// Absent on older servers, which the UI treats as "unknown, use the numbers".
+	Health *struct {
+		Status               string  `json:"status"`
+		Reason               string  `json:"reason"`
+		LagMs                float64 `json:"lag_ms"`
+		ProcessMs            float64 `json:"process_ms"`
+		FrameBudgetMs        float64 `json:"frame_budget_ms"`
+		TargetFPS            float64 `json:"target_fps"`
+		FPSActual            float64 `json:"fps_actual"`
+		FramesTotal          int     `json:"frames_total"`
+		LastFrameAgeMs       int     `json:"last_frame_age_ms"`
+		CaptureDroppedFrames int     `json:"capture_dropped_frames"`
+		CaptureDropsRecent   int     `json:"capture_drops_recent"`
+		QueueMs              float64 `json:"queue_ms"`
+		DroppedFrames        int     `json:"dropped_frames"`
+	} `json:"health"`
+	State *struct {
 		Active        bool     `json:"active"`
 		Error         string   `json:"error"`
 		BattleID      int      `json:"battle_id"`
@@ -1792,6 +1872,25 @@ func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
 			h.LayoutY = s.LayoutOffset.Dy
 			h.HasLayout = true
 		}
+	}
+	// The server's verdict is computed from the same state snapshot, so it is
+	// authoritative for the pill. Its numbers win because they include the
+	// measured rate and the frame budget the per-frame fields never carry.
+	if wire.Health != nil {
+		verdict := *wire.Health
+		h.Status = verdict.Status
+		h.Reason = verdict.Reason
+		h.FrameBudgetMs = verdict.FrameBudgetMs
+		h.TargetFPS = verdict.TargetFPS
+		h.FPSActual = verdict.FPSActual
+		h.FramesTotal = verdict.FramesTotal
+		h.LastFrameAgeMs = verdict.LastFrameAgeMs
+		h.CaptureDroppedFrames = verdict.CaptureDroppedFrames
+		h.CaptureDropsRecent = verdict.CaptureDropsRecent
+		h.LagMs = verdict.LagMs
+		h.ProcessMs = verdict.ProcessMs
+		h.QueueMs = verdict.QueueMs
+		h.DroppedFrames = verdict.DroppedFrames
 	}
 	m.mu.Lock()
 	if m.session != sess || sess.stopping.Load() {
