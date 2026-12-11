@@ -6,16 +6,24 @@
  * export (`0 = direct_kill_marker`, `1 = assist_marker`) with a single
  * `[1, 6, N]` output: `cx, cy, w, h, score_kill, score_assist`.
  *
- * The camera already delivers a 640x360 RGB24 `marker` crop at the analyzer
- * rate; this module letterboxes it to `640x384` (12 px top/bottom), builds the
- * `[1, 3, 384, 640]` NCHW tensor, runs the session and maps boxes back to
- * normalised `[0, 1]` coordinates in the *original* frame.
+ * The camera delivers a 640x360 RGB24 `marker` crop at the analyzer rate.  The
+ * tensor geometry and preprocessing are resolved from the verified
+ * `ModelManifest` (for example 960x576), so the source crop is letterboxed,
+ * resized and normalised dynamically instead of hard-coding 640x360.  Boxes
+ * are mapped back to normalised `[0, 1]` coordinates in the original frame.
  *
  * Everything except the ONNX call is pure and covered by `assist_yolo.test.ts`.
  */
 
 import type * as ort from "onnxruntime-node";
 import { join } from "node:path";
+import {
+  checkFiniteTensor,
+  loadVerifiedModelManifest,
+  type ModelManifest,
+  ModelManifestError,
+  NonFiniteModelOutputError,
+} from "./model_manifest.ts";
 
 export const YOLO_INPUT_W = 640;
 export const YOLO_INPUT_H = 384;
@@ -32,6 +40,67 @@ export type YoloFrame = {
   height: number;
 };
 
+/** Preprocessing contract resolved from `ModelManifest.input`. */
+export type YoloInputSpec = {
+  /** Tensor width, after letterboxing. */
+  width: number;
+  /** Tensor height, after letterboxing. */
+  height: number;
+  layout: "nchw" | "nhwc";
+  colorSpace: "rgb" | "bgr";
+  normalize: {
+    scale: number;
+    mean: readonly number[];
+    std: readonly number[];
+  };
+};
+
+/** Legacy 640x360 -> 640x384 behaviour, used when no manifest is available. */
+export const DEFAULT_YOLO_INPUT: YoloInputSpec = {
+  width: YOLO_INPUT_W,
+  height: YOLO_INPUT_H,
+  layout: "nchw",
+  colorSpace: "rgb",
+  normalize: { scale: 1 / 255, mean: [0, 0, 0], std: [1, 1, 1] },
+};
+
+export type LetterboxParams = {
+  scaleX: number;
+  scaleY: number;
+  resizedW: number;
+  resizedH: number;
+  padX: number;
+  padY: number;
+};
+
+/**
+ * Fit a source frame into the tensor with centred letterbox padding.
+ *
+ * The legacy 640x360 frame into 640x384 yields scale 1, padY 12 and padX 0,
+ * while a manifest-declared 960x576 input upscales it to 960x540 with an 18 px
+ * band top and bottom.
+ */
+export function letterboxParams(
+  frameWidth: number,
+  frameHeight: number,
+  spec: Pick<YoloInputSpec, "width" | "height"> = DEFAULT_YOLO_INPUT,
+): LetterboxParams {
+  if (!(frameWidth > 0) || !(frameHeight > 0)) {
+    throw new RangeError(`invalid frame size ${frameWidth}x${frameHeight}`);
+  }
+  const scale = Math.min(spec.width / frameWidth, spec.height / frameHeight);
+  const resizedW = Math.max(1, Math.round(frameWidth * scale));
+  const resizedH = Math.max(1, Math.round(frameHeight * scale));
+  return {
+    scaleX: resizedW / frameWidth,
+    scaleY: resizedH / frameHeight,
+    resizedW,
+    resizedH,
+    padX: Math.floor((spec.width - resizedW) / 2),
+    padY: Math.floor((spec.height - resizedH) / 2),
+  };
+}
+
 export type YoloDetection = {
   label: "kill" | "assist";
   score: number;
@@ -43,28 +112,76 @@ export type YoloDetection = {
 };
 
 /**
- * Letterbox a 640x360 RGB24 frame into the `[1, 3, 384, 640]` NCHW tensor the
- * model expects: 12 px of black padding top and bottom, RGB planes, 0..1.
+ * Letterbox + normalise a source RGB24 frame into the tensor layout the
+ * manifest declares.  Bilinear sampling keeps scale-1 pixels exact while
+ * upscaling a 640x360 crop to the model's 960x576 input.
  */
-export function letterboxToNchw(frame: YoloFrame): Float32Array {
-  const { data, width, height } = frame;
-  const plane = YOLO_INPUT_W * YOLO_INPUT_H;
+export function preprocessFrame(
+  frame: YoloFrame,
+  spec: YoloInputSpec = DEFAULT_YOLO_INPUT,
+): Float32Array {
+  if (frame.data.length < frame.width * frame.height * 3) {
+    throw new RangeError(
+      `frame buffer is ${frame.data.length} bytes, expected ${
+        frame.width * frame.height * 3
+      } for ${frame.width}x${frame.height} RGB24`,
+    );
+  }
+  if (spec.normalize.mean.length !== 3 || spec.normalize.std.length !== 3) {
+    throw new RangeError("3-channel preprocessing needs 3 mean/std values");
+  }
+  const params = letterboxParams(frame.width, frame.height, spec);
+  const plane = spec.width * spec.height;
   const out = new Float32Array(plane * 3);
-  for (let y = 0; y < YOLO_INPUT_H; y++) {
-    const srcY = y - YOLO_PAD_Y;
-    const row = y * YOLO_INPUT_W;
-    if (srcY < 0 || srcY >= height) continue; // black pad, planes already 0
-    const srcRow = srcY * width;
-    for (let x = 0; x < YOLO_INPUT_W; x++) {
-      const sx = Math.min(width - 1, x);
-      const i = (srcRow + sx) * 3;
-      const p = row + x;
-      out[p] = data[i] / 255;
-      out[plane + p] = data[i + 1] / 255;
-      out[plane * 2 + p] = data[i + 2] / 255;
+  const channels = spec.colorSpace === "bgr" ? [2, 1, 0] : [0, 1, 2];
+  const { scale, mean, std } = spec.normalize;
+
+  for (let y = 0; y < params.resizedH; y++) {
+    const sourceY = (y + 0.5) / params.scaleY - 0.5;
+    const y0 = Math.max(0, Math.min(frame.height - 1, Math.floor(sourceY)));
+    const y1 = Math.min(frame.height - 1, y0 + 1);
+    const fy = Math.max(0, Math.min(1, sourceY - y0));
+    const row = (y + params.padY) * spec.width;
+    for (let x = 0; x < params.resizedW; x++) {
+      const sourceX = (x + 0.5) / params.scaleX - 0.5;
+      const x0 = Math.max(0, Math.min(frame.width - 1, Math.floor(sourceX)));
+      const x1 = Math.min(frame.width - 1, x0 + 1);
+      const fx = Math.max(0, Math.min(1, sourceX - x0));
+
+      const i00 = (y0 * frame.width + x0) * 3;
+      const i10 = (y0 * frame.width + x1) * 3;
+      const i01 = (y1 * frame.width + x0) * 3;
+      const i11 = (y1 * frame.width + x1) * 3;
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+
+      const p = row + x + params.padX;
+      for (let c = 0; c < 3; c++) {
+        const channel = channels[c];
+        const raw = frame.data[i00 + channel] * w00 +
+          frame.data[i10 + channel] * w10 +
+          frame.data[i01 + channel] * w01 +
+          frame.data[i11 + channel] * w11;
+        const value = (raw * scale - mean[c]) / std[c];
+        if (spec.layout === "nhwc") {
+          out[p * 3 + c] = value;
+        } else {
+          out[c * plane + p] = value;
+        }
+      }
     }
   }
   return out;
+}
+
+/**
+ * Legacy helper: letterbox a 640x360 RGB24 frame into `[1, 3, 384, 640]`.
+ * Kept as the no-manifest fallback so old callers and tests stay valid.
+ */
+export function letterboxToNchw(frame: YoloFrame): Float32Array {
+  return preprocessFrame(frame, DEFAULT_YOLO_INPUT);
 }
 
 /** Intersection over union of two normalised boxes. */
@@ -100,19 +217,44 @@ export function nonMaxSuppression(
   return kept;
 }
 
+export type YoloDecodeOptions = {
+  confidence?: number;
+  /** Tensor width, defaults to the legacy 640. */
+  inputWidth?: number;
+  /** Tensor height, defaults to the legacy 384. */
+  inputHeight?: number;
+  /** Letterbox padding inside the tensor. */
+  padX?: number;
+  padY?: number;
+  /** Resized content size inside the tensor, defaults to the unpadded area. */
+  contentWidth?: number;
+  contentHeight?: number;
+};
+
 /**
  * Decode a `[1, 6, N]` Ultralytics output.
  *
  * Boxes are in *letterbox pixels* (the standard ONNX export), so they are
- * divided by the input size and then the 12 px pad is removed from `y`.
- * Anchors whose centre falls inside the pad are dropped.
+ * mapped through the same letterbox geometry used for preprocessing and then
+ * normalised to `[0, 1]` in the original frame.  Anchors whose centre falls
+ * inside the pad are dropped.
+ *
+ * `options` may be a bare confidence number for the legacy call shape.
  */
 export function decodeYolo(
   output: Float32Array,
   anchors: number,
-  confidence = YOLO_CONFIDENCE,
+  options: number | YoloDecodeOptions = {},
 ): YoloDetection[] {
   if (anchors <= 0 || output.length < anchors * 6) return [];
+  const opts = typeof options === "number" ? { confidence: options } : options;
+  const confidence = opts.confidence ?? YOLO_CONFIDENCE;
+  const inputWidth = opts.inputWidth ?? YOLO_INPUT_W;
+  const inputHeight = opts.inputHeight ?? YOLO_INPUT_H;
+  const padX = opts.padX ?? 0;
+  const padY = opts.padY ?? YOLO_PAD_Y;
+  const contentWidth = opts.contentWidth ?? inputWidth - padX * 2;
+  const contentHeight = opts.contentHeight ?? inputHeight - padY * 2;
   const stride = anchors;
   const detections: YoloDetection[] = [];
   for (let i = 0; i < anchors; i++) {
@@ -126,10 +268,11 @@ export function decodeYolo(
     const w = output[2 * stride + i];
     const h = output[3 * stride + i];
     if (!(w > 0) || !(h > 0)) continue;
-    const x = cx / YOLO_INPUT_W;
-    const y = (cy - YOLO_PAD_Y) / (YOLO_INPUT_H - YOLO_PAD_Y * 2);
-    const nw = w / YOLO_INPUT_W;
-    const nh = h / (YOLO_INPUT_H - YOLO_PAD_Y * 2);
+    if (!(contentWidth > 0) || !(contentHeight > 0)) continue;
+    const x = (cx - padX) / contentWidth;
+    const y = (cy - padY) / contentHeight;
+    const nw = w / contentWidth;
+    const nh = h / contentHeight;
     if (x < 0 || x > 1 || y < 0 || y > 1) continue;
     detections.push({
       label: isAssist ? "assist" : "kill",
@@ -146,7 +289,16 @@ export function decodeYolo(
 export type AssistYoloOptions = {
   /** Explicit model file; when omitted the caller resolves the default. */
   modelPath: string;
+  /** Overrides `output.min_confidence` from the manifest (tests only). */
   confidence?: number;
+  /** Defaults to `manifestPathForModel(modelPath)`. */
+  manifestPath?: string;
+  /**
+   * Dev/test only: load an unadmitted model.  Strict mode is the default and
+   * the static guardrail still requires this call to go through
+   * `loadVerifiedModelManifest`.
+   */
+  allowUnverifiedManifest?: boolean;
   /** Optional one-time diagnostic sink. */
   log?: (line: string) => void;
 };
@@ -170,6 +322,16 @@ function threads(fallback: number): number {
   return Math.max(1, Math.floor(fallback));
 }
 
+function allowUnverifiedFromEnv(): boolean {
+  try {
+    return /^(?:1|true|yes)$/i.test(
+      Deno.env.get("S3SI_ALLOW_UNVERIFIED_MODEL") ?? "",
+    );
+  } catch {
+    return false;
+  }
+}
+
 async function exists(path: string): Promise<boolean> {
   try {
     return (await Deno.stat(path)).isFile;
@@ -178,10 +340,27 @@ async function exists(path: string): Promise<boolean> {
   }
 }
 
+function inputSpecFromManifest(
+  manifest: ModelManifest,
+): YoloInputSpec {
+  return {
+    width: manifest.input.width,
+    height: manifest.input.height,
+    layout: manifest.input.layout,
+    colorSpace: manifest.input.color_space,
+    normalize: {
+      scale: manifest.input.normalize.scale,
+      mean: manifest.input.normalize.mean,
+      std: manifest.input.normalize.std,
+    },
+  };
+}
+
 /**
  * ONNX session wrapper.  `create` returns `null` (after one log line) when the
  * model has not been trained/copied yet, so `live_next` keeps running with
- * assists disabled instead of failing at startup.
+ * assists disabled instead of failing at startup.  A present model without a
+ * valid manifest is a hard, structured failure.
  */
 type OrtModule = typeof import("onnxruntime-node");
 
@@ -189,18 +368,27 @@ export class AssistYoloDetector {
   #ort: OrtModule;
   #session: ort.InferenceSession;
   #inputName: string;
+  #input: YoloInputSpec;
+  #modelId: string;
+  #format: ModelManifest["output"]["format"] | "auto";
   #confidence: number;
+  #nonFiniteAlerts = 0;
 
   private constructor(
     ortModule: OrtModule,
     session: ort.InferenceSession,
     inputName: string,
-    confidence: number,
+    manifest: ModelManifest | null,
   ) {
     this.#ort = ortModule;
     this.#session = session;
     this.#inputName = inputName;
-    this.#confidence = confidence;
+    this.#input = manifest
+      ? inputSpecFromManifest(manifest)
+      : DEFAULT_YOLO_INPUT;
+    this.#modelId = manifest?.model_id ?? "assist-yolo-unverified";
+    this.#format = manifest ? manifest.output.format : "auto";
+    this.#confidence = manifest?.output.min_confidence ?? YOLO_CONFIDENCE;
   }
 
   static async create(
@@ -213,6 +401,47 @@ export class AssistYoloDetector {
       );
       return null;
     }
+
+    // The manifest is the admission gate: no model reaches the session
+    // without it unless the caller explicitly opts into dev mode.
+    const loaded = await loadVerifiedModelManifest({
+      modelPath: path,
+      manifestPath: options.manifestPath,
+      allowUnverified: options.allowUnverifiedManifest ??
+        allowUnverifiedFromEnv(),
+      expectedTask: "assist-marker",
+      log: options.log,
+    });
+    const manifest = loaded.manifest;
+    if (manifest) {
+      if (manifest.output.classes !== YOLO_CLASSES) {
+        throw new ModelManifestError(
+          "unsupported_model_contract",
+          `assist model ${path} declares ${manifest.output.classes} classes; ` +
+            `the decoder expects ${YOLO_CLASSES}`,
+          {
+            modelPath: path,
+            manifestPath: loaded.manifestPath,
+            expected: String(YOLO_CLASSES),
+            actual: String(manifest.output.classes),
+          },
+        );
+      }
+      if (manifest.input.channels !== 3) {
+        throw new ModelManifestError(
+          "unsupported_model_contract",
+          `assist model ${path} declares ${manifest.input.channels} input ` +
+            `channels; RGB preprocessing needs 3`,
+          {
+            modelPath: path,
+            manifestPath: loaded.manifestPath,
+            expected: "3",
+            actual: String(manifest.input.channels),
+          },
+        );
+      }
+    }
+
     // Loaded lazily so the pure decoder / tracker can be unit tested without
     // pulling the native binding into the test process.
     const ort = await import("onnxruntime-node");
@@ -225,22 +454,38 @@ export class AssistYoloDetector {
       options.log?.(`assist model ${path} exposes no input; disabled`);
       return null;
     }
-    return new AssistYoloDetector(
+    const detector = new AssistYoloDetector(
       ort,
       session,
       inputName,
-      options.confidence ?? YOLO_CONFIDENCE,
+      manifest,
     );
+    if (options.confidence !== undefined) {
+      detector.#confidence = options.confidence;
+    }
+    return detector;
   }
 
-  /** Run the model on one 640x360 RGB24 frame. */
+  /** Tensor input contract resolved from the verified manifest. */
+  get input(): YoloInputSpec {
+    return this.#input;
+  }
+
+  /** Non-finite outputs observed so far; always zero in a healthy run. */
+  get nonFiniteAlerts(): number {
+    return this.#nonFiniteAlerts;
+  }
+
+  /** Run the model on one source RGB24 frame at the manifest resolution. */
   async detect(frame: YoloFrame): Promise<YoloDetection[]> {
-    const tensor = new this.#ort.Tensor("float32", letterboxToNchw(frame), [
-      1,
-      3,
-      YOLO_INPUT_H,
-      YOLO_INPUT_W,
-    ]);
+    const params = letterboxParams(frame.width, frame.height, this.#input);
+    const tensor = new this.#ort.Tensor(
+      "float32",
+      preprocessFrame(frame, this.#input),
+      this.#input.layout === "nhwc"
+        ? [1, this.#input.height, this.#input.width, 3]
+        : [1, 3, this.#input.height, this.#input.width],
+    );
     // Name the feed map explicitly: an object literal with a computed key is
     // not assignable to `OnnxValueMapType` under some TypeScript versions.
     const feeds: Record<string, ort.Tensor> = {};
@@ -257,24 +502,52 @@ export class AssistYoloDetector {
     // transposed export cannot silently produce garbage.
     const data = first.data;
     if (!(data instanceof Float32Array) || dims.length !== 3) return [];
+
+    // Fail fast on NaN / ±Infinity.  A v4 export once produced all-NaN output
+    // and the old decoder silently returned zero detections, which looked like
+    // `A = 0` in the evaluation report instead of a broken model.
+    const finite = checkFiniteTensor(data);
+    if (!finite.finite) {
+      this.#nonFiniteAlerts++;
+      throw new NonFiniteModelOutputError(this.#modelId, finite);
+    }
+
+    const attrsCount = 4 + YOLO_CLASSES;
     const attrs = dims[1];
     const anchors = dims[2];
-    if (attrs === anchorAttrs() && anchors > 0) {
-      return decodeYolo(data, anchors, this.#confidence);
+    const decodeOptions: YoloDecodeOptions = {
+      confidence: this.#confidence,
+      inputWidth: this.#input.width,
+      inputHeight: this.#input.height,
+      padX: params.padX,
+      padY: params.padY,
+      contentWidth: params.resizedW,
+      contentHeight: params.resizedH,
+    };
+    if (this.#format === "yolo-v8-attributes") {
+      return attrs === attrsCount && anchors > 0
+        ? decodeYolo(data, anchors, decodeOptions)
+        : [];
     }
-    if (anchors === anchorAttrs() && attrs > 0) {
+    if (this.#format === "yolo-v8-anchors") {
+      return anchors === attrsCount && attrs > 0
+        ? decodeYolo(transpose(data, attrs, anchors), attrs, decodeOptions)
+        : [];
+    }
+    // `auto` / `raw`: accept either orientation rather than guessing from a
+    // fixed 6 once the manifest no longer pins the class count.
+    if (attrs === attrsCount && anchors > 0) {
+      return decodeYolo(data, anchors, decodeOptions);
+    }
+    if (anchors === attrsCount && attrs > 0) {
       return decodeYolo(
         transpose(data, attrs, anchors),
         attrs,
-        this.#confidence,
+        decodeOptions,
       );
     }
     return [];
   }
-}
-
-function anchorAttrs(): number {
-  return 4 + YOLO_CLASSES;
 }
 
 function transpose(

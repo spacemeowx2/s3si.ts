@@ -45,6 +45,34 @@ deno task audit:train --manifest video-analyzer/detect/data/meta.json
 deno task audit:train --manifest meta.json --out artifacts/train-audit.json
 ```
 
+### Model artifact manifest (`emit-manifest` / `verify-manifest`)
+
+`train_audit_gate.ts` also signs the runtime admission contract. It writes
+`<model>.manifest.json` beside the `.onnx` only when the audit report passed
+with **zero** recording leakage, the evaluation report is complete/admissible,
+hold-out precision clears `--min-precision` (default 0.8), and the finite-value
+smoke artifact contains no NaN/Infinity. The emitted manifest pins the ONNX
+bytes with SHA-256 and declares the real input geometry (e.g. 960x576) so the
+runtime never hard-codes 640x360 again.
+
+```sh
+deno task audit:train emit-manifest \
+  --audit artifacts/train-audit.json \
+  --report artifacts/eval-report.json \
+  --smoke artifacts/finite-smoke.json \
+  --onnx models/assist-yolo.onnx \
+  --model-id assist-yolo-v4 \
+  --input-width 960 --input-height 576
+
+deno task audit:train verify-manifest \
+  --manifest models/assist-yolo.manifest.json
+```
+
+Exit codes: `0` signed/verified, `1` admission failure (leak, incomplete report,
+low precision, NaN smoke, hash mismatch), `2` invalid CLI input. The signer
+re-reads the result through `loadVerifiedModelManifest()` so a manifest the
+runtime would reject can never be written successfully.
+
 ### Truth-source boundary
 
 `truth_schema.ts` makes the two truth sources structurally different:

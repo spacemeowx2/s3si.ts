@@ -1364,6 +1364,67 @@ export async function checkEvalGateContract(
   return findings;
 }
 
+// ---------------------------------------------------------------------------
+// Model artifact admission guardrail
+// ---------------------------------------------------------------------------
+
+/**
+ * Legacy ONNX loaders that predate the manifest contract.  New code must not
+ * be added here: it has to resolve its model through
+ * `loadVerifiedModelManifest()` so the hash / leakage / finite-smoke checks are
+ * enforced before any bytes reach `InferenceSession.create`.
+ */
+export const LEGACY_ONNX_LOADERS = new Set([
+  "video-analyzer/live_next/context.ts",
+  "video-analyzer/live_next/layout.ts",
+  "video-analyzer/live_next/map-reader.ts",
+  "video-analyzer/live_next/ocr.ts",
+  "video-analyzer/live_next/roster.ts",
+]);
+
+const ONNX_SESSION_RE =
+  /\bInferenceSession\s*\.\s*(?:create|createSession)\s*\(/;
+const VERIFIED_LOADER_RE = /\bloadVerifiedModelManifest\s*\(/;
+
+/** Pure rule so the guardrail itself is unit tested. */
+export function auditModelLoadingSource(
+  relFile: string,
+  source: string,
+): Finding[] {
+  if (relFile.endsWith("model_manifest.ts")) return [];
+  if (LEGACY_ONNX_LOADERS.has(relFile)) return [];
+  if (!ONNX_SESSION_RE.test(source)) return [];
+  if (VERIFIED_LOADER_RE.test(source)) return [];
+  const index = source.search(ONNX_SESSION_RE);
+  return [{
+    ruleId: "MODEL-MANIFEST-BYPASS",
+    severity: "error",
+    file: relFile,
+    line: source.slice(0, index).split("\n").length,
+    message:
+      "ONNX session is created without `loadVerifiedModelManifest()`; a raw `.onnx` load bypasses the model admission contract.",
+    why:
+      "A bare ONNX file has no pinned SHA-256, no declared input geometry and no zero-leakage / finite-smoke proof. Loading it directly is how a stale NaN export silently ships and reports `A = 0`.",
+    fix:
+      "Resolve the model through `loadVerifiedModelManifest()` (strict mode) and read the input/output contract from the returned manifest. The dev/test escape hatch is a parameter of that loader, not a raw session.",
+  }];
+}
+
+export async function checkVerifiedModelLoading(
+  targetDir: string,
+): Promise<Finding[]> {
+  const root = resolve(targetDir);
+  const dir = join(root, "video-analyzer", "live_next");
+  const findings: Finding[] = [];
+  for (const file of await walkFiles(dir)) {
+    if (!/\.ts$/.test(file) || file.endsWith(".test.ts")) continue;
+    const rel = relative(root, file).replaceAll("\\", "/");
+    const source = await Deno.readTextFile(file);
+    findings.push(...auditModelLoadingSource(rel, source));
+  }
+  return findings;
+}
+
 export async function runStaticGuardrails(
   targetDir: string,
   opts: { skipCommands?: boolean; skipBuild?: boolean } = {},
@@ -1385,6 +1446,7 @@ export async function runStaticGuardrails(
     ...(await checkCiMacosPrIsolation(root)),
     ...(await checkEvalGateContract(root)),
     ...(await checkLiveNextGuardrails(root)),
+    ...(await checkVerifiedModelLoading(root)),
   ];
 
   const hasCmdFail = commands.some((c) => c.status === "fail");

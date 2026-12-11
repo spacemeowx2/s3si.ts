@@ -46,8 +46,11 @@ import {
   AssistEpisodeTracker,
   AssistYoloDetector,
   defaultAssistModelPath,
+  type YoloDetection,
 } from "./assist_yolo.ts";
 import { EnemyDeathGate } from "./enemy_death_gate.ts";
+import { NonFiniteModelOutputError } from "./model_manifest.ts";
+import { TwoStageGate } from "./two_stage_gate.ts";
 import { NameBook } from "./names.ts";
 import { type LlmNameOptions, recognizeName } from "./llm-name.ts";
 import {
@@ -229,6 +232,15 @@ export type PipelineState = {
   kills_total: number;
   /** Assist-shaped hits dropped as fixed HUD (debug/diagnostic only). */
   assists_filtered: number;
+  /** Two-stage gate: how many frames ran L2 vs were skipped. */
+  assist_l2?: {
+    total_frames: number;
+    l2_frames_evaluated: number;
+    l2_frames_skipped: number;
+    windows_opened: number;
+    skip_ratio: number;
+    evaluation_ratio: number;
+  };
   alive_self: number;
   alive_enemy: number;
   team_kills: number;
@@ -420,6 +432,12 @@ export class LivePipeline {
   #episodes = new AssistEpisodeTracker();
   /** Causal gate: an assist marker needs an enemy death to explain it. */
   #enemyGate = new EnemyDeathGate();
+  /** L1 -> L2 scheduler: YOLO only runs inside enemy-death / kill windows. */
+  #stageGate = new TwoStageGate();
+  /** One-shot warning when an export starts emitting non-finite values. */
+  #warnedNonFinite = false;
+  /** Latched after a non-finite output so a broken export is not re-run. */
+  #assistNonFinite = false;
   /** Icon-only ledger used for the gate when the full team ledger is off. */
   #enemyReader: TeamLedger | null = null;
   #enemySlots: boolean[] | null = null;
@@ -921,7 +939,10 @@ export class LivePipeline {
       this.#enemySlots = enemySlotsOf((await enemyPromise).slots);
     }
     // Ground truth for the assist gate: an enemy icon flipping alive -> dead.
-    this.#enemyGate.updateSlots(frame.t, this.#enemySlots);
+    // The same transitions open the L2 activation window, so the expensive
+    // detector only runs while a marker is causally possible.
+    const enemyDeaths = this.#enemyGate.updateSlots(frame.t, this.#enemySlots);
+    this.#stageGate.observeDeaths(frame.t, enemyDeaths);
     const observation = this.#observation(frame.t, signals, active);
     this.#opts.onObservation?.(observation);
     const result = this.#fusion.step(observation);
@@ -1314,6 +1335,9 @@ export class LivePipeline {
     // Decide anything whose window has closed before the scene gates return,
     // so a marker that is still waiting when the map opens is not lost.
     this.#resolvePendingAssists(frame.t, out);
+    // L1 always runs (HUD state machine); this only decides whether the
+    // expensive L2 inference may spend this frame.
+    const l2Open = this.#stageGate.beginFrame(frame.t);
 
     // A menu or the result screen ends the playfield for good; an open map or
     // the death cam only hides it for a moment, so those frames pause the
@@ -1334,6 +1358,7 @@ export class LivePipeline {
     }
     this.#episodes.resume(frame.t);
     if (!this.#assist) return out;
+    if (this.#assistNonFinite) return out;
     if (!this.#enemyGate.active) {
       // The icon ledger needs a HUD frame before it reports; only complain
       // once the battle has been running for a few seconds without data.
@@ -1348,13 +1373,33 @@ export class LivePipeline {
       return out;
     }
     this.#noGateSince = -1;
+    // Outside the L1 activation window L2 preprocessing and ONNX inference are
+    // skipped entirely; the frame is counted as a gate skip instead.
+    if (!l2Open) return out;
     if (frame.t - this.#lastMarkerT < 0.19) return out;
     this.#lastMarkerT = frame.t;
-    const detections = await this.#assist.detect({
-      data: frame.marker,
-      width: MARKER_W,
-      height: MARKER_H,
-    });
+    this.#stageGate.noteEvaluated();
+    let detections: YoloDetection[];
+    try {
+      detections = await this.#assist.detect({
+        data: frame.marker,
+        width: MARKER_W,
+        height: MARKER_H,
+      });
+    } catch (error) {
+      if (!(error instanceof NonFiniteModelOutputError)) throw error;
+      // Never translate a broken export into a silent zero-assist frame.
+      this.#assistNonFinite = true;
+      if (!this.#warnedNonFinite) {
+        this.#warnedNonFinite = true;
+        this.#log(
+          `assist model emitted non-finite values (${error.nonFinite}/` +
+            `${error.total}, first index ${error.firstIndex}); ` +
+            `assists are disabled until the export is fixed`,
+        );
+      }
+      return out;
+    }
     if (!detections.length) return out;
     for (
       const episode of this.#episodes.update(frame.t, detections, MARKER_H)
@@ -1461,6 +1506,8 @@ export class LivePipeline {
         this.#assists = 0;
         this.#episodes.reset();
         this.#enemyGate.reset();
+        this.#stageGate.reset();
+        this.#warnedNonFinite = false;
         this.#enemySlots = null;
         this.#warnedNoGate = false;
         this.#noGateSince = -1;
@@ -1608,6 +1655,9 @@ export class LivePipeline {
         }
         this.#kills++;
         this.#enemyGate.consumeKill(event.t);
+        // The feed is fast and the enemy icon lags: open the L2 window now so
+        // the marker is not skipped while the HUD catches up.
+        this.#stageGate.observeKill(event.t);
         return {
           type: "kill",
           t: event.t,
@@ -1733,6 +1783,7 @@ export class LivePipeline {
       assists: this.#assists,
       kills_total: this.#kills + this.#assists,
       assists_filtered: this.#hudFiltered,
+      ...(this.#assist ? { assist_l2: this.#stageGate.stats() } : {}),
       alive_self: this.#teamState?.aliveSelf ?? 4,
       alive_enemy: this.#teamState?.aliveEnemy ?? 4,
       team_kills: this.#teamState?.teamKills ?? 0,

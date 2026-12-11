@@ -1,18 +1,23 @@
 import { assertEquals } from "../../dev_deps.ts";
+import { join } from "node:path";
 import {
   type AssistEpisode,
   AssistEpisodeTracker,
   AssistYoloDetector,
   decodeYolo,
+  DEFAULT_YOLO_INPUT,
   iou,
   letterboxToNchw,
   nonMaxSuppression,
+  preprocessFrame,
   YOLO_INPUT_H,
   YOLO_INPUT_W,
   YOLO_PAD_Y,
   type YoloDetection,
+  type YoloInputSpec,
 } from "./assist_yolo.ts";
 import { EnemyDeathGate } from "./enemy_death_gate.ts";
+import { ModelManifestError } from "./model_manifest.ts";
 
 const W = 640;
 const H = 360;
@@ -170,6 +175,118 @@ Deno.test("yolo detector: a missing model degrades instead of throwing", async (
   assertEquals(detector, null);
   assertEquals(lines.length, 1);
   assertEquals(lines[0].includes("assist detection is disabled"), true);
+});
+
+Deno.test("yolo detector: a present ONNX without a manifest is refused", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "assist-manifest-" });
+  try {
+    const modelPath = join(dir, "assist-yolo.onnx");
+    await Deno.writeTextFile(modelPath, "not a real onnx export");
+    try {
+      await AssistYoloDetector.create({ modelPath });
+    } catch (error) {
+      assertEquals(error instanceof ModelManifestError, true);
+      if (error instanceof ModelManifestError) {
+        assertEquals(error.code, "manifest_missing");
+      }
+      return;
+    }
+    throw new Error("expected the detector to refuse an unmanifested model");
+  } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => undefined);
+  }
+});
+
+Deno.test("yolo preprocess: 640x360 upscales to the manifest 960x576", () => {
+  const data = blank();
+  data[0] = 255;
+  data[1] = 0;
+  data[2] = 0;
+  const last = ((H - 1) * W + (W - 1)) * 3;
+  data[last] = 0;
+  data[last + 1] = 255;
+  data[last + 2] = 0;
+  const spec: YoloInputSpec = {
+    width: 960,
+    height: 576,
+    layout: "nchw",
+    colorSpace: "rgb",
+    normalize: { scale: 1 / 255, mean: [0, 0, 0], std: [1, 1, 1] },
+  };
+  const tensor = preprocessFrame(frame(data), spec);
+  assertEquals(tensor.length, 3 * 960 * 576);
+  const plane = 960 * 576;
+  const at = (c: number, x: number, y: number) =>
+    tensor[c * plane + y * 960 + x];
+
+  // 640x360 into 960x576 is a 1.5x scale => 540 px of content, 18 px pad.
+  for (let y = 0; y < 18; y++) {
+    assertEquals(at(0, 0, y), 0);
+    assertEquals(at(1, 0, y), 0);
+    assertEquals(at(2, 0, y), 0);
+  }
+  assertEquals(at(0, 0, 18) > 0.99, true);
+  // The content bottom row keeps the source's bottom-right green pixel.
+  assertEquals(at(1, 959, 18 + 540 - 1) > 0.99, true);
+  // Below the content box is padding again.
+  assertEquals(at(1, 0, 575), 0);
+});
+
+Deno.test("yolo preprocess: NHWC and BGR follow the manifest", () => {
+  const data = blank();
+  // Pure blue at the source origin.
+  data[0] = 0;
+  data[1] = 0;
+  data[2] = 255;
+  const spec: YoloInputSpec = {
+    width: 960,
+    height: 576,
+    layout: "nhwc",
+    colorSpace: "bgr",
+    normalize: { scale: 1 / 255, mean: [0, 0, 0], std: [1, 1, 1] },
+  };
+  const tensor = preprocessFrame(frame(data), spec);
+  const index = (18 * 960 + 0) * 3;
+  assertEquals(tensor[index] > 0.99, true);
+  assertEquals(tensor[index + 1], 0);
+  assertEquals(tensor[index + 2], 0);
+});
+
+Deno.test("yolo decode: boxes map through the 960x576 letterbox", () => {
+  const output = yoloTensor([
+    [480, 288, 48, 48, 0.1, 0.9],
+  ]);
+  const hits = decodeYolo(output, 1, {
+    inputWidth: 960,
+    inputHeight: 576,
+    padX: 0,
+    padY: 18,
+    contentWidth: 960,
+    contentHeight: 540,
+  });
+  assertEquals(hits.length, 1);
+  assertEquals(hits[0].x, 0.5);
+  assertEquals(hits[0].y, 0.5);
+  assertEquals(Math.round(hits[0].w * 1000) / 1000, 0.05);
+  assertEquals(Math.round(hits[0].h * 1000) / 1000, 0.089);
+});
+
+Deno.test("yolo preprocess: the legacy 640x384 default is unchanged", () => {
+  const data = blank();
+  data[0] = 255;
+  const tensor = preprocessFrame(frame(data), DEFAULT_YOLO_INPUT);
+  assertEquals(letterboxToNchw(frame(data)).length, tensor.length);
+  const plane = YOLO_INPUT_W * YOLO_INPUT_H;
+  assertEquals(tensor[YOLO_PAD_Y * YOLO_INPUT_W] > 0.99, true);
+  assertEquals(
+    Math.round(tensor[plane + YOLO_PAD_Y * YOLO_INPUT_W] * 255),
+    20,
+  );
+  assertEquals(
+    Math.round(tensor[2 * plane + YOLO_PAD_Y * YOLO_INPUT_W] * 255),
+    30,
+  );
+  assertEquals(tensor[0], 0);
 });
 
 /**
