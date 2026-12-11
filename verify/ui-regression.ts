@@ -61,15 +61,71 @@ const FREEZE_SCRIPT = `(() => {
  * The companion page ticks a wall clock *and* decrements the battle countdown
  * every second (`setInterval(tick, 1000)`), so two captures of identical code
  * can differ by one second — a 0.039% pixel diff that surfaces as a false
- * "changed" scenario in the review page. Freezing `Date` alone is not enough.
- * Verification captures therefore skip one-second intervals; the countdown is
- * rendered from the fixture's last WebSocket message instead.
+ * "changed" scenario in the review page. Freezing `Date` alone is not enough:
+ * the overlay also polls `/layout.json` every 1.5 s and recomputes a latency
+ * badge every 0.5 s. Verification captures therefore stop *every* repeating
+ * timer, and pin `performance.now()` because the overlay's multi-kill banner
+ * chains kills by monotonically increasing timestamps.
  */
-const FREEZE_COMPANION_CLOCK = `(() => {
-  const nativeSetInterval = window.setInterval;
-  window.setInterval = function (fn, ms, ...rest) {
-    if (ms === 1000) return 0;
-    return nativeSetInterval.call(window, fn, ms, ...rest);
+const FREEZE_TIMERS = `(() => {
+  // Every repeating timer is decorative in these fixtures: wall clocks,
+  // countdowns, latency badges, /layout.json polling. The fixture's last
+  // WebSocket message supplies the state instead.
+  window.setInterval = function () { return 0; };
+  // No frame callbacks: a capture must never race an in-flight animation tick.
+  window.requestAnimationFrame = function () { return 0; };
+  window.cancelAnimationFrame = function () {};
+  const nativeNow = performance.now.bind(performance);
+  const startedAt = nativeNow();
+  performance.now = function () { return startedAt; };
+})();`;
+
+/**
+ * Overlay/companion charts draw labels through Canvas2D, and the overlay bitmap
+ * (1000x520) is displayed at 448 CSS px, so one canvas pixel is ~0.45 device
+ * pixels. Chromium rasterizes glyphs at fractional origins with a per-process
+ * subpixel/hinting state; `Y(±3)` lands on 139.5/342.5 in that bitmap, so two
+ * separate browser launches could snap the same label one device pixel apart —
+ * 910 px of anti-aliasing fringe, measured as a 0.005 % diff and reported as a
+ * "changed" scenario for a PR that touched no UI (see PR #152).
+ *
+ * Verification captures therefore render every Canvas2D glyph at a whole-pixel
+ * origin (`geometricPrecision` also disables hinting-driven snapping). The
+ * patch is applied to the baseline *and* the PR capture — the baseline is
+ * captured with this same harness — so it can never mask a real UI change.
+ */
+const DETERMINISTIC_CANVAS_TEXT = `(() => {
+  const proto = HTMLCanvasElement.prototype;
+  const nativeGetContext = proto.getContext;
+  const snapshot = (value) => {
+    const nativeFill = value.fillText.bind(value);
+    const nativeStroke = value.strokeText.bind(value);
+    const snap = (n) =>
+      typeof n === "number" && isFinite(n) ? Math.round(n) : n;
+    try { value.textRendering = "geometricPrecision"; } catch {}
+    value.fillText = function (text, x, y, maxWidth) {
+      return maxWidth === undefined
+        ? nativeFill(text, snap(x), snap(y))
+        : nativeFill(text, snap(x), snap(y), maxWidth);
+    };
+    value.strokeText = function (text, x, y, maxWidth) {
+      return maxWidth === undefined
+        ? nativeStroke(text, snap(x), snap(y))
+        : nativeStroke(text, snap(x), snap(y), maxWidth);
+    };
+  };
+  const seen = new WeakSet();
+  proto.getContext = function (type, ...rest) {
+    const ctx = nativeGetContext.call(this, type, ...rest);
+    // Canvas2D only: WebGL/WebGPU contexts have no fillText to pin.
+    if (
+      ctx && ctx.canvas && typeof ctx.fillText === "function" &&
+      !seen.has(ctx)
+    ) {
+      seen.add(ctx);
+      snapshot(ctx);
+    }
+    return ctx;
   };
 })();`;
 
@@ -751,8 +807,9 @@ async function captureScenario(
     });
     await page.setViewport(scenario.viewport.width, scenario.viewport.height);
     await page.addInitScript(FREEZE_SCRIPT);
-    if (scenario.kind === "companion") {
-      await page.addInitScript(FREEZE_COMPANION_CLOCK);
+    await page.addInitScript(DETERMINISTIC_CANVAS_TEXT);
+    if (scenario.kind !== "gui") {
+      await page.addInitScript(FREEZE_TIMERS);
     }
     await page.addInitScript(
       `document.addEventListener("DOMContentLoaded", () => {

@@ -155,6 +155,39 @@ export interface CompareShot {
   after?: string;
   diff?: string;
   diffRatio?: number;
+  /** Per-scenario gate tolerance, as measured by `verify:ui`. */
+  threshold?: number;
+}
+
+/**
+ * Pixel diffs at or below this fraction of a scenario's gate threshold are
+ * anti-aliasing/dithering noise from the rendering stack, not a UI change.
+ *
+ * Observed case (PR #152): a zero-UI PR reported `overlay.live-hud` as
+ * "1 changed · diff 0.005 %" because the Canvas2D tick labels landed one device
+ * pixel apart between the baseline and PR captures — 910 of 2 073 600 pixels,
+ * 0.005 % against a 0.15 % gate. The capture harness now pins those glyph
+ * origins (`DETERMINISTIC_CANVAS_TEXT`), so an identical page measures exactly
+ * 0.000 %; this margin is the safety net for any residual platform rasterization
+ * difference, and it never widens the pass/fail gate itself.
+ */
+export const NOISE_FRACTION_OF_THRESHOLD = 0.5;
+
+/** True when a passing scenario still changed enough pixels to be reviewable. */
+export function exceedsNoiseFloor(
+  diffRatio?: number,
+  threshold?: number,
+): boolean {
+  if (typeof diffRatio !== "number" || !Number.isFinite(diffRatio)) {
+    return false;
+  }
+  if (diffRatio <= 0) return false;
+  if (typeof threshold !== "number" || !Number.isFinite(threshold)) {
+    // No tolerance recorded (legacy evidence): any measured diff counts.
+    return true;
+  }
+  if (threshold <= 0) return true;
+  return diffRatio > threshold * NOISE_FRACTION_OF_THRESHOLD;
 }
 
 export interface CompareFigureOptions {

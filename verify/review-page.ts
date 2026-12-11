@@ -21,6 +21,7 @@ import {
   COMPARE_CSS,
   CompareShot,
   escapeHtml,
+  exceedsNoiseFloor,
   formatBytes,
   formatPercent,
   GATE_LABELS,
@@ -250,12 +251,13 @@ export function buildReviewPageModel(
   const shots: ReviewPageShot[] = evidence.screenshots.map((shot) => {
     const newlyAdded = Boolean(shot.afterPath && !shot.beforePath);
     const changed = newlyAdded || shot.status === "fail" ||
-      (typeof shot.diffRatio === "number" && shot.diffRatio > 0);
+      exceedsNoiseFloor(shot.diffRatio, shot.threshold);
     return {
       id: shot.scenarioId,
       title: shot.title,
       status: shot.status,
       diffRatio: shot.diffRatio,
+      threshold: shot.threshold,
       changed,
       before: assets[`${shot.scenarioId}:before`],
       after: assets[`${shot.scenarioId}:after`],
@@ -316,7 +318,7 @@ export function buildReviewPageModel(
         ? `UI: ${changedShots.length} of ${shots.length} captured scenario(s) changed pixels (worst ${
           formatPercent(worst)
         }). Review the slider panes first.`
-        : `UI files changed but all ${shots.length} captured scenario(s) are pixel-identical to main.`,
+        : `UI files changed but no captured scenario changed pixels beyond the anti-aliasing noise floor.`,
     );
   } else {
     narrative.push(

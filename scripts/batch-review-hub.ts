@@ -31,6 +31,7 @@ export interface HubScreenshot {
   after?: string;
   diff?: string;
   diffRatio?: number;
+  threshold?: number;
 }
 
 export interface HubPr {
@@ -136,6 +137,7 @@ export function buildHubPr(
       diff: raw.evidence?.review?.assets?.[`${s.scenarioId}:diff`] ??
         s.diffPath,
       diffRatio: s.diffRatio,
+      threshold: s.threshold,
     }));
     if (staleEvidence) {
       risk = {
