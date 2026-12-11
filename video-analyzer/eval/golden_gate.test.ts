@@ -46,6 +46,13 @@ Deno.test("counts reads result totals, event rows and splats+assists", () => {
     }),
     { kills: 1, assists: 1, deaths: 1 },
   );
+  assertEquals(
+    counts({
+      result: { kills: 5, assists: 2, deaths: 3 },
+      events: [],
+    }),
+    { kills: 5, assists: 2, deaths: 3 },
+  );
 });
 
 Deno.test("exact ignores unknown truth fields and median ignores empty timings", () => {
@@ -94,5 +101,32 @@ Deno.test("resolveClip distinguishes env, local, LAN and missing media", async (
   } finally {
     Deno.env.delete(key);
     await Deno.remove(root, { recursive: true }).catch(() => undefined);
+  }
+});
+
+Deno.test("resolveClip finds the persistent media dir and truth override", async () => {
+  const root = await Deno.makeTempDir({ prefix: "golden-root-" });
+  const media = await Deno.makeTempDir({ prefix: "golden-media-dir-" });
+  const key = "S3SI_GOLDEN_MEDIA_DIR";
+  const previous = Deno.env.get(key);
+  try {
+    await Deno.writeTextFile(join(media, "clip.mkv"), "");
+    await Deno.mkdir(join(media, "truth"), { recursive: true });
+    await Deno.writeTextFile(join(media, "truth", "clip.json"), "{}");
+    Deno.env.set(key, media);
+    const resolved = await resolveClip(root, {
+      id: "clip",
+      language: "ja",
+      mode: "splat_zones",
+      truth: "truth/clip.json",
+      media: { local: ["clip.mkv"] },
+    });
+    assertEquals(resolved.media, join(media, "clip.mkv"));
+    assertEquals(resolved.truth, join(media, "truth", "clip.json"));
+  } finally {
+    if (previous === undefined) Deno.env.delete(key);
+    else Deno.env.set(key, previous);
+    await Deno.remove(root, { recursive: true }).catch(() => undefined);
+    await Deno.remove(media, { recursive: true }).catch(() => undefined);
   }
 });

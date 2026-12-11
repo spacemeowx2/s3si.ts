@@ -274,3 +274,30 @@ Deno.test("stale checkout is flagged instead of publishing evidence for another 
     "missing checkout sha must not warn",
   );
 });
+Deno.test("GitHub check summary ignores stale duplicate runs and does not treat 'latest' as a test", () => {
+  const checks = summarizeGithubChecks([
+    {
+      name: "build (macos-latest, 2.x)",
+      workflow: "Build",
+      bucket: "pass",
+    },
+    {
+      name: "build (macos-latest, 2.x)",
+      workflow: "Build",
+      bucket: "pending",
+    },
+    { name: "unit tests", workflow: "Build", bucket: "pass" },
+  ]);
+  assertEquals(checks.static, "pass");
+  assertEquals(checks.unit, "pass");
+
+  const onlyQueued = summarizeGithubChecks([
+    {
+      name: "build (macos-latest, 2.x)",
+      workflow: "Build",
+      bucket: "pending",
+    },
+  ]);
+  assertEquals(onlyQueued.static, "pending");
+  assertEquals(onlyQueued.unit, "missing");
+});

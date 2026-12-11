@@ -150,6 +150,7 @@ console.log(JSON.stringify({
   assists,
   feed_rows: pipeline.fusion.kills.length,
   ui_lang: pipeline.uiLang,
+  ms_per_frame: pipeline.state.process_ms ?? null,
   state: pipeline.state,
 }));
 // onnxruntime-node keeps its native worker threads alive; end the file-mode
