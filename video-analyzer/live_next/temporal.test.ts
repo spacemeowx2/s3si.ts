@@ -85,7 +85,7 @@ function cardFingerprint(id: string): CardFingerprint {
     hash = Math.imul(hash, 16777619) >>> 0;
   }
   const phase = (hash / 0xffffffff) * Math.PI * 2;
-  const patch = new Float32Array(32 * 8);
+  const patch = new Float32Array(64 * 8);
   for (let i = 0; i < patch.length; i++) {
     patch[i] = Math.sin(i * 0.7 + phase) +
       0.5 * Math.cos(i * 0.13 + phase * 2);
@@ -413,10 +413,10 @@ Deno.test("a clearly different victim 0.6 s later is a new card", () => {
   }
   assertEquals(fusion.kills.length, 1);
 
-  // en1 91.7 `み` -> 92.4 `CCh`: a 0.7 s empty slot, different victim.
-  for (let i = 0; i < 6; i++) fusion.step(feedFrame(0.8 + i * 0.1, []));
+  // en1 91.7 `み` -> 92.4 `CCh`: a 0.9 s empty slot, different victim.
+  for (let i = 0; i < 8; i++) fusion.step(feedFrame(0.8 + i * 0.1, []));
   for (let i = 0; i < 6; i++) {
-    fusion.step(feedFrame(1.4 + i * 0.1, [killCard("CCh", 225, 22)]));
+    fusion.step(feedFrame(1.6 + i * 0.1, [killCard("CCh", 225, 22)]));
   }
   assertEquals(fusion.kills.length, 2);
   assertEquals(fusion.kills.map((kill) => kill.victim), ["み", "CCh"]);
@@ -449,8 +449,9 @@ Deno.test("a card survives a 40 px detector y swing", () => {
   }
   assertEquals(fusion.kills.length, 1);
 
+  fusion.step(feedFrame(1.1, [killCard("评审", 265, 1)]));
   for (let i = 0; i < 8; i++) {
-    fusion.step(feedFrame(1.1 + i * 0.1, [killCard("评审", 265, 1)]));
+    fusion.step(feedFrame(1.2 + i * 0.1, [killCard("评审", 225, 1)]));
   }
   assertEquals(fusion.kills.length, 1);
 });
@@ -612,11 +613,11 @@ Deno.test("a short gap with a changed fingerprint is a new card", () => {
   }
   assertEquals(fusion.kills.length, 1);
 
-  // The physical card is gone for 0.7 s, then a visibly different card takes
+  // The physical card is gone for 0.9 s, then a visibly different card takes
   // the slot: the gap ends the old track and the new capsule is its own kill.
-  for (let i = 0; i < 6; i++) fusion.step(feedFrame(1.1 + i * 0.1, []));
+  for (let i = 0; i < 8; i++) fusion.step(feedFrame(1.1 + i * 0.1, []));
   for (let i = 0; i < 8; i++) {
-    fusion.step(feedFrame(1.7 + i * 0.1, [killCard("B", 208, 22)]));
+    fusion.step(feedFrame(1.9 + i * 0.1, [killCard("B", 208, 22)]));
   }
   assertEquals(fusion.kills.length, 2);
 });
@@ -637,6 +638,71 @@ Deno.test("a real same-slot replacement after the cooldown counts", () => {
   }
   assertEquals(fusion.kills.length, 2);
   assertEquals(fusion.kills.map((kill) => kill.victim), ["A", "B"]);
+});
+
+Deno.test("a capsule hidden by the death cam re-attaches after the gap", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("さらぼう", 225, 11)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // jp1 108.4..110.4: the HUD is unobservable / the capsule is not detected
+  // for 2 s, then the same banner comes back in the same slot.
+  for (let i = 0; i < 21; i++) {
+    fusion.step(feedFrame(1.1 + i * 0.1, [], []));
+  }
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(3.2 + i * 0.1, [killCard("さらぼう", 225, 11)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+});
+
+Deno.test("a queue push moves the old capsule up instead of re-counting", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("さくらもち", 225, 11)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // en1 282.6: a new banner appears at the bottom and the old one shifts one
+  // pitch up in the same frame.
+  for (let i = 0; i < 10; i++) {
+    fusion.step(feedFrame(1.1 + i * 0.1, [
+      killCard("さくらもち", 160, 11),
+      killCard("わた", 225, 22),
+    ]));
+  }
+  assertEquals(fusion.kills.length, 2);
+  assertEquals(fusion.kills.map((kill) => kill.victim), ["さくらもち", "わた"]);
+});
+
+Deno.test("a confirmed in-place replacement is a second kill", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  for (let i = 0; i < 8; i++) {
+    fusion.step(feedFrame(0.3 + i * 0.1, [killCard("さくらもち", 225, 11)]));
+  }
+  assertEquals(fusion.kills.length, 1);
+
+  // jp1 231.9: the old toast expired (5 s) and a different banner takes its
+  // slot with no empty frame in between.  Two frames of the new ink confirm it.
+  for (let i = 0; i < 30; i++) {
+    fusion.step(feedFrame(1.1 + i * 0.1, [killCard("さくらもち", 225, 11)]));
+  }
+  for (let i = 0; i < 10; i++) {
+    fusion.step(feedFrame(4.1 + i * 0.1, [killCard("さらぼう", 225, 22)]));
+  }
+  assertEquals(fusion.kills.length, 2);
+  assertEquals(fusion.kills.map((kill) => kill.victim), [
+    "さくらもち",
+    "さらぼう",
+  ]);
 });
 
 Deno.test("a one-frame garbled name does not mint a kill", () => {

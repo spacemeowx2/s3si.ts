@@ -59,11 +59,31 @@ const CARD_MIN_FRAMES = 2;
 /** Detection may miss a frame or two; a real toast stays much longer. */
 const CARD_RELEASE_SECONDS = 0.75;
 /** Same slot is the same capsule unless it was empty this long. */
-const CARD_SLOT_CONTINUITY_SECONDS = 0.6;
-/** A toast never lasts longer than this; force a new track after it. */
+const CARD_SLOT_CONTINUITY_SECONDS = CARD_RELEASE_SECONDS;
+/** A toast never lasts longer than this; a new card after it is a new kill. */
 const CARD_MAX_LIFETIME_SECONDS = 4.5;
-/** One pitch is 65 px; a card may jitter up to 3/4 of a pitch. */
-const CARD_SLOT_TOLERANCE = FEED_CARD_PITCH * 0.75;
+/**
+ * The HUD can hide the feed for a moment (death cam, special, transition) and
+ * the capsule comes back unchanged.  Re-attach it when the ink patch matches;
+ * a toast never outlives CARD_MAX_LIFETIME_SECONDS, so the track can wait that
+ * long without risking a stale slot.
+ */
+const CARD_REACQUIRE_SECONDS = CARD_MAX_LIFETIME_SECONDS;
+/** Ink-patch similarity that proves two detections are one physical capsule. */
+const CARD_CAPSULE_SIMILARITY = 0.8;
+/**
+ * A toast lives ~4.5 s.  Before then a new kill would push the old row up, so
+ * a different patch in the same slot is detector jitter, never a replacement.
+ */
+const CARD_REPLACE_MIN_AGE_SECONDS = 3.5;
+/** The replacement's own frames must nearly match before the split is real. */
+const CARD_REPLACE_CONFIRM = 0.9;
+/** One pitch is 65 px; a card may jitter up to ~0.45 pitch. */
+const CARD_SLOT_TOLERANCE = FEED_CARD_PITCH * 0.45;
+/** A queue shift is one pitch; allow only ~22 px of detector error. */
+const CARD_SHIFT_TOLERANCE = 22;
+/** A single frame may pull the track anchor at most this far. */
+const CARD_Y_STEP = 6;
 /** Guards 10 Hz timestamps such as 0.9 - 0.3 = 0.6000000001. */
 const EPS = 1e-6;
 /** Once a confident reading exists, prefer the longer stable spelling. */
@@ -80,6 +100,8 @@ type Track = {
   kind: Kind;
   labels: Map<string, Label>;
   event: KillInfo | null;
+  /** A different capsule seen in this slot, waiting for a second frame. */
+  pending: CardFingerprint | null;
 };
 type External = {
   firstT: number;
@@ -196,8 +218,16 @@ export class KillFeedCounter {
       for (const track of this.#tracks) track.lastT = t;
       return [];
     }
+    const decoded = dedupeRows(rows);
+    if (cards.length === 0 && decoded.length > 0) {
+      // The capsule detector missed a frame but OCR still sees a row: the card
+      // is present, so pause absence aging and keep enriching the track.
+      for (const track of this.#tracks) track.lastT = t;
+      this.#applyRows(decoded, t);
+      return this.#emitReady(sessionId);
+    }
     this.#prune(t);
-    const assigned = this.#assign(cards, t);
+    const { assigned, splits, held } = this.#assign(cards, t);
     const byTrack = new Map<number, number>();
     for (const [card, track] of assigned) byTrack.set(track, card);
     for (let j = 0; j < this.#tracks.length; j++) {
@@ -205,13 +235,36 @@ export class KillFeedCounter {
       if (cardIndex === undefined) continue;
       const card = cards[cardIndex];
       const track = this.#tracks[j];
+      const delta = card.y - track.y;
       track.lastT = t;
-      track.y = card.y;
-      track.fingerprint = card.fingerprint;
+      // Same-slot jitter is smoothed; a real queue shift snaps to the new row.
+      track.y = Math.abs(delta) <= CARD_SLOT_TOLERANCE
+        ? track.y + Math.max(-CARD_Y_STEP, Math.min(CARD_Y_STEP, delta))
+        : card.y;
+      const sim = cardSimilarity(card.fingerprint, track.fingerprint);
+      if (sim >= CARD_SIMILARITY_MIN || Math.abs(delta) > CARD_SLOT_TOLERANCE) {
+        track.fingerprint = card.fingerprint;
+      }
+      track.pending = null;
       track.seen++;
     }
+    // A second frame proved a different capsule replaced this slot.  The old
+    // toast was pushed up one row by the queue; move it so the upper row still
+    // re-attaches instead of being counted as another kill.
+    for (const index of splits) {
+      if (byTrack.has(index)) continue;
+      const track = this.#tracks[index];
+      track.pending = null;
+      const topY = track.y - FEED_CARD_PITCH;
+      const topTaken = this.#tracks.some((other, k) =>
+        k !== index &&
+        Math.abs(other.y - topY) <= CARD_SLOT_TOLERANCE &&
+        t - other.lastT <= CARD_RELEASE_SECONDS + EPS
+      );
+      if (!topTaken) track.y = topY;
+    }
     for (let i = 0; i < cards.length; i++) {
-      if (assigned.has(i)) continue;
+      if (assigned.has(i) || held.has(i)) continue;
       this.#tracks.push({
         y: cards[i].y,
         fingerprint: cards[i].fingerprint,
@@ -221,28 +274,14 @@ export class KillFeedCounter {
         kind: "unknown",
         labels: new Map(),
         event: null,
+        pending: null,
       });
     }
 
-    for (const row of dedupeRows(rows)) {
-      const track = this.#nearest(row.y, t);
-      if (!track) continue;
-      if (row.marker === "kill") {
-        // A kill reading is sticky for this physical track's lifetime.
-        track.kind = "kill";
-      } else if (track.kind !== "kill") {
-        track.kind = "other";
-      }
-      readLabel(track.labels, row.victim, row.confidence ?? 1);
-      if (track.event) this.#refresh(track.event, track.labels);
-    }
-
-    const events: KillInfo[] = [];
-    for (const track of this.#tracks) {
-      if (track.kind !== "kill" || track.event !== null) continue;
-      if (track.seen < CARD_MIN_FRAMES) continue;
-      events.push(this.#emit(track, sessionId));
-    }
+    const heldY: number[] = [];
+    for (const index of held) heldY.push(cards[index].y);
+    this.#applyRows(decoded, t, heldY);
+    const events = this.#emitReady(sessionId);
 
     for (const input of inputs) {
       if (
@@ -255,7 +294,41 @@ export class KillFeedCounter {
     return events;
   }
 
-  #assign(cards: PhysicalCard[], t: number): Map<number, number> {
+  #applyRows(rows: FeedObservation[], t: number, heldY: number[] = []): void {
+    for (const row of rows) {
+      // A held card is a new capsule waiting for its second frame; its text
+      // must not be folded into the old track's label.
+      if (
+        row.y !== undefined &&
+        heldY.some((y) => Math.abs(y - row.y!) <= CARD_SLOT_TOLERANCE)
+      ) continue;
+      const track = this.#nearest(row.y, t);
+      if (!track) continue;
+      if (row.marker === "kill") {
+        // A kill reading is sticky for this physical track's lifetime.
+        track.kind = "kill";
+      } else if (track.kind !== "kill") {
+        track.kind = "other";
+      }
+      readLabel(track.labels, row.victim, row.confidence ?? 1);
+      if (track.event) this.#refresh(track.event, track.labels);
+    }
+  }
+
+  #emitReady(sessionId: number | null): KillInfo[] {
+    const events: KillInfo[] = [];
+    for (const track of this.#tracks) {
+      if (track.kind !== "kill" || track.event !== null) continue;
+      if (track.seen < CARD_MIN_FRAMES) continue;
+      events.push(this.#emit(track, sessionId));
+    }
+    return events;
+  }
+
+  #assign(
+    cards: PhysicalCard[],
+    t: number,
+  ): { assigned: Map<number, number>; splits: Set<number>; held: Set<number> } {
     type Candidate = { card: number; track: number; score: number; dy: number };
     const candidates: Candidate[] = [];
     for (let i = 0; i < cards.length; i++) {
@@ -265,27 +338,34 @@ export class KillFeedCounter {
         const dy = Math.abs(card.y - track.y);
         const sim = cardSimilarity(card.fingerprint, track.fingerprint);
         const gap = t - track.lastT;
-        const sameSlot = dy <= CARD_SLOT_TOLERANCE &&
-          gap <= CARD_SLOT_CONTINUITY_SECONDS + EPS;
         const topY = track.y - FEED_CARD_PITCH;
         const topTaken = this.#tracks.some((other, k) =>
-          k !== j && other.y !== null &&
+          k !== j &&
           Math.abs(other.y - topY) <= CARD_SLOT_TOLERANCE &&
           t - other.lastT <= CARD_SLOT_CONTINUITY_SECONDS + EPS
         );
-        const shiftUp = !topTaken &&
+        // The same capsule was pushed one row up by a newer kill.
+        if (
+          !topTaken &&
           Math.abs(track.y - card.y - FEED_CARD_PITCH) <=
-            CARD_SLOT_TOLERANCE &&
-          sim >= CARD_SIMILARITY_MIN;
-        if (!sameSlot && !shiftUp) continue;
-        candidates.push({
-          card: i,
-          track: j,
-          // Slot continuity is the strongest physical signal; a high-similarity
-          // shift-up wins when the old card was pushed to the upper row.
-          score: shiftUp ? 12 + sim : 3 - dy / 1000,
-          dy,
-        });
+            CARD_SHIFT_TOLERANCE &&
+          sim >= CARD_SIMILARITY_MIN
+        ) {
+          candidates.push({ card: i, track: j, score: 12 + sim, dy });
+          continue;
+        }
+        if (dy > CARD_SLOT_TOLERANCE) continue;
+        if (sim >= CARD_CAPSULE_SIMILARITY) {
+          if (gap <= CARD_SLOT_CONTINUITY_SECONDS + EPS) {
+            candidates.push({ card: i, track: j, score: 3 - dy / 1000, dy });
+          } else if (
+            gap <= CARD_REACQUIRE_SECONDS + EPS &&
+            t - track.firstT <= CARD_MAX_LIFETIME_SECONDS + EPS
+          ) {
+            // The capsule stayed alive but the detector lost it (death cam).
+            candidates.push({ card: i, track: j, score: 2 + sim, dy });
+          }
+        }
       }
     }
     candidates.sort((a, b) =>
@@ -294,14 +374,58 @@ export class KillFeedCounter {
     );
     const usedCards = new Set<number>();
     const usedTracks = new Set<number>();
-    const assignment = new Map<number, number>();
+    const assigned = new Map<number, number>();
     for (const item of candidates) {
       if (usedCards.has(item.card) || usedTracks.has(item.track)) continue;
       usedCards.add(item.card);
       usedTracks.add(item.track);
-      assignment.set(item.card, item.track);
+      assigned.set(item.card, item.track);
     }
-    return assignment;
+
+    // Same slot, different ink: a new capsule took the slot.  One frame of a
+    // different patch is a garbled read, not a new kill, so a replacement is
+    // only accepted once a second frame agrees with it.  Until then the card
+    // is held and creates no track.
+    const splits = new Set<number>();
+    const held = new Set<number>();
+    for (let i = 0; i < cards.length; i++) {
+      if (usedCards.has(i)) continue;
+      const card = cards[i];
+      let best = -1;
+      let bestDy = Infinity;
+      for (let j = 0; j < this.#tracks.length; j++) {
+        if (usedTracks.has(j)) continue;
+        const track = this.#tracks[j];
+        // Only a continuously visible slot can be an in-place replacement; a
+        // card after a real gap is a new capsule on its own.
+        if (t - track.lastT > CARD_SLOT_CONTINUITY_SECONDS + EPS) continue;
+        const dy = Math.abs(card.y - track.y);
+        if (dy > CARD_SLOT_TOLERANCE || dy >= bestDy) continue;
+        best = j;
+        bestDy = dy;
+      }
+      if (best < 0) continue;
+      const track = this.#tracks[best];
+      // The old toast is still inside its lifetime: a new kill would shift it
+      // up, so a different patch here is jitter.  Never split a young capsule.
+      if (t - track.firstT < CARD_REPLACE_MIN_AGE_SECONDS) {
+        held.add(i);
+        continue;
+      }
+      // The ink changed.  A second frame with the same new ink confirms that
+      // this is a replacement capsule, not a garbled read of the old one.
+      if (
+        track.pending &&
+        cardSimilarity(card.fingerprint, track.pending) >=
+          CARD_REPLACE_CONFIRM
+      ) {
+        splits.add(best);
+        continue;
+      }
+      track.pending = card.fingerprint;
+      held.add(i);
+    }
+    return { assigned, splits, held };
   }
 
   #nearest(y: number | undefined, t: number): Track | null {
@@ -310,7 +434,7 @@ export class KillFeedCounter {
     let bestCurrent = false;
     let bestDy = Infinity;
     for (const track of this.#tracks) {
-      if (t - track.lastT > CARD_RELEASE_SECONDS + EPS) continue;
+      if (t - track.lastT > CARD_REACQUIRE_SECONDS + EPS) continue;
       const dy = Math.abs(track.y - y);
       if (dy > CARD_SLOT_TOLERANCE) continue;
       const current = track.lastT === t;
@@ -387,11 +511,12 @@ export class KillFeedCounter {
   }
 
   #prune(t: number): void {
-    // A physical track is released only by an actual disappearance.  A toast
-    // that stays on screen longer than the nominal lifetime must not be
-    // deleted and re-created (that re-counts the same capsule).
+    // A physical track is released only by a real disappearance.  A toast that
+    // stays on screen longer than the nominal lifetime must not be deleted and
+    // re-created (that re-counts the same capsule), so there is no firstT cap
+    // here; the re-acquire window keeps a briefly hidden capsule alive.
     this.#tracks = this.#tracks.filter((track) =>
-      t - track.lastT <= CARD_RELEASE_SECONDS + EPS
+      t - track.lastT <= CARD_REACQUIRE_SECONDS + EPS
     );
     for (const [key, item] of this.#external) {
       if (
