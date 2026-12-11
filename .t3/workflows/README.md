@@ -48,8 +48,9 @@ The Tier decision lives in `lib/pr-triage-lib.mjs`, is mirrored by
 in `verify/triage-workflow.test.ts`. `deno task workflows:install` copies both
 the workflow and `lib/` into the T3 home.
 
-`macos-latest` is not a PR gate in this repository: `.github/workflows/ci.yaml`
-runs the macOS matrix only on pushes to `main` and release tags. The
+`macos-latest` is not a PR gate in this repository: the macOS matrix lives in
+`.github/workflows/ci-macos.yaml`, which runs only on pushes to `main` and
+release tags, so PRs never see a macOS check run (not even a skipped one). The
 `CI-MACOS-PR-ISOLATION` guardrail fails `verify:static` if a PR-triggered
 workflow starts a macOS job again.
 
