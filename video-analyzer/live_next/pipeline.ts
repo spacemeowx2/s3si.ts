@@ -1350,14 +1350,14 @@ export class LivePipeline {
     // tracker instead of dropping an assist that is still being voted on.
     if (
       !active || signals.menu === true || signals.result_screen === true ||
-      this.#lastHmm === "finish"
+      this.#lastScene === "finish"
     ) {
       this.#episodes.suppress();
       return out;
     }
     if (
-      signals.map_open === true || this.#lastHmm === "map" ||
-      this.#lastHmm === "dead_map"
+      signals.map_open === true || this.#lastScene === "map" ||
+      this.#lastScene === "dead_map"
     ) {
       this.#episodes.pause(frame.t);
       return out;

@@ -79,8 +79,13 @@ Deno.test("detects one kill card and returns a dynamic text ROI", () => {
   assertEquals(card.textX1 <= 139, true);
   assertEquals(card.textX1 >= 125, true);
   assertEquals(card.textX2 >= 510, true);
-  assertEquals(card.fingerprint.bright > 0, true);
-  assertEquals(card.fingerprint.span > 0, true);
+  assertEquals(card.fingerprint.patch.length, 32 * 8);
+  assertEquals(
+    Math.max(...card.fingerprint.patch) -
+        Math.min(...card.fingerprint.patch) >
+      0,
+    true,
+  );
 });
 
 Deno.test("short names still get the same icon-based ROI", () => {

@@ -76,22 +76,20 @@ function lostFrame(t: number): Observation {
 type TestRow = FeedObservation & { card?: string };
 type TestCard = { card: string; y: number };
 
-/** Sparse deterministic fingerprint: same id => identical; different => low IoU. */
+/** Deterministic patch: same id => identical; different ids => near-zero NCC. */
 function cardFingerprint(id: string): CardFingerprint {
   let hash = 2166136261;
   for (const char of id) {
     hash ^= char.codePointAt(0) ?? 0;
     hash = Math.imul(hash, 16777619) >>> 0;
   }
-  const bits = new Uint8Array(8);
-  for (let row = 0; row < 8; row++) {
-    bits[row] = 1 << ((hash >>> (row * 3)) & 31);
+  const phase = (hash / 0xffffffff) * Math.PI * 2;
+  const patch = new Float32Array(32 * 8);
+  for (let i = 0; i < patch.length; i++) {
+    patch[i] = Math.sin(i * 0.7 + phase) +
+      0.5 * Math.cos(i * 0.13 + phase * 2);
   }
-  return {
-    bits,
-    bright: 0.02 + ((hash >>> 3) % 40) / 1000,
-    span: 0.3 + ((hash >>> 9) % 50) / 100,
-  };
+  return { patch };
 }
 
 function killRow(victim: string, y?: number): TestRow {

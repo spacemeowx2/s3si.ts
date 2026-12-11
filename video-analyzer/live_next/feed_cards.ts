@@ -29,12 +29,8 @@ export type FeedCardFrame = {
 };
 
 export type CardFingerprint = {
-  /** 16 rows x 64 columns of bright-text bits, relative to the text line. */
-  bits: Uint8Array;
-  /** Bright pixels / text-ROI area. */
-  bright: number;
-  /** Horizontal bright-pixel span / text-ROI width. */
-  span: number;
+  /** 8 rows x 32 columns of luma, relative to [textX1..textX2, y1..y2]. */
+  patch: Float32Array;
 };
 
 export type FeedCard = {
@@ -76,26 +72,15 @@ const MIN_TEXT_PIXELS = 40;
 
 /** Vertical distance between two stacked notification cards, in px. */
 export const FEED_CARD_PITCH = 65;
-/** Perceptual threshold for "same physical text line". */
+/** Perceptual threshold for "same physical text line" (normalized cosine). */
 export const CARD_SIMILARITY_MIN = 0.55;
-const GRID_W = 64;
-const GRID_H = 16;
-const BYTES_PER_ROW = GRID_W / 8;
-const BRIGHT_LUMA = 200;
-const CELL_BRIGHT_MIN = 2;
-
-function popcount8(value: number): number {
-  let v = value & 0xff;
-  v = v - ((v >> 1) & 0x55);
-  v = (v & 0x33) + ((v >> 2) & 0x33);
-  return (v + (v >> 4)) & 0x0f;
-}
+const GRID_W = 32;
+const GRID_H = 8;
 
 /**
- * Downsample the bright text line into a 64x16 bitmap.  X is anchored to the
- * fixed text ROI (name width is preserved) and Y to the bright bbox (vertical
- * detector jitter does not move the glyphs); a different victim changes the
- * column profile, which is what `cardSimilarity` compares.
+ * Downsample [textX1..textX2, y1..y2] into a 32x8 luma patch.  The card-
+ * relative grid removes detector position; zero-mean normalization in
+ * `cardSimilarity` removes Limited-RGB offset and global blur/contrast.
  */
 function cardFingerprint(
   frame: FeedCardFrame,
@@ -104,98 +89,60 @@ function cardFingerprint(
   x2: number,
   y2: number,
 ): CardFingerprint {
-  const searchY1 = Math.max(0, y1 + 4);
-  const searchY2 = Math.min(frame.height, y2 - 4);
-  const searchX1 = Math.max(0, x1);
-  const searchX2 = Math.min(frame.width, x2);
-  const roiWidth = Math.max(1, searchX2 - searchX1);
-  let bright = 0;
-  let minX = searchX2;
-  let maxX = -1;
-  let minY = searchY2;
-  let maxY = -1;
-  for (let y = searchY1; y < searchY2; y++) {
-    for (let x = searchX1; x < searchX2; x++) {
-      if (lumaAt(frame, x, y) < BRIGHT_LUMA) continue;
-      bright++;
-      if (x < minX) minX = x;
-      if (x > maxX) maxX = x;
-      if (y < minY) minY = y;
-      if (y > maxY) maxY = y;
-    }
-  }
-  const bits = new Uint8Array(GRID_H * BYTES_PER_ROW);
-  if (maxX < minX || maxY < minY) {
-    return { bits, bright: 0, span: 0 };
-  }
-  const boxW = Math.max(1, maxX - minX + 1);
-  const boxH = Math.max(1, maxY - minY + 1);
+  const patch = new Float32Array(GRID_W * GRID_H);
+  const width = Math.max(1, x2 - x1);
+  const height = Math.max(1, y2 - y1);
   for (let gy = 0; gy < GRID_H; gy++) {
-    const sy1 = minY + Math.floor((gy * boxH) / GRID_H);
-    const sy2 = minY + Math.floor(((gy + 1) * boxH) / GRID_H);
+    const sy1 = y1 + Math.floor((gy * height) / GRID_H);
+    const sy2 = y1 + Math.floor(((gy + 1) * height) / GRID_H);
     for (let gx = 0; gx < GRID_W; gx++) {
-      // X stays anchored to the fixed text ROI (so name width is preserved);
-      // Y is anchored to the bright bbox (so vertical jitter does not matter).
-      const sx1 = searchX1 + Math.floor((gx * roiWidth) / GRID_W);
-      const sx2 = searchX1 + Math.floor(((gx + 1) * roiWidth) / GRID_W);
-      let hits = 0;
+      const sx1 = x1 + Math.floor((gx * width) / GRID_W);
+      const sx2 = x1 + Math.floor(((gx + 1) * width) / GRID_W);
+      let sum = 0;
+      let count = 0;
       for (let y = sy1; y < sy2; y++) {
         for (let x = sx1; x < sx2; x++) {
-          if (lumaAt(frame, x, y) >= BRIGHT_LUMA) hits++;
+          sum += lumaAt(frame, x, y);
+          count++;
         }
       }
-      if (hits >= CELL_BRIGHT_MIN) {
-        bits[gy * BYTES_PER_ROW + (gx >> 3)] |= 1 << (gx & 7);
-      }
+      patch[gy * GRID_W + gx] = count ? sum / count : 0;
     }
   }
-  return {
-    bits,
-    bright: bright / (boxW * boxH),
-    span: boxW / roiWidth,
-  };
+  return { patch };
 }
 
-/** 0..1 perceptual similarity: global + worst-column-band IoU + width/density. */
+/**
+ * Zero-mean normalized cross-correlation (NCC) of two 32x8 luma patches.
+ * -1..1, where 1 is identical after brightness/contrast normalization.
+ */
 export function cardSimilarity(
   a: CardFingerprint,
   b: CardFingerprint,
 ): number {
-  let intersection = 0;
-  let union = 0;
-  for (let i = 0; i < a.bits.length; i++) {
-    const left = a.bits[i] ?? 0;
-    const right = b.bits[i] ?? 0;
-    intersection += popcount8(left & right);
-    union += popcount8(left | right);
+  const length = Math.min(a.patch.length, b.patch.length);
+  let meanA = 0;
+  let meanB = 0;
+  for (let i = 0; i < length; i++) {
+    meanA += a.patch[i] ?? 0;
+    meanB += b.patch[i] ?? 0;
   }
-  const iou = union ? intersection / union : 1;
-  // A constant verb occupies most of the line; a changed victim only changes
-  // one column band.  Taking the worst informative band exposes that change.
-  let minBand = 1;
-  let bands = 0;
-  for (let band = 0; band < BYTES_PER_ROW; band++) {
-    let bandIntersection = 0;
-    let bandUnion = 0;
-    for (let row = 0; row < GRID_H; row++) {
-      const index = row * BYTES_PER_ROW + band;
-      const left = a.bits[index] ?? 0;
-      const right = b.bits[index] ?? 0;
-      bandIntersection += popcount8(left & right);
-      bandUnion += popcount8(left | right);
-    }
-    if (bandUnion < 4) continue;
-    bands++;
-    minBand = Math.min(minBand, bandIntersection / bandUnion);
+  meanA /= Math.max(1, length);
+  meanB /= Math.max(1, length);
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < length; i++) {
+    const left = (a.patch[i] ?? 0) - meanA;
+    const right = (b.patch[i] ?? 0) - meanB;
+    dot += left * right;
+    normA += left * left;
+    normB += right * right;
   }
-  if (!bands) minBand = iou;
-  const span = 1 - Math.abs(a.span - b.span) / Math.max(a.span, b.span, 0.01);
-  const bright = 1 - Math.abs(a.bright - b.bright) /
-      Math.max(a.bright, b.bright, 0.001);
-  return Math.max(
-    0,
-    Math.min(1, 0.1 * iou + 0.7 * minBand + 0.1 * span + 0.1 * bright),
-  );
+  if (normA === 0 || normB === 0) {
+    return normA === normB ? 1 : 0;
+  }
+  return Math.max(-1, Math.min(1, dot / Math.sqrt(normA * normB)));
 }
 
 type RowRun = { x1: number; x2: number } | null;
@@ -359,9 +306,9 @@ function detectCards(frame: FeedCardFrame): FeedCard[] {
       fingerprint: cardFingerprint(
         frame,
         textX1,
-        y + 8,
-        Math.min(x2 - 2, frame.width - 1),
-        bottom - 6,
+        y,
+        Math.min(textX2, frame.width - 1),
+        bottom,
       ),
     });
   }
