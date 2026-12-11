@@ -49,7 +49,7 @@ export interface VisualScenario {
   id: string;
   title: string;
   featureId: string;
-  kind: "gui" | "overlay" | "companion";
+  kind: "gui" | "native" | "overlay" | "companion";
   viewport: { width: number; height: number };
   state: string;
   caption?: string;

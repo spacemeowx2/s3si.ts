@@ -1,0 +1,226 @@
+package main
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+)
+
+// nativeVisualGateTime is the fixed clock the FeatureMap screenshots freeze at,
+// the same epoch the web renderer used, so a baseline and an after capture show
+// the same relative times.
+const nativeVisualGateTime = int64(1768000000000)
+
+type nativeVisualScenario struct {
+	ID      string `json:"id"`
+	State   string `json:"state"`
+	Width   int    `json:"width"`
+	Height  int    `json:"height"`
+	Feature string `json:"featureId"`
+}
+
+type nativeGateUpload struct {
+	phase   string
+	target  string
+	current int
+	total   int
+	message string
+}
+
+var nativeGateUploads = map[string]nativeGateUpload{
+	"upload:auth": {
+		phase: uploadPhaseAuth, target: uploadTargetNintendo,
+	},
+	"upload:fetching": {
+		phase: uploadPhaseFetching, target: uploadTargetSplatnet,
+	},
+	"upload:checking": {
+		phase: uploadPhaseChecking, target: uploadTargetSplatnet,
+	},
+	"upload:exporting_file": {
+		phase: uploadPhaseExportingFile, target: uploadTargetFile,
+		current: 4, total: 12, message: "2026-01-10T00-00-00.json",
+	},
+	"upload:uploading_stat_ink": {
+		phase: uploadPhaseUploadingStatInk, target: uploadTargetStatInk,
+		current: 7, total: 12, message: "https://stat.ink/@inkling",
+	},
+	"upload:uploading_coop": {
+		phase: uploadPhaseUploadingCoop, target: uploadTargetStatInk,
+		current: 2, total: 4, message: "https://stat.ink/@inkling/salmon",
+	},
+}
+
+// TestNativeVisualGate renders the FeatureMap visual scenarios with ui.Tester.
+// verify/ui-regression.ts sets the two environment variables, writes the
+// scenario manifest, and compares the PNGs against a native baseline when the
+// base ref has one.
+func TestNativeVisualGate(t *testing.T) {
+	outDir := os.Getenv("S3SI_NATIVE_SHOT")
+	manifest := os.Getenv("S3SI_NATIVE_GATE")
+	if outDir == "" || manifest == "" {
+		t.Skip("set S3SI_NATIVE_SHOT and S3SI_NATIVE_GATE to capture native screenshots")
+	}
+	raw, err := os.ReadFile(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var scenarios []nativeVisualScenario
+	if err := json.Unmarshal(raw, &scenarios); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.ID, func(t *testing.T) {
+			c := testCore(t)
+			profile := gateProfile()
+			c.ui.profiles.Set([]ProfileView{profile})
+			c.ui.selectProfileInitial(profile.ID)
+			c.ui.dismissed[profile.ID] = true
+			c.ui.now.Set(nativeVisualGateTime)
+
+			switch scenario.State {
+			case "live:recent", "live:feedback":
+				c.ui.matches.Set(gateRecentMatches())
+				c.ui.matchesLoading.Set(false)
+				if scenario.State == "live:feedback" {
+					match := gateRecentMatches()[0]
+					c.ui.feedbackMatch.Set(&match)
+				}
+			case "settings:match-data":
+				c.ui.matchData.Set(MatchDataSettings{
+					ExperienceProgramConsent: "accepted",
+					RecordingDir:             "~/Videos/Splatoon",
+				})
+				c.ui.updateOpen.Set(true)
+			case "consent:first-run":
+				c.ui.experienceOpen.Set(true)
+			case "history":
+				history := syntheticHistory()
+				for i := range history.Items {
+					history.Items[i].PlayedAt = "2026-01-10T01:30:00Z"
+				}
+				c.ui.history.Set(history)
+				c.ui.historyLoading.Set(false)
+				c.ui.tab.Set(tabBattles)
+			default:
+				upload, ok := nativeGateUploads[scenario.State]
+				if !ok {
+					t.Fatalf("unknown visual gate state %q", scenario.State)
+				}
+				running := profile
+				running.Running = true
+				c.ui.profiles.Set([]ProfileView{running})
+				percent := 0
+				if upload.total > 0 {
+					percent = upload.current * 100 / upload.total
+				}
+				c.ui.upload.Set(map[string]UploadProgress{
+					profile.ID: {
+						ProfileID: profile.ID,
+						Phase:     upload.phase,
+						Target:    upload.target,
+						Current:   upload.current,
+						Total:     upload.total,
+						Percent:   percent,
+						Message:   upload.message,
+						Active:    true,
+					},
+				})
+				c.ui.tab.Set(tabOverview)
+			}
+			if scenario.State == "live:recent" || scenario.State == "live:feedback" {
+				c.ui.view.Set(viewLive)
+			} else {
+				c.ui.view.Set(viewProfiles)
+			}
+
+			width, height := float32(scenario.Width), float32(scenario.Height)
+			if width <= 0 {
+				width = 1280
+			}
+			if height <= 0 {
+				height = 860
+			}
+			tt := ui.NewTester(c.ui.viewRoot, width, height)
+			switch scenario.State {
+			case "live:recent":
+				scrollTestLabelToTop(tt, "最近对局", ui.Point{X: 800, Y: 500}, 150)
+			case "settings:match-data":
+				scrollTestLabelToTop(tt, "参与体验改进计划", ui.Point{X: 640, Y: 500}, 200)
+			}
+			path := filepath.Join(outDir, scenario.ID+".after.png")
+			if err := writePNG(path, tt.Image()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func scrollTestLabelToTop(tt *ui.Tester, label string, point ui.Point, targetY float32) {
+	for i := 0; i < 10; i++ {
+		tt.Frame()
+		rect, ok := tt.Find(label)
+		if !ok {
+			return
+		}
+		if rect.Y <= targetY {
+			return
+		}
+		tt.Scroll(point, 0, rect.Y-targetY)
+	}
+}
+
+func gateRecentMatches() []RecentMatch {
+	truth := &MatchTruth{
+		Stage: "Scorch Gorge", Rule: "Splat Zones", Weapon: "Splattershot",
+		Result: "WIN", Kills: 14, Deaths: 4, Assists: 3,
+	}
+	return []RecentMatch{
+		{
+			SampleID: "sample-aligned", StartedAt: "2026-01-10T01:00:00Z",
+			BattleID: 41, Recognized: MatchCounts{Kills: 12, Deaths: 4, Assists: 3},
+			TeamKills: 17, TeamDeaths: 9, Telemetry: "sent", Truth: truth,
+			Diffs: []MatchFieldDiff{
+				{Field: "kills", Local: 12, Truth: 14, Delta: -2},
+				{Field: "deaths", Local: 4, Truth: 4, Match: true},
+				{Field: "assists", Local: 3, Truth: 3, Match: true},
+			},
+		},
+		{
+			SampleID: "sample-exact", StartedAt: "2026-01-10T00:40:00Z",
+			BattleID: 40, Recognized: MatchCounts{Kills: 7, Deaths: 6, Assists: 1},
+			TeamKills: 11, TeamDeaths: 12, Telemetry: "exact",
+			Truth: &MatchTruth{
+				Stage: "Museum d'Alfonsino", Rule: "Tower Control",
+				Weapon: "Splash-o-matic", Result: "LOSE", Kills: 7, Deaths: 6, Assists: 1,
+			},
+			Diffs: []MatchFieldDiff{
+				{Field: "kills", Local: 7, Truth: 7, Match: true},
+				{Field: "deaths", Local: 6, Truth: 6, Match: true},
+				{Field: "assists", Local: 1, Truth: 1, Match: true},
+			},
+		},
+		{
+			SampleID: "sample-pending", StartedAt: "2026-01-10T00:20:00Z",
+			BattleID: 39, Recognized: MatchCounts{Kills: 9, Deaths: 2, Assists: 4},
+			TeamKills: 20, TeamDeaths: 5, Telemetry: "pending",
+		},
+	}
+}
+
+func gateProfile() ProfileView {
+	return ProfileView{
+		ID: "prof-main", Name: "Main Inkling", Enabled: true,
+		IntervalMinutes: 30, Exporters: []string{"stat.ink", "file"},
+		HasSessionToken: true, HasGToken: true, NxapiConsent: true,
+		LastRunAt: "2026-01-10T01:55:00Z", LastSuccessAt: "2026-01-10T01:55:00Z",
+		NextRunAt: "2026-01-10T02:25:00Z", LastUploaded: 12,
+		ProfileSizeLabel: "128 KB",
+	}
+}

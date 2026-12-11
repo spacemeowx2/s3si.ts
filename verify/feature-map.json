@@ -366,8 +366,8 @@
       "ownerPaths": [
         "gui/live_feedback.go",
         "gui/live_feedback_test.go",
-        "gui/src/live/RecentMatchesCard.tsx",
-        "gui/src/profiles/UpdateDialog.tsx",
+        "gui/ui_feedback.go",
+        "gui/ui_visual_gate_test.go",
         "src/ground_truth/",
         "scripts/pull_feedback_vods.ts",
         "share-receiver-worker/"
@@ -409,7 +409,7 @@
         "id": "gui.upload.auth",
         "title": "Upload · Nintendo auth",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -422,7 +422,7 @@
         "id": "gui.upload.fetching",
         "title": "Upload · fetch battles",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -435,7 +435,7 @@
         "id": "gui.upload.checking",
         "title": "Upload · check cache",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -448,7 +448,7 @@
         "id": "gui.upload.exporting-file",
         "title": "Upload · export file",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -461,7 +461,7 @@
         "id": "gui.upload.uploading-stat-ink",
         "title": "Upload · stat.ink",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -474,7 +474,7 @@
         "id": "gui.upload.uploading-coop",
         "title": "Upload · Salmon Run",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -487,7 +487,7 @@
         "id": "gui.battle-history",
         "title": "Battle history cards",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -526,7 +526,7 @@
         "id": "gui.live-recent",
         "title": "Live · Recent Matches",
         "featureId": "gui.match-feedback",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -540,7 +540,7 @@
         "id": "gui.live-feedback",
         "title": "Live · Feedback Dialog",
         "featureId": "gui.match-feedback",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -624,7 +624,7 @@
         "id": "gui.settings-match-data",
         "title": "Settings · Match Data & Telemetry",
         "featureId": "gui.match-feedback",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -638,7 +638,7 @@
         "id": "gui.experience-consent",
         "title": "Settings · Experience Program Consent",
         "featureId": "gui.match-feedback",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
