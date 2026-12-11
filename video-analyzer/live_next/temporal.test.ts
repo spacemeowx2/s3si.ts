@@ -477,7 +477,7 @@ Deno.test("an unobservable feed pauses track absence aging", () => {
   assertEquals(fusion.kills.length, 1);
 });
 
-Deno.test("a toast older than 4.5 s cannot swallow a new same-slot card", () => {
+Deno.test("a continuously visible capsule past 4.5 s stays one track", () => {
   const fusion = new OnlineFusion();
   openBattle(fusion, 3);
 
@@ -486,12 +486,11 @@ Deno.test("a toast older than 4.5 s cannot swallow a new same-slot card", () => 
   }
   assertEquals(fusion.kills.length, 1);
 
-  // The first track is past the toast lifetime; the next capsule is new even
-  // though the slot never had a detectable empty frame.
+  // Still the same physical capsule; the lifetime cap must not re-create it.
   for (let i = 0; i < 6; i++) {
-    fusion.step(feedFrame(4.9 + i * 0.1, [killCard("B", 225, 2)]));
+    fusion.step(feedFrame(4.9 + i * 0.1, [killCard("A", 225, 1)]));
   }
-  assertEquals(fusion.kills.length, 2);
+  assertEquals(fusion.kills.length, 1);
 });
 
 Deno.test("a non-personal death row does not open a death episode", () => {

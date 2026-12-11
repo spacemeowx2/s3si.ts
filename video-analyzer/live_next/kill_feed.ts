@@ -387,9 +387,11 @@ export class KillFeedCounter {
   }
 
   #prune(t: number): void {
+    // A physical track is released only by an actual disappearance.  A toast
+    // that stays on screen longer than the nominal lifetime must not be
+    // deleted and re-created (that re-counts the same capsule).
     this.#tracks = this.#tracks.filter((track) =>
-      t - track.lastT <= CARD_RELEASE_SECONDS + EPS &&
-      t - track.firstT <= CARD_MAX_LIFETIME_SECONDS + EPS
+      t - track.lastT <= CARD_RELEASE_SECONDS + EPS
     );
     for (const [key, item] of this.#external) {
       if (
