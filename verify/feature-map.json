@@ -60,7 +60,6 @@
       "uiSelectors": {
         "hud": "#hud",
         "kills": "#kbox b",
-        "killsSub": "#kills-sub",
         "deaths": "#dbox b",
         "aliveSelf": "#alive-self",
         "aliveEnemy": "#alive-enemy",

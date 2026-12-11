@@ -109,3 +109,17 @@ Deno.test("gate: inactive until enemy data arrives", () => {
   gate.reset();
   assertEquals(gate.active, false);
 });
+
+Deno.test("gate: a flickering slot is retracted behind a later death", () => {
+  const gate = new EnemyDeathGate();
+  gate.updateSlots(130, ALIVE);
+  // Slot 1 flickers dead, then slot 2 dies before slot 1 comes back: the
+  // retraction must find slot 1's record instead of assuming the newest one.
+  gate.updateSlots(130.2, [true, false, true, true]);
+  gate.updateSlots(130.3, [true, false, false, true]);
+  // Slot 1 recovers; slot 2 is still down, so only slot 1 is retracted.
+  gate.updateSlots(130.4, [true, true, false, true]);
+  const deaths = gate.recent(130.5);
+  assertEquals(deaths.length, 1);
+  assertEquals(deaths[0].slot, 2);
+});

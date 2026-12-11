@@ -248,3 +248,22 @@ Deno.test("causality: a marker without any enemy death is rejected", () => {
   });
   assertEquals(emitted.length, 0);
 });
+
+Deno.test("yolo episodes: velocity prediction links a fast pan", () => {
+  // The marker accelerates: 40 px, 40 px, 55 px, then 63 px per frame at 360p.
+  // The last step is outside the 58 px still radius, so only the learned
+  // velocity can link it (prediction residual ~20 px).  With the old
+  // pixel/normalised unit mismatch the prediction was a frame-width off and
+  // the episode split at the last step.
+  const tracker = new AssistEpisodeTracker();
+  const xs = [0.3, 0.411, 0.522, 0.675, 0.85];
+  const out: AssistEpisode[] = [];
+  for (let i = 0; i < xs.length; i++) {
+    out.push(
+      ...tracker.update(10 + i * 0.2, [detection({ x: xs[i], y: 0.5 })], H),
+    );
+  }
+  out.push(...tracker.update(12.0, [], H));
+  assertEquals(out.length, 1);
+  assertEquals(out[0].votes, 5);
+});

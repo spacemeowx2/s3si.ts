@@ -130,12 +130,15 @@ export class EnemyDeathGate {
         // Back alive: a provisional death inside the flicker window was a
         // one-frame misread, and an unconsumed death can be retracted.
         if (state.deadSince !== null) {
-          const recent = this.#deaths[this.#deaths.length - 1];
-          if (
-            recent && recent.slot === slot && recent.consumedBy === null &&
-            t - recent.t <= this.#flicker
-          ) {
-            this.#deaths.pop();
+          // Find this slot's most recent unconsumed death, not simply the
+          // newest one: another slot may have died between the flicker and
+          // this frame.
+          for (let i = this.#deaths.length - 1; i >= 0; i--) {
+            const death = this.#deaths[i];
+            if (t - death.t > this.#flicker) break;
+            if (death.slot !== slot || death.consumedBy !== null) continue;
+            this.#deaths.splice(i, 1);
+            break;
           }
         }
         state.alive = true;

@@ -387,11 +387,15 @@ export class AssistEpisodeTracker {
       for (const episode of this.#open) {
         const dt = t - episode.lastT;
         if (dt > this.#maxGap) continue;
+        // `vx` / `vy` are normalised units per second, so the predicted
+        // position must stay normalised and only the final distance is scaled
+        // to pixels.  Adding `vx * dt` straight to `x * frameHeight` was a
+        // 360x unit mismatch that silently disabled the prediction.
+        const predictedX = episode.x + episode.vx * dt;
+        const predictedY = episode.y + episode.vy * dt;
         const predictedDist = Math.hypot(
-          detection.x * frameHeight -
-            (episode.x * frameHeight + episode.vx * dt),
-          detection.y * frameHeight -
-            (episode.y * frameHeight + episode.vy * dt),
+          (detection.x - predictedX) * frameHeight,
+          (detection.y - predictedY) * frameHeight,
         );
         const stillDist = Math.hypot(
           (detection.x - episode.x) * frameHeight,
