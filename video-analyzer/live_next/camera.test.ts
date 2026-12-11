@@ -129,32 +129,36 @@ Deno.test("readCameraFrames fails fast when ffmpeg never emits a frame", async (
   assertEquals(error.message.includes("firstFrameTimeoutMs"), false);
 });
 
-Deno.test("cameraFilterGraph keeps the 10-region composite with team crops", () => {
+Deno.test("cameraFilterGraph keeps the 11-region composite with team crops", () => {
   const graph = cameraFilterGraph(10, true);
-  assertEquals(graph.includes("split=10"), true);
-  assertEquals(graph.includes("vstack=inputs=10"), true);
+  // 8 base + objective + rule + assist marker.
+  assertEquals(graph.includes("split=11"), true);
+  assertEquals(graph.includes("vstack=inputs=11"), true);
   assertEquals(graph.includes("[to]"), true);
   assertEquals(graph.includes("[ma]"), true);
   assertEquals(graph.includes("[en]"), true);
   assertEquals(graph.includes("[ob]"), true);
   assertEquals(graph.includes("[ru]"), true);
+  assertEquals(graph.includes("[mk]scale=640:360"), true);
 });
 
 Deno.test("cameraFilterGraph drops the 3 team crops with includeTeam=false", () => {
   const graph = cameraFilterGraph(10, false);
-  assertEquals(graph.includes("split=7"), true);
-  assertEquals(graph.includes("vstack=inputs=7"), true);
-  assertEquals(graph.includes("[to]"), false);
+  // The top HUD strip stays: the assist gate needs the four enemy icons.
+  assertEquals(graph.includes("split=9"), true);
+  assertEquals(graph.includes("vstack=inputs=9"), true);
+  assertEquals(graph.includes("[to]"), true);
   assertEquals(graph.includes("[ma]"), false);
   assertEquals(graph.includes("[en]"), false);
   assertEquals(graph.includes("[ob]"), true);
   assertEquals(graph.includes("[ru]"), true);
+  assertEquals(graph.includes("[mk]scale=640:360"), true);
 });
 
 Deno.test("cameraFilterGraph packs the native top tiles with includeHi", () => {
   const graph = cameraFilterGraph(10, true, undefined, true);
-  assertEquals(graph.includes("split=11"), true);
-  assertEquals(graph.includes("vstack=inputs=11"), true);
+  assertEquals(graph.includes("split=12"), true);
+  assertEquals(graph.includes("vstack=inputs=12"), true);
   assertEquals(graph.includes("crop=140:104:110:8"), true);
   assertEquals(graph.includes("crop=140:104:874:8"), true);
   assertEquals(graph.includes("[hir0][hir1]vstack=inputs=2"), true);
@@ -162,15 +166,17 @@ Deno.test("cameraFilterGraph packs the native top tiles with includeHi", () => {
   // Without the flag the native row is absent.
   const plain = cameraFilterGraph(10, true);
   assertEquals(plain.includes("[hi]"), false);
-  assertEquals(plain.includes("split=11"), false);
+  assertEquals(plain.includes("split=12"), false);
 });
 
 Deno.test("cameraFilterGraph keeps the native tiles without team crops", () => {
   const graph = cameraFilterGraph(10, false, undefined, true);
-  assertEquals(graph.includes("split=8"), true);
-  assertEquals(graph.includes("vstack=inputs=8"), true);
+  assertEquals(graph.includes("split=10"), true);
+  assertEquals(graph.includes("vstack=inputs=10"), true);
   assertEquals(graph.includes("[hi]"), true);
-  assertEquals(graph.includes("[to]"), false);
+  // The small top strip stays for the assist gate.
+  assertEquals(graph.includes("[to]"), true);
+  assertEquals(graph.includes("[mk]scale=640:360"), true);
 });
 
 Deno.test("latestFrameStream drops stale frames and keeps the newest", async () => {

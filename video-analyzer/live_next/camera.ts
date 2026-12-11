@@ -14,6 +14,7 @@
  *   enemies  460x330  enemy loadout panel on the map screen
  *   objective 560x240 ranked counters under the timer (both teams)
  *   rule     260x135 pre-battle RULE banner for mode OCR (lobby/VS/result)
+ *   marker   640x360  whole frame RGB for the assist YOLO detector
  *
  * Crops stay at native 1920x1080 geometry for OCR; only the context and top
  * crops are scaled.  The composite is BGR (ffmpeg rawvideo), matching OpenCV's
@@ -83,6 +84,8 @@ const RULE_Y = 330;
 const OBJ = objectiveCropSize();
 export const OBJ_W = OBJ.width;
 export const OBJ_H = OBJ.height;
+export const MARKER_W = 640;
+export const MARKER_H = 360;
 const OBJ_X = Math.round(OBJECTIVE_BOX.x1 * 1920);
 const OBJ_Y = Math.round(OBJECTIVE_BOX.y1 * 1080);
 
@@ -97,17 +100,31 @@ const ROW_MAP = ROW_TOP + TOP_H;
 const ROW_ENEMY = ROW_MAP + MAP_H;
 /** Native tiles go last so every existing region keeps its row offset. */
 const ROW_TOP_HI = ROW_ENEMY + ENEMY_H;
+/**
+ * No-team composites also keep the small 560x60 top strip: the assist gate
+ * reads the four enemy icons from it, and the native tiles follow it.
+ */
+const ROW_TOP_NO_TEAM = ROW_TOP;
+/** Native top-strip row for the team / no-team composites. */
+const rowTopHi = (includeTeam: boolean): number =>
+  includeTeam ? ROW_TOP_HI : ROW_TOP_NO_TEAM + TOP_H;
 /** Objective/rule rows follow the optional native top strip. */
-const ROW_OBJECTIVE = ROW_TOP_HI + TOP_HI_H;
-export const FRAME_W = 620;
+const rowObjective = (includeTeam: boolean, includeHi: boolean): number =>
+  rowTopHi(includeTeam) + (includeHi ? TOP_HI_H : 0);
+const rowRule = (includeTeam: boolean, includeHi: boolean): number =>
+  rowObjective(includeTeam, includeHi) + OBJ_H;
+/** Assist marker crop sits after every other region. */
+const rowMarker = (includeTeam: boolean, includeHi: boolean): number =>
+  rowRule(includeTeam, includeHi) + RULE_H;
+export const FRAME_W = 640;
 /** Full composite height with the native top strip. */
-export const FRAME_H = ROW_OBJECTIVE + OBJ_H + RULE_H;
+export const FRAME_H = rowMarker(true, true) + MARKER_H;
 /** Team crops, no native top strip. */
-export const FRAME_H_NO_HI = ROW_TOP_HI + OBJ_H + RULE_H;
+export const FRAME_H_NO_HI = rowMarker(true, false) + MARKER_H;
 /** No team crops, no native top strip. */
-export const FRAME_H_NO_TEAM = ROW_TOP + OBJ_H + RULE_H;
+export const FRAME_H_NO_TEAM = rowMarker(false, false) + MARKER_H;
 /** No team crops, native top strip. */
-export const FRAME_H_NO_TEAM_HI = ROW_TOP + TOP_HI_H + OBJ_H + RULE_H;
+export const FRAME_H_NO_TEAM_HI = rowMarker(false, true) + MARKER_H;
 
 export type CameraFrame = {
   /** nominal seconds from the source start (video time in file mode) */
@@ -130,6 +147,8 @@ export type CameraFrame = {
   objective: Crop;
   /** 260x135 BGR pre-battle RULE banner (lobby/VS/result mode OCR) */
   rule: Crop;
+  /** 640x360 RGB whole frame: assist YOLO detector input */
+  marker: Uint8Array;
   /** Live mode: monotonic capture time (`performance.now()`), ms. */
   capturedAtMs?: number;
   /** Live mailbox: raw frames dropped (oldest) before this one was consumed. */
@@ -314,8 +333,8 @@ export function cameraFilterGraph(
     return [
       `[0:v]fps=${fps},scale=1920:1080,` +
       (includeHi
-        ? "split=8[ctx][ti][re][de][fe][th][ob][ru]"
-        : "split=7[ctx][ti][re][de][fe][ob][ru]"),
+        ? "split=10[ctx][ti][re][de][fe][to][th][ob][ru][mk]"
+        : "split=9[ctx][ti][re][de][fe][to][ob][ru][mk]"),
       `[ctx]scale=${CTX_W}:${CTX_H}:flags=area,` + pad(CTX_W, CTX_H, "ctx"),
       `[ti]${crop(TIMER_W, TIMER_H, 878, 34)},` + pad(TIMER_W, TIMER_H, "ti"),
       `[re]${crop(RESPAWN_W, RESPAWN_H, 1570, 952)},` +
@@ -323,22 +342,26 @@ export function cameraFilterGraph(
       `[de]${crop(DEATH_W, DEATH_H, 745, 285)},` +
       pad(DEATH_W, DEATH_H, "de"),
       `[fe]${crop(FEED_W, FEED_H, 686, 790)},` + pad(FEED_W, FEED_H, "fe"),
+      `[to]${topStrip()},scale=${TOP_W}:${TOP_H},` +
+      pad(TOP_W, TOP_H, "to"),
       ...(includeHi ? [hiChain()] : []),
       `[ob]${crop(OBJ_W, OBJ_H, OBJ_X, OBJ_Y)},` + pad(OBJ_W, OBJ_H, "ob"),
       `[ru]${crop(RULE_SRC_W, RULE_SRC_H, RULE_X, RULE_Y)},` +
       `scale=${RULE_W}:${RULE_H}:flags=area,` + pad(RULE_W, RULE_H, "ru"),
+      `[mk]scale=${MARKER_W}:${MARKER_H}:flags=area,` +
+      pad(MARKER_W, MARKER_H, "mk"),
       includeHi
-        ? "[ctx1][ti1][re1][de1][fe1][hi][ob1][ru1]" +
-          "vstack=inputs=8,format=bgr24[out]"
-        : "[ctx1][ti1][re1][de1][fe1][ob1][ru1]" +
-          "vstack=inputs=7,format=bgr24[out]",
+        ? "[ctx1][ti1][re1][de1][fe1][to1][hi][ob1][ru1][mk1]" +
+          "vstack=inputs=10,format=bgr24[out]"
+        : "[ctx1][ti1][re1][de1][fe1][to1][ob1][ru1][mk1]" +
+          "vstack=inputs=9,format=bgr24[out]",
     ].join(";");
   }
   return [
     `[0:v]fps=${fps},scale=1920:1080,` +
     (includeHi
-      ? "split=11[ctx][ti][re][de][fe][to][ma][en][th][ob][ru]"
-      : "split=10[ctx][ti][re][de][fe][to][ma][en][ob][ru]"),
+      ? "split=12[ctx][ti][re][de][fe][to][ma][en][th][ob][ru][mk]"
+      : "split=11[ctx][ti][re][de][fe][to][ma][en][ob][ru][mk]"),
     `[ctx]scale=${CTX_W}:${CTX_H}:flags=area,` + pad(CTX_W, CTX_H, "ctx"),
     `[ti]${crop(TIMER_W, TIMER_H, 878, 34)},` + pad(TIMER_W, TIMER_H, "ti"),
     `[re]${crop(RESPAWN_W, RESPAWN_H, 1570, 952)},` +
@@ -354,11 +377,13 @@ export function cameraFilterGraph(
     `[ob]${crop(OBJ_W, OBJ_H, OBJ_X, OBJ_Y)},` + pad(OBJ_W, OBJ_H, "ob"),
     `[ru]${crop(RULE_SRC_W, RULE_SRC_H, RULE_X, RULE_Y)},` +
     `scale=${RULE_W}:${RULE_H}:flags=area,` + pad(RULE_W, RULE_H, "ru"),
+    `[mk]scale=${MARKER_W}:${MARKER_H}:flags=area,` +
+    pad(MARKER_W, MARKER_H, "mk"),
     includeHi
-      ? "[ctx1][ti1][re1][de1][fe1][to1][ma1][en1][hi][ob1][ru1]" +
-        "vstack=inputs=11,format=bgr24[out]"
-      : "[ctx1][ti1][re1][de1][fe1][to1][ma1][en1][ob1][ru1]" +
-        "vstack=inputs=10,format=bgr24[out]",
+      ? "[ctx1][ti1][re1][de1][fe1][to1][ma1][en1][hi][ob1][ru1][mk1]" +
+        "vstack=inputs=12,format=bgr24[out]"
+      : "[ctx1][ti1][re1][de1][fe1][to1][ma1][en1][ob1][ru1][mk1]" +
+        "vstack=inputs=11,format=bgr24[out]",
   ].join(";");
 }
 
@@ -582,8 +607,8 @@ function decodeFrame(
   includeTeam: boolean,
   includeHi: boolean,
 ): Omit<CameraFrame, "t"> {
-  const objectiveRow = (includeTeam ? ROW_TOP_HI : ROW_TOP) +
-    (includeHi ? TOP_HI_H : 0);
+  const objectiveRow = rowObjective(includeTeam, includeHi);
+  const markerRow = rowMarker(includeTeam, includeHi);
   const base = {
     context: region(data, ROW_CTX, CTX_W, CTX_H),
     timer: new Crop(
@@ -612,20 +637,26 @@ function decodeFrame(
       RULE_W,
       RULE_H,
     ),
+    marker: bgrToRgb(
+      region(data, markerRow, MARKER_W, MARKER_H),
+    ),
   };
   const topHi = includeHi
     ? bgrToRgb(
-      region(
-        data,
-        includeTeam ? ROW_TOP_HI : ROW_TOP,
-        TOP_HI_W,
-        TOP_HI_H,
-      ),
+      region(data, rowTopHi(includeTeam), TOP_HI_W, TOP_HI_H),
     )
     : new Uint8Array(0);
   if (!includeTeam) {
     const empty = new Uint8Array(0);
-    return { ...base, top: empty, topHi, map: empty, enemies: empty };
+    return {
+      ...base,
+      // The no-team composite keeps the small top strip: the assist gate
+      // needs the four enemy icons even without the full ledger.
+      top: bgrToRgb(region(data, ROW_TOP, TOP_W, TOP_H)),
+      topHi,
+      map: empty,
+      enemies: empty,
+    };
   }
   return {
     ...base,

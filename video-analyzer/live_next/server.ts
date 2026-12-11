@@ -56,6 +56,8 @@ type Args = {
   maxBufferSec: number;
   match?: string;
   team: boolean;
+  /** Override for the assist YOLO model. */
+  assistModel?: string;
   noLlm: boolean;
   uiLang: UiLangOption;
   llmUrl: string;
@@ -143,6 +145,10 @@ function parseArgs(argv: string[]): Args {
         break;
       case "--no-team":
         args.team = false;
+        break;
+      case "--assist-model":
+        args.assistModel = value;
+        i++;
         break;
       case "--no-llm":
         args.noLlm = true;
@@ -449,6 +455,23 @@ function broadcast(message: unknown): void {
   for (const socket of [...companionClients]) send(socket, companionClients);
 }
 
+/**
+ * Assist counts stay backend-only until the YOLO detector reaches production
+ * recall: the pipeline keeps `assists` / `kills_total` for offline evaluation
+ * (JSONL, run_file summary), but the browser clients must not show them yet.
+ * Flip this to true to surface them in the overlay / companion.
+ */
+const ASSIST_UI = false;
+
+/** Strip the assist counters from an outgoing state when the UI is off. */
+function forGui(state: PipelineState): PipelineState {
+  if (ASSIST_UI) return state;
+  const copy: Record<string, unknown> = { ...state };
+  delete copy.assists;
+  delete copy.kills_total;
+  return copy as unknown as PipelineState;
+}
+
 function withEvent(
   event: PipelineEvent,
   source: PipelineState,
@@ -461,6 +484,9 @@ function withEvent(
     battle_t: Math.max(0, source.battle_t - (source.t - event.t)),
     kills: source.kills,
     deaths: source.deaths,
+    ...(ASSIST_UI
+      ? { assists: source.assists, kills_total: source.kills_total }
+      : {}),
     alive_self: source.alive_self,
     alive_enemy: source.alive_enemy,
     team_kills: source.team_kills,
@@ -670,6 +696,7 @@ const pipeline = await LivePipeline.create({
   roster,
   uiLang: args.uiLang,
   teamModels: args.team ? join(HERE, "..", "models_b4") : undefined,
+  assistModel: args.assistModel,
   layoutOffset: args.offset,
   autoLayout: args.autoLayout,
   llm: args.noLlm ? undefined : { url: args.llmUrl, model: args.llmModel },
@@ -956,6 +983,13 @@ async function consumePipeline(): Promise<void> {
         broadcast(withEvent(event, update.state));
         continue;
       }
+      // Assists ride the same state message but must not touch the kill
+      // ledger or the K/D chart.  They are backend-only while ASSIST_UI is
+      // off, so offline runs still log them and the browser stays unchanged.
+      if (event.type === "assist") {
+        if (ASSIST_UI) broadcast(withEvent(event, update.state));
+        continue;
+      }
       if (event.type !== "kill" && event.type !== "death") continue;
       if (event.type === "kill") recordKill(event);
       recordChartPoint(
@@ -992,7 +1026,7 @@ async function consumePipeline(): Promise<void> {
           );
         }
       }
-      broadcast(state);
+      broadcast(forGui(state));
     }
   }
 }
@@ -1004,7 +1038,7 @@ function reportFatal(error: unknown): void {
     & {
       error: string;
     };
-  broadcast(state);
+  broadcast(forGui(state));
 }
 
 if (args.file) {
