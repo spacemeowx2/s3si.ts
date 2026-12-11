@@ -263,6 +263,7 @@ func (a *AppUI) livePage() {
 			a.liveStats()
 			a.liveHealthStrip()
 			a.liveConfig()
+			a.recentMatchesCard()
 			a.liveLayoutCard()
 			a.liveLanCard()
 			a.liveAdvanced()

@@ -13,6 +13,8 @@ func (a *AppUI) dialogs() {
 	a.loginDialog()
 	a.deleteDialog()
 	a.updateDialog()
+	a.feedbackDialog()
+	a.experienceDialog()
 	a.diagnosticsDialog()
 	a.battleDetailDialog()
 	a.paletteDialog()
@@ -507,6 +509,8 @@ func (a *AppUI) updateDialog() {
 					})
 					ui.Text(T(a.lang, "update.languageHint", nil)).Style(styleSmallMuted)
 				})
+
+				a.matchDataSection()
 
 				cardTitled(T(a.lang, "update.s3siSection", nil), T(a.lang, "update.s3siHint", nil), func() {
 					ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
