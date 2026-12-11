@@ -2,6 +2,8 @@ import { join, relative, resolve } from "node:path";
 import type { CommandCheckResult, Finding, GuardrailReport } from "./types.ts";
 import { checkLiveNextGuardrails } from "./live-next-lint.ts";
 import { runCmd } from "./worktree.ts";
+import { auditManifest } from "../video-analyzer/eval/train_audit_gate.ts";
+import { auditEvalReport } from "../video-analyzer/eval/eval_report.ts";
 
 // Live runtime sources plus the two HTML pages; no models or binaries.  The
 // four-mode objective/rule OCR adds ~55 KB of source on top of the special-HUD
@@ -1136,6 +1138,232 @@ export function auditReactEffects(relFile: string, source: string): Finding[] {
   return findings;
 }
 
+// ---------------------------------------------------------------------------
+// Visual-model evaluation contract (Trust Pyramid layer 3)
+// ---------------------------------------------------------------------------
+
+const EVAL_FIXTURES = "video-analyzer/eval/fixtures/train_audit";
+
+const EVAL_GATE_FILES = [
+  "video-analyzer/eval/train_audit_gate.ts",
+  "video-analyzer/eval/train_audit_gate.test.ts",
+  "video-analyzer/eval/truth_schema.ts",
+  "video-analyzer/eval/truth_schema.test.ts",
+  "video-analyzer/eval/eval_report.ts",
+  "video-analyzer/eval/eval_report.test.ts",
+  "video-analyzer/eval/eval_report_gate.ts",
+  `${EVAL_FIXTURES}/clean.json`,
+  `${EVAL_FIXTURES}/leak_train_val.json`,
+  `${EVAL_FIXTURES}/fold_holdout.json`,
+  `${EVAL_FIXTURES}/report_complete.json`,
+  `${EVAL_FIXTURES}/report_incomplete.json`,
+];
+
+/**
+ * Learning/eval gates are code, not a checklist in a doc.
+ *
+ * This rule proves on every `verify:static` run that:
+ *   - the leakage gate, truth boundary and report contract still exist,
+ *   - they are wired into `deno task check` / `verify:self`,
+ *   - the clean fixture passes while the leaky fixture fails with the right id,
+ *   - an incomplete visual-eval report is rejected.
+ *
+ * Removing or weakening a gate therefore turns the static check red instead of
+ * silently letting `train-on-test` back into the training loop.
+ */
+export async function checkEvalGateContract(
+  targetDir: string,
+): Promise<Finding[]> {
+  const root = resolve(targetDir);
+  const findings: Finding[] = [];
+
+  for (const rel of EVAL_GATE_FILES) {
+    if (await exists(join(root, rel))) continue;
+    findings.push({
+      ruleId: "EVAL-GATE-MISSING",
+      severity: "error",
+      file: rel,
+      message: `Evaluation gate file is missing: ${rel}`,
+      why:
+        "Without the leakage gate, truth boundary and report contract, a visual model can train on its own evaluation recordings and still publish a green metric.",
+      fix:
+        "Restore the file from main, or update EVAL_GATE_FILES together with a replacement gate.",
+    });
+  }
+  if (findings.length > 0) return findings;
+
+  const denoPath = join(root, "deno.json");
+  if (await exists(denoPath)) {
+    try {
+      const pkg = JSON.parse(await Deno.readTextFile(denoPath)) as {
+        tasks?: Record<string, string>;
+      };
+      const tasks = pkg.tasks ?? {};
+      const wiring: Array<[string, string, string]> = [
+        [
+          "check",
+          "video-analyzer/eval/train_audit_gate.ts",
+          "`deno task check` must typecheck the leakage gate",
+        ],
+        [
+          "check",
+          "video-analyzer/eval/truth_schema.ts",
+          "`deno task check` must typecheck the truth boundary",
+        ],
+        [
+          "check",
+          "video-analyzer/eval/eval_report.ts",
+          "`deno task check` must typecheck the report contract",
+        ],
+        [
+          "audit:train",
+          "train_audit_gate.ts",
+          "`deno task audit:train` must run the leakage gate",
+        ],
+        [
+          "audit:eval-report",
+          "eval_report_gate.ts",
+          "`deno task audit:eval-report` must run the report gate",
+        ],
+        [
+          "verify:self",
+          "video-analyzer/eval/",
+          "`deno task verify:self` must run the eval gate unit tests",
+        ],
+      ];
+      for (const [task, needle, message] of wiring) {
+        if ((tasks[task] ?? "").includes(needle)) continue;
+        findings.push({
+          ruleId: "EVAL-GATE-WIRING",
+          severity: "error",
+          file: "deno.json",
+          message: `Task "${task}" does not invoke ${needle}: ${message}.`,
+          why:
+            "A gate that no task runs is documentation; stale tasks let leakage reach training unnoticed.",
+          fix: `Add ${needle} to the "${task}" task in deno.json.`,
+        });
+      }
+    } catch (error) {
+      findings.push({
+        ruleId: "EVAL-GATE-WIRING",
+        severity: "error",
+        file: "deno.json",
+        message: `deno.json is not valid JSON: ${
+          error instanceof Error ? error.message : String(error)
+        }`,
+        why: "The task wiring cannot be verified.",
+        fix: "Fix the JSON syntax error in deno.json.",
+      });
+    }
+  }
+
+  const readFixture = async (name: string): Promise<unknown> =>
+    JSON.parse(await Deno.readTextFile(join(root, EVAL_FIXTURES, name)));
+
+  try {
+    const clean = auditManifest(await readFixture("clean.json"));
+    if (clean.verdict !== "pass" || clean.exit_code !== 0) {
+      findings.push({
+        ruleId: "EVAL-GATE-BEHAVIOR",
+        severity: "error",
+        file: `${EVAL_FIXTURES}/clean.json`,
+        message: `Clean split fixture no longer passes (${clean.verdict}).`,
+        why:
+          "A false positive would force teams to bypass the gate; the clean fixture pins the accepted shape.",
+        fix:
+          "Keep the clean fixture free of shared recordings and re-run `deno task verify:self`.",
+      });
+    }
+
+    const leak = auditManifest(await readFixture("leak_train_val.json"));
+    const ids = leak.conflicts.map((conflict) => conflict.video_id);
+    if (
+      leak.verdict !== "fail" || leak.exit_code === 0 ||
+      !ids.includes("2026-11-29_07-04-37")
+    ) {
+      findings.push({
+        ruleId: "EVAL-GATE-BEHAVIOR",
+        severity: "error",
+        file: `${EVAL_FIXTURES}/leak_train_val.json`,
+        message:
+          "The train/val leakage fixture is no longer rejected with its video_id.",
+        why:
+          "If the negative fixture passes, the exact train-on-test failure this gate exists for is unguarded.",
+        fix:
+          "Restore conflict detection in train_audit_gate.ts and list every conflicting video_id.",
+      });
+    }
+
+    const fold = auditManifest(await readFixture("fold_holdout.json"));
+    if (fold.mode !== "kfold" || fold.verdict !== "pass") {
+      findings.push({
+        ruleId: "EVAL-GATE-BEHAVIOR",
+        severity: "error",
+        file: `${EVAL_FIXTURES}/fold_holdout.json`,
+        message:
+          `Recording-level K-fold fixture no longer passes (${fold.verdict}).`,
+        why:
+          "Hold-out grouping must stay valid so a recording never straddles train and val folds.",
+        fix: "Fix fold auditing in train_audit_gate.ts.",
+      });
+    }
+
+    const incomplete = await auditEvalReport(
+      await readFixture("report_incomplete.json"),
+      { checkFiles: false },
+    );
+    const codes = incomplete.issues.map((issue) => issue.code);
+    if (
+      incomplete.admissible ||
+      !codes.includes("metrics.jitter.missing") ||
+      !codes.includes("frame_samples.missed_enemy_death_window.missing")
+    ) {
+      findings.push({
+        ruleId: "EVAL-GATE-BEHAVIOR",
+        severity: "error",
+        file: `${EVAL_FIXTURES}/report_incomplete.json`,
+        message:
+          "An incomplete visual-eval report is no longer rejected for missing jitter/miss gallery.",
+        why:
+          "A pass claim without jitter or missed-frame evidence cannot be independently reviewed.",
+        fix: "Restore the completeness checks in eval_report.ts.",
+      });
+    }
+
+    const complete = await auditEvalReport(
+      await readFixture("report_complete.json"),
+      { checkFiles: false },
+    );
+    if (!complete.admissible) {
+      findings.push({
+        ruleId: "EVAL-GATE-BEHAVIOR",
+        severity: "error",
+        file: `${EVAL_FIXTURES}/report_complete.json`,
+        message: `Complete visual-eval report is rejected: ${
+          complete.issues.map((issue) => issue.code).join(", ")
+        }`,
+        why:
+          "Over-strict checks would make the contract impossible to satisfy.",
+        fix: "Align eval_report.ts with the documented report schema.",
+      });
+    }
+  } catch (error) {
+    findings.push({
+      ruleId: "EVAL-GATE-BEHAVIOR",
+      severity: "error",
+      file: EVAL_FIXTURES,
+      message: `Evaluation gate fixtures could not be audited: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      why:
+        "Static verification cannot prove leakage blocking or report completeness without runnable fixtures.",
+      fix: "Fix the fixture JSON or the gate module import.",
+    });
+  }
+
+  return findings;
+}
+
 export async function runStaticGuardrails(
   targetDir: string,
   opts: { skipCommands?: boolean; skipBuild?: boolean } = {},
@@ -1155,6 +1383,7 @@ export async function runStaticGuardrails(
     ...(await checkAntiSlopRules(root)),
     ...(await checkCiCjkFonts(root)),
     ...(await checkCiMacosPrIsolation(root)),
+    ...(await checkEvalGateContract(root)),
     ...(await checkLiveNextGuardrails(root)),
   ];
 

@@ -1,7 +1,7 @@
 {
   "nodeModulesDir": "auto",
   "tasks": {
-    "check": "deno check s3si.ts",
+    "check": "deno check s3si.ts video-analyzer/eval/train_audit_gate.ts video-analyzer/eval/truth_schema.ts video-analyzer/eval/eval_report.ts video-analyzer/eval/eval_report_gate.ts",
     "fmt": "deno fmt",
     "fmt:check": "deno fmt --check",
     "lint": "deno lint",
@@ -12,6 +12,8 @@
     "verify:static": "deno run -A ./verify/cli.ts static",
     "verify:live-lint": "deno run -A ./verify/live-next-lint.ts",
     "golden": "deno run -A ./video-analyzer/eval/golden_gate.ts",
+    "audit:train": "deno run -A ./video-analyzer/eval/train_audit_gate.ts",
+    "audit:eval-report": "deno run -A ./video-analyzer/eval/eval_report_gate.ts",
     "verify:model": "deno run -A ./verify/cli.ts model-check",
     "verify:runtime": "deno run -A ./verify/cli.ts runtime",
     "verify:ui": "deno run -A ./verify/cli.ts ui",
@@ -20,7 +22,7 @@
     "evidence": "deno run -A ./verify/pr-evidence.ts",
     "preview:r2": "deno run -A ./scripts/r2-preview.ts",
     "review:hub": "deno run -A ./scripts/batch-review-hub.ts",
-    "verify:self": "deno test --allow-read --allow-write --allow-run --allow-net --allow-env verify/",
+    "verify:self": "deno test --allow-read --allow-write --allow-run --allow-net --allow-env verify/ video-analyzer/eval/",
     "feedback:pull": "deno run -A ./scripts/pull_feedback_vods.ts",
     "worker:test": "deno test share-receiver-worker/src/",
     "workflows:install": "deno run -A ./scripts/install-t3-workflows.ts"
