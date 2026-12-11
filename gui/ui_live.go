@@ -1733,19 +1733,20 @@ func (a *AppUI) liveLayoutCard() {
 				ui.NumberInput(linger, overlayMinPostMatchLingerSec, overlayMaxPostMatchLingerSec, 1).Label(T(a.lang, "live.layout.postMatchLinger", nil))
 				ui.Text(T(a.lang, "live.layout.postMatchLingerHint", nil)).Style(styleTiny)
 			})
-			chartStyle := ui.NewSignal(normalizeOverlayChartStyle(layout.ChartStyle))
-			ui.Watch(func() OverlayLayout { return a.layout.Get() }, func(next, _ OverlayLayout) {
-				chartStyle.Set(normalizeOverlayChartStyle(next.ChartStyle))
-			})
 			chartLabels := []string{
 				T(a.lang, "live.layout.chartAdvantage", nil),
 				T(a.lang, "live.layout.chartClassic", nil),
 			}
-			initialChart := chartLabels[0]
-			if chartStyle.Peek() == overlayChartStyleClassic {
-				initialChart = chartLabels[1]
+			chartLabel := func(style string) string {
+				if normalizeOverlayChartStyle(style) == overlayChartStyleClassic {
+					return chartLabels[1]
+				}
+				return chartLabels[0]
 			}
-			chartStyle.Set(initialChart)
+			chartStyle := ui.NewSignal(chartLabel(layout.ChartStyle))
+			ui.Watch(func() OverlayLayout { return a.layout.Get() }, func(next, _ OverlayLayout) {
+				chartStyle.Set(chartLabel(next.ChartStyle))
+			})
 			ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
 				ui.Text(T(a.lang, "live.layout.chartStyle", nil)).Style(s.FontSize(12), s.FontWeight(s.Semibold))
 				ui.Select(chartStyle, chartLabels).OnChange(func() {
