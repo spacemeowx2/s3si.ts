@@ -88,93 +88,142 @@
     },
     {
       "id": "gui.profiles",
-      "title": "MyGo Desktop GUI — Profiles Workspace",
+      "title": "MyGo Native Desktop UI — Profiles Workspace",
       "userFacingName": "Profiles Sidebar & Upload Manager",
       "area": "gui",
       "ownerPaths": [
-        "gui/main.go",
+        ".github/workflows/gui.yaml",
         "gui/core.go",
+        "gui/game-data.json",
+        "gui/history.go",
+        "gui/history_test.go",
+        "gui/i18n/",
+        "gui/language.go",
+        "gui/login.go",
+        "gui/logs.go",
+        "gui/main.go",
+        "gui/mygo.config.ts",
         "gui/profile.go",
         "gui/profile_test.go",
         "gui/proxy.go",
         "gui/proxy_other.go",
-        "gui/proxy_windows.go",
         "gui/proxy_test.go",
-        "gui/login.go",
-        "gui/logs.go",
+        "gui/proxy_windows.go",
         "gui/runner.go",
         "gui/runtime.go",
-        "gui/splatnet.go",
-        "gui/language.go",
-        "gui/service.go",
-        "gui/types.go",
-        "gui/src/",
         "gui/scripts/build-s3si.ts",
-        "gui/mygo.config.ts",
-        ".github/workflows/gui.yaml",
-        "gui/history.go",
-        "gui/history_test.go"
+        "gui/scripts/generate-game-data.ts",
+        "gui/service.go",
+        "gui/splatnet.go",
+        "gui/types.go",
+        "gui/ui_dialogs.go",
+        "gui/ui_format.go",
+        "gui/ui_i18n.go",
+        "gui/ui_icons.go",
+        "gui/ui_native_test.go",
+        "gui/ui_profiles.go",
+        "gui/ui_theme.go"
       ],
-      "description": "Multi-profile desktop shell built with MyGo + React: Nintendo sign-in, scheduled uploads, plain-language status console, user-facing battle history read from local export files, cancellable uploads, a beginner 3-step quick setup card, a context-aware ⌘K command palette, undo-first toasts, diagnostics kept behind progressive disclosure, restored workspace/scroll state, and trilingual i18n (zh-CN/en/ja). Settings stay editable and savable while an upload runs.",
+      "description": "Native Go desktop shell for multiple Nintendo profiles: a player-facing status console, one primary upload action, an overflow menu, a 3-step quick setup, settings that stay editable during a run, diagnostics, battle history, a ⌘K palette and trilingual i18n.",
       "invariants": [
-        "gui/src/ renderer must never import Node/Deno/video-analyzer modules",
-        "Product code under gui/src/ must never call or import useEffect/useLayoutEffect (only gui/src/framework/ primitives may wrap effects with deterministic cleanup)",
-        "Every TSX file under gui/src/ stays <= 1200 lines (no monoliths)",
-        "Every Go Service method and mygo Event matches gui/src/mygo.ts bindings",
-        "zh-CN, en, and ja dictionaries have identical keys, placeholders, no BOM, and cover backend Go strings",
-        "No uncaught exceptions, console errors, horizontal overflow, clipped controls, or raw i18n keys in headless Chromium",
-        "Unconfigured profiles surface the 3-step quick setup card until Nintendo login and the stat.ink key are complete",
-        "Profile Quick Setup saves the stat.ink key inline through S3SI.SaveProfile without leaving the Overview tab",
-        "Cancel Upload stays reachable in the profile header whenever profile.running is true; the status console summarizes state without duplicating the primary action",
+        "The main window is native Go UI: no React, JSX, Vite, mygo-runtime or S3SI TypeScript client remains under gui/",
+        "The profile home leads with a status console and one primary upload action; raw logs live in the diagnostics dialog",
+        "The profile header exposes SplatNet, folder, diagnostics and delete from one overflow menu",
+        "ui.Tester renders profiles, battles and live, switches tabs, opens every dialog, follows a status update and fuzzes the views without a window",
+        "Unconfigured profiles surface the 3-step quick setup card until Nintendo login and the stat.ink key are complete; dismissing it persists in ui-state.json",
         "Profile settings inputs and Save stay enabled while an upload runs; saving toasts that changes apply next run",
-        "Raw uploader output lives in a diagnostics dialog reachable from the profile menu, error card, settings advanced section and ⌘K — never as a top-level tab",
-        "Profile home answers health, next run and last result in one console surface; technical paths, tokens and logs stay behind progressive disclosure",
-        "⌘K / Ctrl+K opens a context-aware command palette with search, grouped intents, recent commands, and Escape dismissal; ? lists every shortcut",
-        "Pause/resume auto-upload applies optimistically, rolls back on RPC failure, and offers inline Undo instead of a confirmation dialog",
-        "The renderer restores the last workspace, tab, profile, and scroll position instead of resetting to the top",
-        "Local battle history is read from the file exporter's JSON files and rendered as outcome rows (mode, stage, K/D, weapon), never raw logs",
-        "New and imported profiles enable the local file exporter by default; older profiles get a one-click enable action in the Battles tab",
-        "Battle history and detail views localize stage, rule, weapon and boss names by stable SplatNet IDs, falling back to the exported name for unknown IDs"
+        "The shell restores the last workspace, tab and profile from ui-state.json"
       ],
-      "uiSelectors": {
-        "sidebar": "aside.sidebar",
-        "profileList": ".profile-list",
-        "profileSkeleton": ".profile-skeleton",
-        "main": "main.main",
-        "liveEntry": ".live-entry",
-        "commandTrigger": ".command-trigger",
-        "commandPalette": ".palette",
-        "commandPaletteSearch": ".palette-search",
-        "shortcutSheet": ".shortcut-list",
-        "toastAction": ".toast-action",
-        "quickSetup": ".quick-setup-card",
-        "cancelUpload": ".profile-actions .btn.danger",
-        "runningSettingsBanner": ".settings-running-banner",
-        "techDetails": ".overview-tech-details",
-        "statusConsole": ".console",
-        "consoleMetrics": ".console-metrics",
-        "profileMenu": ".menu",
-        "diagnosticsDialog": ".diagnostics",
-        "historyTab": ".history",
-        "battleRow": ".battle-row",
-        "historySummary": ".history-summary",
-        "historyEmpty": ".history-empty",
-        "battleDetail": ".battle-detail",
-        "battlePlayer": ".battle-player",
-        "battleTeam": ".battle-team"
-      },
       "verifiers": [
-        "static:gui-typecheck",
-        "static:gui-build-web",
         "static:gui-go-vet",
         "static:gui-go-test-race",
         "static:gui-go-build",
-        "guardrail:CONTRACT-MYGO-RPC",
+        "guardrail:NATIVE-UI-NO-WEB-FRONTEND",
+        "guardrail:NATIVE-UI-TESTS",
         "guardrail:I18N-PARITY",
         "guardrail:I18N-BACKEND-COVERAGE",
-        "runtime:gui-profiles-cdp",
-        "runtime:gui-command-palette-cdp",
-        "runtime:gui-battle-history-cdp"
+        "runtime:gui-native-views"
+      ]
+    },
+    {
+      "id": "gui.battles",
+      "title": "MyGo Native Desktop UI — Battle History",
+      "userFacingName": "Battles Tab & Battle Detail",
+      "area": "gui",
+      "ownerPaths": [
+        "gui/ui_battles.go",
+        "gui/history.go",
+        "gui/history_test.go",
+        "gui/game-data.json",
+        "gui/scripts/generate-game-data.ts",
+        "gui/types.go",
+        "gui/service.go",
+        "gui/i18n/",
+        "gui/ui_native_test.go"
+      ],
+      "description": "Local battle history read from the file exporter, grouped by day with win rate/K/D summaries, localized stage/rule/weapon/boss names from stable SplatNet IDs, and a full VS or Salmon Run detail dialog.",
+      "invariants": [
+        "Battles come from the file exporter JSON, never from scraping uploader logs",
+        "Stage, rule, weapon and boss names resolve from stable SplatNet IDs and fall back to the exported name",
+        "The overview shows the latest three battles; the Battles tab groups the rest by day and counts them in the tab badge",
+        "Clicking a row opens either the VS scoreboard for both teams or the Salmon Run members/waves breakdown",
+        "Profiles without the file exporter get a one-click enable action that saves that field only"
+      ],
+      "verifiers": [
+        "static:gui-go-test-race",
+        "guardrail:I18N-PARITY",
+        "guardrail:I18N-BACKEND-COVERAGE",
+        "runtime:gui-native-views"
+      ]
+    },
+    {
+      "id": "gui.commands",
+      "title": "MyGo Native Desktop UI — Command Palette & Shortcuts",
+      "userFacingName": "⌘K Palette & Keyboard Shortcuts",
+      "area": "gui",
+      "ownerPaths": [
+        "gui/ui_palette.go",
+        "gui/ui_app.go",
+        "gui/i18n/",
+        "gui/ui_native_test.go"
+      ],
+      "description": "Context-aware command palette with fuzzy text search, recent commands, keyboard navigation and the profile/app/live action vocabulary; plus a shortcut sheet and global hotkeys.",
+      "invariants": [
+        "⌘K opens the palette, ↑↓ moves, ↵ runs and Escape closes it",
+        "The palette offers upload/toggle/login/SplatNet/folder/diagnostics/delete for the selected profile, navigation for every profile, and live start/stop/copy/open when the live page is visible",
+        "⌘N, ⌘L, ⌘1–3, ⌘↵ and ? work outside text fields and dialogs",
+        "Every command shown in the palette has a real action; disabled commands explain why by their context"
+      ],
+      "verifiers": [
+        "static:gui-go-test-race",
+        "guardrail:I18N-PARITY",
+        "runtime:gui-native-views"
+      ]
+    },
+    {
+      "id": "gui.diagnostics",
+      "title": "MyGo Native Desktop UI — Diagnostics",
+      "userFacingName": "Diagnostics & Logs",
+      "area": "gui",
+      "ownerPaths": [
+        "gui/ui_diagnostics.go",
+        "gui/logs.go",
+        "gui/ui_app.go",
+        "gui/i18n/",
+        "gui/ui_native_test.go"
+      ],
+      "description": "Advanced diagnostics dialog with profile meta, issue filtering, severity-colored raw output, copy-technical-info, open log file and undoable clear.",
+      "invariants": [
+        "Raw uploader output is one deliberate click away, not the default profile surface",
+        "Diagnostics can show all lines or issues only, with severity coloring for errors and warnings",
+        "Copy diagnostics includes app/shell/Deno/platform/profile/state and the latest 120 lines",
+        "Clearing logs hides them immediately, commits the deletion after the toast window and restores them on Undo"
+      ],
+      "verifiers": [
+        "static:gui-go-test-race",
+        "guardrail:I18N-PARITY",
+        "guardrail:I18N-BACKEND-COVERAGE",
+        "runtime:gui-native-views"
       ]
     },
     {
@@ -183,29 +232,29 @@
       "userFacingName": "Live Overlay Sidebar Entry & Control Page",
       "area": "gui",
       "ownerPaths": [
+        ".github/workflows/gui.yaml",
+        "gui/camera_darwin.m",
+        "gui/camera_darwin_nocgo.go",
+        "gui/camera_other.go",
+        "gui/ffmpeg.go",
+        "gui/game-data.json",
+        "gui/i18n_test.go",
         "gui/live.go",
         "gui/live_test.go",
-        "gui/ffmpeg.go",
-        "gui/i18n_test.go",
-        "gui/runner_unix.go",
-        "gui/runner_windows.go",
-        "gui/runner_other.go",
-        "gui/scripts/build-live.ts",
-        "gui/src/App.tsx",
-        "gui/src/live/",
-        "gui/src/mygo.ts",
-        "gui/src/style.css",
-        "gui/src/i18n/",
         "gui/mygo.config.ts",
         "gui/package.json",
-        ".github/workflows/gui.yaml",
         "gui/lan.go",
         "gui/lan_test.go",
-        "gui/src/live/LanCompanionCard.tsx",
-        "gui/src/live/QrCode.tsx",
-        "gui/src/live/qr.ts"
+        "gui/runner_other.go",
+        "gui/runner_unix.go",
+        "gui/runner_windows.go",
+        "gui/scripts/build-live.ts",
+        "gui/ui_battles.go",
+        "gui/ui_live.go",
+        "gui/qr.go",
+        "gui/qr_test.go"
       ],
-      "description": "First-class Live Overlay workspace inside the MyGo GUI with a beginner 3-step guided setup, plain-language K/D/health stats, an integrated 16:9 /player replay view, collapsible technical diagnostics and logs, on-demand ONNX model + ffmpeg downloads, DirectShow/V4L2/X11/AVFoundation live capture plus file replay, and cancellable crash-fused lifecycle management.",
+      "description": "Native Go Live Overlay workspace with a beginner 3-step guide, platform capture sources (DirectShow, V4L2, AVFoundation), macOS camera permission preflight, plain-language stats, embedded /player replay, layout preview and collapsible diagnostics.",
       "invariants": [
         "gui/resources/live/ ships only lightweight runtime scripts/JSON (<= 512 KB) and NEVER contains ONNX models, node_modules, deno.lock, tests, or ffmpeg",
         "Linux live capture lists /dev/video* through V4L2 and an X11 display through x11grab; macOS lists AVFoundation devices; Windows keeps DirectShow names",
@@ -221,30 +270,10 @@
         "Live mode shows a 3-step guide (environment, capture source, OBS address) with a combined environment status pill",
         "The live layout card opens the dedicated offline layout editor feature (gui.live-layout) from the Live workspace",
         "The LAN companion card renders a locally generated QR (no external API), lists active private IPv4 addresses, copies the tokenized URL, and explains same-Wi-Fi and Windows Private-network firewall steps in zh-CN/en/ja",
-        "Virtual adapters, loopback, link-local and 100.64/10 addresses are filtered from the companion IP picker, with 192.168/16 preferred over 10/8 and 172.16/12"
+        "Virtual adapters, loopback, link-local and 100.64/10 addresses are filtered from the companion IP picker, with 192.168/16 preferred over 10/8 and 172.16/12",
+        "macOS checks the Camera privacy grant before Start, shows a denied/permission note and opens System Settings → Privacy & Security → Camera",
+        "Capture sources show human-readable labels but persist canonical names such as v4l2:/dev/video0 or avfoundation:1"
       ],
-      "uiSelectors": {
-        "liveEntry": ".live-entry",
-        "liveStatGrid": ".live-stat-grid",
-        "liveConfig": ".live-config",
-        "liveLayoutCard": ".live-layout-card",
-        "liveLogBox": ".live-log-box",
-        "liveSegment": ".live-segment button.segment",
-        "dependencyBanner": ".live-dependency-actions",
-        "healthStrip": ".live-health-strip",
-        "guidedStep": ".live-guide-step",
-        "replayPlayer": ".live-replay-frame",
-        "replayEmpty": ".live-replay-empty",
-        "replayPlay": ".live-replay-play",
-        "replayBusy": ".live-replay-busy",
-        "obsAttachHint": ".live-obs-hint",
-        "advancedPanel": "details.live-advanced",
-        "logsPanel": "details.live-logs-details",
-        "lanCard": ".lan-card",
-        "lanQr": ".lan-card .lan-qr",
-        "lanToggle": ".lan-card .toggle",
-        "lanUrl": ".lan-url"
-      },
       "states": [
         "stopped",
         "preparing",
@@ -255,14 +284,13 @@
       ],
       "verifiers": [
         "static:gui-bundle-live",
+        "static:gui-go-test-race",
         "guardrail:PACKAGING-LIVE-BUNDLE",
-        "guardrail:CONTRACT-MYGO-RPC",
+        "guardrail:NATIVE-UI-NO-WEB-FRONTEND",
         "guardrail:I18N-PARITY",
         "guardrail:I18N-BACKEND-COVERAGE",
-        "guardrail:ANTI-SLOP-REACT-EFFECT",
         "model:live-manager-bfs",
-        "runtime:gui-live-cdp",
-        "runtime:gui-property-fuzz",
+        "runtime:gui-native-views",
         "runtime:overlay-cdp"
       ]
     },
@@ -338,8 +366,8 @@
       "ownerPaths": [
         "gui/live_feedback.go",
         "gui/live_feedback_test.go",
-        "gui/src/live/RecentMatchesCard.tsx",
-        "gui/src/profiles/UpdateDialog.tsx",
+        "gui/ui_feedback.go",
+        "gui/ui_visual_gate_test.go",
         "src/ground_truth/",
         "scripts/pull_feedback_vods.ts",
         "share-receiver-worker/"
@@ -381,7 +409,7 @@
         "id": "gui.upload.auth",
         "title": "Upload · Nintendo auth",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -394,7 +422,7 @@
         "id": "gui.upload.fetching",
         "title": "Upload · fetch battles",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -407,7 +435,7 @@
         "id": "gui.upload.checking",
         "title": "Upload · check cache",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -420,7 +448,7 @@
         "id": "gui.upload.exporting-file",
         "title": "Upload · export file",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -433,7 +461,7 @@
         "id": "gui.upload.uploading-stat-ink",
         "title": "Upload · stat.ink",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -446,7 +474,7 @@
         "id": "gui.upload.uploading-coop",
         "title": "Upload · Salmon Run",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -459,7 +487,7 @@
         "id": "gui.battle-history",
         "title": "Battle history cards",
         "featureId": "gui.profiles",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -498,7 +526,7 @@
         "id": "gui.live-recent",
         "title": "Live · Recent Matches",
         "featureId": "gui.match-feedback",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -512,7 +540,7 @@
         "id": "gui.live-feedback",
         "title": "Live · Feedback Dialog",
         "featureId": "gui.match-feedback",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -526,7 +554,7 @@
         "id": "gui.live-language",
         "title": "Live · Game UI language",
         "featureId": "gui.live-workspace",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -540,7 +568,7 @@
         "id": "gui.live-capture-drops",
         "title": "Live · Upstream capture drops",
         "featureId": "gui.live-workspace",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -554,7 +582,7 @@
         "id": "gui.live-waiting",
         "title": "Live · Waiting for first frame",
         "featureId": "gui.live-workspace",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -568,7 +596,7 @@
         "id": "gui.live-lagging",
         "title": "Live · Processing lag warning",
         "featureId": "gui.live-workspace",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -582,7 +610,7 @@
         "id": "gui.live-layout-chart",
         "title": "Live · Overlay chart style",
         "featureId": "gui.live-layout",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -596,7 +624,7 @@
         "id": "gui.settings-match-data",
         "title": "Settings · Match Data & Telemetry",
         "featureId": "gui.match-feedback",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860
@@ -610,7 +638,7 @@
         "id": "gui.experience-consent",
         "title": "Settings · Experience Program Consent",
         "featureId": "gui.match-feedback",
-        "kind": "gui",
+        "kind": "native",
         "viewport": {
           "width": 1280,
           "height": 860

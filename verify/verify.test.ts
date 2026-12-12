@@ -6,14 +6,11 @@ function assert(cond: boolean, msg?: string): void {
 }
 import {
   auditModelLoadingSource,
-  auditReactEffects,
   buildBackendTranslator,
-  checkArchitectureBoundaries,
   checkCiCjkFonts,
   checkCiMacosPrIsolation,
   checkFixedPartTempFiles,
-  checkMyGoContractParity,
-  forbidProductUseEffect,
+  checkNativeUIArchitecture,
   isSafeLivePath,
 } from "./guardrails.ts";
 import { runLiveManagerModelCheck } from "./state-machine.ts";
@@ -31,6 +28,33 @@ Deno.test("feature map maps changed paths to impacted user features", async () =
   assertEquals(
     mapChangedFilesToFeatures(["src/RankTracker.ts"], fm),
     ["cli.uploader"],
+  );
+});
+
+Deno.test("a native UI checkout uses native visual scenarios, not web DOM", async () => {
+  const root = new URL("..", import.meta.url).pathname.replace(
+    /^\/([A-Za-z]:)/,
+    "$1",
+  );
+  const native = await Deno.stat(join(root, "gui", "ui_app.go"))
+    .then(() => true)
+    .catch(() => false);
+  if (!native) return;
+  const fm = await loadFeatureMap();
+  const webGui = (fm.visualGate?.scenarios ?? []).filter((scenario) =>
+    scenario.kind === "gui"
+  );
+  assertEquals(
+    webGui,
+    [],
+    "native UI checkouts must render gui.* scenarios with ui.Tester (kind: native)",
+  );
+  const nativeScenarios = (fm.visualGate?.scenarios ?? []).filter((scenario) =>
+    scenario.kind === "native"
+  );
+  assert(
+    nativeScenarios.length > 0,
+    "native UI checkouts need at least one native visual scenario",
   );
 });
 
@@ -57,36 +81,24 @@ Deno.test("buildBackendTranslator matches exact and parameterized Chinese backen
   assert(!tr.matches("未知的未翻译错误"));
 });
 
-Deno.test("auditReactEffects catches uncleaned timers/subscriptions and accepts cleaned ones", () => {
-  const bad = `
-    useEffect(() => {
-      window.setTimeout(() => console.log("leak"), 100);
-    }, []);
-  `;
-  const badFindings = auditReactEffects("gui/src/Leaky.tsx", bad);
-  assertEquals(badFindings.length, 1);
-  assertEquals(badFindings[0].ruleId, "ANTI-SLOP-REACT-EFFECT");
-
-  const good = `
-    useEffect(() => {
-      const t = window.setTimeout(() => console.log("ok"), 100);
-      return () => window.clearTimeout(t);
-    }, []);
-  `;
-  assertEquals(auditReactEffects("gui/src/Clean.tsx", good).length, 0);
-});
-
-Deno.test("checkArchitectureBoundaries detects renderer -> node/backend boundary escapes", async () => {
-  const tmp = await Deno.makeTempDir({ prefix: "s3si-boundary-test-" });
+Deno.test("checkNativeUIArchitecture rejects a second web frontend", async () => {
+  const tmp = await Deno.makeTempDir({ prefix: "s3si-native-ui-test-" });
   try {
     await Deno.mkdir(join(tmp, "gui", "src"), { recursive: true });
     await Deno.writeTextFile(
-      join(tmp, "gui", "src", "Bad.tsx"),
-      `import { readFile } from "node:fs/promises";\nexport const x = readFile;\n`,
+      join(tmp, "gui", "src", "App.tsx"),
+      "export const App = () => null;\n",
     );
-    const findings = await checkArchitectureBoundaries(tmp);
-    assertEquals(findings.length, 1);
-    assertEquals(findings[0].ruleId, "ARCH-BOUNDARY");
+    await Deno.writeTextFile(
+      join(tmp, "gui", "package.json"),
+      JSON.stringify({ dependencies: { react: "19.0.0" } }),
+    );
+    const findings = await checkNativeUIArchitecture(tmp);
+    const ids = findings.map((f) => f.ruleId);
+    assert(ids.includes("NATIVE-UI-NO-WEB-FRONTEND"));
+    assert(ids.includes("NATIVE-UI-NO-WEB-DEPS"));
+    assert(ids.includes("NATIVE-UI-NO-TSX"));
+    assert(ids.includes("NATIVE-UI-TESTS"));
   } finally {
     await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
   }
@@ -139,26 +151,6 @@ Deno.test("LiveManager BFS model check proves all 7 formal safety invariants", (
   }
 });
 
-Deno.test("forbidProductUseEffect bans useEffect/useLayoutEffect outside gui/src/framework/", () => {
-  const bad = `
-    import { useEffect, useState } from "react";
-    export function Demo() {
-      useEffect(() => { console.log("hi"); }, []);
-      return null;
-    }
-  `;
-  const findings = forbidProductUseEffect("gui/src/App.tsx", bad);
-  assert(findings.length >= 2);
-  assertEquals(findings[0].ruleId, "NO-REACT-USE-EFFECT");
-
-  const commentOnly =
-    `// Never use useEffect() in product code\nexport const x = 1;\n`;
-  assertEquals(
-    forbidProductUseEffect("gui/src/App.tsx", commentOnly).length,
-    0,
-  );
-});
-
 Deno.test("checkFixedPartTempFiles flags static .part paths and allows unique ones", async () => {
   const tmp = await Deno.makeTempDir({ prefix: "s3si-part-test-" });
   try {
@@ -179,29 +171,6 @@ Deno.test("checkFixedPartTempFiles flags static .part paths and allows unique on
     );
     const good = await checkFixedPartTempFiles(tmp);
     assertEquals(good.length, 0);
-  } finally {
-    await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
-  }
-});
-
-Deno.test("checkMyGoContractParity matches Go slice generic events like []ProfileView", async () => {
-  const tmp = await Deno.makeTempDir({ prefix: "s3si-contract-test-" });
-  try {
-    await Deno.mkdir(join(tmp, "gui", "src"), { recursive: true });
-    await Deno.writeTextFile(
-      join(tmp, "gui", "core.go"),
-      `package main\nvar ProfilesChanged = mygo.NewEvent[[]ProfileView]("profiles:changed")\n`,
-    );
-    await Deno.writeTextFile(
-      join(tmp, "gui", "service.go"),
-      `package main\nfunc (s *Service) Profiles() []ProfileView { return nil }\n`,
-    );
-    await Deno.writeTextFile(
-      join(tmp, "gui", "src", "mygo.ts"),
-      `export const S3SI = { profiles: bind<[], ProfileView[]>("S3SI.Profiles", () => []) };\nexport const events = { profilesChanged: event<ProfileView[]>("profiles:changed") };\n`,
-    );
-    const findings = await checkMyGoContractParity(tmp);
-    assertEquals(findings.length, 0);
   } finally {
     await Deno.remove(tmp, { recursive: true }).catch(() => undefined);
   }

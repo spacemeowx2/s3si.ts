@@ -12,14 +12,22 @@ import (
 // LogStore keeps the last lines of every profile in memory and appends them
 // to a file under the profile's directory.
 type LogStore struct {
-	mu  sync.Mutex
-	buf map[string][]LogEntry
+	mu       sync.Mutex
+	buf      map[string][]LogEntry
+	observer func(LogEntry)
 }
 
 const logLimit = 600
 
 func NewLogStore() *LogStore {
 	return &LogStore{buf: map[string][]LogEntry{}}
+}
+
+// SetObserver receives every appended entry, for the native UI.
+func (s *LogStore) SetObserver(fn func(LogEntry)) {
+	s.mu.Lock()
+	s.observer = fn
+	s.mu.Unlock()
 }
 
 func (s *LogStore) Append(profileID, path, stream, text string) LogEntry {
@@ -45,7 +53,12 @@ func (s *LogStore) Append(profileID, path, stream, text string) LogEntry {
 			}
 		}
 	}
-	LogAppended.Broadcast(entry)
+	s.mu.Lock()
+	observer := s.observer
+	s.mu.Unlock()
+	if observer != nil {
+		observer(entry)
+	}
 	return entry
 }
 

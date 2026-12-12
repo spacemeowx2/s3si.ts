@@ -48,7 +48,7 @@ jobs:
       - uses: denoland/setup-deno@v2
         with:
           deno-version: ${{ env.DENO_VERSION }}
-      - name: Install frontend dependencies
+      - name: Install build tooling
         working-directory: gui
         run: npm ci
       - name: Bundle s3si
@@ -57,9 +57,6 @@ jobs:
       - name: Bundle live overlay
         working-directory: gui
         run: npm run bundle:live
-      - name: Type-check frontend
-        working-directory: gui
-        run: npm run typecheck
       - name: Compile Go
         working-directory: gui
         run: go build ./...
@@ -125,7 +122,7 @@ jobs:
       - name: Install Linux packaging tools
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y rpm
-      - name: Install frontend dependencies
+      - name: Install build tooling
         working-directory: gui
         run: npm ci
       - name: Fetch Deno for this target

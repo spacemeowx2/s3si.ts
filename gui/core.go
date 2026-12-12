@@ -14,16 +14,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-)
-
-var (
-	ProfilesChanged     = mygo.NewEvent[[]ProfileView]("profiles:changed")
-	LogAppended         = mygo.NewEvent[LogEntry]("log:appended")
-	LoginStateEvent     = mygo.NewEvent[LoginUpdate]("login:state")
-	NoticeEvent         = mygo.NewEvent[Notice]("notice")
-	RuntimeChanged      = mygo.NewEvent[RuntimeView]("runtime:changed")
-	UpdateEvent         = mygo.NewEvent[UpdateInfo]("update:state")
-	UploadProgressEvent = mygo.NewEvent[UploadProgress]("upload:progress")
+	"github.com/egoist/mygo/ui"
 )
 
 // Core owns the profiles, the scheduler and the runtime.
@@ -38,6 +29,12 @@ type Core struct {
 
 	win  *mygo.Window
 	tray *mygo.Tray
+
+	// Native UI observers receive the same changes the web pages used to get
+	// through mygo events. AppUI applies them on the main thread.
+	uiSinkMu sync.RWMutex
+	uiSink   func(kind string, payload any)
+	ui       *AppUI
 
 	runtime *RuntimeManager
 	runner  *Runner
@@ -71,11 +68,33 @@ func NewCore() *Core {
 		splatWin: map[string]*mygo.Window{},
 	}
 	c.logs = NewLogStore()
+	c.logs.SetObserver(func(entry LogEntry) { c.emit("log", entry) })
 	c.runtime = NewRuntimeManager(c)
 	c.runner = NewRunner(c)
 	c.login = NewLoginFlow(c)
 	c.live = NewLiveManager(c)
+	c.ui = NewAppUI(c, &Service{core: c})
+	c.SetUISink(c.ui.Receive)
 	return c
+}
+
+// SetUISink installs the native UI observer, replacing the mygo event pages.
+func (c *Core) SetUISink(fn func(kind string, payload any)) {
+	c.uiSinkMu.Lock()
+	c.uiSink = fn
+	c.uiSinkMu.Unlock()
+}
+
+func (c *Core) emit(kind string, payload any) {
+	if c == nil {
+		return
+	}
+	c.uiSinkMu.RLock()
+	fn := c.uiSink
+	c.uiSinkMu.RUnlock()
+	if fn != nil {
+		fn(kind, payload)
+	}
 }
 
 func (c *Core) DataDir() string { return c.dataDir }
@@ -246,15 +265,15 @@ func (c *Core) Views() []ProfileView {
 }
 
 func (c *Core) broadcastProfiles() {
-	ProfilesChanged.Broadcast(c.Views())
+	c.emit("profiles", c.Views())
 }
 
 func (c *Core) broadcastUploadProgress(p UploadProgress) {
-	UploadProgressEvent.Broadcast(p)
+	c.emit("upload", p)
 }
 
 func (c *Core) notify(kind, msg string) {
-	NoticeEvent.Broadcast(Notice{Kind: kind, Message: msg})
+	c.emit("notice", Notice{Kind: kind, Message: msg})
 }
 
 func (c *Core) CreateProfile(name string) (ProfileView, error) {
@@ -496,18 +515,21 @@ func (c *Core) Start() {
 		log.Printf("运行时初始化失败: %v", err)
 	}
 
+	// Seed the native UI before its first frame so it opens on the stored
+	// profiles instead of an empty state that is replaced a moment later.
+	c.broadcastProfiles()
+	c.broadcastRuntime()
 	c.createWindow()
+	c.ui.Start()
 	c.createTray()
 	c.startScheduler()
 	c.startUpdateLoop()
-	c.broadcastProfiles()
-	c.broadcastRuntime()
 	c.live.Init()
 }
 
 func (c *Core) createWindow() {
 	// MyGo derives the macOS titlebar room from the traffic lights, so center
-	// them in the same 44px row the Windows/Linux titlebar uses.
+	// them in the same 46px row the Windows/Linux titlebar uses.
 	var trafficLights *mygo.Point
 	if runtime.GOOS == "darwin" {
 		trafficLights = &mygo.Point{X: 20, Y: 16}
@@ -519,11 +541,10 @@ func (c *Core) createWindow() {
 		MinWidth:             880,
 		MinHeight:            600,
 		StateKey:             "main",
-		URL:                  "/",
 		TitleBarStyle:        mygo.TitleBarHidden,
-		TitleBarHeight:       44,
 		TrafficLightPosition: trafficLights,
-		BackgroundColor:      "light-dark(#f4f5f8, #101216)",
+		BackgroundColor:      "light-dark(#f3f5f9, #0c0e13)",
+		Content:              ui.View(c.ui.viewRoot),
 	})
 	win.OnClose(func(e *mygo.CloseEvent) {
 		if !quitting.Load() {
@@ -532,6 +553,24 @@ func (c *Core) createWindow() {
 		}
 	})
 	c.win = win
+	c.ui.attach(win)
+}
+
+// rebuildWindow recreates the main window so every label follows a newly
+// chosen interface language. Signals that hold app state survive on AppUI.
+func (c *Core) rebuildWindow() {
+	old := c.win
+	c.win = nil
+	if old != nil {
+		old.Destroy()
+	}
+	c.createWindow()
+	if c.win != nil {
+		c.win.Show()
+		c.win.Focus()
+	}
+	c.broadcastProfiles()
+	c.broadcastRuntime()
 }
 
 func (c *Core) createTray() {
@@ -652,7 +691,7 @@ func (c *Core) startUpdateLoop() {
 }
 
 func (c *Core) broadcastRuntime() {
-	RuntimeChanged.Broadcast(c.runtime.Info())
+	c.emit("runtime", c.runtime.Info())
 }
 
 func (c *Core) Stop() {
@@ -663,6 +702,9 @@ func (c *Core) Stop() {
 		}
 		c.login.CancelAll()
 		c.runner.StopAll()
+		if c.ui != nil {
+			c.ui.Stop()
+		}
 		_ = c.live.Stop()
 		if c.tray != nil {
 			c.tray.Destroy()

@@ -30,7 +30,7 @@ func TestI18nDictionaries(t *testing.T) {
 	langs := []string{"zh-CN", "en", "ja"}
 	dicts := map[string]map[string]string{}
 	for _, lang := range langs {
-		path := filepath.Join("src", "i18n", lang+".json")
+		path := filepath.Join("i18n", lang+".json")
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -75,5 +75,70 @@ func TestI18nDictionaries(t *testing.T) {
 				t.Fatalf("%s has extra key %s", lang, key)
 			}
 		}
+	}
+}
+
+// Every literal key the native UI asks for must exist in every dictionary:
+// a missing key would show a dotted identifier instead of a sentence.
+func TestNativeUIKeysExist(t *testing.T) {
+	langs := []string{"zh-CN", "en", "ja"}
+	dicts := map[string]map[string]string{}
+	for _, lang := range langs {
+		data, err := os.ReadFile(filepath.Join("i18n", lang+".json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var dict map[string]string
+		if err := json.Unmarshal(data, &dict); err != nil {
+			t.Fatal(err)
+		}
+		dicts[lang] = dict
+	}
+	files, err := filepath.Glob("ui_*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tKey := regexp.MustCompile(`T\(a\.lang,\s*"([^"]+)"`)
+	tpKey := regexp.MustCompile(`TP\(a\.lang,\s*"([^"]+)"`)
+	metaKey := regexp.MustCompile(`(?:labelKey|hintKey):\s*"([^"]+)"`)
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
+		text, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, re := range []*regexp.Regexp{tKey, metaKey} {
+			for _, m := range re.FindAllStringSubmatch(string(text), -1) {
+				for _, lang := range langs {
+					if _, ok := dicts[lang][m[1]]; !ok {
+						t.Errorf("%s: key %q is missing from %s.json", file, m[1], lang)
+					}
+				}
+			}
+		}
+		for _, m := range tpKey.FindAllStringSubmatch(string(text), -1) {
+			for _, suffix := range []string{".one", ".other"} {
+				for _, lang := range langs {
+					if _, ok := dicts[lang][m[1]+suffix]; !ok {
+						t.Errorf("%s: key %q is missing from %s.json", file, m[1]+suffix, lang)
+					}
+				}
+			}
+		}
+	}
+}
+
+func TestBackendTranslationMatchesChineseTemplates(t *testing.T) {
+	got := TB("en", "端口 8765 已被占用，请换一个端口")
+	if got == "端口 8765 已被占用，请换一个端口" {
+		t.Fatal("backend message was not translated")
+	}
+	if !strings.Contains(got, "8765") || !strings.Contains(got, "Port") {
+		t.Fatalf("unexpected English translation: %q", got)
+	}
+	if got := TB("en", "这个 profile 正在上传"); got != "This profile is uploading" {
+		t.Fatalf("exact backend message: %q", got)
 	}
 }

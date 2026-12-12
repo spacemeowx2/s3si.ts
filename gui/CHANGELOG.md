@@ -29,6 +29,24 @@
   screen: the last K/D and team panel stay for a configurable 15 seconds by
   default (0–60 s in the live layout card, 0 restores the old behaviour), and a
   new battle clears the hold immediately so stale stats never carry over.
+- Replace the React + Vite web frontend with MyGo's native UI. The main
+  window, profiles workspace, battle history, live overlay controls and every
+  dialog are now Go views drawn by MyGo: no React, no webview for the app
+  shell, no Vite build and no generated `S3SI` TypeScript client. The overlay
+  layout editor keeps a web view only for the real `overlay.html` preview,
+  whose edits go through one small Go bridge.
+- Keep 0.8's player-facing surfaces in the native shell: the status console
+  and overflow profile menu, the Battles tab with localized game data and
+  VS/Salmon Run detail, the diagnostics dialog, the ⌘K palette and shortcut
+  sheet, restored workspace/tab/profile navigation, and the macOS camera
+  permission note.
+- Native UI tests render the profiles, battles and live pages, switch tabs,
+  open every dialog, follow a status update and fuzz the views without
+  opening a window.
+- Port 0.9's player-facing additions to the native shell too: the LAN
+  companion card generates its QR offline from the selected private IPv4, the
+  status console shows the upload phase, counters and progress strip (also in
+  the sidebar), and the layout editor exposes the post-match hold seconds.
 
 ## 0.8.0
 

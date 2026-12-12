@@ -118,37 +118,14 @@ for (const weapon of weaponInfo) {
   };
 }
 
-const header = `// Generated from public Splatoon 3 data; do not edit by hand.
-// Regenerate with: cd gui && npm run generate:game-data
-//
-// Sources:
-// - Stages, rules, bosses: https://splatoon3.ink/data/locale/{zh-CN,en-US,ja-JP}.json
-//   keyed by SplatNet IDs (base64 of "VsStage-<n>" / "VsRule-<n>" / "CoopEnemy-<n>").
-// - Weapons: Leanny/splat3 WeaponInfoMain (v${version}) + CNzh/USen/JPja language
-//   files; the numeric SplatNet weapon id maps through the Japanese label/codename.
-//
-// Keys are the stable IDs found in exported battle JSON, so the UI can show
-// localized names even when the export was written in another language.
-// Unknown IDs fall back to the name stored in the export.
+const output = JSON.stringify({
+  stages,
+  rules,
+  bosses,
+  weapons,
+}, null, 1) + "\n";
 
-export type GameNames = {
-  zh: string;
-  en: string;
-  ja: string;
-};
-
-`;
-
-function block(name: string, value: Record<string, GameNames>): string {
-  return `export const ${name}: Record<string, GameNames> = ${
-    JSON.stringify(value, null, 2)
-  };\n\n`;
-}
-
-const output = header + block("STAGE_NAMES", stages) + block("RULE_NAMES", rules) +
-  block("BOSS_NAMES", bosses) + block("WEAPON_NAMES", weapons);
-
-const target = new URL("../src/profiles/gameData.ts", import.meta.url);
+const target = new URL("../game-data.json", import.meta.url);
 await Deno.writeTextFile(target, output);
 console.log(
   `Wrote ${target.pathname}: ${Object.keys(stages).length} stages, ${
