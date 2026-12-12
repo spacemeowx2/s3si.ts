@@ -11,7 +11,8 @@ capture / recording
   -> layout.ts          zero-cost HUD offset from the context model's `offset` head
   -> ocr.ts             timer, respawn, death banner, kill feed
   -> objective_score.ts ranked objective counters under the timer (my/enemy + penalties)
-  -> temporal.ts        causal 7-state HMM (bounded history) + 1-to-1 feed tracker
+  -> temporal.ts        deterministic screen FSM + battle sessions
+  -> kill_feed.ts       physical feed-card tracks + OCR label enrichment
   -> text.ts / names.ts shared text folding + victim identity clustering
   -> llm-name.ts        vision LLM: canonical name, verb, Chinese meaning
   -> team.ts            8-slot top-HUD / X-map icon ledger (team K/D, alive)
@@ -30,7 +31,7 @@ triggered by content and by the decoded state instead of running every frame:
 | context   | 10 Hz               | every frame                                                         |
 | timer     | 2 Hz + HUD onset    | `hud` context or cached value stale                                 |
 | death     | onset + 2 Hz        | large centre text block, 4-px luma signature changed or 0.5 s stale |
-| respawn   | 2 Hz while dead     | HMM dead posterior or visible banner                                |
+| respawn   | 2 Hz while dead     | FSM death evidence or visible banner                                |
 | kill feed | text change + 0.4 s | `hasKillfeedCandidate` text band                                    |
 | objective | 5 Hz                | readable battle timer + HUD; fixed counter bands                    |
 
@@ -71,12 +72,12 @@ at x≈816 in the real recordings, so it is read from x=800 instead of the Chine
 855 px column; the tight line box is not allowed to move it right again.
 
 Death evidence is language-specific. The Japanese `やられた!` banner sits
-outside the `DEATH` box, so its personal feed row is passed to the HMM as banner
+outside the `DEATH` box, so its personal feed row is passed to the FSM as banner
 evidence (teammate rows with `が` are excluded). The English `Splatted by ...!`
 banner is inside `DEATH` and is parsed there; PP-OCRv5 often drops the spaces
 (`Splattedbythe Rainmaker!`), and a first wrapped line of just `Splatted by` is
 already a personal death. English kill feeds contain no death rows. A 3.5 s
-death-start dedupe applies to every language: if the HMM re-enters `dead` after
+death-start dedupe applies to every language: if the FSM re-enters `dead` after
 a blink, the same death is not counted twice. Chinese keeps the old banner-only
 path.
 
@@ -299,7 +300,8 @@ match:
 - `detect/models/context_mnv3s_512.onnx` – screen context + top-HUD offset.
 - `recognition/models/ch_PP-OCRv5_rec_mobile_infer.onnx` – single multilingual
   OCR head, with `ppocrv5_dict.txt`; the game-font digit model is alongside.
-- `temporal/models/hmm.json` – transition/emission tables and feature grid.
+- `temporal/models/hmm.json` – offline Python reference model; the live path now
+  uses the deterministic FSM in `temporal.ts` and does not load it.
 - `models_b4/` – icon3_v2/maprow/realtime calibration for the 8-slot ledger. The
   ledger matched team truth exactly on m0810 (28/22) and m0643 (27/35); it is
   enabled by default in `server.ts` and opt-in via `--team` in `run_file.ts`.
@@ -341,16 +343,14 @@ for an unmanifested model. Never ship with it set.
 ## Checks
 
 ```sh
-deno test --allow-read --allow-ffi --allow-env video-analyzer/live_next/
-deno run --allow-read video-analyzer/live_next/temporal_check.ts
+deno test --allow-read --allow-ffi --allow-env video-analyzer/live_next/ video-analyzer/eval/
 deno run --allow-read --allow-run --allow-ffi --allow-env \
   video-analyzer/live_next/eval_lomo.ts --auto-layout
 deno run --allow-read --allow-run --allow-ffi video-analyzer/live_next/context_check.ts \
   --video "recordings/2026-11-29 07-04-37.mkv" --t 157
 deno run --allow-read --allow-run --allow-ffi video-analyzer/live_next/ocr_check.ts \
   --video "recordings/2026-11-29 07-04-37.mkv" --t 159
-deno run --allow-read video-analyzer/live_next/hmm_check.ts --obs <observations.jsonl>
 ```
 
-`temporal_check.ts` asserts the Deno HMM port reproduces the committed m1129
-Python reference: 1 session, 7 deaths, 12 feed kills.
+`live_next/temporal.test.ts` pins the FSM session/death boundaries and the
+physical feed-card lifecycle; `kill_feed.ts` owns counting and label refresh.

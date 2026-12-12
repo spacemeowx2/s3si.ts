@@ -1,5 +1,9 @@
 import { assertEquals } from "../../dev_deps.ts";
-import { detectFeedCards, FEED_CARD_PITCH } from "./feed_cards.ts";
+import {
+  cardSimilarity,
+  detectFeedCards,
+  FEED_CARD_PITCH,
+} from "./feed_cards.ts";
 
 /** Feed crop is 599x278 in the live path (KILLFEED, 1920x1080 space). */
 const W = 599;
@@ -45,12 +49,14 @@ function drawCard(
   y1: number,
   textStart: number,
   textEnd = 500,
+  step = 16,
+  width = 9,
 ): void {
   fill(frame, 18, y1, 530, y1 + 53, 36, 36, 36);
   fill(frame, 30, y1 + 12, 80, y1 + 42, 245, 245, 245); // white squid
   fill(frame, 84, y1 + 12, 128, y1 + 42, 240, 170, 40); // ink hand
-  for (let x = textStart; x + 9 <= textEnd; x += 16) {
-    fill(frame, x, y1 + 14, x + 9, y1 + 40, 250, 250, 250);
+  for (let x = textStart; x + width <= textEnd; x += step) {
+    fill(frame, x, y1 + 14, x + width, y1 + 40, 250, 250, 250);
   }
 }
 
@@ -75,7 +81,13 @@ Deno.test("detects one kill card and returns a dynamic text ROI", () => {
   assertEquals(card.textX1 <= 139, true);
   assertEquals(card.textX1 >= 125, true);
   assertEquals(card.textX2 >= 510, true);
-  assertEquals(card.hash !== 0, true);
+  assertEquals(card.fingerprint.patch.length, 64 * 8);
+  assertEquals(
+    Math.max(...card.fingerprint.patch) -
+        Math.min(...card.fingerprint.patch) >
+      0,
+    true,
+  );
 });
 
 Deno.test("short names still get the same icon-based ROI", () => {
@@ -88,6 +100,31 @@ Deno.test("short names still get the same icon-based ROI", () => {
   assertEquals(cards[0].textX1 <= 139, true);
 });
 
+Deno.test("the perceptual fingerprint survives a 17 px shift", () => {
+  const first = blank();
+  background(first);
+  drawCard(first, 199, 139);
+  const second = blank();
+  background(second);
+  drawCard(second, 216, 139);
+  const a = detect(first)[0];
+  const b = detect(second)[0];
+  assertEquals(cardSimilarity(a.fingerprint, b.fingerprint) >= 0.9, true);
+});
+
+Deno.test("a different victim's fingerprint is clearly different", () => {
+  const first = blank();
+  background(first);
+  drawCard(first, 199, 139, 500);
+  const second = blank();
+  background(second);
+  // A different name has a different glyph rhythm, not just a different start.
+  drawCard(second, 199, 139, 500, 11, 6);
+  const a = detect(first)[0];
+  const b = detect(second)[0];
+  assertEquals(cardSimilarity(a.fingerprint, b.fingerprint) < 0.5, true);
+});
+
 Deno.test("two stacked cards are two instances one pitch apart", () => {
   const frame = blank();
   background(frame);
@@ -96,6 +133,27 @@ Deno.test("two stacked cards are two instances one pitch apart", () => {
   const cards = detect(frame);
   assertEquals(cards.length, 2);
   assertEquals(Math.round(cards[1].yc - cards[0].yc), FEED_CARD_PITCH);
+});
+
+Deno.test("a capsule without the icon block is rejected", () => {
+  const frame = blank();
+  background(frame);
+  // Dark capsule + bright text, but no squid/hand icon ink at all.
+  fill(frame, 18, 199, 530, 252, 36, 36, 36);
+  for (let x = 139; x + 9 <= 500; x += 16) {
+    fill(frame, x, 213, x + 9, 239, 250, 250, 250);
+  }
+  assertEquals(detect(frame).length, 0);
+});
+
+Deno.test("a full-width dark background band is rejected", () => {
+  const frame = blank();
+  background(frame);
+  fill(frame, 0, 199, W, 252, 36, 36, 36);
+  for (let x = 139; x + 9 <= 500; x += 16) {
+    fill(frame, x, 213, x + 9, 239, 250, 250, 250);
+  }
+  assertEquals(detect(frame).length, 0);
 });
 
 Deno.test("the X-map 开始地点 capsule is not a kill card", () => {

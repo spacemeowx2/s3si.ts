@@ -6,6 +6,7 @@ import {
   detectUiLang,
   hasFeedCandidate,
   hasKillfeedCandidate,
+  isCountedFeedRow,
   isPersonalDeath,
   KILLFEED_TEXT_LOCALIZED_X1,
   killfeedTextStart,
@@ -75,7 +76,7 @@ Deno.test("hasFeedCandidate keeps the shell-less death-row fallback", () => {
     textX1: 0,
     textX2: 1,
     yc: 0,
-    hash: 1,
+    fingerprint: { patch: new Float32Array(32 * 8) },
   };
   assertEquals(hasFeedCandidate(feedCrop(() => [0, 0, 0]), [card]), true);
 });
@@ -91,6 +92,22 @@ Deno.test("adaptivePad picks the measured pad per text height", () => {
   // Large judgement splash text (>= 56 px) needs 3 px.
   assertEquals(adaptivePad(56), 3);
   assertEquals(adaptivePad(60), 3);
+});
+
+Deno.test("a non-personal death feed row cannot open a death episode", () => {
+  // A teammate death row in the Japanese feed is not personal evidence.
+  assertEquals(
+    isCountedFeedRow("death", "みかた が てき に やられた!", "ja"),
+    false,
+  );
+  // The personal row is the Japanese death evidence.
+  assertEquals(isCountedFeedRow("death", "やられた!", "ja"), true);
+  // English/Chinese deaths are parsed in the centre DEATH box, not the feed.
+  assertEquals(isCountedFeedRow("death", "Splatted by X!", "en"), false);
+  assertEquals(isCountedFeedRow("death", "被击倒", "zh-Hans"), false);
+  // Kill/assist rows always count.
+  assertEquals(isCountedFeedRow("kill", "击倒了X", "zh-Hans"), true);
+  assertEquals(isCountedFeedRow("assist", "助攻", "zh-Hans"), true);
 });
 
 Deno.test("marker recognises simplified and traditional kill markers", () => {

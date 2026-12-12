@@ -28,6 +28,11 @@ export type FeedCardFrame = {
   readonly height: number;
 };
 
+export type CardFingerprint = {
+  /** 8 rows x 64 columns of text ink, relative to the capsule text area. */
+  patch: Float32Array;
+};
+
 export type FeedCard = {
   /** Capsule bounds inside the feed crop. */
   x1: number;
@@ -42,14 +47,18 @@ export type FeedCard = {
   textX2: number;
   /** Vertical centre, used to track a card across frames. */
   yc: number;
-  /** Bright-pixel signature of the text line, stable across frames. */
-  hash: number;
+  /** Relative perceptual signature of the text line. */
+  fingerprint: CardFingerprint;
 };
 
 /** The capsule fill is near-black in every stage; 80 keeps compression noise out. */
 const DARK_LUMA = 80;
+/** A real icon block spans the white squid and the ink hand (~98 px). */
+const MIN_ICON_RUN = 40;
 /** A kill capsule is ~512 px wide; the map's 开始地点 label is only ~263. */
 const MIN_CARD_RUN = 380;
+/** A full-width dark background run is not a capsule. */
+const MAX_CARD_RUN = 560;
 /** The capsule's left edge sits near the crop edge; allow the rounded corner. */
 const LEFT_EDGE = 120;
 const CARD_H_MIN = 42;
@@ -67,6 +76,128 @@ const MIN_TEXT_PIXELS = 40;
 
 /** Vertical distance between two stacked notification cards, in px. */
 export const FEED_CARD_PITCH = 65;
+/** Perceptual threshold for "same physical text line" (normalized cosine). */
+export const CARD_SIMILARITY_MIN = 0.55;
+/**
+ * The capsule fill is translucent, so raw luma carries the moving game scene
+ * behind the toast.  The banner text is white; only ink above this floor
+ * identifies the card.  Subtracting the floor keeps anti-aliased glyph edges.
+ */
+const TEXT_INK_LUMA = 220;
+const GRID_W = 64;
+const GRID_H = 8;
+/** The capsule is a fixed UI size; sample a fixed window, not the detected box. */
+const PRINT_W = 240;
+const PRINT_H = 52;
+/** Alignment search for detector jitter (one grid cell horizontally). */
+const SHIFT_X = 2;
+const SHIFT_Y = 1;
+
+/**
+ * Downsample the ink inside a fixed capsule window into a 64x8 patch.  The
+ * card-relative grid removes detector position and the ink floor removes the
+ * background scene, so two frames of one capsule stay close while two
+ * different victim names (or a different banner) diverge.
+ */
+function cardFingerprint(
+  frame: FeedCardFrame,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): CardFingerprint {
+  const patch = new Float32Array(GRID_W * GRID_H);
+  const width = Math.max(1, x2 - x1);
+  const height = Math.max(1, y2 - y1);
+  for (let gy = 0; gy < GRID_H; gy++) {
+    const sy1 = y1 + Math.floor((gy * height) / GRID_H);
+    const sy2 = y1 + Math.floor(((gy + 1) * height) / GRID_H);
+    for (let gx = 0; gx < GRID_W; gx++) {
+      const sx1 = x1 + Math.floor((gx * width) / GRID_W);
+      const sx2 = x1 + Math.floor(((gx + 1) * width) / GRID_W);
+      let sum = 0;
+      let count = 0;
+      for (let y = sy1; y < sy2; y++) {
+        for (let x = sx1; x < sx2; x++) {
+          sum += Math.max(0, lumaAt(frame, x, y) - TEXT_INK_LUMA);
+          count++;
+        }
+      }
+      patch[gy * GRID_W + gx] = count ? sum / count : 0;
+    }
+  }
+  return { patch };
+}
+
+/**
+ * Zero-mean normalized cross-correlation (NCC) of two ink patches, maximised
+ * over a small translation.  The detector's capsule edge jitters by a pixel or
+ * two, which would otherwise decorrelate the thin glyph strokes; a real text
+ * change still stays far below the capsule threshold.
+ */
+export function cardSimilarity(
+  a: CardFingerprint,
+  b: CardFingerprint,
+): number {
+  if (
+    a.patch.length !== GRID_W * GRID_H ||
+    b.patch.length !== GRID_W * GRID_H
+  ) {
+    return ncc(a.patch, b.patch, 0, 0);
+  }
+  let best = -1;
+  for (let dy = -SHIFT_Y; dy <= SHIFT_Y; dy++) {
+    for (let dx = -SHIFT_X; dx <= SHIFT_X; dx++) {
+      best = Math.max(best, ncc(a.patch, b.patch, dx, dy));
+    }
+  }
+  return best;
+}
+
+function ncc(
+  a: ArrayLike<number>,
+  b: ArrayLike<number>,
+  dx: number,
+  dy: number,
+): number {
+  let meanA = 0;
+  let meanB = 0;
+  let count = 0;
+  for (let gy = 0; gy < GRID_H; gy++) {
+    const by = gy + dy;
+    if (by < 0 || by >= GRID_H) continue;
+    for (let gx = 0; gx < GRID_W; gx++) {
+      const bx = gx + dx;
+      if (bx < 0 || bx >= GRID_W) continue;
+      meanA += a[gy * GRID_W + gx] ?? 0;
+      meanB += b[by * GRID_W + bx] ?? 0;
+      count++;
+    }
+  }
+  if (!count) return 0;
+  meanA /= count;
+  meanB /= count;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let gy = 0; gy < GRID_H; gy++) {
+    const by = gy + dy;
+    if (by < 0 || by >= GRID_H) continue;
+    for (let gx = 0; gx < GRID_W; gx++) {
+      const bx = gx + dx;
+      if (bx < 0 || bx >= GRID_W) continue;
+      const left = (a[gy * GRID_W + gx] ?? 0) - meanA;
+      const right = (b[by * GRID_W + bx] ?? 0) - meanB;
+      dot += left * right;
+      normA += left * left;
+      normB += right * right;
+    }
+  }
+  if (normA === 0 || normB === 0) {
+    return normA === normB ? 1 : 0;
+  }
+  return Math.max(-1, Math.min(1, dot / Math.sqrt(normA * normB)));
+}
 
 type RowRun = { x1: number; x2: number } | null;
 
@@ -122,6 +253,22 @@ function inkColumn(
   return count;
 }
 
+/** First column carrying text ink; the name starts here and is left-aligned. */
+function textLeftEdge(
+  frame: FeedCardFrame,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  for (let x = x1; x < x2; x++) {
+    for (let y = y1; y < y2; y++) {
+      if (lumaAt(frame, x, y) > TEXT_INK_LUMA) return x;
+    }
+  }
+  return x1;
+}
+
 /** Bright text pixels inside a rect; used to reject a solid dark block. */
 function brightPixels(
   frame: FeedCardFrame,
@@ -137,26 +284,6 @@ function brightPixels(
     }
   }
   return count;
-}
-
-/** FNV-1a over the card's bright text pixels, sampled every 2 px. */
-function cardHash(
-  frame: FeedCardFrame,
-  x1: number,
-  y1: number,
-  x2: number,
-  y2: number,
-): number {
-  let hash = 2166136261;
-  for (let y = y1; y < y2; y += 2) {
-    for (let x = x1; x < x2; x += 2) {
-      if (lumaAt(frame, x, y) >= 205) {
-        hash ^= ((x << 9) | y) >>> 0;
-        hash = Math.imul(hash, 16777619) >>> 0;
-      }
-    }
-  }
-  return hash >>> 0;
 }
 
 /**
@@ -200,6 +327,11 @@ function detectCards(frame: FeedCardFrame): FeedCard[] {
       if (run) x1 = Math.min(x1, run.x1);
     }
     const x2 = Math.max(top.x2, runs[bottom]!.x2);
+    if (x2 - x1 > MAX_CARD_RUN) continue;
+    // A real capsule ends well inside the crop.  The special-weapon prompt
+    // ("press 2R") is a jagged capsule that reaches the crop edge and would
+    // otherwise be tracked as a second kill card.
+    if (x2 >= frame.width - 8) continue;
     const cardH = bottom - y + 1;
     if (cardH < CARD_H_MIN) continue;
 
@@ -223,6 +355,9 @@ function detectCards(frame: FeedCardFrame): FeedCard[] {
         iconX2 = x;
       }
     }
+    // A real Splatoon capsule always has the squid/hand icon block.  A dark
+    // background band without it is not a notification card.
+    if (iconX1 < 0 || iconX2 - iconX1 < MIN_ICON_RUN) continue;
 
     const textX1 = iconX2 >= x1 + 100
       ? Math.min(iconX2 + 2, x1 + TEXT_FALLBACK)
@@ -234,10 +369,25 @@ function detectCards(frame: FeedCardFrame): FeedCard[] {
     // Two detections closer than a card height are the same capsule.
     if (cards.some((card) => Math.abs(card.yc - yc) < CARD_H_MIN)) continue;
 
-    // Hash a fixed card-relative window, not the detected ROI: the right edge
-    // of a capsule over a dark background is ambiguous, and a ROI that moves
-    // frame to frame would make the same card hash differently.
-    const base = Math.round(x1 / 8) * 8;
+    // The identity patch is anchored at the first ink column of the text line.
+    // The victim name is the only part that differs between two kills; the
+    // shared "splatted ...!" suffix would otherwise dominate the correlation.
+    // The icon's right edge is stable, unlike x1/x2/textX1 which jitter with
+    // the rounded corner and overlapping banners.
+    const inkX1 = textLeftEdge(
+      frame,
+      Math.max(0, iconX2 + 2),
+      y + 8,
+      textX2,
+      bottom - 6,
+    );
+    const printX1 = Math.max(
+      0,
+      Math.min(inkX1 - 2, frame.width - PRINT_W - 1),
+    );
+    const printX2 = printX1 + PRINT_W;
+    const printY1 = Math.max(0, y - 1);
+    const printY2 = Math.min(printY1 + PRINT_H, frame.height - 1);
     cards.push({
       x1,
       y1: y,
@@ -248,7 +398,13 @@ function detectCards(frame: FeedCardFrame): FeedCard[] {
       textX1,
       textX2,
       yc,
-      hash: cardHash(frame, base + 120, y + 10, base + 500, bottom - 8),
+      fingerprint: cardFingerprint(
+        frame,
+        printX1,
+        printY1,
+        printX2,
+        printY2,
+      ),
     });
   }
   cards.sort((a, b) => a.y1 - b.y1);
