@@ -105,7 +105,16 @@ const safeSlug = (value) =>
   String(value).replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "");
 
 function compactMarkdown(
-  { number, headRef, head, mainSha, report, reportPath, mediaRoot },
+  {
+    number,
+    headRef,
+    head,
+    mainSha,
+    report,
+    reportPath,
+    mediaRoot,
+    smoke,
+  },
 ) {
   const clips = report.clips ?? [];
   const counts = {};
@@ -122,7 +131,10 @@ function compactMarkdown(
       kad(clip.truth)
     } | ${kad(clip.main)} | ${kad(clip.current)} | ${clip.current?.ms ?? "—"} |`
   );
-  const status = (counts.missing_local_media ?? 0) === clips.length
+  const smokeFailed = smoke?.report?.verdict === "fail";
+  const status = smokeFailed
+    ? "smoke_5clip_failed"
+    : (counts.missing_local_media ?? 0) === clips.length
     ? "missing_local_media"
     : report.verdict;
   const isPr = Number.isInteger(number);
@@ -169,6 +181,33 @@ function compactMarkdown(
       "",
     );
   }
+  if (smoke?.report) {
+    const smokeClips = smoke.report.clips ?? [];
+    const smokeRows = smokeClips.map((clip) =>
+      `| \`${clip.id}\` | ${clip.kills ?? "—"}/${clip.truth?.kills ?? "—"} | ${
+        clip.deaths ?? "—"
+      }/${clip.truth?.deaths ?? "—"} | ${clip.sessions ?? "—"} | ${
+        (clip.anomalies ?? []).length || "—"
+      } | ${clip.ms_per_frame ?? "—"} |`
+    );
+    lines.push(
+      "",
+      "### Five-clip smoke preflight",
+      "",
+      `Verdict \`${smoke.report.verdict}\` · ${smoke.report.fps ?? "?"} fps`,
+      "",
+      ...(smokeRows.length
+        ? [
+          "| clip | K/truth | D/truth | sessions | anomalies | ms/frame |",
+          "| --- | --- | --- | --- | --- | --- |",
+          ...smokeRows,
+          "",
+        ]
+        : []),
+      ...(smoke.report.reasons ?? []).map((reason) => `- ${reason}`),
+      "",
+    );
+  }
   const perf = report.perf ?? {};
   lines.push(
     `**Perf** base ${perf.main_ms ?? "—"} · head ${
@@ -195,6 +234,7 @@ const definition = T3.workflow("live-next-golden-ab", {
     headRef: Schema.optional(Schema.String),
     dryRun: Schema.optional(Schema.Boolean),
     force: Schema.optional(Schema.Boolean),
+    skipSmoke: Schema.optional(Schema.Boolean),
     harnessDir: Schema.optional(Schema.String),
     reportPath: Schema.optional(Schema.String),
   }),
@@ -509,81 +549,179 @@ const definition = T3.workflow("live-next-golden-ab", {
       }
     }
 
-    const evaluated = yield* T3.step.try(
-      "golden-gate",
-      {
-        returns: Schema.Json,
-        retry: { times: 0 },
-      },
-      Effect.gen(function* () {
-        if (input.reportPath && existsSync(input.reportPath)) {
+    yield* Effect.tryPromise({
+      try: () => mkdir(outDir, { recursive: true }),
+      catch: (error) => new Error(`mkdir ${outDir}: ${error}`),
+    });
+
+    // Adopting an existing report is a comment-only path: do not spend the
+    // smoke/AB budget again, and never let the smoke gate hide that report.
+    const adoptReport = Boolean(
+      input.reportPath && existsSync(input.reportPath),
+    );
+    // Fast-fail stage: five fixed clips before the 13-clip AB budget. This is
+    // sequential inside smoke_5clip.ts (no concurrent ONNX/ffmpeg processes).
+    const smokeStep = !adoptReport && !input.skipSmoke && mediaRoot &&
+        existsSync(`${prepared.headDir}/video-analyzer/eval/smoke_5clip.ts`)
+      ? yield* T3.step.try(
+        "smoke-5clip",
+        {
+          returns: Schema.Json,
+          retry: { times: 0 },
+        },
+        Effect.gen(function* () {
+          const smokeDir = `${outDir}/smoke`;
+          const executed = yield* run(DENO, [
+            "run",
+            "-A",
+            "video-analyzer/eval/smoke_5clip.ts",
+            "--media-root",
+            mediaRoot,
+            "--fps",
+            "10",
+            "--json",
+            "--out",
+            smokeDir,
+          ], {
+            cwd: prepared.headDir,
+            timeout: 30 * 60_000,
+            env: { S3SI_GOLDEN_MEDIA_ROOT: mediaRoot },
+          }).pipe(Effect.result);
+          const reportPath = `${smokeDir}/smoke_5clip.json`;
+          if (!existsSync(reportPath)) {
+            return yield* Effect.fail(
+              executed._tag === "Failure"
+                ? executed.failure
+                : new Error("smoke gate wrote no report"),
+            );
+          }
           const report = JSON.parse(
             yield* Effect.tryPromise({
-              try: () => readFile(input.reportPath, "utf8"),
-              catch: (error) =>
-                new Error(`read adopted report ${input.reportPath}: ${error}`),
+              try: () => readFile(reportPath, "utf8"),
+              catch: (error) => new Error(`smoke report unreadable: ${error}`),
             }),
           );
+          const stderr = executed._tag === "Success"
+            ? executed.success.stderr
+            : String(executed.failure);
           return {
             report,
-            reportPath: input.reportPath,
-            stdoutTail: "adopted an existing report",
-            stderrTail: "",
+            reportPath,
+            stderrTail: stderr.split("\n").slice(-4).join("\n"),
           };
-        }
-        yield* Effect.tryPromise({
-          try: () => mkdir(outDir, { recursive: true }),
-          catch: (error) => new Error(`mkdir ${outDir}: ${error}`),
-        });
-        const executed = yield* run(DENO, [
-          "run",
-          "-A",
-          "video-analyzer/eval/golden_gate.ts",
-          "--main-dir",
-          prepared.baseDir,
-          "--out",
-          outDir,
-          "--max-ms-per-frame",
-          "140",
-        ], {
-          cwd: prepared.headDir,
-          timeout: 3 * 60 * 60_000,
-          env: mediaRoot
-            ? {
-              S3SI_GOLDEN_MEDIA_ROOT: mediaRoot,
-              S3SI_GOLDEN_MEDIA_DIR: mediaRoot,
-              S3SI_GOLDEN_MANIFEST: `${mediaRoot}/golden_clips.json`,
-            }
-            : {},
-        }).pipe(Effect.result);
-        const reportPath = `${outDir}/golden_gate.json`;
-        if (!existsSync(reportPath)) {
-          return yield* Effect.fail(
-            executed._tag === "Failure"
-              ? executed.failure
-              : new Error("golden gate wrote no report"),
-          );
-        }
-        const report = JSON.parse(
+        }),
+      )
+      : null;
+    const smokeFailed = smokeStep !== null &&
+      (smokeStep.outcome !== "done" ||
+        smokeStep.value.report.verdict !== "pass");
+    const smoke = smokeStep === null
+      ? null
+      : smokeStep.outcome === "done"
+      ? smokeStep.value
+      : {
+        report: {
+          verdict: "fail",
+          fps: null,
+          clips: [],
+          reasons: [`smoke gate run_error: ${String(smokeStep.reason)}`],
+        },
+        reportPath: `${outDir}/smoke/smoke_5clip.json`,
+        stderrTail: "",
+      };
+
+    const evaluated = smokeFailed
+      ? {
+        outcome: "done",
+        value: {
+          report: {
+            verdict: "fail",
+            clips: [],
+            perf: { pass: false },
+            reasons: smoke.report.reasons,
+          },
+          reportPath: smoke.reportPath,
+          stdoutTail: "skipped the 13-clip AB run after a smoke failure",
+          stderrTail: smoke.stderrTail,
+        },
+      }
+      : yield* T3.step.try(
+        "golden-gate",
+        {
+          returns: Schema.Json,
+          retry: { times: 0 },
+        },
+        Effect.gen(function* () {
+          if (input.reportPath && existsSync(input.reportPath)) {
+            const report = JSON.parse(
+              yield* Effect.tryPromise({
+                try: () => readFile(input.reportPath, "utf8"),
+                catch: (error) =>
+                  new Error(
+                    `read adopted report ${input.reportPath}: ${error}`,
+                  ),
+              }),
+            );
+            return {
+              report,
+              reportPath: input.reportPath,
+              stdoutTail: "adopted an existing report",
+              stderrTail: "",
+            };
+          }
           yield* Effect.tryPromise({
-            try: () => readFile(reportPath, "utf8"),
-            catch: (error) => new Error(`golden report unreadable: ${error}`),
-          }),
-        );
-        const stdout = executed._tag === "Success"
-          ? executed.success.stdout
-          : "";
-        const stderr = executed._tag === "Success"
-          ? executed.success.stderr
-          : String(executed.failure);
-        return {
-          report,
-          reportPath,
-          stdoutTail: stdout.split("\n").slice(-4).join("\n"),
-          stderrTail: stderr.split("\n").slice(-4).join("\n"),
-        };
-      }),
-    );
+            try: () => mkdir(outDir, { recursive: true }),
+            catch: (error) => new Error(`mkdir ${outDir}: ${error}`),
+          });
+          const executed = yield* run(DENO, [
+            "run",
+            "-A",
+            "video-analyzer/eval/golden_gate.ts",
+            "--main-dir",
+            prepared.baseDir,
+            "--out",
+            outDir,
+            "--max-ms-per-frame",
+            "140",
+          ], {
+            cwd: prepared.headDir,
+            timeout: 3 * 60 * 60_000,
+            env: mediaRoot
+              ? {
+                S3SI_GOLDEN_MEDIA_ROOT: mediaRoot,
+                S3SI_GOLDEN_MEDIA_DIR: mediaRoot,
+                S3SI_GOLDEN_MANIFEST: `${mediaRoot}/golden_clips.json`,
+              }
+              : {},
+          }).pipe(Effect.result);
+          const reportPath = `${outDir}/golden_gate.json`;
+          if (!existsSync(reportPath)) {
+            return yield* Effect.fail(
+              executed._tag === "Failure"
+                ? executed.failure
+                : new Error("golden gate wrote no report"),
+            );
+          }
+          const report = JSON.parse(
+            yield* Effect.tryPromise({
+              try: () => readFile(reportPath, "utf8"),
+              catch: (error) => new Error(`golden report unreadable: ${error}`),
+            }),
+          );
+          const stdout = executed._tag === "Success"
+            ? executed.success.stdout
+            : "";
+          const stderr = executed._tag === "Success"
+            ? executed.success.stderr
+            : String(executed.failure);
+          return {
+            report,
+            reportPath,
+            stdoutTail: stdout.split("\n").slice(-4).join("\n"),
+            stderrTail: stderr.split("\n").slice(-4).join("\n"),
+          };
+        }),
+      );
 
     if (evaluated.outcome !== "done") {
       syncModelCache([prepared.headDir, prepared.baseDir]);
@@ -607,6 +745,7 @@ const definition = T3.workflow("live-next-golden-ab", {
       report: evaluated.value.report,
       reportPath: evaluated.value.reportPath,
       mediaRoot,
+      smoke,
     });
 
     let posted = null;
@@ -707,6 +846,9 @@ const definition = T3.workflow("live-next-golden-ab", {
       headSha: prepared.headSha,
       headMatches: prepared.headMatches,
       mediaRoot,
+      smokeSkipped: smokeStep === null,
+      smokeVerdict: smoke?.report.verdict ?? null,
+      smokeReportPath: smoke?.reportPath ?? null,
       reportPath: evaluated.value.reportPath,
       reportMarkdownPath,
       posted: dryRun ? { dryRun: true } : posted,

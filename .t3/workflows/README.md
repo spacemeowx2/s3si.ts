@@ -97,8 +97,15 @@ t3 workflow start live-next-golden-ab \
 ```
 
 It checks out the base and head into throwaway worktrees under
-`/Volumes/SSD/t3-workflows`, runs the merged
-`video-analyzer/eval/golden_gate.ts`, and either:
+`/Volumes/SSD/t3-workflows`. Before the 13-clip AB run it executes the five-clip
+`video-analyzer/eval/smoke_5clip.ts` preflight (`jp1`, `08-14`, `12-06`,
+`11-43`, `en1`, sequential at 10 fps). A failing smoke gate stops the run and
+reports `smoke_5clip_failed`, so an obviously regressed head never spends the
+~30 minute AB budget. Pass `{"skipSmoke":true}` only to bypass that preflight
+deliberately.
+
+After the preflight it runs the merged `video-analyzer/eval/golden_gate.ts`, and
+either:
 
 - release mode: writes a Markdown report under
   `/Volumes/SSD/t3-workflows/reports/`; or
