@@ -1,6 +1,10 @@
 import { basename } from "node:path";
 import type { FeatureMap } from "./types.ts";
 import { mapChangedFilesToFeatures } from "./worktree.ts";
+import {
+  summarizeTestWeakening,
+  type TestWeakeningReport,
+} from "./test-weakening.ts";
 
 export type CheckState =
   | "pass"
@@ -63,6 +67,12 @@ export interface RiskInput {
   performance: PerformanceEvidence;
   uiGate?: UiGateState;
   knownIssues?: string[];
+  /**
+   * Test-Weakening Guard findings for `origin/main...HEAD`.  Any finding is a
+   * manual-review signal: deleting an assertion or shrinking a stimulus makes
+   * a green suite less meaningful, so it can never be Tier 1.
+   */
+  testWeakening?: TestWeakeningReport;
 }
 
 export interface RiskAssessment {
@@ -421,6 +431,18 @@ export function classifyRisk(input: RiskInput): RiskAssessment {
 
   for (const issue of input.knownIssues ?? []) {
     if (issue.trim()) reasons.push(`Known issue: ${issue.trim()}`);
+  }
+
+  const weakening = input.testWeakening;
+  if (weakening && weakening.findings.length > 0) {
+    const examples = weakening.findings.slice(0, 3).map((finding) =>
+      finding.message
+    );
+    reasons.push(
+      `Test weakening: ${summarizeTestWeakening(weakening)} — ${
+        examples.join("; ")
+      }${weakening.findings.length > 3 ? "; …" : ""}`,
+    );
   }
 
   const allChecksGreen = CHECK_LABELS.every(([key]) =>

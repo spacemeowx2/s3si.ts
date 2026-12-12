@@ -8,6 +8,7 @@
 
 import * as ort from "onnxruntime-node";
 import { detectFeedCards, type FeedCard } from "./feed_cards.ts";
+import { KILLFEED } from "./feed_geometry.ts";
 import { editDistance, normalizeName } from "./text.ts";
 
 export type Box = { x1: number; y1: number; x2: number; y2: number };
@@ -41,7 +42,7 @@ export function parseUiLangOption(
 export const TIMER: Box = { x1: 878, y1: 34, x2: 1048, y2: 104 };
 export const RESPAWN: Box = { x1: 1570, y1: 952, x2: 1905, y2: 1042 };
 export const DEATH: Box = { x1: 745, y1: 285, x2: 1175, y2: 515 };
-export const KILLFEED: Box = { x1: 686, y1: 790, x2: 1285, y2: 1068 };
+export { KILLFEED };
 export const KILLFEED_TEXT: Box = { x1: 855, y1: 790, x2: 1285, y2: 1068 };
 /**
  * Localized (ja/en) feed text starts at x≈816 in the real 1920x1080

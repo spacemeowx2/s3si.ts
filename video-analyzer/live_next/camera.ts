@@ -24,8 +24,10 @@
 
 import type { LayoutOffset } from "./layout.ts";
 import { CaptureDropCounter, DSHOW_DROP } from "./capture_drops.ts";
+import { FEED_H, FEED_W, KILLFEED } from "./feed_geometry.ts";
 import { Crop } from "./ocr.ts";
 import { OBJECTIVE_BOX, objectiveCropSize } from "./objective_score.ts";
+export { FEED_H, FEED_W } from "./feed_geometry.ts";
 
 export const CTX_W = 512;
 export const CTX_H = 288;
@@ -35,10 +37,6 @@ export const RESPAWN_W = 335;
 export const RESPAWN_H = 90;
 export const DEATH_W = 430;
 export const DEATH_H = 230;
-export const FEED_W = 599;
-// Four feed cards.  Card pitch is ~60 px; a quad kill stacks four of them.
-// The old 92/128 px crops only held one/two cards and sliced the rest.
-export const FEED_H = 278;
 export const TOP_W = 560;
 export const TOP_H = 60;
 /**
@@ -348,7 +346,8 @@ export function cameraFilterGraph(
       pad(RESPAWN_W, RESPAWN_H, "re"),
       `[de]${crop(DEATH_W, DEATH_H, 745, 285)},` +
       pad(DEATH_W, DEATH_H, "de"),
-      `[fe]${crop(FEED_W, FEED_H, 686, 790)},` + pad(FEED_W, FEED_H, "fe"),
+      `[fe]${crop(FEED_W, FEED_H, KILLFEED.x1, KILLFEED.y1)},` +
+      pad(FEED_W, FEED_H, "fe"),
       `[to]${topStrip()},scale=${TOP_W}:${TOP_H},` +
       pad(TOP_W, TOP_H, "to"),
       ...(includeHi ? [hiChain()] : []),
@@ -375,7 +374,8 @@ export function cameraFilterGraph(
     pad(RESPAWN_W, RESPAWN_H, "re"),
     `[de]${crop(DEATH_W, DEATH_H, 745, 285)},` +
     pad(DEATH_W, DEATH_H, "de"),
-    `[fe]${crop(FEED_W, FEED_H, 686, 790)},` + pad(FEED_W, FEED_H, "fe"),
+    `[fe]${crop(FEED_W, FEED_H, KILLFEED.x1, KILLFEED.y1)},` +
+    pad(FEED_W, FEED_H, "fe"),
     `[to]${topStrip()},scale=${TOP_W}:${TOP_H},` +
     pad(TOP_W, TOP_H, "to"),
     `[ma]scale=${MAP_W}:${MAP_H},` + pad(MAP_W, MAP_H, "ma"),

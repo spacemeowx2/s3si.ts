@@ -1,12 +1,13 @@
 {
   "nodeModulesDir": "auto",
   "tasks": {
-    "check": "deno check s3si.ts video-analyzer/eval/train_audit_gate.ts video-analyzer/eval/truth_schema.ts video-analyzer/eval/eval_report.ts video-analyzer/eval/eval_report_gate.ts video-analyzer/live_next/model_manifest.ts video-analyzer/live_next/two_stage_gate.ts",
+    "check": "deno check s3si.ts video-analyzer/eval/train_audit_gate.ts video-analyzer/eval/truth_schema.ts video-analyzer/eval/eval_report.ts video-analyzer/eval/eval_report_gate.ts video-analyzer/live_next/model_manifest.ts video-analyzer/live_next/two_stage_gate.ts video-analyzer/live_next/trace_format.ts video-analyzer/live_next/live_trace.ts video-analyzer/live_next/feed_geometry.ts",
     "fmt": "deno fmt",
     "fmt:check": "deno fmt --check",
     "lint": "deno lint",
     "run": "deno run -A",
     "live": "deno task --cwd video-analyzer live",
+    "live:trace": "deno run --allow-read --allow-run --allow-env video-analyzer/live_next/live_trace.ts",
     "gen": "deno run -A ./scripts/update-constant.ts",
     "accept": "deno run -A ./verify/cli.ts",
     "verify:static": "deno run -A ./verify/cli.ts static",

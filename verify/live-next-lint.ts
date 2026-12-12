@@ -25,6 +25,13 @@ const LEGACY_PIXELS: Array<[file: string, prefix: string]> = [
   ["video-analyzer/live_next/ocr.ts", "export const KILLFEED"],
 ];
 const LEGACY_VERBS = new Set(["倒了", "到了", "击了"]);
+/**
+ * The single module that *defines* the nominal crop geometry. It is exempt by
+ * design: every other file must derive from it instead of repeating numbers.
+ */
+const GEOMETRY_FILES = new Set([
+  "video-analyzer/live_next/feed_geometry.ts",
+]);
 const stripComments = (source: string) =>
   source.replaceAll(/\/\*[\s\S]*?\*\//g, (m) => m.replaceAll(/[^\n]/g, " "))
     .replaceAll(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
@@ -94,6 +101,7 @@ export async function checkLiveNextGuardrails(
   for (const file of await files(dir)) {
     if (file.endsWith(".test.ts")) continue;
     const rel = relative(resolve(root), file).replaceAll("\\", "/");
+    if (GEOMETRY_FILES.has(rel)) continue;
     const source = stripComments(await Deno.readTextFile(file));
     source.split("\n").forEach((line, index) => {
       if (!PIXEL.test(line)) return;

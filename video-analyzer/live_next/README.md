@@ -193,6 +193,14 @@ deno run -A video-analyzer/live_next/objective_check.ts \
 ## Commands
 
 ```sh
+# 10-second per-frame kill-feed trace: no ONNX model, no OCR
+# columns: t, y1/y2/yc, x1/x2/textX1, sim, track, event
+# events:  appear / same / shift_up / reappear / vanish
+# `reappear` is the duplicate-count suspect: the same physical capsule was
+# re-counted after a gap. Use a 2-4 s window around the incident.
+deno task live:trace --video "recordings/2026-12-09 13-19-25.mkv" \
+  --range 294..297
+
 # offline replay, writes events and observations
 deno run --allow-read --allow-run --allow-write --allow-ffi \
   video-analyzer/live_next/run_file.ts \
