@@ -1,7 +1,7 @@
 {
   "nodeModulesDir": "auto",
   "tasks": {
-    "check": "deno check s3si.ts video-analyzer/eval/train_audit_gate.ts video-analyzer/eval/truth_schema.ts video-analyzer/eval/eval_report.ts video-analyzer/eval/eval_report_gate.ts video-analyzer/live_next/model_manifest.ts video-analyzer/live_next/two_stage_gate.ts video-analyzer/live_next/trace_format.ts video-analyzer/live_next/live_trace.ts video-analyzer/live_next/feed_geometry.ts",
+    "check": "deno check s3si.ts video-analyzer/eval/train_audit_gate.ts video-analyzer/eval/truth_schema.ts video-analyzer/eval/eval_report.ts video-analyzer/eval/eval_report_gate.ts video-analyzer/eval/golden_gate.ts video-analyzer/eval/smoke_5clip.ts video-analyzer/live_next/model_manifest.ts video-analyzer/live_next/two_stage_gate.ts video-analyzer/live_next/trace_format.ts video-analyzer/live_next/live_trace.ts video-analyzer/live_next/feed_geometry.ts",
     "fmt": "deno fmt",
     "fmt:check": "deno fmt --check",
     "lint": "deno lint",
@@ -13,6 +13,7 @@
     "verify:static": "deno run -A ./verify/cli.ts static",
     "verify:live-lint": "deno run -A ./verify/live-next-lint.ts",
     "golden": "deno run -A ./video-analyzer/eval/golden_gate.ts",
+    "eval:smoke-5clip": "deno run -A ./video-analyzer/eval/smoke_5clip.ts",
     "audit:train": "deno run -A ./video-analyzer/eval/train_audit_gate.ts",
     "audit:eval-report": "deno run -A ./video-analyzer/eval/eval_report_gate.ts",
     "verify:model": "deno run -A ./verify/cli.ts model-check",

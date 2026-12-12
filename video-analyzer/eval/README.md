@@ -278,6 +278,58 @@ layout / adapter lifecycle). This is why the new path is **not replacing the
 live overlay yet**. See [`docs/lomo-eval.md`](../../docs/lomo-eval.md) and the
 reports in `reports/lomo/`.
 
+## Five-clip smoke gate (before the 13-clip AB run)
+
+The full Golden AB run evaluates 13 recordings and can burn ~30 minutes before
+it reports an obvious failure. `smoke_5clip.ts` is the Trust Pyramid tier 3
+preflight: five fixed, high-signal recordings run **strictly sequentially**
+(concurrent Deno/ONNX/ffmpeg processes have produced rare `SIGILL` exits) and
+must satisfy four hard invariants:
+
+1. `D === truth deaths` (`D_err === 0`),
+2. every event has `duration >= 0`,
+3. the same kill card never repeats at an equal or earlier timestamp,
+4. `sessions === 1`.
+
+The fixed set is aliased and stable: `jp1`, `08-14`, `12-06`, `11-43`, `en1`. It
+resolves through `$MEDIA_ROOT/golden_clips.json` and `$MEDIA_ROOT/truth/*.json`,
+falling back to a timestamp-derived filename when the manifest is absent.
+
+```sh
+# full media root, default 10 fps (the live path's native rate)
+deno task eval:smoke-5clip --media-root /Volumes/SSD/s3si-golden-media
+
+# explicit manifest and output directory
+deno task eval:smoke-5clip \
+  --media-root /Volumes/SSD/s3si-golden-media \
+  --manifest /Volumes/SSD/s3si-golden-media/golden_clips.json \
+  --out artifacts/smoke-5clip
+
+# run it as the fast-fail stage of a release/PR check
+deno task eval:smoke-5clip --require-media
+```
+
+The command prints and writes `smoke_5clip.md` / `smoke_5clip.json` with the
+comparison table:
+
+```
+| clip | K/truth | D/truth | sessions | anomalies | ms/frame |
+```
+
+Any violation exits `1` and names the exact event timestamp, for example
+`kill_time_reversal at 101.5s — kill card id:3 at 101.5s after 101.5s`.
+
+The runner retries a clip once after a native `SIGILL` (exit `-4` / `132`);
+retries stay strictly sequential. `--fps` defaults to 10 because the current HMM
+misses short death episodes at 2–5 fps; use a lower value only for explicit
+debugging, not as a green gate.
+
+When no Golden recording is reachable (GitHub Actions, a fresh clone) the gate
+prints `missing_local_media` and exits `0`; it is a skip, never a fabricated
+pass. `--require-media` turns that skip into exit `1` for a machine that is
+supposed to have the media. A root with only some of the five recordings is a
+real failure, not a skip.
+
 ## Golden clip AB gate
 
 `golden_clips.json` holds 13 clips across zh-Hans/zh-Hant/ja/en and the four
@@ -299,6 +351,15 @@ Persistent local media and a local manifest take precedence when present:
 `golden_gate.ts` looks for the summary line anywhere in the runner's stdout and
 falls back from `ms_per_frame` to `state.process_ms`, so older PR heads still
 report a real frame time.
+
+Run the five-clip smoke gate first. It is a strict subset in spirit and fails on
+the same K/D/session class of regression, so a broken head never consumes the
+13-clip budget:
+
+```sh
+deno task eval:smoke-5clip --media-root /Volumes/SSD/s3si-golden-media
+deno task golden --main-dir .accept/golden-main
+```
 
 ```sh
 # one command: current checkout vs a main worktree, JSON + Markdown
