@@ -65,6 +65,12 @@ async function main(): Promise<void> {
     console.log(
       `gate: tier=${evidence.risk.tier} autoMergeEligible=${evidence.risk.autoMergeEligible}`,
     );
+    const weakening = evidence.testWeakening?.findings.length ?? 0;
+    if (weakening > 0) {
+      console.log(
+        `gate: 🔴 test-weakening guard tripped (${weakening} finding(s)) — manual review required`,
+      );
+    }
     for (const reason of evidence.risk.reasons) {
       console.log(`reason: ${reason}`);
     }

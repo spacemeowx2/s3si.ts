@@ -1426,6 +1426,135 @@ export async function checkVerifiedModelLoading(
   return findings;
 }
 
+// ---------------------------------------------------------------------------
+// Hard-coded pixel anchor guardrail
+// ---------------------------------------------------------------------------
+
+/**
+ * Measured 1920x1080 anchor constants that predate this rule and are frozen.
+ *
+ * These are *legacy* names, not values: renaming one or adding a new one must
+ * go through `layout.ts` / a frame-derived expression instead.  Both the
+ * top-HUD strip and the feed detector were calibrated against real recordings,
+ * so their anchors cannot be deleted without a visual regression, but nothing
+ * new may join this list.
+ */
+export const LEGACY_PIXEL_ANCHORS: Record<string, readonly string[]> = {
+  "video-analyzer/live_next/camera.ts": [
+    "TOP_STRIP_X",
+    "TOP_TILE_CENTRES",
+    "RULE_X",
+    "RULE_Y",
+  ],
+  "video-analyzer/live_next/feed_cards.ts": [
+    "ICON_RIGHT",
+    "FEED_CARD_PITCH",
+  ],
+  "video-analyzer/live_next/layout.ts": [
+    "NOMINAL_ICON_Y",
+    "HUD_BAND_BOTTOM",
+  ],
+  "video-analyzer/live_next/map-reader.ts": ["ROW_X", "ROW_Y"],
+  // The overlay offset clamp is the nominal 1920x1080 envelope, not a
+  // detection anchor: it intentionally refers to the reference resolution.
+  "video-analyzer/live_next/overlay-layout.ts": [
+    "OVERLAY_OFFSET_LIMIT_X",
+    "OVERLAY_OFFSET_LIMIT_Y",
+  ],
+  "video-analyzer/live_next/roster.ts": ["BOX_X", "CENTRES"],
+};
+
+/** The smallest literal that is a screen position rather than padding. */
+const MIN_PIXEL_ANCHOR = 24;
+
+/**
+ * A constant whose *last* name segment names a screen coordinate.  `TOP_W`
+ * (a size) and `LEFT_EDGE` (a threshold) are deliberately not anchors; sizes
+ * scale with the frame and thresholds describe noise, not a position.
+ */
+const PIXEL_ANCHOR_SUFFIX =
+  /(?:^|_)(?:X|Y|X0|X1|X2|Y0|Y1|Y2|XC|YC|LEFT|RIGHT|TOP|BOTTOM|CENTRE|CENTRES|CENTER|CENTERS|ANCHOR|POS|BASE|PITCH)$/;
+const PIXEL_ANCHOR_EXEMPT = /^(?:REF_[WH]|.*_(?:RATIO|FRACTION|PCT|PERCENT))$/;
+
+const CONST_DECL =
+  /^\s*(?:export\s+)?const\s+([A-Z][A-Z0-9_]*)\s*(?::[^=\n]+)?=\s*([^;\n]+?)\s*;?\s*$/;
+
+function stripTsComments(source: string): string {
+  return source
+    .replaceAll(/\/\*[\s\S]*?\*\//g, (m) => m.replaceAll(/[^\n]/g, " "))
+    .replaceAll(/\/\/[^\n]*/g, (m) => " ".repeat(m.length));
+}
+
+/** Bare integer/float literals, or a flat array of them. */
+function literalPixels(rhs: string): number[] | null {
+  const expr = rhs.replace(/\s+as\s+const$/, "").trim();
+  if (/^-?(?:\d+(?:\.\d+)?|0x[0-9a-fA-F]+)$/.test(expr)) {
+    return [Number(expr)];
+  }
+  if (/^\[[\s\d.,+-]+\]$/.test(expr)) {
+    const numbers = expr.match(/-?\d+(?:\.\d+)?/g);
+    return numbers ? numbers.map(Number) : null;
+  }
+  return null;
+}
+
+/**
+ * Reject a detection/tracking constant that pins a screen position to a bare
+ * 1920x1080 pixel literal.
+ *
+ * `--auto-layout` only shifts crop windows; a constant like
+ * `CARD_BASE_YC = 225` stays at the nominal origin and silently compares rows
+ * from the wrong place, which shows up as duplicate or missed kills.
+ */
+export function auditPixelAnchorSource(
+  relFile: string,
+  source: string,
+): Finding[] {
+  if (relFile.endsWith(".test.ts") || relFile.includes("/fixtures/")) return [];
+  const legacy = new Set(LEGACY_PIXEL_ANCHORS[relFile] ?? []);
+  const findings: Finding[] = [];
+  const lines = stripTsComments(source).split("\n");
+  lines.forEach((line, index) => {
+    const match = CONST_DECL.exec(line);
+    if (!match) return;
+    const [, name, rhs] = match;
+    if (!PIXEL_ANCHOR_SUFFIX.test(name)) return;
+    if (PIXEL_ANCHOR_EXEMPT.test(name)) return;
+    if (legacy.has(name)) return;
+    const pixels = literalPixels(rhs);
+    if (!pixels) return;
+    if (!pixels.some((value) => Math.abs(value) >= MIN_PIXEL_ANCHOR)) return;
+    findings.push({
+      ruleId: "LIVE-PIXEL-ANCHOR",
+      severity: "error",
+      file: relFile,
+      line: index + 1,
+      message: `Hard-coded pixel anchor ${name} = ${rhs}.`,
+      why:
+        "A global 1920x1080 position does not follow `--auto-layout` or a scaled/letterboxed HUD, so row matching compares the wrong y and duplicates or drops kills.",
+      fix:
+        "Derive the anchor from the live frame (`frame.height * ratio`, `feed.height`), from `FEED_CARD_PITCH`, or from `layout.ts`. If it is an unavoidable measured anchor, route it through `layout.ts` instead of a bare literal.",
+    });
+  });
+  return findings;
+}
+
+export async function checkLivePixelAnchors(
+  targetDir: string,
+): Promise<Finding[]> {
+  const root = resolve(targetDir);
+  const dir = join(root, "video-analyzer", "live_next");
+  const findings: Finding[] = [];
+  for (const file of await walkFiles(dir)) {
+    if (!/\.ts$/.test(file) || file.endsWith(".test.ts")) continue;
+    const rel = relative(root, file).replaceAll("\\", "/");
+    findings.push(
+      ...auditPixelAnchorSource(rel, await Deno.readTextFile(file)),
+    );
+  }
+  return findings;
+}
+
 export async function runStaticGuardrails(
   targetDir: string,
   opts: { skipCommands?: boolean; skipBuild?: boolean } = {},
@@ -1447,6 +1576,7 @@ export async function runStaticGuardrails(
     ...(await checkCiMacosPrIsolation(root)),
     ...(await checkEvalGateContract(root)),
     ...(await checkLiveNextGuardrails(root)),
+    ...(await checkLivePixelAnchors(root)),
     ...(await checkVerifiedModelLoading(root)),
   ];
 

@@ -20,6 +20,11 @@ import {
 import { loadFeatureMap, runCmd } from "./worktree.ts";
 import { runStaticGuardrails } from "./guardrails.ts";
 import { runModelCheck } from "./state-machine.ts";
+import {
+  collectTestWeakening,
+  summarizeTestWeakening,
+  type TestWeakeningReport,
+} from "./test-weakening.ts";
 
 export interface PrEvidenceContext {
   repository?: string;
@@ -85,6 +90,8 @@ export interface PrEvidence {
   screenshots: EvidenceScreenshot[];
   knownIssues: string[];
   review?: EvidencePreview;
+  /** Test-Weakening Guard diff report (`origin/main...HEAD`). */
+  testWeakening?: TestWeakeningReport;
 }
 
 export interface BuildEvidenceInput {
@@ -96,6 +103,7 @@ export interface BuildEvidenceInput {
   ui?: UiRegressionReport;
   knownIssues?: string[];
   review?: EvidencePreview;
+  testWeakening?: TestWeakeningReport;
 }
 
 export function headMismatchIssue(
@@ -136,6 +144,7 @@ export function buildPrEvidence(input: BuildEvidenceInput): PrEvidence {
     performance: input.performance,
     uiGate,
     knownIssues: input.knownIssues,
+    testWeakening: input.testWeakening,
   });
 
   const categories: Record<string, number> = {};
@@ -174,6 +183,7 @@ export function buildPrEvidence(input: BuildEvidenceInput): PrEvidence {
     })),
     knownIssues: input.knownIssues ?? [],
     review: input.review,
+    testWeakening: input.testWeakening,
   };
 }
 
@@ -838,6 +848,8 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
       ? { measured: false, verdict: "unknown" }
       : { measured: false, verdict: "not-applicable" });
 
+  const testWeakening = await collectTestWeakening(targetDir, args.base);
+
   const evidence = buildPrEvidence({
     context,
     changedFiles: files,
@@ -847,6 +859,7 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
     ui,
     knownIssues: args.issues,
     review: await loadPreviewLink(args.reviewJson),
+    testWeakening,
   });
 
   const outPath = resolve(args.out);
@@ -898,6 +911,13 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
     console.log(
       `Verdict:  Tier ${evidence.risk.tier} — autoMergeEligible=${evidence.risk.autoMergeEligible}`,
     );
+    if (testWeakening.findings.length > 0) {
+      console.log(
+        `Tests:    🔴 ${
+          summarizeTestWeakening(testWeakening)
+        } — manual review required`,
+      );
+    }
     for (const reason of evidence.risk.reasons) {
       console.log(`  - ${reason}`);
     }

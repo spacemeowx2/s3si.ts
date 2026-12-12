@@ -103,6 +103,53 @@ function expiryNotice(evidence: PrEvidence): string[] {
   ];
 }
 
+const TEST_WEAKENING_LABELS: Record<string, string> = {
+  "assertion-drop": "assertions deleted",
+  "test-removed": "test cases deleted",
+  "threshold-loosened": "tolerance loosened",
+  "stimulus-weakened": "stimulus shrunk",
+  "threshold-changed": "threshold changed",
+};
+
+/**
+ * The Test-Weakening Guard is the one red block in the comment even when every
+ * check is green: a passing suite is not evidence if the PR removed the
+ * assertions or shrank the stimulus that made it fail before.
+ */
+function testWeakeningSection(evidence: PrEvidence): string[] {
+  const report = evidence.testWeakening;
+  if (!report || report.findings.length === 0) return [];
+  const lines: string[] = [];
+  lines.push("");
+  lines.push("### 🔴 Test-Weakening Guard — manual review required");
+  lines.push("");
+  lines.push(
+    "> **⛔ Do not auto-merge.** This PR weakens tests that already existed on `origin/main`. " +
+      "Confirm each change is justified, then approve as Tier 2.",
+  );
+  lines.push("");
+  lines.push("| File | Change | Before → After |");
+  lines.push("| --- | --- | --- |");
+  for (const finding of report.findings.slice(0, 20)) {
+    lines.push(
+      `| \`${cell(finding.path)}\` | ${
+        TEST_WEAKENING_LABELS[finding.kind] ?? cell(finding.kind)
+      }: \`${cell(finding.subject)}\` | \`${cell(finding.before)}\` → \`${
+        cell(finding.after)
+      }\` |`,
+    );
+  }
+  if (report.findings.length > 20) {
+    lines.push(
+      `| … | ${
+        report.findings.length - 20
+      } more finding(s) | see \`artifacts/pr-evidence.json\` |`,
+    );
+  }
+  lines.push("");
+  return lines;
+}
+
 export function renderEvidenceComment(evidence: PrEvidence): string {
   const risk = evidence.risk;
   const ctx = evidence.context;
@@ -201,6 +248,8 @@ export function renderEvidenceComment(evidence: PrEvidence): string {
       "All four Tier 1 conditions are green. Auto-merge may be enabled by the gate job.",
     );
   }
+
+  lines.push(...testWeakeningSection(evidence));
 
   const tests = evidence.changes.files.filter((file) => isTestPath(file.path));
   if (tests.length > 0) {
