@@ -554,9 +554,14 @@ const definition = T3.workflow("live-next-golden-ab", {
       catch: (error) => new Error(`mkdir ${outDir}: ${error}`),
     });
 
+    // Adopting an existing report is a comment-only path: do not spend the
+    // smoke/AB budget again, and never let the smoke gate hide that report.
+    const adoptReport = Boolean(
+      input.reportPath && existsSync(input.reportPath),
+    );
     // Fast-fail stage: five fixed clips before the 13-clip AB budget. This is
     // sequential inside smoke_5clip.ts (no concurrent ONNX/ffmpeg processes).
-    const smokeStep = !input.skipSmoke && mediaRoot &&
+    const smokeStep = !adoptReport && !input.skipSmoke && mediaRoot &&
         existsSync(`${prepared.headDir}/video-analyzer/eval/smoke_5clip.ts`)
       ? yield* T3.step.try(
         "smoke-5clip",
