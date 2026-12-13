@@ -1,4 +1,4 @@
-## Unreleased
+## 0.6.2
 
 feat: align the stat.ink v3 battle export with the current SplatNet 3 payload.
 

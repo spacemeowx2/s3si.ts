@@ -1,5 +1,25 @@
 # s3si GUI
 
+## 0.10.1
+
+- Bundle s3si core 0.6.2, which aligns the stat.ink v3 battle export with the
+  current SplatNet 3 payload. The uploader now sends fields it used to drop:
+  `series_weapon_power_after` from Anarchy Series `bankaraMatch.weaponPower`
+  (Splatoon 3 v10.0.0+) with `series_weapon_power_before` chained from the
+  previous battle of the same series when it used the same weapon, the paired
+  `bankara_power_before` for Anarchy Open, and `conch_clash` (`1x` / `10x` /
+  `33x`) for Conch Clash (ホラガイ争奪戦 / 海螺争夺战) Splatfest battles. Values
+  that SplatNet 3 does not expose, such as `level_before/after` and
+  `cash_before/after`, stay unset instead of being guessed.
+- Fix the Splashcat export for Conch Clash: those battles are no longer
+  mislabelled as a Dragon (10x/100x/333x) clout multiplier, and the multiplier
+  is left unset for that mode.
+- Stop sending `knockout` for Turf War and Tricolor Turf War, where stat.ink
+  documents the field as meaningless and every battle previously stored `"no"`.
+  Splat Zones, Tower Control, Rainmaker and Clam Blitz still send `"yes"` /
+  `"no"`.
+- No GUI behaviour changes: this release only refreshes the bundled uploader.
+
 ## 0.10.0
 
 - Stop showing a green "running smoothly" pill while the capture is already
