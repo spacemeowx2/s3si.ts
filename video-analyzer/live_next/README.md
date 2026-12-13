@@ -311,9 +311,16 @@ match:
 Every new `.onnx` must ship with a sibling `<model>.manifest.json`. The runtime
 never loads a bare ONNX file: `loadVerifiedModelManifest()` verifies the pinned
 SHA-256, the declared input geometry, `zero_leakage`, `audit_passed` and
-`finite_smoke_passed` first. The assist detector reads its input size and
-preprocessing from the manifest, so a 960x576 (or any other) export no longer
-needs a code edit to the runtime.
+`finite_smoke_passed` first. The assist detector reads its input size,
+preprocessing, class count and decode threshold from the manifest, so a 960x576
+single-class v8 export (or any other) no longer needs a code edit to the
+runtime. `output.classes` admits exactly `1` (SpaceTB YOLO v8, `assist_marker`
+only, `[1, 5, N]`) and `2` (legacy `direct_kill_marker` + `assist_marker`,
+`[1, 6, N]`); the attribute count is always `4 + classes`, and both
+`yolo-v8-attributes` (`[1, 4+classes, N]`) and `yolo-v8-anchors`
+(`[1, N, 4+classes]`) decode to the same normalised boxes. `min_confidence` is
+the runtime gate (0.45 for the v8 artifact) and an explicit
+`AssistYoloOptions.confidence` still overrides it.
 
 ```sh
 # sign (only with a passing audit + complete report + finite smoke)
@@ -322,8 +329,9 @@ deno task audit:train emit-manifest \
   --report artifacts/eval-report.json \
   --smoke artifacts/finite-smoke.json \
   --onnx models/assist-yolo.onnx \
-  --model-id assist-yolo-v4 \
-  --input-width 960 --input-height 576
+  --model-id assist-yolo-v8 \
+  --input-width 960 --input-height 576 \
+  --classes 1 --min-confidence 0.45
 
 # verify the manifest and the exact ONNX bytes
 deno task audit:train verify-manifest \
@@ -335,7 +343,10 @@ The two-stage gate (`two_stage_gate.ts`) runs the HUD state machine and
 inside an enemy-death / kill-feed activation window. `PipelineState.assist_l2`
 reports `l2_frames_evaluated / total_frames`, so the skipped-frame ratio is
 visible after a run. An output tensor containing NaN or ±Infinity throws a
-structured error instead of decoding to an empty detection set.
+structured error instead of decoding to an empty detection set. A badge that
+flickers across the episode tracker's association gap is folded into one event
+(`AssistEpisodeTracker.deduped`), so the same marker cannot spend two enemy
+deaths; `dedupeWindowSeconds: 0` restores one event per detection burst.
 
 Dev-only override: `S3SI_ALLOW_UNVERIFIED_MODEL=1` skips the admission checks
 for an unmanifested model. Never ship with it set.

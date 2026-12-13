@@ -61,12 +61,18 @@ deno task audit:train emit-manifest \
   --report artifacts/eval-report.json \
   --smoke artifacts/finite-smoke.json \
   --onnx models/assist-yolo.onnx \
-  --model-id assist-yolo-v4 \
-  --input-width 960 --input-height 576
+  --model-id assist-yolo-v8 \
+  --input-width 960 --input-height 576 \
+  --classes 1 --min-confidence 0.45
 
 deno task audit:train verify-manifest \
   --manifest models/assist-yolo.manifest.json
 ```
+
+`--classes` defaults to `2` (legacy `direct_kill_marker` + `assist_marker`);
+pass `--classes 1` for the single-class SpaceTB YOLO v8 `assist_marker` export.
+The runtime derives the attribute count as `4 + classes`, so `[1, 5, N]` and
+`[1, 6, N]` both decode.
 
 Exit codes: `0` signed/verified, `1` admission failure (leak, incomplete report,
 low precision, NaN smoke, hash mismatch), `2` invalid CLI input. The signer

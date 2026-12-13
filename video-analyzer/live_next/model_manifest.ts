@@ -61,6 +61,26 @@ export interface ModelManifestOutput {
   finite_smoke_passed: boolean;
 }
 
+/** YOLO v8 anchors carry `cx, cy, w, h` before the per-class scores. */
+export const YOLO_BOX_ATTRIBUTES = 4;
+
+/**
+ * Decoded attribute channels of a YOLO v8 export: `4 + classes`.
+ *
+ * A single-class `assist_marker` export therefore has 5 channels
+ * (`[1, 5, N]`), while the legacy two-class export has 6 (`[1, 6, N]`).  This
+ * is derived, never hard-coded, so a model with a different class count cannot
+ * be decoded with the wrong stride.
+ */
+export function yoloOutputAttributes(classes: number): number {
+  if (!Number.isInteger(classes) || classes < 1) {
+    throw new RangeError(
+      `yolo output classes must be a positive integer, got ${classes}`,
+    );
+  }
+  return YOLO_BOX_ATTRIBUTES + classes;
+}
+
 export interface ModelManifestAudit {
   gate_version: number;
   /** Stable digest of the sorted train recording ids. */

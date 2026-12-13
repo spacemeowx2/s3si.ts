@@ -13,6 +13,7 @@ import {
   parseModelManifest,
   sha256Hex,
   videoIdsHash,
+  yoloOutputAttributes,
 } from "./model_manifest.ts";
 
 const HASH_TRAIN = "b".repeat(64);
@@ -25,6 +26,8 @@ function rawManifest(
     audit_passed?: boolean;
     finite_smoke_passed?: boolean;
     task?: string;
+    classes?: number;
+    min_confidence?: number;
   } = {},
 ): ModelManifest {
   return {
@@ -42,8 +45,8 @@ function rawManifest(
     },
     output: {
       format: "yolo-v8-attributes",
-      classes: 2,
-      min_confidence: 0.35,
+      classes: overrides.classes ?? 2,
+      min_confidence: overrides.min_confidence ?? 0.35,
       finite_smoke_passed: overrides.finite_smoke_passed ?? true,
     },
     audit: {
@@ -146,6 +149,25 @@ Deno.test("manifest parser accepts the full contract and rejects bad geometry", 
     } catch (error) {
       assert(error instanceof ModelManifestError);
       assertEquals(error.code, "manifest_invalid");
+    }
+  }
+});
+
+Deno.test("manifest parser admits a single-class YOLO v8 output contract", () => {
+  // SpaceTB v8 exports one `assist_marker` class: 4 box attributes + 1 score.
+  const single = parseModelManifest(
+    rawManifest("a".repeat(64), { classes: 1, min_confidence: 0.45 }),
+  );
+  assertEquals(single.output.classes, 1);
+  assertEquals(single.output.min_confidence, 0.45);
+  assertEquals(yoloOutputAttributes(single.output.classes), 5);
+  assertEquals(yoloOutputAttributes(2), 6);
+  for (const classes of [0, -1, 1.5]) {
+    try {
+      yoloOutputAttributes(classes);
+      fail(`expected yoloOutputAttributes(${classes}) to throw`);
+    } catch (error) {
+      assert(error instanceof RangeError);
     }
   }
 });
