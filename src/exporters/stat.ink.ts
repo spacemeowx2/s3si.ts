@@ -435,6 +435,7 @@ export class StatInkExporter implements GameExporter {
       challengeProgress,
       bankaraMatchChallenge,
       listNode,
+      powerBefore,
       detail: vsDetail,
       rankBeforeState,
       rankState,
@@ -509,6 +510,11 @@ export class StatInkExporter implements GameExporter {
     if (festMatch) {
       result.fest_dragon =
         SPLATNET3_STATINK_MAP.DRAGON[festMatch.dragonMatchType];
+      const conchClash =
+        SPLATNET3_STATINK_MAP.CONCH_CLASH[festMatch.dragonMatchType];
+      if (conchClash) {
+        result.conch_clash = conchClash;
+      }
       result.clout_change = festMatch.contribution;
       result.fest_power = festMatch.myFestPower ?? undefined;
     }
@@ -611,7 +617,24 @@ export class StatInkExporter implements GameExporter {
       }
     }
 
-    result.bankara_power_after = vsDetail.bankaraMatch?.bankaraPower?.power;
+    const bankaraPowerAfter = vsDetail.bankaraMatch?.bankaraPower?.power;
+    if (typeof bankaraPowerAfter === "number") {
+      result.bankara_power_after = bankaraPowerAfter;
+      if (typeof powerBefore?.bankaraPower === "number") {
+        result.bankara_power_before = powerBefore.bankaraPower;
+      }
+    }
+
+    // Series Weapon Power (Anarchy Series, Splatoon 3 v10.0.0+). SplatNet 3
+    // only reports the value after the battle; `powerBefore` chains it from the
+    // previous battle of the same series when that value is known.
+    const seriesWeaponPower = vsDetail.bankaraMatch?.weaponPower;
+    if (typeof seriesWeaponPower === "number") {
+      result.series_weapon_power_after = seriesWeaponPower;
+      if (typeof powerBefore?.seriesWeaponPower === "number") {
+        result.series_weapon_power_before = powerBefore.seriesWeaponPower;
+      }
+    }
 
     if (rankBeforeState && rankState) {
       result.rank_before_exp = rankBeforeState.rankPoint;

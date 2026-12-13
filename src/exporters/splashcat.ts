@@ -1,6 +1,7 @@
 import { AGENT_NAME, S3SI_VERSION, USERAGENT } from "../constant.ts";
 import {
   Color,
+  DragonMatchType,
   ExportResult,
   Game,
   GameExporter,
@@ -15,6 +16,7 @@ import { APIError } from "../APIError.ts";
 import { Env } from "../env.ts";
 import { retryTransient } from "../utils.ts";
 import {
+  CloutMultiplier,
   Gear,
   Player,
   Rank,
@@ -299,9 +301,9 @@ export class SplashcatExporter implements GameExporter {
       knockout: vsDetail.knockout ?? undefined,
       splatfest: vsDetail.vsMode.mode === "FEST"
         ? {
-          cloutMultiplier: vsDetail.festMatch?.dragonMatchType === "NORMAL"
-            ? "NONE"
-            : (vsDetail.festMatch?.dragonMatchType ?? undefined),
+          cloutMultiplier: splashcatCloutMultiplier(
+            vsDetail.festMatch?.dragonMatchType,
+          ),
           power: vsDetail.festMatch?.myFestPower ?? undefined,
         }
         : undefined,
@@ -360,5 +362,25 @@ export class SplashcatExporter implements GameExporter {
       primaryAbility: gear.primaryGearPower.name,
       secondaryAbilities: gear.additionalGearPowers.map((i) => i.name),
     };
+  }
+}
+
+/**
+ * Splashcat only knows the three Dragon (10x/100x/333x) multipliers. Conch
+ * Clash battles are a different Splatfest mode and must not be reported as
+ * one of them, so they are left unset instead of being mislabelled.
+ */
+export function splashcatCloutMultiplier(
+  dragonMatchType: DragonMatchType | undefined | null,
+): CloutMultiplier | undefined {
+  switch (dragonMatchType) {
+    case "NORMAL":
+      return "NONE";
+    case "DECUPLE":
+    case "DRAGON":
+    case "DOUBLE_DRAGON":
+      return dragonMatchType;
+    default:
+      return undefined;
   }
 }

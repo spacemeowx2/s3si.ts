@@ -68,6 +68,10 @@ export const SPLATNET3_STATINK_MAP: {
     NonNullable<VsHistoryDetail["festMatch"]>["dragonMatchType"],
     StatInkPostBody["fest_dragon"]
   >;
+  CONCH_CLASH: Record<
+    NonNullable<VsHistoryDetail["festMatch"]>["dragonMatchType"],
+    StatInkPostBody["conch_clash"]
+  >;
   COOP_EVENT_MAP: Record<number, string | undefined>;
   COOP_SPECIAL_MAP: Record<string, string | undefined>;
   WATER_LEVEL_MAP: Record<0 | 1 | 2, "low" | "normal" | "high">;
@@ -92,6 +96,18 @@ export const SPLATNET3_STATINK_MAP: {
     DECUPLE: "10x",
     DRAGON: "100x",
     DOUBLE_DRAGON: "333x",
+    CONCH_SHELL_SCRAMBLE: undefined,
+    CONCH_SHELL_SCRAMBLE_10: undefined,
+    CONCH_SHELL_SCRAMBLE_33: undefined,
+  },
+  CONCH_CLASH: {
+    NORMAL: undefined,
+    DECUPLE: undefined,
+    DRAGON: undefined,
+    DOUBLE_DRAGON: undefined,
+    CONCH_SHELL_SCRAMBLE: "1x",
+    CONCH_SHELL_SCRAMBLE_10: "10x",
+    CONCH_SHELL_SCRAMBLE_33: "33x",
   },
   COOP_EVENT_MAP: {
     1: "rush",
