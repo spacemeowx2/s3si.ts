@@ -19,6 +19,11 @@ SplatNet 3 does not expose `level_before` / `level_after` or `cash_before` /
 `deno run -A scripts/verify-statink-parity.ts` compares every mapped field of
 real battles against SplatNet 3 and fails on any difference.
 
+fix: stop sending `knockout` for Turf War and Tricolor Turf War battles.
+stat.ink documents the field as meaningless there, and every Turf War export
+stored `"no"` although no knockout condition exists. Ranked rules (Splat Zones,
+Tower Control, Rainmaker, Clam Blitz) still send `"yes"` / `"no"`.
+
 ## 0.6.1
 
 fix: ask the nxapi service which Nintendo Switch app version it supports

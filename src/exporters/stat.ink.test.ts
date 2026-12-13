@@ -68,6 +68,7 @@ Deno.test("mapBattle maps a real Anarchy (Series) battle", async () => {
   assertEquals(me.special, 6);
   assertEquals(me.inked, 1526);
   assertEquals(me.weapon, "47");
+  assertEquals(body.knockout, "no");
 });
 
 Deno.test("mapBattle chains series_weapon_power_before", async () => {
@@ -120,6 +121,8 @@ Deno.test("mapBattle maps Anarchy (Open) bankara power before/after", async () =
   assertEquals(body.bankara_power_after, 2345.6);
   assertEquals(body.bankara_power_before, 2300.5);
   assertEquals(body.series_weapon_power_after, undefined);
+  // Anarchy (Open) is a Rainmaker-like rule: a real knockout can happen.
+  assertEquals(body.knockout, "yes");
 });
 
 Deno.test("mapBattle omits bankara power for real Open battles without one", async () => {
@@ -164,6 +167,8 @@ Deno.test("mapBattle maps a real Conch Clash battle", async () => {
   assertEquals(body.conch_clash, "1x");
   assertEquals(body.fest_dragon, undefined);
   assertEquals(body.clout_change, 0);
+  // Turf War has no knockout condition: the field must stay unset.
+  assertEquals(body.knockout, undefined);
 });
 
 Deno.test("mapBattle maps a real 10x Splatfest battle", async () => {
@@ -174,6 +179,7 @@ Deno.test("mapBattle maps a real 10x Splatfest battle", async () => {
   assertEquals(body.fest_dragon, "10x");
   assertEquals(body.conch_clash, undefined);
   assertEquals(body.clout_change, 16430);
+  assertEquals(body.knockout, undefined);
 });
 
 Deno.test("mapBattle maps a real X Battle x power", async () => {
@@ -186,6 +192,7 @@ Deno.test("mapBattle maps a real X Battle x power", async () => {
   assertEquals(body.x_power_before, lastXPower);
   // challengeProgress.index is 1, so the measurement only belongs to battle 0.
   assertEquals(body.x_power_after, lastXPower);
+  assertEquals(body.knockout, "no");
 
   const first = fixture(xMatch);
   first.challengeProgress = { index: 0, winCount: 1, loseCount: 0 };
@@ -206,4 +213,53 @@ Deno.test("mapBattle maps a real X Battle x power", async () => {
   const firstBody = await exporter.mapBattle(first);
   assertEquals(firstBody.x_power_before, lastXPower);
   assertEquals(firstBody.x_power_after, 1801.701531232724);
+});
+
+Deno.test("mapBattle omits knockout for Turf War and Tricolor", async () => {
+  for (const source of [splatfestConchClash, splatfestDragon]) {
+    for (const knockout of ["NEITHER", "WIN"] as const) {
+      const game = fixture(source);
+      game.detail.knockout = knockout;
+
+      const body = await exporter.mapBattle(game);
+
+      assertEquals(body.rule, "nawabari");
+      assertEquals(
+        body.knockout,
+        undefined,
+        `${game.detail.vsRule.rule}/${knockout}`,
+      );
+    }
+  }
+
+  for (const knockout of ["NEITHER", "WIN"] as const) {
+    const game = fixture(splatfestConchClash);
+    game.detail.vsRule.rule = "TRI_COLOR";
+    game.detail.knockout = knockout;
+
+    const body = await exporter.mapBattle(game);
+
+    assertEquals(body.rule, "tricolor");
+    assertEquals(body.knockout, undefined, `TRI_COLOR/${knockout}`);
+  }
+});
+
+Deno.test("mapBattle maps knockout for every ranked rule", async () => {
+  const cases = [
+    ["WIN", "yes"],
+    ["LOSE", "yes"],
+    ["NEITHER", "no"],
+  ] as const;
+
+  for (const rule of ["AREA", "LOFT", "GOAL", "CLAM"] as const) {
+    for (const [knockout, expected] of cases) {
+      const game = fixture(bankaraOpen);
+      game.detail.vsRule.rule = rule;
+      game.detail.knockout = knockout;
+
+      const body = await exporter.mapBattle(game);
+
+      assertEquals(body.knockout, expected, `${rule}/${knockout}`);
+    }
+  }
 });
