@@ -1,15 +1,19 @@
-import { assertEquals } from "../../dev_deps.ts";
+import { assert, assertEquals, fail } from "../../dev_deps.ts";
 import { join } from "node:path";
 import {
   type AssistEpisode,
   AssistEpisodeTracker,
+  assistOutputClasses,
   AssistYoloDetector,
   decodeYolo,
+  decodeYoloOutput,
   DEFAULT_YOLO_INPUT,
   iou,
   letterboxToNchw,
   nonMaxSuppression,
   preprocessFrame,
+  resolveAssistConfidence,
+  YOLO_CONFIDENCE,
   YOLO_INPUT_H,
   YOLO_INPUT_W,
   YOLO_PAD_Y,
@@ -17,7 +21,13 @@ import {
   type YoloInputSpec,
 } from "./assist_yolo.ts";
 import { EnemyDeathGate } from "./enemy_death_gate.ts";
-import { ModelManifestError } from "./model_manifest.ts";
+import {
+  fileSha256,
+  manifestPathForModel,
+  ModelManifestError,
+  NonFiniteModelOutputError,
+  yoloOutputAttributes,
+} from "./model_manifest.ts";
 
 const W = 640;
 const H = 360;
@@ -36,13 +46,31 @@ function frame(data: Uint8Array) {
   return { data, width: W, height: H };
 }
 
-/** Build a `[1, 6, N]` attribute-major tensor from `[cx,cy,w,h,kill,assist]`. */
-function yoloTensor(rows: number[][]): Float32Array {
+/**
+ * Build an attribute-major `[4 + classes, N]` tensor from per-anchor rows.
+ * Row order is `cx, cy, w, h, score_0[, score_1]`; the default is the legacy
+ * two-class contract.
+ */
+function yoloTensor(rows: number[][], classes = 2): Float32Array {
   const anchors = rows.length;
-  const out = new Float32Array(anchors * 6);
-  for (let attr = 0; attr < 6; attr++) {
+  const attrs = yoloOutputAttributes(classes);
+  const out = new Float32Array(anchors * attrs);
+  for (let attr = 0; attr < attrs; attr++) {
     for (let i = 0; i < anchors; i++) {
       out[attr * anchors + i] = rows[i][attr];
+    }
+  }
+  return out;
+}
+
+/** Build the transposed `[N, 4 + classes]` (`yolo-v8-anchors`) layout. */
+function yoloAnchorsTensor(rows: number[][]): Float32Array {
+  const anchors = rows.length;
+  const attrs = rows[0].length;
+  const out = new Float32Array(anchors * attrs);
+  for (let i = 0; i < anchors; i++) {
+    for (let attr = 0; attr < attrs; attr++) {
+      out[i * attrs + attr] = rows[i][attr];
     }
   }
   return out;
@@ -271,6 +299,163 @@ Deno.test("yolo decode: boxes map through the 960x576 letterbox", () => {
   assertEquals(Math.round(hits[0].h * 1000) / 1000, 0.089);
 });
 
+Deno.test("yolo decode: single-class v8 [1,5,N] decodes at the 960x576 letterbox", () => {
+  // SpaceTB YOLO v8: one `assist_marker` channel, 960x576 input, 0.45 gate.
+  const output = yoloTensor([
+    [480, 288, 48, 48, 0.9],
+    [480, 288, 48, 48, 0.44],
+  ], 1);
+  const options = {
+    classes: 1,
+    format: "yolo-v8-attributes" as const,
+    confidence: 0.45,
+    inputWidth: 960,
+    inputHeight: 576,
+    padX: 0,
+    padY: 18,
+    contentWidth: 960,
+    contentHeight: 540,
+  };
+  const hits = decodeYoloOutput(output, [1, 5, 2], options);
+  // The 0.44 anchor sits below the manifest gate; only the 0.9 box survives.
+  assertEquals(hits.length, 1);
+  assertEquals(hits[0].label, "assist");
+  // Float32 scores round-trip as 0.8999999761581421.
+  assertEquals(Math.round(hits[0].score * 1000) / 1000, 0.9);
+  assertEquals(hits[0].x, 0.5);
+  assertEquals(hits[0].y, 0.5);
+  assertEquals(Math.round(hits[0].w * 1000) / 1000, 0.05);
+  assertEquals(Math.round(hits[0].h * 1000) / 1000, 0.089);
+});
+
+Deno.test("yolo decode: single-class attributes and anchors layouts agree", () => {
+  const rows = [
+    [480, 288, 48, 48, 0.9],
+    [200, 150, 24, 24, 0.72],
+  ];
+  const options = {
+    classes: 1,
+    confidence: 0.45,
+    inputWidth: 960,
+    inputHeight: 576,
+    padX: 0,
+    padY: 18,
+    contentWidth: 960,
+    contentHeight: 540,
+  };
+  const attributes = decodeYoloOutput(yoloTensor(rows, 1), [1, 5, 2], {
+    ...options,
+    format: "yolo-v8-attributes",
+  });
+  const anchors = decodeYoloOutput(yoloAnchorsTensor(rows), [1, 2, 5], {
+    ...options,
+    format: "yolo-v8-anchors",
+  });
+  assertEquals(attributes.length, 2);
+  assertEquals(anchors, attributes);
+  // `auto` must infer the orientation from `4 + classes`, not from a fixed 6.
+  assertEquals(
+    decodeYoloOutput(yoloAnchorsTensor(rows), [1, 2, 5], {
+      ...options,
+      format: "auto",
+    }),
+    attributes,
+  );
+});
+
+Deno.test("yolo decode: single-class NMS collapses overlapping anchors", () => {
+  const output = yoloTensor([
+    [480, 288, 48, 48, 0.9],
+    [482, 289, 48, 48, 0.8],
+    // A different box, far to the left: kept.
+    [100, 200, 24, 24, 0.7],
+  ], 1);
+  const hits = decodeYolo(output, 3, { classes: 1 });
+  assertEquals(hits.length, 2);
+  assertEquals(Math.round(hits[0].score * 1000) / 1000, 0.9);
+});
+
+Deno.test("yolo decode: two-class and single-class strides stay distinct", () => {
+  // The same anchor read as the wrong contract must not decode: 5 attributes
+  // is not 6, so a legacy reader cannot silently mis-stride a v8 export.
+  const single = yoloTensor([[320, 192, 32, 32, 0.9]], 1);
+  assertEquals(decodeYolo(single, 1, { classes: 2 }), []);
+  assertEquals(decodeYolo(single, 1, { classes: 1 }).length, 1);
+  const legacy = yoloTensor([[320, 192, 32, 32, 0.1, 0.9]]);
+  assertEquals(decodeYolo(legacy, 1, { classes: 1 }).length, 0);
+  assertEquals(decodeYolo(legacy, 1, { classes: 2 })[0].label, "assist");
+});
+
+Deno.test("yolo decode: single-class anchors inside the pad are dropped", () => {
+  const output = yoloTensor([[480, 10, 20, 20, 0.9]], 1);
+  assertEquals(
+    decodeYoloOutput(output, [1, 5, 1], {
+      classes: 1,
+      inputWidth: 960,
+      inputHeight: 576,
+      padX: 0,
+      padY: 18,
+      contentWidth: 960,
+      contentHeight: 540,
+    }),
+    [],
+  );
+});
+
+Deno.test("yolo decode: a NaN single-class tensor fails fast", () => {
+  const output = yoloTensor([[480, 288, 48, 48, 0.9]], 1);
+  output[4] = Number.NaN;
+  try {
+    decodeYoloOutput(output, [1, 5, 1], {
+      classes: 1,
+      modelId: "assist-yolo-v8",
+    });
+    fail("expected NonFiniteModelOutputError");
+  } catch (error) {
+    assert(error instanceof NonFiniteModelOutputError, `got ${error}`);
+    assertEquals(error.modelId, "assist-yolo-v8");
+    assertEquals(error.nonFinite, 1);
+    assertEquals(error.firstIndex, 4);
+  }
+});
+
+Deno.test("yolo manifest: 1 and 2 classes are admitted, 3 is refused", () => {
+  const output = (classes: number) => ({
+    output: {
+      format: "yolo-v8-attributes" as const,
+      classes,
+      min_confidence: 0.45,
+      finite_smoke_passed: true,
+    },
+  });
+  assertEquals(assistOutputClasses(output(1)), 1);
+  assertEquals(assistOutputClasses(output(2)), 2);
+  try {
+    assistOutputClasses(output(3));
+    fail("expected unsupported_model_contract");
+  } catch (error) {
+    assert(error instanceof ModelManifestError, `got ${error}`);
+    assertEquals(error.code, "unsupported_model_contract");
+    assertEquals(error.details.expected, "1|2");
+    assertEquals(error.details.actual, "3");
+  }
+});
+
+Deno.test("yolo confidence: the manifest gate wins, a caller override wins over it", () => {
+  const manifest = {
+    output: {
+      format: "yolo-v8-attributes" as const,
+      classes: 1,
+      min_confidence: 0.45,
+      finite_smoke_passed: true,
+    },
+  };
+  assertEquals(resolveAssistConfidence(manifest), 0.45);
+  assertEquals(resolveAssistConfidence(manifest, 0.3), 0.3);
+  // No manifest (dev-only load) keeps the legacy default.
+  assertEquals(resolveAssistConfidence(null), YOLO_CONFIDENCE);
+});
+
 Deno.test("yolo preprocess: the legacy 640x384 default is unchanged", () => {
   const data = blank();
   data[0] = 255;
@@ -298,8 +483,9 @@ function runCausality(options: {
   detections: (t: number) => YoloDetection[];
   slots: (t: number) => boolean[];
   kills: number[];
+  tracker?: AssistEpisodeTracker;
 }): AssistEpisode[] {
-  const tracker = new AssistEpisodeTracker();
+  const tracker = options.tracker ?? new AssistEpisodeTracker();
   const gate = new EnemyDeathGate();
   const pending: Array<{ episode: AssistEpisode; decideAt: number }> = [];
   const emitted: AssistEpisode[] = [];
@@ -383,4 +569,187 @@ Deno.test("yolo episodes: velocity prediction links a fast pan", () => {
   out.push(...tracker.update(12.0, [], H));
   assertEquals(out.length, 1);
   assertEquals(out[0].votes, 5);
+});
+
+Deno.test("yolo episodes: a badge re-detected after a dropout is one event", () => {
+  // Two hits, a 1.2 s detection dropout (> maxGap 1.0 s) and two more hits at
+  // the same spot.  The second burst used to start a second episode, clear
+  // minVotes and spend a second enemy death.
+  const tracker = new AssistEpisodeTracker();
+  const out: AssistEpisode[] = [];
+  for (const t of [10, 10.2]) out.push(...tracker.update(t, [detection()], H));
+  out.push(...tracker.update(11.4, [], H));
+  assertEquals(out.length, 1);
+  for (const t of [11.6, 11.8]) {
+    out.push(...tracker.update(t, [detection()], H));
+  }
+  out.push(...tracker.update(13.0, [], H));
+  assertEquals(out.length, 1);
+  assertEquals(tracker.deduped, 1);
+});
+
+Deno.test("yolo episodes: a second badge elsewhere still reports", () => {
+  const tracker = new AssistEpisodeTracker();
+  const out: AssistEpisode[] = [];
+  for (const t of [10, 10.2]) out.push(...tracker.update(t, [detection()], H));
+  out.push(...tracker.update(11.4, [], H));
+  for (const t of [11.6, 11.8]) {
+    out.push(...tracker.update(t, [detection({ x: 0.2 })], H));
+  }
+  out.push(...tracker.update(13.0, [], H));
+  assertEquals(out.length, 2);
+  assertEquals(tracker.deduped, 0);
+});
+
+Deno.test("yolo episodes: the same badge outside the dedupe window reports", () => {
+  const tracker = new AssistEpisodeTracker();
+  const out: AssistEpisode[] = [];
+  for (const t of [10, 10.2]) out.push(...tracker.update(t, [detection()], H));
+  out.push(...tracker.update(11.4, [], H));
+  // 2.4 s after the first marker ended: a fresh assist, not a flicker.
+  for (const t of [12.6, 12.8]) {
+    out.push(...tracker.update(t, [detection()], H));
+  }
+  out.push(...tracker.update(14.0, [], H));
+  assertEquals(out.length, 2);
+  assertEquals(tracker.deduped, 0);
+});
+
+Deno.test("yolo episodes: dedupeWindowSeconds 0 restores one event per burst", () => {
+  const tracker = new AssistEpisodeTracker({ dedupeWindowSeconds: 0 });
+  const out: AssistEpisode[] = [];
+  for (const t of [10, 10.2]) out.push(...tracker.update(t, [detection()], H));
+  out.push(...tracker.update(11.4, [], H));
+  for (const t of [11.6, 11.8]) {
+    out.push(...tracker.update(t, [detection()], H));
+  }
+  out.push(...tracker.update(13.0, [], H));
+  assertEquals(out.length, 2);
+  assertEquals(tracker.deduped, 0);
+});
+
+Deno.test("yolo episodes: reset forgets the dedupe anchor", () => {
+  const tracker = new AssistEpisodeTracker();
+  for (const t of [10, 10.2]) tracker.update(t, [detection()], H);
+  tracker.update(11.4, [], H);
+  tracker.reset();
+  const out: AssistEpisode[] = [];
+  for (const t of [11.6, 11.8]) {
+    out.push(...tracker.update(t, [detection()], H));
+  }
+  out.push(...tracker.update(13.0, [], H));
+  assertEquals(out.length, 1);
+  assertEquals(tracker.deduped, 0);
+});
+
+Deno.test("causality: one flickering badge spends one enemy death", () => {
+  // Two enemies die at 10.4 and no kill is read, so a split marker would have
+  // two deaths to spend.  The dedupe keeps it at one assist.
+  const scenario = {
+    steps: 70,
+    detections: (t: number) =>
+      (t >= 10.2 && t < 10.6) || (t >= 11.6 && t < 12.0) ? [detection()] : [],
+    slots: (t: number) =>
+      t >= 10.4 && t < 15 ? [false, false, true, true] : ALIVE,
+    kills: [],
+  };
+  assertEquals(runCausality(scenario).length, 1);
+  // The guard is the only thing that folds the two bursts: without it the
+  // second burst spends the second death.
+  assertEquals(
+    runCausality({
+      ...scenario,
+      tracker: new AssistEpisodeTracker({ dedupeWindowSeconds: 0 }),
+    }).length,
+    2,
+  );
+});
+
+const SHA_TRAIN = "b".repeat(64);
+const SHA_EVAL = "c".repeat(64);
+
+/** A structurally valid, admissible single/two-class v8 manifest. */
+function manifestJson(onnxSha256: string, classes: number) {
+  return {
+    schema_version: 1,
+    model_id: `assist-yolo-v8-c${classes}`,
+    task: "assist-marker",
+    onnx_sha256: onnxSha256,
+    input: {
+      width: 960,
+      height: 576,
+      channels: 3,
+      layout: "nchw",
+      color_space: "rgb",
+      normalize: { scale: 1 / 255, mean: [0, 0, 0], std: [1, 1, 1] },
+    },
+    output: {
+      format: "yolo-v8-attributes",
+      classes,
+      min_confidence: 0.45,
+      finite_smoke_passed: true,
+    },
+    audit: {
+      gate_version: 1,
+      train_video_ids_hash: SHA_TRAIN,
+      eval_video_ids_hash: SHA_EVAL,
+      zero_leakage: true,
+      split_strategy: "recording-holdout",
+      holdout_precision: 0.972,
+      holdout_recall: 1,
+      audit_passed: true,
+    },
+  };
+}
+
+/** Write fake ONNX bytes plus a manifest that pins their SHA-256. */
+async function withManifestedModel(
+  classes: number,
+  fn: (modelPath: string) => Promise<void>,
+): Promise<void> {
+  const dir = await Deno.makeTempDir({ prefix: "assist-v8-" });
+  try {
+    const modelPath = join(dir, "assist-yolo.onnx");
+    await Deno.writeTextFile(modelPath, `fake-onnx-classes-${classes}`);
+    const sha = await fileSha256(modelPath);
+    await Deno.writeTextFile(
+      manifestPathForModel(modelPath),
+      JSON.stringify(manifestJson(sha, classes), null, 2),
+    );
+    await fn(modelPath);
+  } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => undefined);
+  }
+}
+
+Deno.test("yolo detector: a 3-class manifest is refused before ONNX loads", async () => {
+  await withManifestedModel(3, async (modelPath) => {
+    try {
+      await AssistYoloDetector.create({ modelPath });
+      fail("expected unsupported_model_contract");
+    } catch (error) {
+      assert(error instanceof ModelManifestError, `got ${error}`);
+      assertEquals(error.code, "unsupported_model_contract");
+      assertEquals(error.details.expected, "1|2");
+    }
+  });
+});
+
+Deno.test("yolo detector: a 1-class manifest passes the contract gate", async () => {
+  await withManifestedModel(1, async (modelPath) => {
+    let failure: unknown = null;
+    try {
+      await AssistYoloDetector.create({ modelPath });
+    } catch (error) {
+      failure = error;
+    }
+    // The fake bytes cannot open a session, but the manifest contract itself
+    // must not be what rejects a single-class v8 export.
+    assert(failure !== null, "fake ONNX bytes must not open a session");
+    assertEquals(
+      failure instanceof ModelManifestError &&
+        failure.code === "unsupported_model_contract",
+      false,
+    );
+  });
 });

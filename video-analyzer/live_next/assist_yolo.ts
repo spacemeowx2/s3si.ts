@@ -2,9 +2,17 @@
  * Full-frame YOLO assist-marker detector.
  *
  * The marker is a small, game-drawn badge, so a learned detector is far more
- * robust than hand-written geometry.  The model is a 2-class Ultralytics YOLO
- * export (`0 = direct_kill_marker`, `1 = assist_marker`) with a single
- * `[1, 6, N]` output: `cx, cy, w, h, score_kill, score_assist`.
+ * robust than hand-written geometry.  Two Ultralytics YOLO v8 export contracts
+ * are admitted, distinguished only by the class count in the manifest:
+ *
+ *   classes = 1  single-class v8 (`[1, 5, N]`, `assist_marker` only):
+ *                `cx, cy, w, h, score_assist`
+ *   classes = 2  legacy two-class (`[1, 6, N]`, `direct_kill_marker` +
+ *                `assist_marker`): `cx, cy, w, h, score_kill, score_assist`
+ *
+ * The decoder derives the attribute count as `4 + classes`, so
+ * `yolo-v8-attributes` (`[1, 4+classes, anchors]`) and `yolo-v8-anchors`
+ * (`[1, anchors, 4+classes]`) both decode to the same normalised boxes.
  *
  * The camera delivers a 640x360 RGB24 `marker` crop at the analyzer rate.  The
  * tensor geometry and preprocessing are resolved from the verified
@@ -18,19 +26,32 @@
 import type * as ort from "onnxruntime-node";
 import { join } from "node:path";
 import {
-  checkFiniteTensor,
+  assertFiniteTensor,
   loadVerifiedModelManifest,
   type ModelManifest,
   ModelManifestError,
   NonFiniteModelOutputError,
+  yoloOutputAttributes,
 } from "./model_manifest.ts";
 
 export const YOLO_INPUT_W = 640;
 export const YOLO_INPUT_H = 384;
 export const YOLO_PAD_Y = 12;
+/** Legacy two-class export: class 0 is the direct-kill marker. */
 export const YOLO_KILL_CLASS = 0;
+/** Legacy two-class export: class 1 is the assist marker. */
 export const YOLO_ASSIST_CLASS = 1;
+/** Single-class export: class 0 *is* the assist marker. */
+export const YOLO_SINGLE_ASSIST_CLASS = 0;
+/** Legacy two-class output contract (`[1, 6, N]`). */
 export const YOLO_CLASSES = 2;
+/** Single-class export contract (`[1, 5, N]`). */
+export const YOLO_SINGLE_CLASSES = 1;
+/** Class counts this decoder can map to a label. */
+export const SUPPORTED_ASSIST_CLASSES: readonly number[] = [
+  YOLO_SINGLE_CLASSES,
+  YOLO_CLASSES,
+];
 export const YOLO_CONFIDENCE = 0.35;
 export const YOLO_IOU = 0.45;
 
@@ -219,6 +240,11 @@ export function nonMaxSuppression(
 
 export type YoloDecodeOptions = {
   confidence?: number;
+  /**
+   * Class count of the export: `1` = assist-only `[1, 5, N]`, `2` = legacy
+   * kill+assist `[1, 6, N]`.  Defaults to the legacy contract.
+   */
+  classes?: number;
   /** Tensor width, defaults to the legacy 640. */
   inputWidth?: number;
   /** Tensor height, defaults to the legacy 384. */
@@ -232,12 +258,17 @@ export type YoloDecodeOptions = {
 };
 
 /**
- * Decode a `[1, 6, N]` Ultralytics output.
+ * Decode one Ultralytics output, `[4 + classes, N]` attribute-major.
  *
  * Boxes are in *letterbox pixels* (the standard ONNX export), so they are
  * mapped through the same letterbox geometry used for preprocessing and then
  * normalised to `[0, 1]` in the original frame.  Anchors whose centre falls
  * inside the pad are dropped.
+ *
+ * With `classes === 1` the only score column (class 0, i.e.
+ * `YOLO_SINGLE_ASSIST_CLASS`) *is* the assist marker.  With `classes === 2`
+ * the higher of columns 4/5 wins, and a tie goes to the assist column, which
+ * is the legacy behaviour.
  *
  * `options` may be a bare confidence number for the legacy call shape.
  */
@@ -246,8 +277,11 @@ export function decodeYolo(
   anchors: number,
   options: number | YoloDecodeOptions = {},
 ): YoloDetection[] {
-  if (anchors <= 0 || output.length < anchors * 6) return [];
   const opts = typeof options === "number" ? { confidence: options } : options;
+  const classes = opts.classes ?? YOLO_CLASSES;
+  if (!SUPPORTED_ASSIST_CLASSES.includes(classes)) return [];
+  const attrs = yoloOutputAttributes(classes);
+  if (anchors <= 0 || output.length < anchors * attrs) return [];
   const confidence = opts.confidence ?? YOLO_CONFIDENCE;
   const inputWidth = opts.inputWidth ?? YOLO_INPUT_W;
   const inputHeight = opts.inputHeight ?? YOLO_INPUT_H;
@@ -258,10 +292,19 @@ export function decodeYolo(
   const stride = anchors;
   const detections: YoloDetection[] = [];
   for (let i = 0; i < anchors; i++) {
-    const kill = output[4 * stride + i];
-    const assist = output[5 * stride + i];
-    const isAssist = assist >= kill;
-    const score = isAssist ? assist : kill;
+    let label: YoloDetection["label"] = "assist";
+    let score = -Infinity;
+    for (let c = 0; c < classes; c++) {
+      const value = output[(4 + c) * stride + i];
+      // `>=` keeps the legacy tie-break: the assist column wins an exact tie.
+      if (!(value >= score)) continue;
+      score = value;
+      label = classes === YOLO_SINGLE_CLASSES
+        ? "assist"
+        : c === YOLO_KILL_CLASS
+        ? "kill"
+        : "assist";
+    }
     if (!Number.isFinite(score) || score < confidence) continue;
     const cx = output[i];
     const cy = output[stride + i];
@@ -275,7 +318,7 @@ export function decodeYolo(
     const nh = h / contentHeight;
     if (x < 0 || x > 1 || y < 0 || y > 1) continue;
     detections.push({
-      label: isAssist ? "assist" : "kill",
+      label,
       score: Math.min(1, score),
       x,
       y,
@@ -284,6 +327,67 @@ export function decodeYolo(
     });
   }
   return nonMaxSuppression(detections);
+}
+
+/** Layout half of the decode contract, resolved from the manifest. */
+export type YoloOutputLayout =
+  | "yolo-v8-attributes"
+  | "yolo-v8-anchors"
+  | "raw"
+  | "auto";
+
+export type AssistOutputDecodeOptions = YoloDecodeOptions & {
+  /** Declared output layout; `auto`/`raw` accept either orientation. */
+  format?: YoloOutputLayout;
+  /**
+   * When set, a tensor containing NaN / ±Infinity throws a structured
+   * `NonFiniteModelOutputError` instead of decoding to an empty set.
+   */
+  modelId?: string;
+};
+
+/**
+ * Decode a YOLO output tensor of any admitted `[1, C, N]` / `[1, N, C]`
+ * orientation.
+ *
+ * The attribute count is `4 + classes`, so a single-class v8 export
+ * (`[1, 5, N]`) and the legacy two-class export (`[1, 6, N]`) both decode.
+ * A manifest that pins `yolo-v8-attributes` / `yolo-v8-anchors` is obeyed
+ * exactly; `auto` and `raw` infer the orientation from the attribute count
+ * rather than assuming 6.  Anything that does not match returns `[]` so a
+ * transposed or truncated export cannot silently produce garbage.
+ */
+export function decodeYoloOutput(
+  output: Float32Array,
+  dims: readonly number[],
+  options: AssistOutputDecodeOptions = {},
+): YoloDetection[] {
+  if (dims.length !== 3 || dims[0] !== 1) return [];
+  const classes = options.classes ?? YOLO_CLASSES;
+  if (!SUPPORTED_ASSIST_CLASSES.includes(classes)) return [];
+  if (options.modelId) assertFiniteTensor(output, options.modelId);
+  const attrsCount = yoloOutputAttributes(classes);
+  const attrs = dims[1];
+  const anchors = dims[2];
+  if (!(attrs > 0) || !(anchors > 0)) return [];
+  const format = options.format ?? "auto";
+  if (format === "yolo-v8-attributes") {
+    return attrs === attrsCount ? decodeYolo(output, anchors, options) : [];
+  }
+  if (format === "yolo-v8-anchors") {
+    return anchors === attrsCount
+      ? decodeYolo(transpose(output, attrs, anchors), attrs, options)
+      : [];
+  }
+  if (attrs === attrsCount) return decodeYolo(output, anchors, options);
+  if (anchors === attrsCount) {
+    return decodeYolo(
+      transpose(output, attrs, anchors),
+      attrs,
+      options,
+    );
+  }
+  return [];
 }
 
 export type AssistYoloOptions = {
@@ -357,6 +461,44 @@ function inputSpecFromManifest(
 }
 
 /**
+ * Admitted class counts for the assist detector.
+ *
+ * A SpaceTB YOLO v8 re-export is single-class (`assist_marker`, `[1, 5, N]`),
+ * while older artifacts are the two-class conditional export
+ * (`direct_kill_marker` + `assist_marker`, `[1, 6, N]`).  Both are supported;
+ * anything else is a contract mismatch, never a silent empty detection set.
+ */
+export function assistOutputClasses(
+  manifest: Pick<ModelManifest, "output">,
+  details: { modelPath?: string; manifestPath?: string } = {},
+): number {
+  const classes = manifest.output.classes;
+  if (SUPPORTED_ASSIST_CLASSES.includes(classes)) return classes;
+  throw new ModelManifestError(
+    "unsupported_model_contract",
+    `assist model declares ${classes} classes; the decoder supports ` +
+      `${SUPPORTED_ASSIST_CLASSES.join(" (single-class v8) or ")}`,
+    {
+      ...details,
+      expected: SUPPORTED_ASSIST_CLASSES.join("|"),
+      actual: String(classes),
+    },
+  );
+}
+
+/**
+ * Decode threshold for one artifact: the manifest's `min_confidence` (0.45 for
+ * the v8 export) wins, an explicit caller override still wins over that.
+ */
+export function resolveAssistConfidence(
+  manifest: Pick<ModelManifest, "output"> | null,
+  override?: number,
+): number {
+  if (override !== undefined) return override;
+  return manifest?.output.min_confidence ?? YOLO_CONFIDENCE;
+}
+
+/**
  * ONNX session wrapper.  `create` returns `null` (after one log line) when the
  * model has not been trained/copied yet, so `live_next` keeps running with
  * assists disabled instead of failing at startup.  A present model without a
@@ -371,6 +513,7 @@ export class AssistYoloDetector {
   #input: YoloInputSpec;
   #modelId: string;
   #format: ModelManifest["output"]["format"] | "auto";
+  #classes: number;
   #confidence: number;
   #nonFiniteAlerts = 0;
 
@@ -379,6 +522,7 @@ export class AssistYoloDetector {
     session: ort.InferenceSession,
     inputName: string,
     manifest: ModelManifest | null,
+    confidence?: number,
   ) {
     this.#ort = ortModule;
     this.#session = session;
@@ -388,7 +532,8 @@ export class AssistYoloDetector {
       : DEFAULT_YOLO_INPUT;
     this.#modelId = manifest?.model_id ?? "assist-yolo-unverified";
     this.#format = manifest ? manifest.output.format : "auto";
-    this.#confidence = manifest?.output.min_confidence ?? YOLO_CONFIDENCE;
+    this.#classes = manifest ? assistOutputClasses(manifest) : YOLO_CLASSES;
+    this.#confidence = resolveAssistConfidence(manifest, confidence);
   }
 
   static async create(
@@ -414,19 +559,12 @@ export class AssistYoloDetector {
     });
     const manifest = loaded.manifest;
     if (manifest) {
-      if (manifest.output.classes !== YOLO_CLASSES) {
-        throw new ModelManifestError(
-          "unsupported_model_contract",
-          `assist model ${path} declares ${manifest.output.classes} classes; ` +
-            `the decoder expects ${YOLO_CLASSES}`,
-          {
-            modelPath: path,
-            manifestPath: loaded.manifestPath,
-            expected: String(YOLO_CLASSES),
-            actual: String(manifest.output.classes),
-          },
-        );
-      }
+      // 1 class (v8 assist-only) and 2 classes (legacy kill+assist) are both
+      // admitted; the attribute count follows from this number.
+      assistOutputClasses(manifest, {
+        modelPath: path,
+        manifestPath: loaded.manifestPath,
+      });
       if (manifest.input.channels !== 3) {
         throw new ModelManifestError(
           "unsupported_model_contract",
@@ -454,21 +592,28 @@ export class AssistYoloDetector {
       options.log?.(`assist model ${path} exposes no input; disabled`);
       return null;
     }
-    const detector = new AssistYoloDetector(
+    return new AssistYoloDetector(
       ort,
       session,
       inputName,
       manifest,
+      options.confidence,
     );
-    if (options.confidence !== undefined) {
-      detector.#confidence = options.confidence;
-    }
-    return detector;
   }
 
   /** Tensor input contract resolved from the verified manifest. */
   get input(): YoloInputSpec {
     return this.#input;
+  }
+
+  /** Decoded class count: 1 for the v8 export, 2 for the legacy artifact. */
+  get classes(): number {
+    return this.#classes;
+  }
+
+  /** Active decode threshold (`manifest.output.min_confidence` by default). */
+  get confidence(): number {
+    return this.#confidence;
   }
 
   /** Non-finite outputs observed so far; always zero in a healthy run. */
@@ -498,55 +643,34 @@ export class AssistYoloDetector {
     const first = outputName ? result[outputName] : undefined;
     if (!(first instanceof this.#ort.Tensor)) return [];
     const dims = first.dims;
-    // `[1, 6, N]` is the documented layout; accept `[1, N, 6]` too so a
-    // transposed export cannot silently produce garbage.
     const data = first.data;
     if (!(data instanceof Float32Array) || dims.length !== 3) return [];
 
-    // Fail fast on NaN / ±Infinity.  A v4 export once produced all-NaN output
-    // and the old decoder silently returned zero detections, which looked like
-    // `A = 0` in the evaluation report instead of a broken model.
-    const finite = checkFiniteTensor(data);
-    if (!finite.finite) {
-      this.#nonFiniteAlerts++;
-      throw new NonFiniteModelOutputError(this.#modelId, finite);
+    // `decodeYoloOutput` fails fast on NaN / ±Infinity.  A v4 export once
+    // produced all-NaN output and the old decoder silently returned zero
+    // detections, which looked like `A = 0` in the evaluation report instead
+    // of a broken model.  `[1, 4+classes, N]` is the documented layout;
+    // `yolo-v8-anchors` and `auto` also accept `[1, N, 4+classes]` so a
+    // transposed export cannot silently produce garbage.
+    try {
+      return decodeYoloOutput(data, dims, {
+        classes: this.#classes,
+        format: this.#format,
+        modelId: this.#modelId,
+        confidence: this.#confidence,
+        inputWidth: this.#input.width,
+        inputHeight: this.#input.height,
+        padX: params.padX,
+        padY: params.padY,
+        contentWidth: params.resizedW,
+        contentHeight: params.resizedH,
+      });
+    } catch (error) {
+      if (error instanceof NonFiniteModelOutputError) {
+        this.#nonFiniteAlerts++;
+      }
+      throw error;
     }
-
-    const attrsCount = 4 + YOLO_CLASSES;
-    const attrs = dims[1];
-    const anchors = dims[2];
-    const decodeOptions: YoloDecodeOptions = {
-      confidence: this.#confidence,
-      inputWidth: this.#input.width,
-      inputHeight: this.#input.height,
-      padX: params.padX,
-      padY: params.padY,
-      contentWidth: params.resizedW,
-      contentHeight: params.resizedH,
-    };
-    if (this.#format === "yolo-v8-attributes") {
-      return attrs === attrsCount && anchors > 0
-        ? decodeYolo(data, anchors, decodeOptions)
-        : [];
-    }
-    if (this.#format === "yolo-v8-anchors") {
-      return anchors === attrsCount && attrs > 0
-        ? decodeYolo(transpose(data, attrs, anchors), attrs, decodeOptions)
-        : [];
-    }
-    // `auto` / `raw`: accept either orientation rather than guessing from a
-    // fixed 6 once the manifest no longer pins the class count.
-    if (attrs === attrsCount && anchors > 0) {
-      return decodeYolo(data, anchors, decodeOptions);
-    }
-    if (anchors === attrsCount && attrs > 0) {
-      return decodeYolo(
-        transpose(data, attrs, anchors),
-        attrs,
-        decodeOptions,
-      );
-    }
-    return [];
   }
 }
 
@@ -582,7 +706,19 @@ export type EpisodeTrackerOptions = {
   /** Association radius as a fraction of the frame height. */
   linkDistancePct?: number;
   minVotes?: number;
+  /**
+   * Same-badge dedupe window in seconds, measured from the previous emitted
+   * episode's last frame.  `0` disables the merge.
+   */
+  dedupeWindowSeconds?: number;
+  /** Same-badge radius as a fraction of the frame height. */
+  dedupeRadiusPct?: number;
 };
+
+/** Default same-badge window: one badge life plus one analyzer frame. */
+export const EPISODE_DEDUPE_SECONDS = 1.5;
+/** Default same-badge radius as a fraction of the frame height (~18 px @360p). */
+export const EPISODE_DEDUPE_RADIUS_PCT = 0.05;
 
 type OpenEpisode = {
   startT: number;
@@ -598,12 +734,31 @@ type OpenEpisode = {
 };
 
 /**
+ * Anchor of the badge that was just emitted, used to fold a re-detection of
+ * the same marker into one event.
+ */
+type EmittedCluster = {
+  x: number;
+  y: number;
+  endT: number;
+};
+
+/**
  * Collapse per-frame detections into one episode per marker.
  *
  * A panning camera moves the badge and Splatoon 3 clamps off-screen markers to
  * the edge, so association uses a velocity prediction plus a still-position
  * fallback.  Anything that is still on screen after `maxAgeSeconds` is a fixed
  * UI element, not a splat, and is dropped.
+ *
+ * One badge can also outlive the association gap: a dropped detection leaves
+ * the marker within `maxGapSeconds` of its last frame, so the next hit starts a
+ * *second* episode at the same place.  Both would clear `minVotes` and each
+ * would spend a different enemy death, which inflates the assist count (SpaceTB
+ * hold-out `13-48`: 9 events vs 7 truth).  A freshly emitted episode is
+ * therefore kept as a dedupe anchor: a new episode that starts inside
+ * `dedupeWindowSeconds` of it and within `dedupeRadiusPct` of the frame height
+ * is folded into the same cluster instead of emitting again.
  */
 export class AssistEpisodeTracker {
   #open: OpenEpisode[] = [];
@@ -612,23 +767,39 @@ export class AssistEpisodeTracker {
   #maxAge: number;
   #linkPct: number;
   #minVotes: number;
+  #dedupeWindow: number;
+  #dedupePct: number;
+  /** Badge emitted last; re-detections near it are not a second assist. */
+  #lastEmit: EmittedCluster | null = null;
+  #deduped = 0;
 
   constructor(options: EpisodeTrackerOptions = {}) {
     this.#maxGap = options.maxGapSeconds ?? 1.0;
     this.#maxAge = options.maxAgeSeconds ?? 3.0;
     this.#linkPct = options.linkDistancePct ?? 0.09;
     this.#minVotes = options.minVotes ?? 2;
+    this.#dedupeWindow = options.dedupeWindowSeconds ??
+      EPISODE_DEDUPE_SECONDS;
+    this.#dedupePct = options.dedupeRadiusPct ?? EPISODE_DEDUPE_RADIUS_PCT;
+  }
+
+  /** Episodes folded into the previous marker instead of being reported. */
+  get deduped(): number {
+    return this.#deduped;
   }
 
   reset(): void {
     this.#open = [];
     this.#pausedAt = null;
+    this.#lastEmit = null;
+    this.#deduped = 0;
   }
 
   /** Drop every open episode (menu, result screen, session boundary). */
   suppress(): void {
     this.#open = [];
     this.#pausedAt = null;
+    this.#lastEmit = null;
   }
 
   /** Freeze the clock while the playfield is hidden (open map, death cam). */
@@ -643,6 +814,7 @@ export class AssistEpisodeTracker {
       episode.startT += dt;
       episode.lastT += dt;
     }
+    if (this.#lastEmit) this.#lastEmit.endT += dt;
     this.#pausedAt = null;
   }
 
@@ -712,6 +884,7 @@ export class AssistEpisodeTracker {
 
     const out: AssistEpisode[] = [];
     const keep: OpenEpisode[] = [];
+    const dedupeRadius = Math.max(12, frameHeight * this.#dedupePct);
     for (const episode of this.#open) {
       const stale = t - episode.lastT > this.#maxGap;
       const aged = t - episode.startT > this.#maxAge;
@@ -722,6 +895,25 @@ export class AssistEpisodeTracker {
           episode.frames >= 2 && episode.assist >= this.#minVotes
         ) {
           episode.emitted = true;
+          const anchor = this.#lastEmit;
+          // Same badge re-detected after a dropout: one marker, one event.
+          if (
+            anchor && this.#dedupeWindow > 0 &&
+            episode.startT - anchor.endT >= 0 &&
+            episode.startT - anchor.endT <= this.#dedupeWindow &&
+            Math.hypot(
+                (episode.x - anchor.x) * frameHeight,
+                (episode.y - anchor.y) * frameHeight,
+              ) <= dedupeRadius
+          ) {
+            this.#deduped++;
+            // Slide the cluster so a long flicker stays one event; the anchor
+            // is replaced by the next genuinely new marker.
+            anchor.endT = episode.lastT;
+            anchor.x = episode.x;
+            anchor.y = episode.y;
+            continue;
+          }
           out.push({
             startT: episode.startT,
             endT: episode.lastT,
@@ -731,6 +923,11 @@ export class AssistEpisodeTracker {
             assistVotes: episode.assist,
             confidence: episode.assist ? episode.score / episode.assist : 0,
           });
+          this.#lastEmit = {
+            x: episode.x,
+            y: episode.y,
+            endT: episode.lastT,
+          };
         }
         continue;
       }

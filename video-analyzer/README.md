@@ -61,14 +61,19 @@ kept as 13 pending SplatNet confirmation.
 
 Assists are counted live from the world death marker: Splatoon 3 draws a round
 ink disc for an assist and a spiky burst for the player's own splat, and the
-bottom feed never carries an assist row. `live_next/assist_yolo.ts` runs a
-2-class YOLO (`direct_kill_marker` / `assist_marker`) on the 640x360 `marker`
-crop at 5 Hz, and `live_next/enemy_death_gate.ts` makes the result causal: a
-marker only counts when an unconsumed top-HUD enemy `alive -> dead` transition
-sits inside its ±1.5 s window, and a feed kill spends one of those transitions
-too. `state.assists` is the assist count, `state.kills_total` is
-`kills + assists` (the result screen's counter), and `state.assists_filtered`
-reports markers the gate rejected. The kill counter itself is unchanged.
+bottom feed never carries an assist row. `live_next/assist_yolo.ts` runs a YOLO
+v8 on the 640x360 `marker` crop at 5 Hz and decodes either admitted export: the
+single-class `assist_marker` model (`classes: 1`, `[1, 5, N]`) or the older
+two-class `direct_kill_marker` / `assist_marker` model (`classes: 2`,
+`[1, 6, N]`). `live_next/enemy_death_gate.ts` makes the result causal: a marker
+only counts when an unconsumed top-HUD enemy `alive -> dead` transition sits
+inside its ±1.5 s window, and a feed kill spends one of those transitions too.
+One badge can flicker across the tracker's association gap, so a marker
+re-detected at the same place within 1.5 s of the previous one is folded into
+the same event instead of spending a second death. `state.assists` is the assist
+count, `state.kills_total` is `kills + assists` (the result screen's counter),
+and `state.assists_filtered` reports markers the gate rejected. The kill counter
+itself is unchanged.
 
 Drop the trained weights at `video-analyzer/models_b4/assist-yolo.onnx` (or pass
 `--assist-model <path>`). Without the file the pipeline logs once and runs with
