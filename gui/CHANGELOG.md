@@ -1,5 +1,71 @@
 # s3si GUI
 
+## 0.10.0
+
+- Stop showing a green "running smoothly" pill while the capture is already
+  losing frames. Upstream DirectShow drops (the `frame dropped!` lines and their
+  `Last message repeated N times` summary) are now counted before the app ever
+  sees a frame and reported as `capture_dropped_frames` /
+  `capture_drops_recent`, so a bad capture reads "capture dropping" with
+  reason `capture` instead of claiming the pipeline is healthy. Health also
+  reports measured fps, total frames and last-frame age: a freshly bound server
+  reads "waiting for picture" instead of green, 2 s without a frame reads
+  "analysis stalled", and a measured rate under 70 % of target or a frame older
+  than 1 s reads "falling behind". Capture drops and stalls outrank the warm-up
+  exemption, so a degradation on the first second can no longer hide.
+- Read all four ranked objective HUDs — Splat Zones, Tower Control, Rainmaker
+  and Clam Blitz — and show the counters, remaining-score lead and penalties in
+  the OBS overlay and the LAN companion's score bar. The rule is latched from
+  the pre-battle banner (zh/ja/en), counters refuse implausible increases and
+  hold through the X-map and death-cam gaps, and Turf War, the lobby, the
+  result screen and unreadable frames stay blank instead of guessing.
+- Draw tactical events on the top of the overlay: a special ready glow is
+  confirmed over five frames against that team's quietest tile, casts appear as
+  top-edge diamonds, and wipeouts as a dashed full-height line with a
+  WIPE/WIPED flag. The companion flashes a white halo around the 4v4 alive dot
+  whose special is ready, and each death row now carries the killer and whether
+  that player held a special.
+- Count kills from physical feed capsules instead of OCR text. Each row is
+  tracked by a card-relative name-ink fingerprint (NCC over a 64x8 patch with a
+  small translation search), kills appear at the bottom and older rows shift up
+  one pitch, and OCR only votes kill/assist/death and enriches the label. A
+  stage wipe, a HUD occlusion, an in-place replacement or a repeated spelling
+  can no longer mint a second kill or swallow a real one; the previous
+  name-string counting and recent-emit clustering are gone.
+- Replace the 10-feature HMM probability tables with an explicit hysteresis
+  state machine over HUD, timer, map, death and result signals. A match now
+  survives 3 s of HUD occlusion instead of ending after 0.3 s, an explicit menu
+  close still ends at 3 frames, and death episodes close on the respawn
+  countdown, a new banner or a 7 s cap rather than a single unreadable frame.
+- Re-lock the live overlay chart to two selectable styles: `advantage` (the
+  zero-axis team-kill-diff area chart) or `classic` (the original two-scale K/D
+  lines). The layout card has a selector, the choice is stored in the layout
+  document and both styles stay in the shipped overlay.
+- Default the game UI language to `auto` instead of forcing `zh-Hans`, and let
+  the Live page (capture and replay) pick auto / zh-Hans / zh-Hant / ja / en.
+  The choice is persisted in `live.json` and always passed through as
+  `--ui-lang`.
+- Admit detection models only through a signed manifest. Every assist ONNX now
+  needs a sibling `<model>.manifest.json` that pins the bytes, declares the real
+  input geometry and carries the zero-leakage/audit/finite-smoke verdict;
+  non-finite outputs throw instead of decoding to a silent zero. The pipeline
+  runs the cheap L1 HUD + enemy-death gate on every frame and the heavier L2
+  detector only inside an enemy-death or kill-feed window, exposing
+  `l2_frames_evaluated` / `total_frames`.
+- Show what an upload is actually doing: the overview now renders the live
+  phase (sign-in, fetching, checking, exporting, stat.ink battles or Salmon Run
+  jobs), the destination, a determinate progress bar with counters and a
+  short detail line, while the sidebar keeps a compact phase or `n/m` counter.
+  The overview strip links straight to diagnostics.
+- Score the live recognition against SplatNet truth. The Live page lists recent
+  matches with recognized vs actual K/A/D, a diff chip and persistent local
+  history; a mismatch can be reported with pre-filled reasons, a note and an
+  optional Bilibili/YouTube/Twitch link plus timestamp. Match records stay on
+  the computer, and the first launch or upgrade asks once before joining the
+  experience program: accepting auto-reports only real mismatches, declining
+  keeps single-match reports available, and no nicknames or frames are
+  uploaded.
+
 ## 0.9.0
 
 - Stop dropping kills when a match changes stage or the game swaps screens.
