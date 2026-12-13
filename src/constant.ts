@@ -1,7 +1,7 @@
 import type { StatInkPostBody, VsHistoryDetail } from "./types.ts";
 
 export const AGENT_NAME = "s3si.ts";
-export const S3SI_VERSION = "0.6.1";
+export const S3SI_VERSION = "0.6.2";
 // Fallback only: the version nxapi supports is read from /api/znca/config at
 // login time (see nsoAppVersion.ts). Keep this close to the supported version
 // so a login still has a chance when the config cannot be read.
