@@ -8,14 +8,16 @@ import {
   CoopInfo,
   Game,
   HistoryGroupItem,
+  PowerBefore,
   SideOrderInfo,
   SideOrderTryResult,
+  VsHistoryDetail,
   VsInfo,
-  VsMode,
 } from "./types.ts";
 import { Cache, MemoryCache } from "./cache.ts";
 import { gameId } from "./utils.ts";
 import { RankTracker } from "./RankTracker.ts";
+import { resolvePowerBefore } from "./power.ts";
 
 /**
  * Fetch game and cache it. It also fetches bankara match challenge info.
@@ -167,8 +169,9 @@ export class GameFetcher {
   }
   async getBattleMetaById(
     id: string,
-    vsMode: VsMode,
+    detail: VsHistoryDetail,
   ): Promise<Omit<VsInfo, "detail">> {
+    const vsMode = detail.vsMode.mode;
     const gid = await gameId(id);
 
     const gameIdMap = new Map<BattleListNode, string>();
@@ -201,6 +204,7 @@ export class GameFetcher {
         listNode: null,
         rankState: null,
         rankBeforeState: null,
+        powerBefore: null,
         groupInfo: null,
       };
     }
@@ -237,8 +241,42 @@ export class GameFetcher {
       challengeProgress,
       rankState: after ?? null,
       rankBeforeState: before ?? null,
+      powerBefore: await this.resolvePowerBefore(detail, historyDetails.nodes),
       groupInfo,
     };
+  }
+
+  /**
+   * SplatNet 3 only returns the power *after* a battle, so ask the previous
+   * battle of the same Anarchy session for the value used by matchmaking.
+   * See {@link resolvePowerBefore} for the exact rules.
+   */
+  private async resolvePowerBefore(
+    detail: VsHistoryDetail,
+    nodes: BattleListNode[],
+  ): Promise<PowerBefore | null> {
+    if (!this._splatnet || !detail.bankaraMatch) return null;
+    if (
+      typeof detail.bankaraMatch.weaponPower !== "number" &&
+      typeof detail.bankaraMatch.bankaraPower?.power !== "number"
+    ) {
+      return null;
+    }
+
+    const listNode = nodes.find((n) => n.id === detail.id);
+    const index = listNode ? nodes.indexOf(listNode) : -1;
+    const previous = index >= 0 ? nodes[index + 1] : undefined;
+    if (!previous) return null;
+
+    const previousDetail = await this.cacheDetail(
+      previous.id,
+      () =>
+        this.splatnet.getBattleDetail(previous.id).then((r) =>
+          r.vsHistoryDetail
+        ),
+    ).catch(() => null);
+
+    return resolvePowerBefore(detail, previousDetail);
   }
   private cacheDetail<T>(
     id: string,
@@ -276,7 +314,7 @@ export class GameFetcher {
       id,
       () => this.splatnet.getBattleDetail(id).then((r) => r.vsHistoryDetail),
     );
-    const metadata = await this.getBattleMetaById(id, detail.vsMode.mode);
+    const metadata = await this.getBattleMetaById(id, detail);
 
     const game: VsInfo = {
       ...metadata,

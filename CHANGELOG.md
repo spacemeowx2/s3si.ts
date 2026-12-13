@@ -1,3 +1,24 @@
+## Unreleased
+
+feat: align the stat.ink v3 battle export with the current SplatNet 3 payload.
+
+- `series_weapon_power_before` / `series_weapon_power_after`: Series Weapon
+  Power (Anarchy Series, Splatoon 3 v10.0.0+). SplatNet 3 only reports the value
+  after a battle, so the "before" value is chained from the previous battle of
+  the same series when it used the same weapon. It is never guessed; the first
+  battle of a series leaves it unset.
+- `conch_clash` (`1x` / `10x` / `33x`): Conch Clash (ja: ホラガイ争奪戦), from
+  `festMatch.dragonMatchType = CONCH_SHELL_SCRAMBLE*`.
+- `bankara_power_before`: paired with the existing `bankara_power_after` for
+  Anarchy (Open); the value is chained from the previous battle of the same
+  session and omitted when SplatNet 3 does not expose an Open power at all.
+
+SplatNet 3 does not expose `level_before` / `level_after` or `cash_before` /
+`cash_after`, so those stay unset rather than being approximated.
+
+`deno run -A scripts/verify-statink-parity.ts` compares every mapped field of
+real battles against SplatNet 3 and fails on any difference.
+
 ## 0.6.1
 
 fix: ask the nxapi service which Nintendo Switch app version it supports

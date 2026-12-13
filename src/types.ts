@@ -39,6 +39,22 @@ export type Image = {
   width?: number;
   height?: number;
 };
+/**
+ * SplatNet 3 `FestMatchHistory.dragonMatchType`.
+ *
+ * `DECUPLE` / `DRAGON` / `DOUBLE_DRAGON` are the Splatfest 10x / 100x / 333x
+ * battles, while `CONCH_SHELL_SCRAMBLE*` are the same-team "Conch Clash"
+ * variants added in Splatoon 3 v8.0.0.
+ */
+export type DragonMatchType =
+  | "NORMAL"
+  | "DECUPLE"
+  | "DRAGON"
+  | "DOUBLE_DRAGON"
+  | "CONCH_SHELL_SCRAMBLE"
+  | "CONCH_SHELL_SCRAMBLE_10"
+  | "CONCH_SHELL_SCRAMBLE_33";
+
 export type BankaraMatchChallenge = {
   winCount: number;
   loseCount: number;
@@ -198,6 +214,15 @@ export type ChallengeProgress = {
   winCount: number;
   loseCount: number;
 };
+/**
+ * "Before the battle" power values recovered from the previous battle of the
+ * same Anarchy session. SplatNet 3 only exposes the value *after* a battle, so
+ * these are derived (never guessed) by chaining consecutive battles.
+ */
+export type PowerBefore = {
+  seriesWeaponPower?: number;
+  bankaraPower?: number;
+};
 // With challenge info
 export type VsInfo = {
   type: "VsInfo";
@@ -207,6 +232,7 @@ export type VsInfo = {
   challengeProgress: null | ChallengeProgress;
   rankState: null | RankState;
   rankBeforeState: null | RankState;
+  powerBefore?: null | PowerBefore;
   detail: VsHistoryDetail;
 };
 // Salmon run
@@ -262,9 +288,13 @@ export type VsHistoryDetail = {
     bankaraPower?: null | {
       power?: null | number;
     };
+    // Series Weapon Power (Splatoon 3 v10.0.0), only for Anarchy (Series).
+    weaponPower?: null | number;
   } | null;
   festMatch: {
-    dragonMatchType: "NORMAL" | "DECUPLE" | "DRAGON" | "DOUBLE_DRAGON";
+    dragonMatchType: DragonMatchType;
+    // Conch shells earned by this battle (Splatoon 3 v8.0.0+).
+    conchShell?: null | number;
     contribution: number;
     myFestPower: number | null;
   } | null;
@@ -920,6 +950,9 @@ export type StatInkPostBody = {
   x_power_after?: number | null;
   bankara_power_before?: number | null;
   bankara_power_after?: number | null;
+  // Series Weapon Power (Splatoon 3 v10.0.0, Anarchy Series only)
+  series_weapon_power_before?: number | null;
+  series_weapon_power_after?: number | null;
   fest_power?: number; // Splatfest Power (Pro)
   fest_dragon?:
     | "10x"
@@ -928,6 +961,8 @@ export type StatInkPostBody = {
     | "dragon"
     | "333x"
     | "double_dragon";
+  // Conch Clash (ja: ホラガイ争奪戦), same-team Splatfest battles
+  conch_clash?: "1x" | "10x" | "33x";
   clout_before?: number; // Splatfest Clout, before the battle
   clout_after?: number; // Splatfest Clout, after the battle
   clout_change?: number; // Splatfest Clout, equals to clout_after - clout_before if you know them

@@ -1,0 +1,1350 @@
+{
+  "type": "VsInfo",
+  "groupInfo": null,
+  "listNode": null,
+  "bankaraMatchChallenge": null,
+  "challengeProgress": null,
+  "rankState": null,
+  "rankBeforeState": null,
+  "powerBefore": null,
+  "detail": {
+    "id": "VnNIaXN0b3J5RGV0YWlsLXUtdGVzdHBsYXllcjpSRUdVTEFSOjIwMjYwNzExVDExNTY0N181MTFlZmQ4Ny1mMTkwLTRlZTgtYTI4MC03M2MwODUxZWNmZDA=",
+    "vsRule": {
+      "id": "VnNSdWxlLTA=",
+      "rule": "TURF_WAR",
+      "name": "占地对战"
+    },
+    "vsMode": {
+      "mode": "FEST",
+      "id": "VnNNb2RlLTc="
+    },
+    "vsStage": {
+      "id": "VnNTdGFnZS02",
+      "name": "鱼肉碎金属"
+    },
+    "xMatch": null,
+    "playedTime": "2026-07-11T11:56:47Z",
+    "bankaraMatch": null,
+    "festMatch": {
+      "conchShell": 1,
+      "dragonMatchType": "DECUPLE",
+      "contribution": 16430,
+      "jewel": 1,
+      "myFestPower": null
+    },
+    "leagueMatch": null,
+    "myTeam": {
+      "order": 1,
+      "judgement": "WIN",
+      "color": {
+        "a": 1,
+        "b": 0.670588255,
+        "g": 0.109803922,
+        "r": 0.501960814
+      },
+      "tricolorRole": null,
+      "festTeamName": null,
+      "result": {
+        "paintRatio": 0.578,
+        "score": null,
+        "noroshi": null
+      },
+      "players": [
+        {
+          "id": "VnNQbGF5ZXItdS10ZXN0cGxheWVyOlJFR1VMQVI6MjAyNjA3MTFUMTE1NjQ3XzUxMWVmZDg3LWYxOTAtNGVlOC1hMjgwLTczYzA4NTFlY2ZkMDp1LXFhM2g3cGZmbTZmMzM2bzd5Zmpu",
+          "name": "Player 1",
+          "nameId": null,
+          "byname": null,
+          "isMyself": false,
+          "species": "INKLING",
+          "paint": 1188,
+          "crown": false,
+          "festDragonCert": "NONE",
+          "weapon": {
+            "id": "V2VhcG9uLTQwMDI=",
+            "name": "斯普拉旋转枪PYTN"
+          },
+          "result": {
+            "kill": 2,
+            "death": 3,
+            "assist": 1,
+            "special": 5,
+            "noroshiTry": null
+          },
+          "headGear": {
+            "name": "骨传导鳍挂式耳机EP",
+            "image": {
+              "url": {
+                "pathname": "/resources/prod/v3/gear_img/42f588f0a936a08f1f3e6754c8d615f517579c974070e415697a907c5c079368_1.png"
+              }
+            },
+            "primaryGearPower": {
+              "name": "提升墨汁回复力",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/skill_img/29b845ea895b931bfaf895e0161aeb47166cbf05f94f04601769c885d019073b_0.png"
+                }
+              }
+            },
+            "additionalGearPowers": [
+              {
+                "name": "提升特殊武器增加量",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/e8668a2af7259be74814a9e453528a3e9773435a34177617a45bbf79ad0feb17_0.png"
+                  }
+                }
+              },
+              {
+                "name": "提升特殊武器性能",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/fba267bd56f536253a6bcce1e919d8a48c2b793c1b554ac968af8d2068b22cab_0.png"
+                  }
+                }
+              }
+            ],
+            "brand": {
+              "id": "QnJhbmQtNQ==",
+              "name": ""
+            }
+          },
+          "clothingGear": {
+            "name": "祭典T恤",
+            "image": {
+              "url": {
+                "pathname": "/resources/prod/v3/gear_img/07f22915f02685c3cbc043929d8b823bf7ab68588147635fc5e1407fc0c43f5f_1.png"
+              }
+            },
+            "primaryGearPower": {
+              "name": "追加装备能力增倍",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/skill_img/0d6607b6334e1e84279e482c1b54659e31d30486ef0576156ee0974d8d569dbc_0.png"
+                }
+              }
+            },
+            "additionalGearPowers": [
+              {
+                "name": "提升人类移动速度",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/3b6c56c57a6d8024f9c7d6e259ffa2e2be4bdf958653b834e524ffcbf1e6808e_0.png"
+                  }
+                }
+              },
+              {
+                "name": "问号",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91_0.png"
+                  }
+                }
+              },
+              {
+                "name": "问号",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91_0.png"
+                  }
+                }
+              }
+            ],
+            "brand": {
+              "id": "QnJhbmQtMA==",
+              "name": ""
+            }
+          },
+          "shoesGear": {
+            "name": "能力重置高筒鞋",
+            "image": {
+              "url": {
+                "pathname": "/resources/prod/v3/gear_img/9708b69e95afbf7b4e536d99dcdfc74480ca309d2864419e88377d1f1d4b54ca_1.png"
+              }
+            },
+            "primaryGearPower": {
+              "name": "降低特殊武器减少量",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/skill_img/e3154ab67494df2793b72eabf912104c21fbca71e540230597222e766756b3e4_0.png"
+                }
+              }
+            },
+            "additionalGearPowers": [
+              {
+                "name": "提升墨汁效率（次要武器）",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/11293d8fe7cfb82d55629c058a447f67968fc449fd52e7dd53f7f162fa4672e3_0.png"
+                  }
+                }
+              }
+            ],
+            "brand": {
+              "id": "QnJhbmQtMTE=",
+              "name": ""
+            }
+          }
+        },
+        {
+          "id": "VnNQbGF5ZXItdS10ZXN0cGxheWVyOlJFR1VMQVI6MjAyNjA3MTFUMTE1NjQ3XzUxMWVmZDg3LWYxOTAtNGVlOC1hMjgwLTczYzA4NTFlY2ZkMDp1LWFnMjNzM3g3NnBzeHBjNGhhbm1t",
+          "name": "Player 2",
+          "nameId": null,
+          "byname": null,
+          "isMyself": false,
+          "species": "INKLING",
+          "paint": 997,
+          "crown": false,
+          "festDragonCert": "NONE",
+          "weapon": {
+            "id": "V2VhcG9uLTIw",
+            "name": "窄域标记枪"
+          },
+          "result": {
+            "kill": 7,
+            "death": 3,
+            "assist": 2,
+            "special": 2,
+            "noroshiTry": null
+          },
+          "headGear": {
+            "name": "鱿鱼发夹",
+            "image": {
+              "url": {
+                "pathname": "/resources/prod/v3/gear_img/6d6fdc948eb553ee1b8b76c3f2e7a3e4af5232c0bc8ab756efcde4f11ed350e4_1.png"
+              }
+            },
+            "primaryGearPower": {
+              "name": "提升鱿鱼冲刺速度",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/skill_img/087ffffe40c28a40a39dc4a577c235f4cc375540c79dfa8ede1d8b63a063f261_0.png"
+                }
+              }
+            },
+            "additionalGearPowers": [
+              {
+                "name": "提升鱿鱼冲刺速度",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/087ffffe40c28a40a39dc4a577c235f4cc375540c79dfa8ede1d8b63a063f261_0.png"
+                  }
+                }
+              },
+              {
+                "name": "降低特殊武器减少量",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/e3154ab67494df2793b72eabf912104c21fbca71e540230597222e766756b3e4_0.png"
+                  }
+                }
+              },
+              {
+                "name": "提升特殊武器增加量",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/e8668a2af7259be74814a9e453528a3e9773435a34177617a45bbf79ad0feb17_0.png"
+                  }
+                }
+              }
+            ],
+            "brand": {
+              "id": "QnJhbmQtOTk=",
+              "name": ""
+            }
+          },
+          "clothingGear": {
+            "name": "祭典T恤",
+            "image": {
+              "url": {
+                "pathname": "/resources/prod/v3/gear_img/07f22915f02685c3cbc043929d8b823bf7ab68588147635fc5e1407fc0c43f5f_1.png"
+              }
+            },
+            "primaryGearPower": {
+              "name": "追加装备能力增倍",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/skill_img/0d6607b6334e1e84279e482c1b54659e31d30486ef0576156ee0974d8d569dbc_0.png"
+                }
+              }
+            },
+            "additionalGearPowers": [
+              {
+                "name": "问号",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91_0.png"
+                  }
+                }
+              },
+              {
+                "name": "问号",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91_0.png"
+                  }
+                }
+              },
+              {
+                "name": "问号",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91_0.png"
+                  }
+                }
+              }
+            ],
+            "brand": {
+              "id": "QnJhbmQtMA==",
+              "name": ""
+            }
+          },
+          "shoesGear": {
+            "name": "女战士风靴",
+            "image": {
+              "url": {
+                "pathname": "/resources/prod/v3/gear_img/dfe1236e7170ee9cce57532221cbdaa33f6be053fbd4b493b3e0a313d80500fb_1.png"
+              }
+            },
+            "primaryGearPower": {
+              "name": "隐身跳跃",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/skill_img/f9c21eacf6dbc1d06edbe498962f8ed766ab43cb1d63806f3731bf57411ae7b6_0.png"
+                }
+              }
+            },
+            "additionalGearPowers": [
+              {
+                "name": "减轻次要武器影响",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/664489b24e668ef1937bfc9a80a8cf9cf4927b1e16481fa48e7faee42122996d_0.png"
+                  }
+                }
+              },
+              {
+                "name": "降低特殊武器减少量",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/e3154ab67494df2793b72eabf912104c21fbca71e540230597222e766756b3e4_0.png"
+                  }
+                }
+              },
+              {
+                "name": "减轻对手墨汁影响",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/db36f7e89194ed642f53465abfa449669031a66d7538135c703d3f7d41f99c0d_0.png"
+                  }
+                }
+              }
+            ],
+            "brand": {
+              "id": "QnJhbmQtOTc=",
+              "name": ""
+            }
+          }
+        },
+        {
+          "id": "VnNQbGF5ZXItdS10ZXN0cGxheWVyOlJFR1VMQVI6MjAyNjA3MTFUMTE1NjQ3XzUxMWVmZDg3LWYxOTAtNGVlOC1hMjgwLTczYzA4NTFlY2ZkMDp1LXFtNnZrNGlvbTJoc2N5NndkeW5t",
+          "name": "Player 3",
+          "nameId": null,
+          "byname": null,
+          "isMyself": false,
+          "species": "INKLING",
+          "paint": 923,
+          "crown": false,
+          "festDragonCert": "DRAGON",
+          "weapon": {
+            "id": "V2VhcG9uLTUw",
+            "name": ".52加仑"
+          },
+          "result": {
+            "kill": 8,
+            "death": 4,
+            "assist": 2,
+            "special": 3,
+            "noroshiTry": null
+          },
+          "headGear": {
+            "name": "熊耳朵",
+            "image": {
+              "url": {
+                "pathname": "/resources/prod/v3/gear_img/3e0a2c62e455852c7a057a73989b6f7c2a4ae20b4a3784200cdead4c065744be_1.png"
+              }
+            },
+            "primaryGearPower": {
+              "name": "缩短超级跳跃时间",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/skill_img/138820ed46d68bdf2d7a21fb3f74621d8fc8c2a7cb6abe8d7c1a3d7c465108a7_0.png"
+                }
+              }
+            },
+            "additionalGearPowers": [
+              {
+                "name": "缩短超级跳跃时间",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/138820ed46d68bdf2d7a21fb3f74621d8fc8c2a7cb6abe8d7c1a3d7c465108a7_0.png"
+                  }
+                }
+              },
+              {
+                "name": "缩短超级跳跃时间",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/138820ed46d68bdf2d7a21fb3f74621d8fc8c2a7cb6abe8d7c1a3d7c465108a7_0.png"
+                  }
+                }
+              },
+              {
+                "name": "缩短超级跳跃时间",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/138820ed46d68bdf2d7a21fb3f74621d8fc8c2a7cb6abe8d7c1a3d7c465108a7_0.png"
+                  }
+                }
+              }
+            ],
+            "brand": {
+              "id": "QnJhbmQtOTg=",
+              "name": ""
+            }
+          },
+          "clothingGear": {
+            "name": "祭典T恤",
+            "image": {
+              "url": {
+                "pathname": "/resources/prod/v3/gear_img/07f22915f02685c3cbc043929d8b823bf7ab68588147635fc5e1407fc0c43f5f_1.png"
+              }
+            },
+            "primaryGearPower": {
+              "name": "追加装备能力增倍",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/skill_img/0d6607b6334e1e84279e482c1b54659e31d30486ef0576156ee0974d8d569dbc_0.png"
+                }
+              }
+            },
+            "additionalGearPowers": [
+              {
+                "name": "提升人类移动速度",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/3b6c56c57a6d8024f9c7d6e259ffa2e2be4bdf958653b834e524ffcbf1e6808e_0.png"
+                  }
+                }
+              },
+              {
+                "name": "提升人类移动速度",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/3b6c56c57a6d8024f9c7d6e259ffa2e2be4bdf958653b834e524ffcbf1e6808e_0.png"
+                  }
+                }
+              },
+              {
+                "name": "提升人类移动速度",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/3b6c56c57a6d8024f9c7d6e259ffa2e2be4bdf958653b834e524ffcbf1e6808e_0.png"
+                  }
+                }
+              }
+            ],
+            "brand": {
+              "id": "QnJhbmQtMA==",
+              "name": ""
+            }
+          },
+          "shoesGear": {
+            "name": "学校乐福鞋 高级",
+            "image": {
+              "url": {
+                "pathname": "/resources/prod/v3/gear_img/71b322d39b561419e38d1f6c047976938142a0c949a29df8602dee0f3417a3b0_1.png"
+              }
+            },
+            "primaryGearPower": {
+              "name": "提升鱿鱼冲刺速度",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/skill_img/087ffffe40c28a40a39dc4a577c235f4cc375540c79dfa8ede1d8b63a063f261_0.png"
+                }
+              }
+            },
+            "additionalGearPowers": [
+              {
+                "name": "提升鱿鱼冲刺速度",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/087ffffe40c28a40a39dc4a577c235f4cc375540c79dfa8ede1d8b63a063f261_0.png"
+                  }
+                }
+              },
+              {
+                "name": "提升鱿鱼冲刺速度",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/087ffffe40c28a40a39dc4a577c235f4cc375540c79dfa8ede1d8b63a063f261_0.png"
+                  }
+                }
+              },
+              {
+                "name": "减轻对手墨汁影响",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/db36f7e89194ed642f53465abfa449669031a66d7538135c703d3f7d41f99c0d_0.png"
+                  }
+                }
+              }
+            ],
+            "brand": {
+              "id": "QnJhbmQtOTk=",
+              "name": ""
+            }
+          }
+        },
+        {
+          "id": "VnNQbGF5ZXItdS10ZXN0cGxheWVyOlJFR1VMQVI6MjAyNjA3MTFUMTE1NjQ3XzUxMWVmZDg3LWYxOTAtNGVlOC1hMjgwLTczYzA4NTFlY2ZkMDp1LXRlc3RwbGF5ZXI=",
+          "name": "Me",
+          "nameId": null,
+          "byname": null,
+          "isMyself": true,
+          "species": "OCTOLING",
+          "paint": 811,
+          "crown": false,
+          "festDragonCert": "NONE",
+          "weapon": {
+            "id": "V2VhcG9uLTQ3",
+            "name": "秩序射击枪 复制"
+          },
+          "result": {
+            "kill": 5,
+            "death": 3,
+            "assist": 0,
+            "special": 2,
+            "noroshiTry": null
+          },
+          "headGear": {
+            "name": "眼饰",
+            "image": {
+              "url": {
+                "pathname": "/resources/prod/v3/gear_img/b455e3e093659fb5ca0c57f2831dcffbac34a137acfc4ceb47503036da94531b_1.png"
+              }
+            },
+            "primaryGearPower": {
+              "name": "缩短复活时间",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/skill_img/aaa9b7e95a61bfd869aaa9beb836c74f9b8d4e5d4186768a27d6e443c64f33ce_0.png"
+                }
+              }
+            },
+            "additionalGearPowers": [
+              {
+                "name": "缩短复活时间",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/aaa9b7e95a61bfd869aaa9beb836c74f9b8d4e5d4186768a27d6e443c64f33ce_0.png"
+                  }
+                }
+              },
+              {
+                "name": "缩短复活时间",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/aaa9b7e95a61bfd869aaa9beb836c74f9b8d4e5d4186768a27d6e443c64f33ce_0.png"
+                  }
+                }
+              },
+              {
+                "name": "缩短复活时间",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/aaa9b7e95a61bfd869aaa9beb836c74f9b8d4e5d4186768a27d6e443c64f33ce_0.png"
+                  }
+                }
+              }
+            ],
+            "brand": {
+              "id": "QnJhbmQtMTc=",
+              "name": ""
+            }
+          },
+          "clothingGear": {
+            "name": "祭典T恤",
+            "image": {
+              "url": {
+                "pathname": "/resources/prod/v3/gear_img/07f22915f02685c3cbc043929d8b823bf7ab68588147635fc5e1407fc0c43f5f_1.png"
+              }
+            },
+            "primaryGearPower": {
+              "name": "追加装备能力增倍",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/skill_img/0d6607b6334e1e84279e482c1b54659e31d30486ef0576156ee0974d8d569dbc_0.png"
+                }
+              }
+            },
+            "additionalGearPowers": [
+              {
+                "name": "提升次要武器性能",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/9df9825e470e00727aa1009c4418cf0ace58e1e529dab9a7c1787309bb25f327_0.png"
+                  }
+                }
+              },
+              {
+                "name": "减轻次要武器影响",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/664489b24e668ef1937bfc9a80a8cf9cf4927b1e16481fa48e7faee42122996d_0.png"
+                  }
+                }
+              },
+              {
+                "name": "缩短复活时间",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/aaa9b7e95a61bfd869aaa9beb836c74f9b8d4e5d4186768a27d6e443c64f33ce_0.png"
+                  }
+                }
+              }
+            ],
+            "brand": {
+              "id": "QnJhbmQtMA==",
+              "name": ""
+            }
+          },
+          "shoesGear": {
+            "name": "高筒帆布鞋 番茄",
+            "image": {
+              "url": {
+                "pathname": "/resources/prod/v3/gear_img/20ec2d227e6371055f4bd19e3fe082f3ca46a7ba1817edf042d0e921ad025933_1.png"
+              }
+            },
+            "primaryGearPower": {
+              "name": "隐身跳跃",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/skill_img/f9c21eacf6dbc1d06edbe498962f8ed766ab43cb1d63806f3731bf57411ae7b6_0.png"
+                }
+              }
+            },
+            "additionalGearPowers": [
+              {
+                "name": "行动强化",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/1a0c78a1714c5abababd7ffcba258c723fefade1f92684aa5f0ff7784cc467d0_0.png"
+                  }
+                }
+              },
+              {
+                "name": "提升鱿鱼冲刺速度",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/087ffffe40c28a40a39dc4a577c235f4cc375540c79dfa8ede1d8b63a063f261_0.png"
+                  }
+                }
+              },
+              {
+                "name": "提升鱿鱼冲刺速度",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/087ffffe40c28a40a39dc4a577c235f4cc375540c79dfa8ede1d8b63a063f261_0.png"
+                  }
+                }
+              }
+            ],
+            "brand": {
+              "id": "QnJhbmQtMg==",
+              "name": ""
+            }
+          }
+        }
+      ]
+    },
+    "otherTeams": [
+      {
+        "order": 2,
+        "judgement": "LOSE",
+        "color": {
+          "a": 1,
+          "b": 0.172549024,
+          "g": 0.301960796,
+          "r": 0.729411781
+        },
+        "tricolorRole": null,
+        "festTeamName": null,
+        "result": {
+          "paintRatio": 0.377,
+          "score": null,
+          "noroshi": null
+        },
+        "players": [
+          {
+            "id": "VnNQbGF5ZXItdS10ZXN0cGxheWVyOlJFR1VMQVI6MjAyNjA3MTFUMTE1NjQ3XzUxMWVmZDg3LWYxOTAtNGVlOC1hMjgwLTczYzA4NTFlY2ZkMDp1LXFteWY2cXhpemM0b2ZyZHFram5t",
+            "name": "Player 1",
+            "nameId": null,
+            "byname": null,
+            "isMyself": false,
+            "species": "INKLING",
+            "paint": 1332,
+            "crown": false,
+            "festDragonCert": "DRAGON",
+            "weapon": {
+              "id": "V2VhcG9uLTEwMjE=",
+              "name": "电动马达滚筒 高磁波"
+            },
+            "result": {
+              "kill": 2,
+              "death": 1,
+              "assist": 0,
+              "special": 4,
+              "noroshiTry": null
+            },
+            "headGear": {
+              "name": "工作室耳机",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/gear_img/92cb13a626208575f304d18fc3398135de749d48ae52aaaa9d15acc6d6efeb11_1.png"
+                }
+              },
+              "primaryGearPower": {
+                "name": "提升墨汁效率（主要武器）",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/5c98cc37d2ce56291a7e430459dc9c44d53ca98b8426c5192f4a53e6dd6e4293_0.png"
+                  }
+                }
+              },
+              "additionalGearPowers": [
+                {
+                  "name": "提升墨汁效率（主要武器）",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/5c98cc37d2ce56291a7e430459dc9c44d53ca98b8426c5192f4a53e6dd6e4293_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "提升墨汁效率（主要武器）",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/5c98cc37d2ce56291a7e430459dc9c44d53ca98b8426c5192f4a53e6dd6e4293_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "提升墨汁效率（主要武器）",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/5c98cc37d2ce56291a7e430459dc9c44d53ca98b8426c5192f4a53e6dd6e4293_0.png"
+                    }
+                  }
+                }
+              ],
+              "brand": {
+                "id": "QnJhbmQtNQ==",
+                "name": ""
+              }
+            },
+            "clothingGear": {
+              "name": "祭典T恤",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/gear_img/07f22915f02685c3cbc043929d8b823bf7ab68588147635fc5e1407fc0c43f5f_1.png"
+                }
+              },
+              "primaryGearPower": {
+                "name": "提升特殊武器性能",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/fba267bd56f536253a6bcce1e919d8a48c2b793c1b554ac968af8d2068b22cab_0.png"
+                  }
+                }
+              },
+              "additionalGearPowers": [
+                {
+                  "name": "提升特殊武器性能",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/fba267bd56f536253a6bcce1e919d8a48c2b793c1b554ac968af8d2068b22cab_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "提升特殊武器性能",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/fba267bd56f536253a6bcce1e919d8a48c2b793c1b554ac968af8d2068b22cab_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "提升特殊武器性能",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/fba267bd56f536253a6bcce1e919d8a48c2b793c1b554ac968af8d2068b22cab_0.png"
+                    }
+                  }
+                }
+              ],
+              "brand": {
+                "id": "QnJhbmQtMA==",
+                "name": ""
+              }
+            },
+            "shoesGear": {
+              "name": "工程师靴",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/gear_img/2c7d7d8862e5c3a4624f48bb81966c0a61286e54c22543e2d1c219015ab70a2a_1.png"
+                }
+              },
+              "primaryGearPower": {
+                "name": "隐身跳跃",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/f9c21eacf6dbc1d06edbe498962f8ed766ab43cb1d63806f3731bf57411ae7b6_0.png"
+                  }
+                }
+              },
+              "additionalGearPowers": [
+                {
+                  "name": "提升鱿鱼冲刺速度",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/087ffffe40c28a40a39dc4a577c235f4cc375540c79dfa8ede1d8b63a063f261_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "缩短超级跳跃时间",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/138820ed46d68bdf2d7a21fb3f74621d8fc8c2a7cb6abe8d7c1a3d7c465108a7_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "减轻次要武器影响",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/664489b24e668ef1937bfc9a80a8cf9cf4927b1e16481fa48e7faee42122996d_0.png"
+                    }
+                  }
+                }
+              ],
+              "brand": {
+                "id": "QnJhbmQtMw==",
+                "name": ""
+              }
+            }
+          },
+          {
+            "id": "VnNQbGF5ZXItdS10ZXN0cGxheWVyOlJFR1VMQVI6MjAyNjA3MTFUMTE1NjQ3XzUxMWVmZDg3LWYxOTAtNGVlOC1hMjgwLTczYzA4NTFlY2ZkMDp1LWFjanJrbDNkcXVrc2tqZTI3bm1t",
+            "name": "Player 2",
+            "nameId": null,
+            "byname": null,
+            "isMyself": false,
+            "species": "INKLING",
+            "paint": 958,
+            "crown": false,
+            "festDragonCert": "DRAGON",
+            "weapon": {
+              "id": "V2VhcG9uLTUwMTE=",
+              "name": "斯普拉机动枪 联名"
+            },
+            "result": {
+              "kill": 4,
+              "death": 5,
+              "assist": 2,
+              "special": 3,
+              "noroshiTry": null
+            },
+            "headGear": {
+              "name": "房屋标签牛仔帽",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/gear_img/4883bcc057b243e8c6827ca5f29336c39e241f8b35794c1ee1510555194461f4_1.png"
+                }
+              },
+              "primaryGearPower": {
+                "name": "提升特殊武器增加量",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/e8668a2af7259be74814a9e453528a3e9773435a34177617a45bbf79ad0feb17_0.png"
+                  }
+                }
+              },
+              "additionalGearPowers": [
+                {
+                  "name": "提升特殊武器增加量",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/e8668a2af7259be74814a9e453528a3e9773435a34177617a45bbf79ad0feb17_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "提升特殊武器增加量",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/e8668a2af7259be74814a9e453528a3e9773435a34177617a45bbf79ad0feb17_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "提升特殊武器增加量",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/e8668a2af7259be74814a9e453528a3e9773435a34177617a45bbf79ad0feb17_0.png"
+                    }
+                  }
+                }
+              ],
+              "brand": {
+                "id": "QnJhbmQtOA==",
+                "name": ""
+              }
+            },
+            "clothingGear": {
+              "name": "祭典T恤",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/gear_img/07f22915f02685c3cbc043929d8b823bf7ab68588147635fc5e1407fc0c43f5f_1.png"
+                }
+              },
+              "primaryGearPower": {
+                "name": "追加装备能力增倍",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/0d6607b6334e1e84279e482c1b54659e31d30486ef0576156ee0974d8d569dbc_0.png"
+                  }
+                }
+              },
+              "additionalGearPowers": [
+                {
+                  "name": "减轻对手墨汁影响",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/db36f7e89194ed642f53465abfa449669031a66d7538135c703d3f7d41f99c0d_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "问号",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "问号",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91_0.png"
+                    }
+                  }
+                }
+              ],
+              "brand": {
+                "id": "QnJhbmQtMA==",
+                "name": ""
+              }
+            },
+            "shoesGear": {
+              "name": "高筒帆布鞋 蘑菇",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/gear_img/1cdc9d67b87c80ab3bb7c8bcc987e394a4e1ac4b05b0a9e562136e913498eddd_1.png"
+                }
+              },
+              "primaryGearPower": {
+                "name": "隐身跳跃",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/f9c21eacf6dbc1d06edbe498962f8ed766ab43cb1d63806f3731bf57411ae7b6_0.png"
+                  }
+                }
+              },
+              "additionalGearPowers": [
+                {
+                  "name": "提升墨汁回复力",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/29b845ea895b931bfaf895e0161aeb47166cbf05f94f04601769c885d019073b_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "提升特殊武器增加量",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/e8668a2af7259be74814a9e453528a3e9773435a34177617a45bbf79ad0feb17_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "问号",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91_0.png"
+                    }
+                  }
+                }
+              ],
+              "brand": {
+                "id": "QnJhbmQtMg==",
+                "name": ""
+              }
+            }
+          },
+          {
+            "id": "VnNQbGF5ZXItdS10ZXN0cGxheWVyOlJFR1VMQVI6MjAyNjA3MTFUMTE1NjQ3XzUxMWVmZDg3LWYxOTAtNGVlOC1hMjgwLTczYzA4NTFlY2ZkMDp1LXFqaTNha3I1NHpnNWRhbXduenJt",
+            "name": "Player 3",
+            "nameId": null,
+            "byname": null,
+            "isMyself": false,
+            "species": "INKLING",
+            "paint": 900,
+            "crown": false,
+            "festDragonCert": "DRAGON",
+            "weapon": {
+              "id": "V2VhcG9uLTUw",
+              "name": ".52加仑"
+            },
+            "result": {
+              "kill": 4,
+              "death": 6,
+              "assist": 0,
+              "special": 2,
+              "noroshiTry": null
+            },
+            "headGear": {
+              "name": "河豚狩猎帽",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/gear_img/d17d325a7658e869655858c58a7b6952322204382632d41319c215a0ad4ee8b8_1.png"
+                }
+              },
+              "primaryGearPower": {
+                "name": "回归",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/748c101d23261aee8404c573a947ffc7e116a8da588c7371c40c4f2af6a05a19_0.png"
+                  }
+                }
+              },
+              "additionalGearPowers": [
+                {
+                  "name": "缩短超级跳跃时间",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/138820ed46d68bdf2d7a21fb3f74621d8fc8c2a7cb6abe8d7c1a3d7c465108a7_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "提升鱿鱼冲刺速度",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/087ffffe40c28a40a39dc4a577c235f4cc375540c79dfa8ede1d8b63a063f261_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "减轻对手墨汁影响",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/db36f7e89194ed642f53465abfa449669031a66d7538135c703d3f7d41f99c0d_0.png"
+                    }
+                  }
+                }
+              ],
+              "brand": {
+                "id": "QnJhbmQtNg==",
+                "name": ""
+              }
+            },
+            "clothingGear": {
+              "name": "祭典T恤",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/gear_img/07f22915f02685c3cbc043929d8b823bf7ab68588147635fc5e1407fc0c43f5f_1.png"
+                }
+              },
+              "primaryGearPower": {
+                "name": "追加装备能力增倍",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/0d6607b6334e1e84279e482c1b54659e31d30486ef0576156ee0974d8d569dbc_0.png"
+                  }
+                }
+              },
+              "additionalGearPowers": [
+                {
+                  "name": "缩短超级跳跃时间",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/138820ed46d68bdf2d7a21fb3f74621d8fc8c2a7cb6abe8d7c1a3d7c465108a7_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "问号",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "问号",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/dc937b59892604f5a86ac96936cd7ff09e25f18ae6b758e8014a24c7fa039e91_0.png"
+                    }
+                  }
+                }
+              ],
+              "brand": {
+                "id": "QnJhbmQtMA==",
+                "name": ""
+              }
+            },
+            "shoesGear": {
+              "name": "莫卡辛鞋 食人鱼",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/gear_img/d8c1043b6af49f3126b1168fdb2c6d7e4ef9ff54082b10f6c2f5deff87e48316_1.png"
+                }
+              },
+              "primaryGearPower": {
+                "name": "隐身跳跃",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/f9c21eacf6dbc1d06edbe498962f8ed766ab43cb1d63806f3731bf57411ae7b6_0.png"
+                  }
+                }
+              },
+              "additionalGearPowers": [
+                {
+                  "name": "缩短超级跳跃时间",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/138820ed46d68bdf2d7a21fb3f74621d8fc8c2a7cb6abe8d7c1a3d7c465108a7_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "降低特殊武器减少量",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/e3154ab67494df2793b72eabf912104c21fbca71e540230597222e766756b3e4_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "减轻次要武器影响",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/664489b24e668ef1937bfc9a80a8cf9cf4927b1e16481fa48e7faee42122996d_0.png"
+                    }
+                  }
+                }
+              ],
+              "brand": {
+                "id": "QnJhbmQtOA==",
+                "name": ""
+              }
+            }
+          },
+          {
+            "id": "VnNQbGF5ZXItdS10ZXN0cGxheWVyOlJFR1VMQVI6MjAyNjA3MTFUMTE1NjQ3XzUxMWVmZDg3LWYxOTAtNGVlOC1hMjgwLTczYzA4NTFlY2ZkMDp1LWEzMnA3bTR4Y2prb3lha2t6aXpt",
+            "name": "Player 4",
+            "nameId": null,
+            "byname": null,
+            "isMyself": false,
+            "species": "INKLING",
+            "paint": 485,
+            "crown": false,
+            "festDragonCert": "DRAGON",
+            "weapon": {
+              "id": "V2VhcG9uLTIxMQ==",
+              "name": "火热爆破枪 改装"
+            },
+            "result": {
+              "kill": 7,
+              "death": 5,
+              "assist": 2,
+              "special": 0,
+              "noroshiTry": null
+            },
+            "headGear": {
+              "name": "长帽檐帽",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/gear_img/1586379cce643d6b6a719ac0a836f971cb254e3b918b5f903f00697c2680cc19_1.png"
+                }
+              },
+              "primaryGearPower": {
+                "name": "提升墨汁回复力",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/29b845ea895b931bfaf895e0161aeb47166cbf05f94f04601769c885d019073b_0.png"
+                  }
+                }
+              },
+              "additionalGearPowers": [
+                {
+                  "name": "提升特殊武器增加量",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/e8668a2af7259be74814a9e453528a3e9773435a34177617a45bbf79ad0feb17_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "减轻对手墨汁影响",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/db36f7e89194ed642f53465abfa449669031a66d7538135c703d3f7d41f99c0d_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "行动强化",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/1a0c78a1714c5abababd7ffcba258c723fefade1f92684aa5f0ff7784cc467d0_0.png"
+                    }
+                  }
+                }
+              ],
+              "brand": {
+                "id": "QnJhbmQtMg==",
+                "name": ""
+              }
+            },
+            "clothingGear": {
+              "name": "祭典T恤",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/gear_img/07f22915f02685c3cbc043929d8b823bf7ab68588147635fc5e1407fc0c43f5f_1.png"
+                }
+              },
+              "primaryGearPower": {
+                "name": "追加装备能力增倍",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/0d6607b6334e1e84279e482c1b54659e31d30486ef0576156ee0974d8d569dbc_0.png"
+                  }
+                }
+              },
+              "additionalGearPowers": [
+                {
+                  "name": "提升墨汁回复力",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/29b845ea895b931bfaf895e0161aeb47166cbf05f94f04601769c885d019073b_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "行动强化",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/1a0c78a1714c5abababd7ffcba258c723fefade1f92684aa5f0ff7784cc467d0_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "提升人类移动速度",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/3b6c56c57a6d8024f9c7d6e259ffa2e2be4bdf958653b834e524ffcbf1e6808e_0.png"
+                    }
+                  }
+                }
+              ],
+              "brand": {
+                "id": "QnJhbmQtMA==",
+                "name": ""
+              }
+            },
+            "shoesGear": {
+              "name": "查卡靴 三明治",
+              "image": {
+                "url": {
+                  "pathname": "/resources/prod/v3/gear_img/dd4dcd9a6484a70c429e2ab31b6d4e4f0d239e6ed07f76f2693cae64d858774e_1.png"
+                }
+              },
+              "primaryGearPower": {
+                "name": "隐身跳跃",
+                "image": {
+                  "url": {
+                    "pathname": "/resources/prod/v3/skill_img/f9c21eacf6dbc1d06edbe498962f8ed766ab43cb1d63806f3731bf57411ae7b6_0.png"
+                  }
+                }
+              },
+              "additionalGearPowers": [
+                {
+                  "name": "提升墨汁回复力",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/29b845ea895b931bfaf895e0161aeb47166cbf05f94f04601769c885d019073b_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "行动强化",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/1a0c78a1714c5abababd7ffcba258c723fefade1f92684aa5f0ff7784cc467d0_0.png"
+                    }
+                  }
+                },
+                {
+                  "name": "缩短复活时间",
+                  "image": {
+                    "url": {
+                      "pathname": "/resources/prod/v3/skill_img/aaa9b7e95a61bfd869aaa9beb836c74f9b8d4e5d4186768a27d6e443c64f33ce_0.png"
+                    }
+                  }
+                }
+              ],
+              "brand": {
+                "id": "QnJhbmQtMTk=",
+                "name": ""
+              }
+            }
+          }
+        ]
+      }
+    ],
+    "judgement": "WIN",
+    "knockout": "NEITHER",
+    "awards": [
+      {
+        "name": "夺目时间 No.1",
+        "rank": "GOLD"
+      },
+      {
+        "name": "墨汁消耗量 No.1",
+        "rank": "SILVER"
+      },
+      {
+        "name": "先泼制人",
+        "rank": "SILVER"
+      }
+    ],
+    "duration": 180
+  }
+}
