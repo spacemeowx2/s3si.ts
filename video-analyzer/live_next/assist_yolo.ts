@@ -734,14 +734,18 @@ type OpenEpisode = {
 };
 
 /**
- * Anchor of the badge that was just emitted, used to fold a re-detection of
- * the same marker into one event.
+ * Anchor of a badge that was just emitted, used to fold a re-detection of the
+ * same marker into one event.  One anchor per marker, so two assists that
+ * interleave in time cannot overwrite each other.
  */
 type EmittedCluster = {
   x: number;
   y: number;
   endT: number;
 };
+
+/** The analyzer delivers 16:9 frames (640x360 marker crop by default). */
+export const ANALYZER_FRAME_ASPECT = 16 / 9;
 
 /**
  * Collapse per-frame detections into one episode per marker.
@@ -755,10 +759,11 @@ type EmittedCluster = {
  * the marker within `maxGapSeconds` of its last frame, so the next hit starts a
  * *second* episode at the same place.  Both would clear `minVotes` and each
  * would spend a different enemy death, which inflates the assist count (SpaceTB
- * hold-out `13-48`: 9 events vs 7 truth).  A freshly emitted episode is
- * therefore kept as a dedupe anchor: a new episode that starts inside
+ * hold-out `13-48`: 9 events vs 7 truth).  Every emitted episode is therefore
+ * kept as a dedupe anchor: a new episode that starts inside
  * `dedupeWindowSeconds` of it and within `dedupeRadiusPct` of the frame height
- * is folded into the same cluster instead of emitting again.
+ * is folded into the same cluster instead of emitting again.  Anchors are
+ * per-marker, so badge A flickering while badge B also emits still dedupes.
  */
 export class AssistEpisodeTracker {
   #open: OpenEpisode[] = [];
@@ -769,8 +774,8 @@ export class AssistEpisodeTracker {
   #minVotes: number;
   #dedupeWindow: number;
   #dedupePct: number;
-  /** Badge emitted last; re-detections near it are not a second assist. */
-  #lastEmit: EmittedCluster | null = null;
+  /** Recently emitted badges; re-detections near one are not a new assist. */
+  #recentEmits: EmittedCluster[] = [];
   #deduped = 0;
 
   constructor(options: EpisodeTrackerOptions = {}) {
@@ -783,7 +788,7 @@ export class AssistEpisodeTracker {
     this.#dedupePct = options.dedupeRadiusPct ?? EPISODE_DEDUPE_RADIUS_PCT;
   }
 
-  /** Episodes folded into the previous marker instead of being reported. */
+  /** Episodes folded into a recent marker instead of being reported. */
   get deduped(): number {
     return this.#deduped;
   }
@@ -791,7 +796,7 @@ export class AssistEpisodeTracker {
   reset(): void {
     this.#open = [];
     this.#pausedAt = null;
-    this.#lastEmit = null;
+    this.#recentEmits = [];
     this.#deduped = 0;
   }
 
@@ -799,7 +804,7 @@ export class AssistEpisodeTracker {
   suppress(): void {
     this.#open = [];
     this.#pausedAt = null;
-    this.#lastEmit = null;
+    this.#recentEmits = [];
   }
 
   /** Freeze the clock while the playfield is hidden (open map, death cam). */
@@ -814,15 +819,74 @@ export class AssistEpisodeTracker {
       episode.startT += dt;
       episode.lastT += dt;
     }
-    if (this.#lastEmit) this.#lastEmit.endT += dt;
+    for (const cluster of this.#recentEmits) cluster.endT += dt;
     this.#pausedAt = null;
+  }
+
+  /**
+   * Drop dedupe anchors whose window has closed.
+   *
+   * `dedupeWindowSeconds: 0` disables the fold entirely, so every anchor is
+   * dropped as well.
+   *
+   * The horizon cannot be the bare window: an anchor is back-dated to the
+   * marker's last *detection*, while the fold is only decided when its
+   * successor goes stale — up to `maxGapSeconds` later — and that successor may
+   * itself have been open for `maxAgeSeconds`.  Pruning on `t - endT <=
+   * dedupeWindow` would remove every anchor before it is consulted; the exact
+   * `startT - endT <= dedupeWindow` test lives in `#matchRecentEmit`.
+   */
+  #pruneEmits(t: number): void {
+    if (this.#dedupeWindow <= 0) {
+      this.#recentEmits = [];
+      return;
+    }
+    const horizon = this.#dedupeWindow + this.#maxAge + this.#maxGap;
+    this.#recentEmits = this.#recentEmits.filter((cluster) =>
+      t - cluster.endT <= horizon
+    );
+  }
+
+  /**
+   * Nearest recently emitted badge that this episode continues, if any.
+   *
+   * `x` is normalised by the frame width and `y` by its height, so the
+   * horizontal delta must be scaled by `frameWidth`: scaling both axes by
+   * `frameHeight` made the horizontal radius 16:9 (1.78x) wider than intended
+   * on a 640x360 frame.  The association test in `update` keeps the legacy
+   * `frameHeight`-for-both convention on purpose; re-tuning linking would move
+   * the AB baseline and is out of scope for this dedupe fix.
+   */
+  #matchRecentEmit(
+    episode: OpenEpisode,
+    frameHeight: number,
+    frameWidth: number,
+  ): EmittedCluster | null {
+    if (this.#dedupeWindow <= 0) return null;
+    const radius = Math.max(12, frameHeight * this.#dedupePct);
+    let best: EmittedCluster | null = null;
+    let bestDist = Infinity;
+    for (const cluster of this.#recentEmits) {
+      const gap = episode.startT - cluster.endT;
+      if (gap < 0 || gap > this.#dedupeWindow) continue;
+      const dist = Math.hypot(
+        (episode.x - cluster.x) * frameWidth,
+        (episode.y - cluster.y) * frameHeight,
+      );
+      if (dist > radius || dist >= bestDist) continue;
+      best = cluster;
+      bestDist = dist;
+    }
+    return best;
   }
 
   update(
     t: number,
     detections: readonly YoloDetection[],
     frameHeight = 360,
+    frameWidth = frameHeight * ANALYZER_FRAME_ASPECT,
   ): AssistEpisode[] {
+    this.#pruneEmits(t);
     const predicted = Math.max(10, frameHeight * this.#linkPct);
     const still = Math.max(16, frameHeight * this.#linkPct * 1.8);
     for (const detection of detections) {
@@ -884,7 +948,6 @@ export class AssistEpisodeTracker {
 
     const out: AssistEpisode[] = [];
     const keep: OpenEpisode[] = [];
-    const dedupeRadius = Math.max(12, frameHeight * this.#dedupePct);
     for (const episode of this.#open) {
       const stale = t - episode.lastT > this.#maxGap;
       const aged = t - episode.startT > this.#maxAge;
@@ -895,20 +958,17 @@ export class AssistEpisodeTracker {
           episode.frames >= 2 && episode.assist >= this.#minVotes
         ) {
           episode.emitted = true;
-          const anchor = this.#lastEmit;
           // Same badge re-detected after a dropout: one marker, one event.
-          if (
-            anchor && this.#dedupeWindow > 0 &&
-            episode.startT - anchor.endT >= 0 &&
-            episode.startT - anchor.endT <= this.#dedupeWindow &&
-            Math.hypot(
-                (episode.x - anchor.x) * frameHeight,
-                (episode.y - anchor.y) * frameHeight,
-              ) <= dedupeRadius
-          ) {
+          // Anchors are per-marker, so an interleaved second badge keeps its
+          // own window instead of being overwritten by the latest emit.
+          const anchor = this.#matchRecentEmit(
+            episode,
+            frameHeight,
+            frameWidth,
+          );
+          if (anchor) {
             this.#deduped++;
-            // Slide the cluster so a long flicker stays one event; the anchor
-            // is replaced by the next genuinely new marker.
+            // Slide the cluster so a long flicker stays one event.
             anchor.endT = episode.lastT;
             anchor.x = episode.x;
             anchor.y = episode.y;
@@ -923,11 +983,11 @@ export class AssistEpisodeTracker {
             assistVotes: episode.assist,
             confidence: episode.assist ? episode.score / episode.assist : 0,
           });
-          this.#lastEmit = {
+          this.#recentEmits.push({
             x: episode.x,
             y: episode.y,
             endT: episode.lastT,
-          };
+          });
         }
         continue;
       }
