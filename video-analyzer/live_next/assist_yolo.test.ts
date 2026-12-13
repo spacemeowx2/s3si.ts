@@ -601,6 +601,58 @@ Deno.test("yolo episodes: a second badge elsewhere still reports", () => {
   assertEquals(tracker.deduped, 0);
 });
 
+Deno.test("yolo episodes: two interleaved badges each keep their own anchor", () => {
+  // Badge A alone in the frame, then both A and B, then both flicker and come
+  // back.  A single `#lastEmit` anchor was overwritten by B, so A's return was
+  // reported as a second assist (and B's return was then compared against A).
+  const tracker = new AssistEpisodeTracker();
+  const both = [detection({ x: 0.3 }), detection({ x: 0.7 })];
+  const out: AssistEpisode[] = [];
+  for (const t of [10, 10.2]) {
+    out.push(...tracker.update(t, both, H));
+  }
+  out.push(...tracker.update(11.4, [], H));
+  assertEquals(out.length, 2);
+  for (const t of [11.6, 11.8]) {
+    out.push(...tracker.update(t, both, H));
+  }
+  out.push(...tracker.update(13.0, [], H));
+  assertEquals(out.length, 2);
+  assertEquals(tracker.deduped, 2);
+});
+
+Deno.test("yolo episodes: the horizontal dedupe radius uses the frame width", () => {
+  // `x` is normalised by width, so a 0.035 dx is 22.4 px on a 640x360 frame and
+  // 12.6 px if it were scaled by the height.  The 18 px radius must not fold
+  // this badge: scaling x by `frameHeight` used to widen it to 1.78x.
+  const tracker = new AssistEpisodeTracker();
+  const out: AssistEpisode[] = [];
+  for (const t of [10, 10.2]) out.push(...tracker.update(t, [detection()], H));
+  out.push(...tracker.update(11.4, [], H));
+  for (const t of [11.6, 11.8]) {
+    out.push(
+      ...tracker.update(t, [detection({ x: 0.5 + 0.035 })], H),
+    );
+  }
+  out.push(...tracker.update(13.0, [], H));
+  assertEquals(out.length, 2);
+  assertEquals(tracker.deduped, 0);
+  // A vertical offset of the same normalised size is inside the radius, so the
+  // fold still works and the fix only touched the horizontal axis.
+  const vertical = new AssistEpisodeTracker();
+  const vout: AssistEpisode[] = [];
+  for (const t of [10, 10.2]) {
+    vout.push(...vertical.update(t, [detection()], H));
+  }
+  vout.push(...vertical.update(11.4, [], H));
+  for (const t of [11.6, 11.8]) {
+    vout.push(...vertical.update(t, [detection({ y: 0.5 + 0.035 })], H));
+  }
+  vout.push(...vertical.update(13.0, [], H));
+  assertEquals(vout.length, 1);
+  assertEquals(vertical.deduped, 1);
+});
+
 Deno.test("yolo episodes: the same badge outside the dedupe window reports", () => {
   const tracker = new AssistEpisodeTracker();
   const out: AssistEpisode[] = [];

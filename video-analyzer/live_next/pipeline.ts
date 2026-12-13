@@ -1454,7 +1454,12 @@ export class LivePipeline {
     }
     if (!detections.length) return out;
     for (
-      const episode of this.#episodes.update(frame.t, detections, MARKER_H)
+      const episode of this.#episodes.update(
+        frame.t,
+        detections,
+        MARKER_H,
+        MARKER_W,
+      )
     ) {
       // Wait until the enemy icon has had its ±1.5 s to flip before judging.
       this.#pendingAssists.push({
