@@ -570,7 +570,10 @@ export class StatInkExporter implements GameExporter {
         }
       }
     }
-    if (knockout) {
+    // stat.ink documents `knockout` as meaningless for Turf War / Tricolor
+    // Turf War (no knockout condition), so leave it unset there instead of
+    // always sending "no" for `NEITHER`.
+    if (knockout && rule !== "TURF_WAR" && rule !== "TRI_COLOR") {
       result.knockout = knockout === "NEITHER" ? "no" : "yes";
     }
     result.our_team_count = myTeam?.result?.score ?? undefined;
