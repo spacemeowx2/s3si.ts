@@ -32,6 +32,7 @@ import {
   KERNEL_STATE_GRAPH,
 } from "../video-analyzer/live_next/kernel/graph.ts";
 import type { LiveNextEvidence } from "./live-next-types.ts";
+import { parseEvidenceComments } from "./proof/evidence.ts";
 
 function assert(cond: boolean, msg?: string): void {
   if (!cond) throw new Error(msg ?? "Assertion failed");
@@ -320,6 +321,15 @@ Deno.test("changed scenarios are a compact text summary; 0% scenarios are omitte
     comment.includes("Open the full-width interactive slider / diff page"),
     "visual summary must link to the R2 page",
   );
+});
+
+Deno.test("the evidence comment never trips the marker parser", () => {
+  const parsed = parseEvidenceComments([{
+    id: 1,
+    body: renderEvidenceComment(uiEvidence()),
+  }]);
+  assertEquals(parsed.issues, []);
+  assertEquals(parsed.blocks, []);
 });
 
 Deno.test("the PR comment never embeds a thumbnail table or empty diff cells", () => {
@@ -664,6 +674,14 @@ function liveNextFixture(): LiveNextEvidence {
     headSha: "abc303def456",
     baseRef: "origin/main",
     baselineAvailable: true,
+    observation: {
+      status: "unpinned",
+      recordedModelSha256: null,
+      activeModelSha256: "ab".repeat(32),
+      recordedSensorFingerprint: null,
+      activeSensorFingerprint: "cd".repeat(32),
+      reasons: ["stream has no ObservationHeader"],
+    },
     kernel: {
       version: 1,
       traces: 1,
@@ -833,6 +851,10 @@ Deno.test("live_next PR renders the workbench and real kernel throughput", () =>
   assert(html.includes('class="ln-graph"'), "state chart SVG missing");
   assert(html.includes("data-tick"), "trace ticks missing");
   assert(html.includes("KERNEL-FUZZ"), "fuzz invariant missing");
+  assert(
+    html.includes("Observation freshness: unpinned"),
+    "observation freshness missing from the kernel card",
+  );
   assert(
     !html.includes('metric-value">0.00 <span class="arrow">→</span> 0.00'),
     "fake 0.00 → 0.00 returned",

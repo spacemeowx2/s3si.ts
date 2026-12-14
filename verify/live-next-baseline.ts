@@ -167,7 +167,7 @@ export async function loadBaselineFile(
 export async function runBaselineProbe(
   repo: string,
   worktreeDir: string,
-  scenarios: Array<{ id: string; frames: unknown[] }>,
+  scenarios: ReadonlyArray<{ id: string; frames: readonly unknown[] }>,
 ): Promise<BaselineProbePayload> {
   const framesPath = join(worktreeDir, "kernel-frames.json");
   await Deno.writeTextFile(framesPath, JSON.stringify({ scenarios }));

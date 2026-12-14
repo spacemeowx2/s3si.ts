@@ -15,7 +15,9 @@
 
 import {
   encodeFrameObservation,
+  encodeObservationHeader,
   type FrameObservation,
+  type ObservationHeader,
 } from "./kernel/observation.ts";
 
 export interface ObservationRecorder {
@@ -30,6 +32,8 @@ export interface ObservationRecorder {
 
 type RecorderOptions = {
   log?: (line: string) => void;
+  /** First JSONL line pinning the model + sensor identity of this stream. */
+  header?: ObservationHeader;
 };
 
 /**
@@ -85,6 +89,16 @@ export async function createObservationRecorder(
       }`,
     );
   };
+
+  if (options.header) {
+    try {
+      await writeChunk?.(
+        encoder.encode(encodeObservationHeader(options.header) + "\n"),
+      );
+    } catch (error) {
+      fail(error);
+    }
+  }
 
   return {
     path,

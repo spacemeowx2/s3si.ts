@@ -55,6 +55,7 @@ import {
   createObservationRecorder,
   type ObservationRecorder,
 } from "./observation_record.ts";
+import { buildObservationHeader } from "./observation_freshness.ts";
 import {
   type FrameObservation,
   OBSERVATION_KIND,
@@ -628,11 +629,29 @@ export class LivePipeline {
     pipeline.#enemyReader = enemyReader;
     if (opts.recordObservations) {
       try {
+        const header = await buildObservationHeader({
+          liveNextDir: import.meta.dirname ?? ".",
+          modelSha256: assist?.modelSha256 ?? null,
+        }).catch((error) => {
+          log(
+            `observation header unavailable: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+          return undefined;
+        });
         pipeline.#recorder = await createObservationRecorder(
           opts.recordObservations,
-          { log },
+          { log, header },
         );
-        log(`recording FrameObservation stream -> ${opts.recordObservations}`);
+        log(
+          `recording FrameObservation stream -> ${opts.recordObservations}` +
+            (header
+              ? ` (model=${
+                header.modelSha256?.slice(0, 12) ?? "none"
+              }, sensor=${header.sensorFingerprint.slice(0, 12)})`
+              : " (unpinned)"),
+        );
       } catch (error) {
         log(
           `observation recording disabled: ${

@@ -86,6 +86,15 @@ export type LiveNextEvidence = {
   headSha?: string;
   baseRef: string | null;
   baselineAvailable: boolean;
+  /** Observation-stream freshness (model + sensor pins). */
+  observation: {
+    status: "fresh" | "stale" | "unpinned";
+    recordedModelSha256: string | null;
+    activeModelSha256: string | null;
+    recordedSensorFingerprint: string | null;
+    activeSensorFingerprint: string;
+    reasons: string[];
+  };
   kernel: {
     version: 1;
     traces: number;

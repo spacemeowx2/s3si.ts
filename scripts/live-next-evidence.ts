@@ -15,7 +15,7 @@
  * ancestor ref that already ships the assist state machine, so a stacked PR is
  * compared with its actual base instead of `origin/main`.
  */
-import { dirname, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   diffReplayResults,
   type KernelReplayResult,
@@ -29,6 +29,10 @@ import {
 } from "../video-analyzer/live_next/kernel/graph.ts";
 import { runFuzz } from "../video-analyzer/live_next/kernel/fuzz.ts";
 import type { FrameObservation } from "../video-analyzer/live_next/kernel/observation.ts";
+import {
+  activeObservationPins,
+  compareObservationFreshness,
+} from "../video-analyzer/live_next/observation_freshness.ts";
 import {
   createBaselineWorktree,
   detectBaselineRef,
@@ -322,14 +326,30 @@ async function main(): Promise<void> {
     console.error(`baseline: auto -> ${baseRef ?? "(none)"}`);
   }
 
-  const traces = [];
+  const traces: Array<{
+    mode: LiveNextTraceEvidence["mode"];
+    id: string;
+    frames: readonly FrameObservation[];
+    header: Parameters<typeof compareObservationFreshness>[0];
+  }> = [];
   for (const path of args.traces) {
     const loaded = await loadTrace(resolve(path));
     const mode = modeOf(path);
     for (const scenario of loaded.scenarios) {
-      traces.push({ mode, id: scenario.id, frames: scenario.frames });
+      traces.push({
+        mode,
+        id: scenario.id,
+        frames: scenario.frames,
+        header: loaded.header,
+      });
     }
   }
+  const activePins = await activeObservationPins(
+    join(repo, "video-analyzer", "live_next"),
+  );
+  const freshnessList = traces.map((trace) =>
+    compareObservationFreshness(trace.header, activePins)
+  );
   const current = traces.map((trace) =>
     replayFrames(trace.frames, trace.id, { samples: 3 })
   );
@@ -454,7 +474,30 @@ async function main(): Promise<void> {
     }
   }
 
+  const staleFreshness = freshnessList.filter((entry) =>
+    entry.status === "stale"
+  );
+  const observationStatus = staleFreshness.length > 0
+    ? "stale"
+    : freshnessList.some((entry) => entry.status === "fresh")
+    ? "fresh"
+    : "unpinned";
+  const recordedSample = freshnessList.find((entry) => entry.recorded)
+    ?.recorded ?? null;
+  const freshnessReasons = [
+    ...new Set(
+      (staleFreshness.length > 0 ? staleFreshness : freshnessList)
+        .flatMap((entry) => entry.reasons),
+    ),
+  ];
+
   const invariants: LiveNextInvariant[] = [
+    invariant(
+      "KERNEL-OBSERVATION-FRESHNESS",
+      "Recorded observations match the active model + sensor fingerprint",
+      staleFreshness.flatMap((entry) => entry.reasons),
+      `status=${observationStatus}`,
+    ),
     invariant(
       "KERNEL-BOUNDARY",
       "Pure kernel boundary (no IO / ONNX / OCR / DOM / clock)",
@@ -521,6 +564,14 @@ async function main(): Promise<void> {
     headSha,
     baseRef: args.noBaseline ? null : baseRef,
     baselineAvailable: baselineGraph !== null,
+    observation: {
+      status: observationStatus,
+      recordedModelSha256: recordedSample?.modelSha256 ?? null,
+      activeModelSha256: activePins.modelSha256,
+      recordedSensorFingerprint: recordedSample?.sensorFingerprint ?? null,
+      activeSensorFingerprint: activePins.sensorFingerprint,
+      reasons: freshnessReasons,
+    },
     kernel: {
       version: 1,
       traces: traceList.length,
@@ -570,6 +621,13 @@ async function main(): Promise<void> {
     );
     console.log(
       `fuzz:     ${fuzz.passed}/${fuzz.streams} streams · ${fuzz.failed} failure(s)`,
+    );
+    console.log(
+      `observations: ${observationStatus}${
+        observationStatus === "unpinned"
+          ? " (hand-written fixtures have no header)"
+          : ""
+      }`,
     );
     for (const item of invariants) {
       console.log(`  [${item.status.toUpperCase()}] ${item.id} ${item.detail}`);

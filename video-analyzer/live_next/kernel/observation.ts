@@ -33,6 +33,39 @@ export const OBSERVATION_VERSION = 1;
 /** Marker stored in the first JSONL line so a stray file is rejected early. */
 export const OBSERVATION_KIND = "s3si.live_next.frame_observation";
 
+/** First-line marker for a recording that pins the sensor/model identity. */
+export const OBSERVATION_HEADER_KIND = "header";
+
+/**
+ * The first line of a `--record-observations` stream.
+ *
+ * A `FrameObservation` recording is only meaningful for the model and sensor
+ * code that produced it: a newer YOLO export or a changed OCR/preprocessing
+ * path can silently change the boxes and text in the stream.  The header pins:
+ *
+ *   - `modelSha256`: the verified assist model manifest's `onnx_sha256`, or
+ *     `null` when the recording ran without an assist model;
+ *   - `sensorFingerprint`: a deterministic SHA-256 over the sensor-side source
+ *     files (YOLO decode, context classifier, OCR, feed detector/geometry).
+ *
+ * `kernel_replay.ts` compares both against the active checkout and reports
+ * `stale` instead of pretending an old stream describes a new model.  Hand
+ * written JSON fixtures have no header and stay `unpinned` (never stale).
+ */
+export type ObservationHeader = {
+  kind: typeof OBSERVATION_HEADER_KIND;
+  schemaVersion: number;
+  modelSha256: string | null;
+  sensorFingerprint: string;
+  /** ISO timestamp of the recording, for provenance. */
+  recordedAt?: string;
+  /** Relative sensor files folded into `sensorFingerprint`. */
+  sensorFiles?: string[];
+};
+
+/** One JSONL line: a header or a normal frame. */
+export type ObservationLine = ObservationHeader | FrameObservation;
+
 /** A classifier/HUD signal: `null` means "the model abstained this frame". */
 export type SignalFlag = boolean | null;
 
@@ -256,4 +289,57 @@ export function decodeFrameObservation(line: string): FrameObservation {
 export function isFrameObservation(value: unknown): value is FrameObservation {
   return isRecord(value) && value.v === OBSERVATION_VERSION &&
     isRecord(value.screen) && isRecord(value.feed);
+}
+
+/** True when `value` is an observation header rather than a frame. */
+export function isObservationHeader(
+  value: unknown,
+): value is ObservationHeader {
+  return isRecord(value) && value.kind === OBSERVATION_HEADER_KIND &&
+    typeof value.schemaVersion === "number";
+}
+
+/** Encode the first line of a pinned recording. */
+export function encodeObservationHeader(header: ObservationHeader): string {
+  return JSON.stringify(header);
+}
+
+/** Decode and validate an observation header line. */
+export function decodeObservationHeader(line: string): ObservationHeader {
+  let value: unknown;
+  try {
+    value = JSON.parse(line);
+  } catch (error) {
+    throw new ObservationDecodeError(
+      `invalid observation header JSON: ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+    );
+  }
+  if (!isObservationHeader(value)) {
+    throw new ObservationDecodeError("line is not an observation header");
+  }
+  if (value.schemaVersion !== OBSERVATION_VERSION) {
+    throw new ObservationDecodeError(
+      `unsupported observation header version ${value.schemaVersion}; expected ${OBSERVATION_VERSION}`,
+    );
+  }
+  if (
+    value.modelSha256 !== null &&
+    (typeof value.modelSha256 !== "string" ||
+      !/^[0-9a-f]{64}$/i.test(value.modelSha256))
+  ) {
+    throw new ObservationDecodeError(
+      "observation header modelSha256 must be null or a 64-hex sha256",
+    );
+  }
+  if (
+    typeof value.sensorFingerprint !== "string" ||
+    value.sensorFingerprint.length === 0
+  ) {
+    throw new ObservationDecodeError(
+      "observation header sensorFingerprint must be a non-empty string",
+    );
+  }
+  return value;
 }

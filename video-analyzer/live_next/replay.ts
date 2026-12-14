@@ -23,10 +23,13 @@ export type { KernelEvent, KernelTransition } from "./kernel/kernel.ts";
 import {
   type AssistDetectionObservation,
   decodeFrameObservation,
+  decodeObservationHeader,
   type FrameObservation,
   isFrameObservation,
+  isObservationHeader,
   OBSERVATION_KIND,
   OBSERVATION_VERSION,
+  type ObservationHeader,
 } from "./kernel/observation.ts";
 import { isGzip } from "./observation_record.ts";
 /** One run-length encoded trace frame (shared by both fixture formats). */
@@ -80,6 +83,8 @@ export type TraceFile = {
 export type LoadedTrace = {
   path: string;
   label: string;
+  /** Header from a pinned JSONL recording; null for hand-written fixtures. */
+  header: ObservationHeader | null;
   /** One entry per scenario (JSONL is a single scenario). */
   scenarios: Array<{
     id: string;
@@ -200,11 +205,19 @@ export async function loadTrace(path: string): Promise<LoadedTrace> {
   if (/\.jsonl(\.gz)?$/i.test(name)) {
     const text = await readTraceText(path);
     const frames: FrameObservation[] = [];
+    let header: ObservationHeader | null = null;
     for (const [index, line] of text.split("\n").entries()) {
       const trimmed = line.trim();
       if (!trimmed) continue;
       try {
         const value: unknown = JSON.parse(trimmed);
+        if (isObservationHeader(value)) {
+          if (header) {
+            throw new Error("more than one ObservationHeader in the stream");
+          }
+          header = decodeObservationHeader(trimmed);
+          continue;
+        }
         if (!isFrameObservation(value)) {
           throw new Error("not a FrameObservation");
         }
@@ -220,6 +233,7 @@ export async function loadTrace(path: string): Promise<LoadedTrace> {
     return {
       path,
       label: name,
+      header,
       scenarios: [{ id: name, frames }],
     };
   }
@@ -227,6 +241,7 @@ export async function loadTrace(path: string): Promise<LoadedTrace> {
   return {
     path,
     label: name,
+    header: null,
     scenarios: trace.scenarios.map((scenario) => ({
       id: scenario.id,
       description: scenario.description ?? scenario.source,

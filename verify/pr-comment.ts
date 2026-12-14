@@ -199,7 +199,7 @@ function proofSection(evidence: PrEvidence): string[] {
   }
   lines.push("");
   lines.push(
-    "<sub>Evidence blocks live in PR comments as `<!-- s3si-evidence:v1 {…} -->`. The gate accepts only `verdict: pass` on the current `head_sha`; stale heads, `fail` and missing fields are rejected.</sub>",
+    "<sub>Evidence blocks use the `s3si-evidence:v1` marker in PR comments. The gate accepts only `verdict: pass` on the current `head_sha`; stale heads, `fail` and missing fields are rejected.</sub>",
   );
   return lines;
 }

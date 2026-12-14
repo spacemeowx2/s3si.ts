@@ -522,6 +522,7 @@ export class AssistYoloDetector {
   #classes: number;
   #confidence: number;
   #nonFiniteAlerts = 0;
+  #manifestSha256: string | null;
 
   private constructor(
     ortModule: OrtModule,
@@ -540,6 +541,7 @@ export class AssistYoloDetector {
     this.#format = manifest ? manifest.output.format : "auto";
     this.#classes = manifest ? assistOutputClasses(manifest) : YOLO_CLASSES;
     this.#confidence = resolveAssistConfidence(manifest, confidence);
+    this.#manifestSha256 = manifest?.onnx_sha256 ?? null;
   }
 
   static async create(
@@ -615,6 +617,16 @@ export class AssistYoloDetector {
   /** Decoded class count: 1 for the v8 export, 2 for the legacy artifact. */
   get classes(): number {
     return this.#classes;
+  }
+
+  /**
+   * Verified manifest's pinned ONNX sha256, or null for an unverified model.
+   *
+   * The observation recorder writes this into the stream header so a replay
+   * can prove it is not describing a different export.
+   */
+  get modelSha256(): string | null {
+    return this.#manifestSha256;
   }
 
   /** Active decode threshold (`manifest.output.min_confidence` by default). */

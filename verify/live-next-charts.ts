@@ -55,6 +55,11 @@ function clock(value: number): string {
   return `${sign}${minutes ? `${minutes}m` : ""}${seconds.toFixed(2)}s`;
 }
 
+function shortSha(value: string | null | undefined): string {
+  if (!value) return "none";
+  return value.slice(0, 12);
+}
+
 type Point = { x: number; y: number };
 
 const NODE_POSITIONS: Record<string, Point> = {
@@ -692,6 +697,25 @@ export function renderFuzzPanel(evidence: LiveNextEvidence): string {
       pill(item.status)
     } <span class="muted">${escapeHtml(item.detail)}</span></li>`
   ).join("");
+  const freshness = evidence.observation;
+  const freshnessBlock = `<div class="ln-fresh ln-fresh-${freshness.status}">
+    <div><strong>Observation freshness: ${
+    escapeHtml(freshness.status)
+  }</strong> ${pill(freshness.status === "stale" ? "fail" : "pass")}</div>
+    <div class="muted">model recorded ${
+    escapeHtml(shortSha(freshness.recordedModelSha256))
+  } · active ${escapeHtml(shortSha(freshness.activeModelSha256))} · sensor ${
+    escapeHtml(shortSha(freshness.recordedSensorFingerprint))
+  } → ${escapeHtml(shortSha(freshness.activeSensorFingerprint))}</div>
+    ${
+    freshness.reasons.length > 0
+      ? `<ul>${
+        freshness.reasons.map((reason) => `<li>${escapeHtml(reason)}</li>`)
+          .join("")
+      }</ul>`
+      : ""
+  }
+  </div>`;
   return `<section class="card ln-panel" data-panel="live-next-fuzz">
   <div class="ln-head">
     <h2>Fuzzing &amp; invariants</h2>
@@ -700,6 +724,7 @@ export function renderFuzzPanel(evidence: LiveNextEvidence): string {
     ${pill(fuzz.failed === 0 ? "pass" : "fail")}
   </div>
   ${failures}
+  ${freshnessBlock}
   <div class="ln-grid">
     <div>
       <h3>Property-based streams</h3>
@@ -864,6 +889,11 @@ export const LIVE_NEXT_CSS = `
 .ln-failure p { margin:4px 0; font-size:12px; }
 .ln-minimal { margin:6px 0 0; padding-left:18px; font-size:11px; max-height:180px; overflow:auto; }
 .ln-pass { margin:12px 16px 0; padding:10px 12px; border:1px solid rgba(52,211,153,.35); background:rgba(52,211,153,.06); border-radius:10px; font-size:13px; }
+.ln-fresh { margin:12px 16px 0; padding:9px 12px; border-radius:10px; border:1px solid var(--line); background:#0c111b; font-size:11px; }
+.ln-fresh ul { margin:5px 0 0; padding-left:18px; color:var(--muted); }
+.ln-fresh-fresh { border-color:rgba(52,211,153,.4); }
+.ln-fresh-stale { border-color:rgba(251,113,133,.55); background:rgba(251,113,133,.06); }
+.ln-fresh-unpinned { border-color:rgba(251,191,36,.45); background:rgba(251,191,36,.05); }
 .ln-grid { display:grid; grid-template-columns:1fr 1fr; gap:18px; padding:14px 16px 16px; }
 @media (max-width:800px) { .ln-grid { grid-template-columns:1fr; } }
 .ln-table { width:100%; border-collapse:collapse; font-size:11px; }
