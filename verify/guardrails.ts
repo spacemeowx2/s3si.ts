@@ -5,8 +5,6 @@ import { runCmd } from "./worktree.ts";
 import { auditEvalReport } from "../video-analyzer/eval/eval_report.ts";
 
 // Live runtime sources plus the two HTML pages; no models or binaries.
-const REACT_FILE_MAX_LINES = 1200;
-const REACT_FRAMEWORK_PREFIX = "gui/src/framework/";
 
 async function exists(path: string): Promise<boolean> {
   try {
