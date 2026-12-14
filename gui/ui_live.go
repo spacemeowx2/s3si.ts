@@ -1623,7 +1623,7 @@ func qrCodeElement(text string, size float32) ui.Element {
 }
 
 func (a *AppUI) liveLayoutCard() {
-	layoutCard := ui.Column().Style(styleCardStyle)
+	layoutCard := ui.Column().Style(styleCardStyle, s.Padding(18, 20))
 	layoutCard.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween), s.Wrap(true)).Children(func() {
 			ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
@@ -1762,8 +1762,9 @@ func (a *AppUI) liveLayoutCard() {
 				ui.Text(T(a.lang, "live.layout.chartStyleHint", nil)).Style(styleTiny)
 			})
 			ui.Box().Style(
-				s.Width(s.Fill), s.Height(380), s.Radius(10), s.Overflow(s.Clip),
-				s.Background(s.Hex("#000000")), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+				s.Width(s.Fill), s.AspectRatio(16.0/9.0), s.MarginTop(14), s.Radius(12),
+				s.Overflow(s.Clip), s.Background(s.Hex("#0b0d12")),
+				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			).Children(func() {
 				ui.DynamicOn(func() int { return a.layoutGen.Get() }, func(int) {
 					if web := a.ensureLayoutWeb(); web != nil {
@@ -1783,7 +1784,7 @@ func (a *AppUI) liveLayoutCard() {
 					}
 				})
 			})
-			ui.Text(T(a.lang, "live.layout.tip", nil)).Style(styleTiny)
+			ui.Text(T(a.lang, "live.layout.tip", nil)).Style(styleTiny, s.MarginTop(10))
 		})
 		ui.Show(func() bool { return !a.layoutEdit.Get() }, func() {
 			ui.Row().Style(styleRow).Children(func() {
