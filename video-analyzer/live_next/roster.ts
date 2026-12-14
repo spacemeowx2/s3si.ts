@@ -167,6 +167,17 @@ const CENTRES = [90, 137, 177, 219, 342, 386, 432, 472];
 const NAMES = ["p0", "p1", "p2", "p3", "e0", "e1", "e2", "e3"] as const;
 const EPS = 1e-9;
 const MAX_LOG_ODDS = 30;
+/**
+ * Shortest plausible same-slot re-death. A normal Splatoon 3 respawn is ~7.5 s
+ * and even a Tacticooler instant respawn has to land, get hit and be read
+ * again; 2 s is the conservative floor. This is a game invariant, not a scene
+ * gate: it also applies to map-counted deaths (`#forceDead`).
+ */
+export const MIN_REDEATH_SECONDS = 2.0;
+/** A death closes only after the slot stays confidently alive this long. */
+export const ALIVE_REARM_SECONDS = 0.5;
+/** Posterior P(alive) >= 0.9 starts the re-arm clock; 0.9 avoids junk reads. */
+const ALIVE_REARM_LOG_ODDS = Math.log(1 / 9);
 
 type Slot = {
   state: "alive" | "dead";
@@ -179,6 +190,8 @@ type Slot = {
   /** a death may only be counted after the slot was seen alive again */
   seenAliveSinceDeath: boolean;
   lastDeathAt: number;
+  /** first frame of the current confident-alive run (P(alive) >= 0.9) */
+  aliveSince: number | null;
 };
 
 function sigmoid(x: number): number {
@@ -293,6 +306,7 @@ export class RosterLedger {
       deadFirstAt: null,
       seenAliveSinceDeath: true,
       lastDeathAt: -Infinity,
+      aliveSince: null,
     }));
     this.#deathsSelf = 0;
     this.#deathsEnemy = 0;
@@ -442,6 +456,9 @@ export class RosterLedger {
           this.#cal.map.rowSlope,
           t,
           events,
+          -Infinity,
+          Infinity,
+          true,
         );
       }
     }
@@ -483,6 +500,8 @@ export class RosterLedger {
     events: RosterEvent[],
     lrMin = -Infinity,
     lrMax = Infinity,
+    /** A confident map snapshot closes a death on this frame, not after 0.5 s. */
+    instantAlive = false,
   ): void {
     if (dead <= 0 && alive <= 0) return;
     st.logOdds = clamp(
@@ -497,40 +516,64 @@ export class RosterLedger {
         st.deadFirstAt = null;
       }
     }
+    this.#trackAlive(st, t);
+    if (instantAlive && alive >= 0.95 && dead <= 0.05) {
+      st.aliveSince = t - ALIVE_REARM_SECONDS;
+    }
     this.#settle(st, slot, t, events);
+  }
+
+  /** Start/clear the confident-alive clock from the current posterior. */
+  #trackAlive(st: Slot, t: number): void {
+    if (st.logOdds <= ALIVE_REARM_LOG_ODDS) {
+      st.aliveSince ??= t;
+    } else {
+      st.aliveSince = null;
+    }
   }
 
   #settle(st: Slot, slot: number, t: number, events: RosterEvent[]): void {
     const dead = st.logOdds >= 0;
-    if (dead === (st.state === "dead")) return;
-    if (dead) {
-      const at = st.deadFirstAt ?? t;
-      st.state = "dead";
-      st.deadFirstAt = null;
-      if (st.seenAliveSinceDeath) {
-        st.seenAliveSinceDeath = false;
-        st.lastDeathAt = at;
-        st.state = "dead";
-        if (slot < 4) this.#deathsSelf++;
-        else this.#deathsEnemy++;
-        const personal = slot === this.playerSlot;
-        if (personal) this.#personal++;
-        console.error(
-          `[roster] ${at.toFixed(1)} slot ${slot} ` +
-            `${personal ? "player" : slot < 4 ? "ally" : "enemy"} dead`,
-        );
-        events.push({
-          t: at,
-          team: slot < 4 ? "self" : "enemy",
-          slot,
-          personal,
-        });
-      }
-    } else {
+    if (st.state === "dead" && !dead) {
+      // Keep the episode open until the alive evidence is confident and
+      // sustained; one 50% frame must not close a real death.
+      if (
+        st.aliveSince === null ||
+        t - st.aliveSince + EPS < ALIVE_REARM_SECONDS
+      ) return;
       st.state = "alive";
       st.seenAliveSinceDeath = true;
       st.deadFirstAt = null;
+      st.aliveSince = null;
+      return;
     }
+    if (dead === (st.state === "dead")) return;
+    if (!dead) return;
+    const at = st.deadFirstAt ?? t;
+    st.state = "dead";
+    st.deadFirstAt = null;
+    st.aliveSince = null;
+    if (!st.seenAliveSinceDeath) return;
+    st.seenAliveSinceDeath = false;
+    if (
+      Number.isFinite(st.lastDeathAt) &&
+      at - st.lastDeathAt + EPS < MIN_REDEATH_SECONDS
+    ) return;
+    st.lastDeathAt = at;
+    if (slot < 4) this.#deathsSelf++;
+    else this.#deathsEnemy++;
+    const personal = slot === this.playerSlot;
+    if (personal) this.#personal++;
+    console.error(
+      `[roster] ${at.toFixed(1)} slot ${slot} ` +
+        `${personal ? "player" : slot < 4 ? "ally" : "enemy"} dead`,
+    );
+    events.push({
+      t: at,
+      team: slot < 4 ? "self" : "enemy",
+      slot,
+      personal,
+    });
   }
 
   /** Move one slot to dead from a map count, timestamped at the snapshot. */
@@ -544,6 +587,11 @@ export class RosterLedger {
     st.deadFirstAt = null;
     st.state = "dead";
     st.seenAliveSinceDeath = false;
+    st.aliveSince = null;
+    if (
+      Number.isFinite(st.lastDeathAt) &&
+      t - st.lastDeathAt + EPS < MIN_REDEATH_SECONDS
+    ) return;
     st.lastDeathAt = t;
     if (slot < 4) this.#deathsSelf++;
     else this.#deathsEnemy++;
@@ -594,6 +642,7 @@ export class RosterLedger {
         st.state = "dead";
         st.logOdds = 1;
         st.seenAliveSinceDeath = false;
+        st.aliveSince = null;
         st.lastDeathAt = t;
       } else if (dead) {
         // New X the map did not account for: keep it alive for this frame so
@@ -601,10 +650,12 @@ export class RosterLedger {
         st.state = "alive";
         st.logOdds = -1;
         st.seenAliveSinceDeath = true;
+        st.aliveSince = null;
       } else {
         st.state = "alive";
         st.logOdds = -1;
         st.seenAliveSinceDeath = true;
+        st.aliveSince = null;
       }
     }
     this.#allyResync = null;
