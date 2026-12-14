@@ -618,3 +618,65 @@ func TestNativeLayoutLingerControlAndDefaults(t *testing.T) {
 		t.Fatalf("linger hint missing: %q", tt.Texts())
 	}
 }
+
+func TestQuickSetupFileOnlyDoesNotClaimAPIKey(t *testing.T) {
+	c := testCore(t)
+	p := gateProfile()
+	p.HasGToken = false
+	p.Exporters = []string{"file"}
+	p.StatInkApiKey = ""
+	p.SetupError = ""
+	c.ui.profiles.Set([]ProfileView{p})
+	c.ui.selectProfileInitial(p.ID)
+	c.ui.selected.Set(p.ID)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if !tt.HasText("仅导出到本地文件，无需 API Key") {
+		t.Fatalf("file-only quick setup step missing: %q", tt.Texts())
+	}
+	if tt.HasText("API Key 已填写") {
+		t.Fatalf("file-only profile falsely claims an API key: %q", tt.Texts())
+	}
+	done, needsKey := quickSetupKeyState(p)
+	if !done || needsKey {
+		t.Fatalf("file-only state = done %v, needsKey %v", done, needsKey)
+	}
+	p.SetupError = "请选择一个导出目标"
+	if done, _ := quickSetupKeyState(p); done {
+		t.Fatal("profile with no exporters must not complete step 2")
+	}
+}
+
+func TestNativeRestoresLiveViewWhenProfileListArrives(t *testing.T) {
+	c := testCore(t)
+	profile, err := c.CreateProfile("Ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate a previous session that closed on the Live workspace.
+	if err := writeJSONAtomic(c.ui.uiStatePath(), uiState{
+		View: viewLive, Tab: tabOverview, ProfileID: profile.ID,
+	}, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	again := NewAppUI(c, &Service{core: c})
+	if again.view.Peek() != viewLive {
+		t.Fatalf("restored view = %q, want %q", again.view.Peek(), viewLive)
+	}
+	// The first profile broadcast can carry a list whose selected id is stale;
+	// picking the default must keep the restored workspace.
+	again.selected.Set("stale-profile")
+	again.applyProfiles([]ProfileView{profile})
+	if again.view.Peek() != viewLive {
+		t.Fatalf("profile broadcast changed view to %q", again.view.Peek())
+	}
+	if again.selected.Peek() != profile.ID {
+		t.Fatalf("selected = %q, want %q", again.selected.Peek(), profile.ID)
+	}
+	data, err := os.ReadFile(again.uiStatePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"view": "live"`) {
+		t.Fatalf("ui-state lost the live view: %s", data)
+	}
+}

@@ -862,5 +862,6 @@
   "live.recent.pending": "待对齐",
   "live.recent.aligned": "已对齐",
   "live.recent.recognizedMatch": "识别对局",
-  "live.recent.manage": "设置"
+  "live.recent.manage": "设置",
+  "quickSetup.step2NotNeeded": "仅导出到本地文件，无需 API Key"
 }

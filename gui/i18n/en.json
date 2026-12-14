@@ -862,5 +862,6 @@
   "live.recent.pending": "Pending",
   "live.recent.aligned": "Aligned",
   "live.recent.recognizedMatch": "Recognized match",
-  "live.recent.manage": "Settings"
+  "live.recent.manage": "Settings",
+  "quickSetup.step2NotNeeded": "Local file export only; no API key needed"
 }

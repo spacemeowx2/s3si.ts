@@ -401,7 +401,13 @@ func (a *AppUI) applyProfiles(views []ProfileView) {
 		if len(views) > 0 {
 			next = views[0].ID
 		}
-		a.selectProfile(next)
+		// The profile list can arrive after loadedNav restored a non-profile
+		// workspace; keep that workspace while filling in the default profile.
+		a.selectProfileInitial(next)
+		if a.view.Peek() == "" {
+			a.view.Set(viewProfiles)
+		}
+		a.rememberNav()
 		return
 	}
 	if current != "" {

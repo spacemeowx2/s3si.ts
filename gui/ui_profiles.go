@@ -748,11 +748,17 @@ func (a *AppUI) quickSetupCard(id string) {
 			})
 			quickStep(func() bool {
 				p, _ := a.profileLive(id)
-				return p.SetupError == ""
+				done, _ := quickSetupKeyState(p)
+				return done
 			}, "2", T(a.lang, "quickSetup.step2", nil), func() {
 				p, _ := a.profileLive(id)
-				if p.SetupError == "" {
-					ui.Text(T(a.lang, "quickSetup.step2Done", nil)).Style(styleSmallMuted)
+				done, needsKey := quickSetupKeyState(p)
+				if done {
+					key := "quickSetup.step2Done"
+					if !needsKey {
+						key = "quickSetup.step2NotNeeded"
+					}
+					ui.Text(T(a.lang, key, nil)).Style(styleSmallMuted)
 					return
 				}
 				ui.Text(T(a.lang, "quickSetup.step2Hint", nil)).Style(styleSmallMuted)
@@ -808,6 +814,30 @@ func (a *AppUI) quickSetupCard(id string) {
 			})
 		})
 	})
+}
+
+// quickSetupKeyState reports whether step 2 is complete and whether the
+// profile's exporters actually require an API key. A file-only profile has
+// nothing to fill in, so it must not claim an API key was entered.
+func quickSetupKeyState(p ProfileView) (done bool, needsKey bool) {
+	if p.SetupError != "" || len(p.Exporters) == 0 {
+		return false, false
+	}
+	for _, exporter := range p.Exporters {
+		switch exporter {
+		case "stat.ink":
+			needsKey = true
+			if strings.TrimSpace(p.StatInkApiKey) == "" {
+				return false, true
+			}
+		case "splashcat":
+			needsKey = true
+			if strings.TrimSpace(p.SplashcatApiKey) == "" {
+				return false, true
+			}
+		}
+	}
+	return true, needsKey
 }
 
 func quickStep(done func() bool, index, title string, body func()) {

@@ -862,5 +862,6 @@
   "live.recent.pending": "照合待ち",
   "live.recent.aligned": "照合済み",
   "live.recent.recognizedMatch": "認識した対戦",
-  "live.recent.manage": "設定"
+  "live.recent.manage": "設定",
+  "quickSetup.step2NotNeeded": "ローカルファイル出力のみのため、API Key は不要です"
 }
