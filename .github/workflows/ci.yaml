@@ -44,3 +44,6 @@ jobs:
         working-directory: video-analyzer
         run: deno task test
         if: ${{ matrix.deno == '2.x' }}
+      - name: Replay the assist trace (end-to-end event conservation)
+        run: deno task verify:trace
+        if: ${{ matrix.deno == '2.x' }}

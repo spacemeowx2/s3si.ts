@@ -1,0 +1,454 @@
+{
+  "version": 1,
+  "description": "Deterministic assist detection trace. Each scenario is a faithful frame-by-frame encoding of one failure mode from the 13-recording AB (SpaceI5-950 + PR #168): the model's per-frame marker hits and the top-HUD enemy icon states are written directly, so the state machine can be replayed on CI in milliseconds with no video decode, no ONNX runtime and no GPU. Coordinates are normalised [0,1] of the marker crop; `t` is `frame.t` (analyzer seconds); `slots` is the four enemy alive flags and is sticky until the next frame that sets it; `det` is the assist-marker hits on that frame; `repeat` expands the frame at 0.2 s intervals so the trace stays a few kilobytes while keeping every frame explicit. Every entry is contiguous with the next (the replay asserts it).",
+  "frame_seconds": 0.2,
+  "drain_seconds": 6,
+  "marker_frame": {
+    "width": 640,
+    "height": 360
+  },
+  "scenarios": [
+    {
+      "id": "plain-assist",
+      "source": "The shipped 1/11 case: one badge, one enemy death, every frame available.",
+      "expect": {
+        "assists": 1,
+        "deaths": 1,
+        "opened": 1,
+        "proposed": 1,
+        "deduped": 0,
+        "static_hud": 0,
+        "weak": 0,
+        "suppressed": 0,
+        "filtered": 0,
+        "open": 0
+      },
+      "frames": [
+        {
+          "t": 10.0,
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "repeat": 2
+        },
+        {
+          "t": 10.4,
+          "slots": [
+            false,
+            true,
+            true,
+            true
+          ],
+          "repeat": 2
+        },
+        {
+          "t": 10.8,
+          "det": [
+            [
+              0.5,
+              0.3,
+              0.92
+            ]
+          ],
+          "repeat": 4
+        },
+        {
+          "t": 11.6,
+          "repeat": 10
+        },
+        {
+          "t": 13.6,
+          "repeat": 1
+        }
+      ]
+    },
+    {
+      "id": "pause-then-assist",
+      "source": "D2: the marker is on screen, the player opens the map for 2.6 s, the icon only reports after the resume.",
+      "expect": {
+        "assists": 1,
+        "deaths": 1,
+        "opened": 1,
+        "proposed": 1,
+        "deduped": 0,
+        "static_hud": 0,
+        "weak": 0,
+        "suppressed": 0,
+        "filtered": 0,
+        "open": 0
+      },
+      "frames": [
+        {
+          "t": 20.0,
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "repeat": 2
+        },
+        {
+          "t": 20.4,
+          "det": [
+            [
+              0.5,
+              0.3,
+              0.9
+            ]
+          ],
+          "repeat": 2
+        },
+        {
+          "t": 20.8,
+          "scene": "hidden",
+          "repeat": 13
+        },
+        {
+          "t": 23.4,
+          "slots": [
+            false,
+            true,
+            true,
+            true
+          ],
+          "repeat": 2
+        },
+        {
+          "t": 23.8,
+          "repeat": 9
+        },
+        {
+          "t": 25.6,
+          "repeat": 1
+        }
+      ]
+    },
+    {
+      "id": "long-badge",
+      "source": "D3: the badge lives exactly 2.0 s, the old `aged` check dropped it as fixed UI.",
+      "expect": {
+        "assists": 1,
+        "deaths": 1,
+        "opened": 1,
+        "proposed": 1,
+        "deduped": 0,
+        "static_hud": 0,
+        "weak": 0,
+        "suppressed": 0,
+        "filtered": 0,
+        "open": 0
+      },
+      "frames": [
+        {
+          "t": 30.0,
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "repeat": 1
+        },
+        {
+          "t": 30.2,
+          "slots": [
+            false,
+            true,
+            true,
+            true
+          ],
+          "repeat": 1
+        },
+        {
+          "t": 30.4,
+          "det": [
+            [
+              0.5,
+              0.4,
+              0.88
+            ]
+          ],
+          "repeat": 11
+        },
+        {
+          "t": 32.6,
+          "repeat": 10
+        },
+        {
+          "t": 34.6,
+          "repeat": 1
+        }
+      ]
+    },
+    {
+      "id": "interleaved-pair",
+      "source": "Two different badges overlap in time and two enemies die: the single `#lastEmit` anchor used to make one of them invisible.",
+      "expect": {
+        "assists": 2,
+        "deaths": 2,
+        "opened": 2,
+        "proposed": 2,
+        "deduped": 0,
+        "static_hud": 0,
+        "weak": 0,
+        "suppressed": 0,
+        "filtered": 0,
+        "open": 0
+      },
+      "frames": [
+        {
+          "t": 40.0,
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "repeat": 1
+        },
+        {
+          "t": 40.2,
+          "slots": [
+            false,
+            true,
+            true,
+            true
+          ],
+          "repeat": 1
+        },
+        {
+          "t": 40.4,
+          "det": [
+            [
+              0.3,
+              0.4,
+              0.9
+            ]
+          ],
+          "repeat": 3
+        },
+        {
+          "t": 41.0,
+          "det": [
+            [
+              0.3,
+              0.4,
+              0.9
+            ],
+            [
+              0.7,
+              0.4,
+              0.9
+            ]
+          ],
+          "repeat": 3
+        },
+        {
+          "t": 41.6,
+          "slots": [
+            false,
+            false,
+            true,
+            true
+          ],
+          "det": [
+            [
+              0.3,
+              0.4,
+              0.9
+            ],
+            [
+              0.7,
+              0.4,
+              0.9
+            ]
+          ],
+          "repeat": 1
+        },
+        {
+          "t": 41.8,
+          "repeat": 9
+        },
+        {
+          "t": 43.6,
+          "repeat": 1
+        }
+      ]
+    },
+    {
+      "id": "empty-frame-gaps",
+      "source": "The detector only hits every other frame and one dropout is 1.0 s: an episode must survive empty frames and still close on an empty one.",
+      "expect": {
+        "assists": 1,
+        "deaths": 1,
+        "opened": 1,
+        "proposed": 1,
+        "deduped": 0,
+        "static_hud": 0,
+        "weak": 0,
+        "suppressed": 0,
+        "filtered": 0,
+        "open": 0
+      },
+      "frames": [
+        {
+          "t": 50.0,
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "repeat": 2
+        },
+        {
+          "t": 50.4,
+          "slots": [
+            false,
+            true,
+            true,
+            true
+          ],
+          "det": [
+            [
+              0.5,
+              0.3,
+              0.87
+            ]
+          ],
+          "repeat": 2
+        },
+        {
+          "t": 50.8,
+          "repeat": 3
+        },
+        {
+          "t": 51.4,
+          "det": [
+            [
+              0.51,
+              0.31,
+              0.9
+            ]
+          ],
+          "repeat": 2
+        },
+        {
+          "t": 51.8,
+          "repeat": 4
+        },
+        {
+          "t": 52.6,
+          "det": [
+            [
+              0.5,
+              0.3,
+              0.91
+            ]
+          ],
+          "repeat": 2
+        },
+        {
+          "t": 53.0,
+          "repeat": 10
+        },
+        {
+          "t": 55.0,
+          "repeat": 1
+        }
+      ]
+    },
+    {
+      "id": "static-hud",
+      "source": "D3: the round objective plate stays on screen for 6+ s while a real badge appears and closes next to it.",
+      "expect": {
+        "assists": 1,
+        "deaths": 1,
+        "opened": 3,
+        "proposed": 1,
+        "deduped": 0,
+        "static_hud": 1,
+        "weak": 0,
+        "suppressed": 1,
+        "filtered": 0,
+        "open": 0
+      },
+      "frames": [
+        {
+          "t": 60.0,
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ],
+          "repeat": 2
+        },
+        {
+          "t": 60.4,
+          "det": [
+            [
+              0.5,
+              0.1,
+              0.9
+            ]
+          ],
+          "repeat": 8
+        },
+        {
+          "t": 62.0,
+          "slots": [
+            false,
+            true,
+            true,
+            true
+          ],
+          "det": [
+            [
+              0.5,
+              0.1,
+              0.9
+            ],
+            [
+              0.5,
+              0.7,
+              0.93
+            ]
+          ],
+          "repeat": 4
+        },
+        {
+          "t": 62.8,
+          "det": [
+            [
+              0.5,
+              0.1,
+              0.9
+            ]
+          ],
+          "repeat": 20
+        },
+        {
+          "t": 66.8,
+          "det": [
+            [
+              0.5,
+              0.1,
+              0.9
+            ]
+          ],
+          "repeat": 1
+        },
+        {
+          "t": 67.0,
+          "scene": "ended",
+          "repeat": 15
+        }
+      ]
+    }
+  ]
+}
