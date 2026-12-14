@@ -195,6 +195,121 @@ function tables(
   return out;
 }
 
+/**
+ * The kernel is the pure half of `live_next`: no IO, no ONNX, no camera, no
+ * OCR, no DOM, no wall clock, no randomness.
+ *
+ * Every failure names the replacement, because "do not import fs" is not enough
+ * advice for the next agent: it needs to know that file IO belongs in
+ * `kernel_replay.ts` and that a detection belongs in `FrameObservation.assists`.
+ */
+const KERNEL_PREFIX = "video-analyzer/live_next/kernel/";
+
+const KERNEL_FORBIDDEN_MODULES: Array<{
+  pattern: RegExp;
+  what: string;
+  fix: string;
+}> = [
+  {
+    pattern: /^node:/,
+    what: "Node I/O/stdlib",
+    fix:
+      "Move file IO and path handling to `observation_record.ts` / `kernel_replay.ts`; the kernel receives a decoded `FrameObservation` and returns events.",
+  },
+  {
+    pattern: /^npm:/,
+    what: "npm/ONNX runtime",
+    fix:
+      "Run models in `assist_yolo.ts` / the sensor layer and put only decoded boxes in `FrameObservation.assists`; the kernel must be model-free.",
+  },
+  {
+    pattern:
+      /(?:^|\/)(?:assist_yolo|camera|ocr|models|png|media|llm-name|model_manifest|special_hud|objective_score|feed_cards|pipeline|server|run_file|live_trace|companion)\.ts$/,
+    what: "sensor/runtime module",
+    fix:
+      "Decode pixels/OCR/ONNX in that module and pass the result in `FrameObservation` (`screen`, `timer`, `feed`, `assists`, `enemy`, `special`); the kernel only decides from observations.",
+  },
+  {
+    pattern: /(?:^|\/)(?:observation_record|kernel_replay|replay)\.ts$/,
+    what: "replay/IO module",
+    fix:
+      "The kernel must not import the recorder or replay driver (that would be a cycle back into IO); keep frame loading in `kernel_replay.ts`.",
+  },
+];
+
+function kernelBoundaryFindings(rel: string, source: string): Finding[] {
+  if (!rel.startsWith(KERNEL_PREFIX)) return [];
+  if (/\.(?:test|check)\.ts$/.test(rel)) return [];
+  const findings: Finding[] = [];
+  const lineAt = (index: number) => source.slice(0, index).split("\n").length;
+  const push = (
+    index: number,
+    message: string,
+    why: string,
+    fix: string,
+  ) => {
+    findings.push({
+      ruleId: "LIVE-KERNEL-BOUNDARY",
+      severity: "error",
+      file: rel,
+      line: lineAt(index),
+      message,
+      why,
+      fix,
+    });
+  };
+
+  const importRe =
+    /(?:from\s*["']([^"']+)["']|import\s*\(\s*["']([^"']+)["']\s*\)|^\s*import\s+["']([^"']+)["'])/gm;
+  for (const match of source.matchAll(importRe)) {
+    const specifier = match[1] ?? match[2] ?? match[3] ?? "";
+    for (const rule of KERNEL_FORBIDDEN_MODULES) {
+      if (!rule.pattern.test(specifier)) continue;
+      push(
+        match.index ?? 0,
+        `Kernel module imports ${rule.what} "${specifier}".`,
+        "`kernel/` is the deterministic recognition core; an IO/model import makes replay depend on a machine, a GPU or a file system, so the R2 state chart and fuzz results would stop being reproducible.",
+        rule.fix,
+      );
+      break;
+    }
+  }
+
+  const wallClock =
+    /\b(?:Date\.now\s*\(|new\s+Date\s*\(|performance\.now\s*\(|Math\.random\s*\(|crypto\.(?:randomUUID|getRandomValues)\s*\()/g;
+  for (const match of source.matchAll(wallClock)) {
+    push(
+      match.index ?? 0,
+      `Kernel reads the wall clock or randomness: "${match[0]}".`,
+      "A replay must produce the same events and transitions on every machine and every run; the only time source is the recorded observation (`obs.t`) and the playfield clock derived from it.",
+      "Use `obs.t` / `PlayfieldClock` for time. If the kernel needs timing, measure it outside the kernel (`kernel_replay.ts` / `kernel/fuzz.ts` accepts an injected `now`).",
+    );
+  }
+
+  const denoUse = /\bDeno\./g;
+  for (const match of source.matchAll(denoUse)) {
+    push(
+      match.index ?? 0,
+      `Kernel calls a Deno API: "${match[0]}".`,
+      "`Deno.open`, `Deno.env`, `Deno.readFile` and friends are ambient authority; a kernel that touches them cannot be replayed from a JSONL stream.",
+      "Read files in `kernel_replay.ts` / `observation_record.ts` and pass `FrameObservation[]` into `MatchKernel.step()`.",
+    );
+  }
+
+  const dom =
+    /\b(?:document|window|localStorage|sessionStorage|navigator)\s*\.|\b(?:HTMLElement|querySelector|requestAnimationFrame)\b/g;
+  for (const match of source.matchAll(dom)) {
+    push(
+      match.index ?? 0,
+      `Kernel touches the DOM: "${match[0]}".`,
+      "The kernel also runs in Deno on CI and in the file replay; a DOM reference throws there and couples recognition to the overlay.",
+      "Render charts/timelines in `verify/live-next-charts.ts` (the R2 page) and keep the kernel output as JSON (`state`, `events`, `transitions`).",
+    );
+  }
+
+  return findings;
+}
+
 export async function checkLiveNextGuardrails(
   root: string,
 ): Promise<Finding[]> {
@@ -223,7 +338,13 @@ export async function checkLiveNextGuardrails(
           "Use normalized geometry in `layout.ts` / `overlay-layout.ts`, or derive the ROI from `detectFeedCards()` / `FeedCard.textX1`.",
       });
     });
-    findings.push(...assistClockFindings(rel, source));
+    // The kernel's clock arguments are branded `WallTimeSec` by the type system
+    // (and its own boundary rule forbids raw clocks); the textual check targets
+    // the untyped pipeline call sites.
+    if (!rel.startsWith(KERNEL_PREFIX)) {
+      findings.push(...assistClockFindings(rel, source));
+    }
+    findings.push(...kernelBoundaryFindings(rel, source));
     for (const table of tables(source)) {
       for (const value of table.values) {
         if (!truncated(value, table.values)) continue;

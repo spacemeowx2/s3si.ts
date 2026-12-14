@@ -26,6 +26,7 @@ import {
   summarizeTestWeakening,
   type TestWeakeningReport,
 } from "./test-weakening.ts";
+import type { LiveNextEvidence } from "./live-next-types.ts";
 
 export interface PrEvidenceContext {
   repository?: string;
@@ -93,6 +94,12 @@ export interface PrEvidence {
   review?: EvidencePreview;
   /** Test-Weakening Guard diff report (`origin/main...HEAD`). */
   testWeakening?: TestWeakeningReport;
+  /**
+   * Structured `live_next` workbench data (state chart, trace replay diff,
+   * property-based fuzz + mounted AB metrics). Present only when the producer
+   * ran (`deno task evidence:live-next`).
+   */
+  liveNext?: LiveNextEvidence;
 }
 
 export interface BuildEvidenceInput {
@@ -105,6 +112,7 @@ export interface BuildEvidenceInput {
   knownIssues?: string[];
   review?: EvidencePreview;
   testWeakening?: TestWeakeningReport;
+  liveNext?: LiveNextEvidence;
   /**
    * Structured cross-machine evidence already verified for this head
    * (`artifacts/proof-gate.json`). Absent = nothing mounted, which keeps every
@@ -193,6 +201,7 @@ export function buildPrEvidence(input: BuildEvidenceInput): PrEvidence {
     knownIssues: input.knownIssues ?? [],
     review: input.review,
     testWeakening: input.testWeakening,
+    liveNext: input.liveNext,
   };
 }
 
@@ -688,6 +697,7 @@ interface EvidenceCliArgs {
   uiJson?: string;
   reviewJson?: string;
   proofJson?: string;
+  liveNextJson?: string;
   runUi: boolean;
   runChecks: boolean;
   buildGui: boolean;
@@ -701,6 +711,7 @@ function parseArgs(argv: string[]): EvidenceCliArgs {
     base: "origin/main",
     out: "artifacts/pr-evidence.json",
     evidenceDir: "artifacts/pr-evidence",
+    liveNextJson: "artifacts/live-next-evidence.json",
     runUi: true,
     runChecks: false,
     buildGui: false,
@@ -740,6 +751,9 @@ function parseArgs(argv: string[]): EvidenceCliArgs {
         break;
       case "--proof-json":
         args.proofJson = argv[++i];
+        break;
+      case "--live-next-json":
+        args.liveNextJson = argv[++i];
         break;
       case "--skip-ui":
         args.runUi = false;
@@ -788,6 +802,7 @@ Options:
   --ui-json <path>       Reuse a FeatureMap UI regression report
   --review-json <path>   Attach an R2 preview link (written by preview:r2)
   --proof-json <path>    Mount cross-machine evidence (gate written by evidence:verify)
+  --live-next-json <path> Attach the kernel workbench JSON (evidence:live-next)
   --run-checks           Run fmt/lint/unit/static/invariant toolchains locally
   --skip-ui              Do not run the visual gate
   --build-gui            Build gui/dist when missing
@@ -885,6 +900,10 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
       : { measured: false, verdict: "not-applicable" });
 
   const testWeakening = await collectTestWeakening(targetDir, args.base);
+  const liveNext = args.liveNextJson
+    ? await readJsonIfExists<LiveNextEvidence>(resolve(args.liveNextJson)) ??
+      undefined
+    : undefined;
 
   const evidence = buildPrEvidence({
     context,
@@ -897,6 +916,7 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
     review: await loadPreviewLink(args.reviewJson),
     testWeakening,
     proof: await loadProofEvidence(args.proofJson),
+    liveNext,
   });
 
   const outPath = resolve(args.out);

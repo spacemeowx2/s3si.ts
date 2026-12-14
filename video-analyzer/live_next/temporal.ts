@@ -97,22 +97,28 @@ export type StepEvent = {
 };
 export type StepResult = { frame: FrameState; events: StepEvent[] };
 
-/** Two battle frames open a session; three explicit menu frames close it. */
-const SESSION_CONFIRM_FRAMES = 2;
-const SESSION_RELEASE_FRAMES = 3;
+/**
+ * Two battle frames open a session; three explicit menu frames close it.
+ *
+ * Exported because `kernel/graph.ts` renders the state chart from these exact
+ * constants: the graph is the code, so a threshold change updates the chart in
+ * the same commit and the R2 diff can show `old -> new`.
+ */
+export const SESSION_CONFIRM_FRAMES = 2;
+export const SESSION_RELEASE_FRAMES = 3;
 /**
  * HUD/timer loss is not a battle end.  Ink explosions, specials and cutscenes
  * hide the HUD for well over 0.3 s; only a sustained loss this long closes it.
  */
-const SESSION_LOSS_SECONDS = 3.0;
+export const SESSION_LOSS_SECONDS = 3.0;
 const TIME_EPSILON = 1e-6;
 /** A death screen must persist, and only positive live evidence ends it. */
-const DEATH_CONFIRM_FRAMES = 2;
-const DEATH_RELEASE_FRAMES = 5;
+export const DEATH_CONFIRM_FRAMES = 2;
+export const DEATH_RELEASE_FRAMES = 5;
 /** A respawn countdown that disappears ends the episode even if the banner lags. */
-const DEATH_RESPAWN_GONE_FRAMES = 3;
+export const DEATH_RESPAWN_GONE_FRAMES = 3;
 /** A new banner after live evidence must persist before it splits an episode. */
-const DEATH_NEW_BANNER_FRAMES = 3;
+export const DEATH_NEW_BANNER_FRAMES = 3;
 /** Safety cap for a banner that never clears (jp2 merged 163 s into 168.5 s). */
 export const DEATH_MAX_SECONDS = 7.0;
 /**

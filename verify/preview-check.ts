@@ -75,6 +75,29 @@ export async function runPreviewRuntimeCheck(
       else checks.push("slider-drag");
     }
 
+    const liveNextPanels = await page.eval<number>(
+      "document.querySelectorAll('[data-panel=\"live-next-state-chart\"]').length",
+    );
+    if (liveNextPanels > 0) {
+      checks.push("live-next-panels");
+      const svg = await page.eval<boolean>(
+        "document.querySelector('[data-panel=\"live-next-state-chart\"] svg.ln-graph') !== null",
+      );
+      if (!svg) errors.push("live_next state chart SVG missing");
+      const clicked = await page.eval<boolean>(`(() => {
+        const tick = document.querySelector(".ln-timeline [data-tick]");
+        if (!tick) return false;
+        tick.click();
+        const detail = document.querySelector(".ln-timeline .ln-detail");
+        if (!detail) return false;
+        return (detail.textContent || "").length > 20 &&
+          tick.getAttribute("aria-pressed") === "true";
+      })()`);
+      if (!clicked) {
+        errors.push("trace tick did not reveal its transition detail");
+      } else checks.push("live-next-tick-detail");
+    }
+
     await page.setViewport(390, 844);
     const mobile = await page.eval<{
       viewport: string;

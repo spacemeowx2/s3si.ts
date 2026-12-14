@@ -27,6 +27,12 @@ import { renderEvidenceComment } from "./pr-comment.ts";
 import { runPreviewRuntimeCheck } from "./preview-check.ts";
 import { findChromiumBinary } from "./cdp.ts";
 import { join } from "node:path";
+import {
+  diffKernelStateGraphs,
+  KERNEL_STATE_GRAPH,
+} from "../video-analyzer/live_next/kernel/graph.ts";
+import type { LiveNextEvidence } from "./live-next-types.ts";
+import { parseEvidenceComments } from "./proof/evidence.ts";
 
 function assert(cond: boolean, msg?: string): void {
   if (!cond) throw new Error(msg ?? "Assertion failed");
@@ -295,54 +301,54 @@ Deno.test("a failing scenario is changed even with a zero diff", () => {
   assert(comment.includes("1 changed · 0 unchanged"), "failures stay expanded");
 });
 
-Deno.test("changed scenarios render inline; 0% scenarios collapse into details", () => {
+Deno.test("changed scenarios are a compact text summary; 0% scenarios are omitted", () => {
   const comment = renderEvidenceComment(uiEvidence());
-  const detailsIndex = comment.indexOf("<details>");
-  assert(detailsIndex > 0, "details block for unchanged scenarios missing");
   const changedIndex = comment.indexOf("Upload · auth");
   const newScenarioIndex = comment.indexOf("New brand panel");
   const unchangedIndex = comment.indexOf("Overview · idle");
+  assert(changedIndex > 0, "changed scenario missing");
+  assert(newScenarioIndex > 0, "new scenario missing");
+  assertEquals(unchangedIndex, -1, "pixel-identical scenario must be omitted");
   assert(
-    changedIndex > 0 && changedIndex < detailsIndex,
-    "changed scenario not expanded",
+    comment.includes("1 unchanged") || comment.includes("2 unchanged"),
+    "unchanged count missing from the heading",
   );
   assert(
-    newScenarioIndex > 0 && newScenarioIndex < detailsIndex,
-    "new scenario should be expanded",
-  );
-  assert(unchangedIndex > detailsIndex, "unchanged scenario must be collapsed");
-  assert(
-    comment.includes("2 unchanged scenario(s) with 0% pixel diff") ||
-      comment.includes("1 unchanged scenario(s) with 0% pixel diff"),
-    "details summary must count unchanged scenarios",
+    comment.includes(`${PREVIEW.url}`),
+    "full-width R2 review page link missing",
   );
   assert(
-    comment.includes("| Scenario | Before (main) | After (PR) | Diff |"),
-    "before/after/diff table header missing",
-  );
-  assert(
-    comment.includes(
-      '<img src="https://pub-example.r2.dev/pr-301/abc301/assets/a-before.png"',
-    ),
-    "hero image missing from the table",
+    comment.includes("Open the full-width interactive slider / diff page"),
+    "visual summary must link to the R2 page",
   );
 });
 
-Deno.test("pixel-identical scenarios still ship thumbnails inside <details>", () => {
+Deno.test("the evidence comment never trips the marker parser", () => {
+  const parsed = parseEvidenceComments([{
+    id: 1,
+    body: renderEvidenceComment(uiEvidence()),
+  }]);
+  assertEquals(parsed.issues, []);
+  assertEquals(parsed.blocks, []);
+});
+
+Deno.test("the PR comment never embeds a thumbnail table or empty diff cells", () => {
   const comment = renderEvidenceComment(uiEvidence());
-  const open = comment.indexOf("<details>");
-  const close = comment.indexOf("</details>", open);
-  assert(open > 0 && close > open, "collapsed block missing");
-  const collapsed = comment.slice(open, close);
   assert(
-    collapsed.includes(
-      '<img src="https://pub-example.r2.dev/pr-301/abc301/assets/b-before.png"',
-    ),
-    "unchanged scenario thumbnails must survive the collapse",
+    !comment.includes("| Scenario | Before (main) | After (PR) | Diff |"),
+    "four-column thumbnail table returned",
   );
   assert(
-    !comment.slice(0, open).includes("b-before.png"),
-    "unchanged thumbnails must not be expanded above the fold",
+    !comment.includes("<img "),
+    "inline screenshot markup returned",
+  );
+  assert(
+    !/<td>—<\/td>/.test(comment) && !comment.includes("| — | — |"),
+    "empty before/diff cells returned",
+  );
+  assert(
+    comment.includes("New brand panel") && comment.includes("new scenario"),
+    "new scenario should be a text summary, not an empty image row",
   );
 });
 
@@ -645,11 +651,214 @@ Deno.test("review page renders without screenshots when the visual gate skipped"
   const html = renderReviewPage(model);
   assertEquals(selfCheckReviewPage(html, model), []);
   assert(html.includes("Visual gate skipped"), "skip reason missing");
+  // Unmeasured metrics are hidden, not rendered as a fake `0.00 → 0.00`.
   assert(
-    html.includes("No measured performance sample"),
-    "perf empty state missing",
+    !html.includes("No measured performance sample"),
+    "unmeasured performance placeholder must be gone",
+  );
+  assert(
+    !html.includes('id="performance"'),
+    "unmeasured performance section must be hidden",
   );
   assertEquals(model.shots.length, 0);
+});
+
+function liveNextFixture(): LiveNextEvidence {
+  const graphDiff = diffKernelStateGraphs(
+    KERNEL_STATE_GRAPH,
+    KERNEL_STATE_GRAPH,
+  );
+  return {
+    schemaVersion: 1,
+    generatedAt: "2026-12-14T00:00:00.000Z",
+    headSha: "abc303def456",
+    baseRef: "origin/main",
+    baselineAvailable: true,
+    observation: {
+      status: "unpinned",
+      recordedModelSha256: null,
+      activeModelSha256: "ab".repeat(32),
+      recordedSensorFingerprint: null,
+      activeSensorFingerprint: "cd".repeat(32),
+      reasons: ["stream has no ObservationHeader"],
+    },
+    kernel: {
+      version: 1,
+      traces: 1,
+      frames: 20,
+      msPerFrame: 0.0063,
+      framesPerSecond: 158000,
+      baselineMsPerFrame: 0.0185,
+      baselineFramesPerSecond: 54000,
+      speedup: 2.94,
+    },
+    stateGraph: {
+      current: KERNEL_STATE_GRAPH,
+      baseline: KERNEL_STATE_GRAPH,
+      diff: graphDiff,
+    },
+    traces: [{
+      id: "plain-assist",
+      mode: "assist",
+      frames: 20,
+      baselineAvailable: true,
+      identical: false,
+      events: { baseline: 1, current: 2 },
+      added: [],
+      removed: [],
+      moved: [],
+      eventsAll: [{
+        type: "assist",
+        t: 10.8,
+        emittedAt: 11.0,
+        key: "assist:10.800:0.500:0.300",
+        detail: { votes: 4 },
+      }],
+      stateDivergences: 1,
+      input: [{
+        t: 10.8,
+        active: 1,
+        scene: "playfield",
+        map: 0,
+        hud: 1,
+        menu: 0,
+        finish: 0,
+        result: 0,
+        death: 0,
+        respawn: 0,
+        timer: 80,
+        feedRows: 0,
+        feedCards: 0,
+        assists: 1,
+        slots: "ATTT",
+      }],
+      baselineTrack: [{
+        t: 10.8,
+        screen: "live",
+        scene: "playfield",
+        playfield: 10.8,
+        session: true,
+      }],
+      currentTrack: [{
+        t: 10.8,
+        screen: "live",
+        scene: "playfield",
+        playfield: 10.8,
+        session: true,
+      }],
+      transitions: [{
+        t: 10.8,
+        machine: "assist",
+        from: "episode_pending",
+        to: "assist_emitted",
+        reason: "enemy death 1 inside ±pair window",
+      }],
+      timing: { ms: 0.12, msPerFrame: 0.006, framesPerSecond: 166666 },
+      baselineTiming: { ms: 0.37, msPerFrame: 0.0185, framesPerSecond: 54054 },
+    }],
+    fuzz: {
+      version: 1,
+      seed: 20261214,
+      streams: 1200,
+      frames: 138290,
+      passed: 1200,
+      failed: 0,
+      categories: {
+        "dropped-frames": { streams: 150, frames: 17000 },
+        "blackout": { streams: 150, frames: 17000 },
+        "duplicate-timestamps": { streams: 150, frames: 17000 },
+        "single-frame-noise": { streams: 150, frames: 17000 },
+        "fast-scene-switch": { streams: 150, frames: 17000 },
+        "resolution-scale": { streams: 150, frames: 17000 },
+        "out-of-order-jitter": { streams: 150, frames: 17000 },
+        "badge-flicker": { streams: 150, frames: 17000 },
+      },
+      invariants: [{
+        id: "no-exception",
+        checks: 1200,
+        failures: 0,
+      }],
+      failures: [],
+      timing: { ms: 360, msPerFrame: 0.0026, framesPerSecond: 384000 },
+    },
+    invariants: [{
+      id: "KERNEL-FUZZ",
+      label: "1,000+ adversarial streams",
+      status: "pass",
+      detail: "1200/1200 streams · 138290 frames",
+    }],
+    ab: {
+      available: false,
+      metrics: {},
+      blocks: 0,
+      note: "no ab-eval evidence mounted",
+    },
+  };
+}
+
+Deno.test("non-UI PR hides pixel-identical GUI captures", () => {
+  const evidence = noiseEvidence(0, 0.0015);
+  const model = buildReviewPageModel({ evidence, featureMap: FEATURE_MAP });
+  assertEquals(model.shotsHidden, true);
+  assertEquals(model.shots.length, 0);
+  assertEquals(model.changedShots.length, 0);
+  assertEquals(model.shotsTotal, 1);
+  const html = renderReviewPage(model);
+  assertEquals(selfCheckReviewPage(html, model), []);
+  assert(html.includes("GUI screenshot(s) hidden"), "hidden notice missing");
+  assert(!html.includes('data-shot-card="'), "screenshot card rendered");
+});
+
+Deno.test("live_next PR renders the workbench and real kernel throughput", () => {
+  const evidence = buildPrEvidence({
+    context: {
+      prNumber: 303,
+      title: "Pure kernel",
+      headSha: "abc303def456",
+      baseBranch: "main",
+    },
+    changedFiles: [
+      {
+        path: "video-analyzer/live_next/kernel/kernel.ts",
+        additions: 40,
+        deletions: 2,
+      },
+      { path: "verify/review-page.ts", additions: 10, deletions: 1 },
+    ],
+    featureMap: FEATURE_MAP,
+    checks: GREEN_CHECKS,
+    performance: FLAT_PERF,
+    liveNext: liveNextFixture(),
+  });
+  const model = buildReviewPageModel({ evidence, featureMap: FEATURE_MAP });
+  assertEquals(model.liveNextTouched, true);
+  assertEquals(model.perf.source, "live-next");
+  assert(
+    model.perf.rows.every((row) => row.source === "live-next"),
+    "kernel measurements must replace the HMR probe",
+  );
+  const html = renderReviewPage(model);
+  assertEquals(selfCheckReviewPage(html, model), []);
+  for (
+    const panel of [
+      "live-next-state-chart",
+      "live-next-trace",
+      "live-next-fuzz",
+    ]
+  ) {
+    assert(html.includes(`data-panel="${panel}"`), `${panel} missing`);
+  }
+  assert(html.includes('class="ln-graph"'), "state chart SVG missing");
+  assert(html.includes("data-tick"), "trace ticks missing");
+  assert(html.includes("KERNEL-FUZZ"), "fuzz invariant missing");
+  assert(
+    html.includes("Observation freshness: unpinned"),
+    "observation freshness missing from the kernel card",
+  );
+  assert(
+    !html.includes('metric-value">0.00 <span class="arrow">→</span> 0.00'),
+    "fake 0.00 → 0.00 returned",
+  );
 });
 
 Deno.test("local repro command is the documented one-liner", () => {
@@ -756,13 +965,21 @@ Deno.test("republishing from an artifact reuses page-local PNGs", async () => {
       screenshots: [{
         scenarioId: "gui.gone",
         title: "Gone",
-        status: "pass",
+        status: "fail",
         beforePath: "/nowhere/before.png",
         afterPath: "/nowhere/after.png",
       }],
     }, join(dir, "empty"));
     assertEquals(missing.assets.length, 0);
     assertEquals(missing.warnings.length, 2);
+
+    // A non-UI PR (or an all-zero UI run) uploads no images at all.
+    const hidden = await copyAssets(
+      noiseEvidence(0, 0.0015),
+      join(dir, "hidden"),
+    );
+    assertEquals(hidden.assets.length, 0);
+    assertEquals(hidden.warnings.length, 0);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

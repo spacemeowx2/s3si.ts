@@ -823,6 +823,34 @@ async function canvasDiff(
   })()`);
 }
 
+export type BaselineMode =
+  | "capture-only"
+  | "compare"
+  | "new-optional"
+  | "missing";
+
+/**
+ * Decide what a scenario's baseline means.
+ *
+ * The old code returned `skip` for every `baseline: "optional"` scenario in
+ * the `captureOnly` pass, so a scenario that *does* exist on `origin/main` was
+ * never captured there.  The PR comment then rendered an empty
+ * `Before (main): —` / `Diff: —` row and called it "diff new".
+ *
+ * A scenario may only degrade to `new-optional` when the baseline pass really
+ * ran and produced no screenshot for it.  `captureOnly` never skips: it tries
+ * every scenario and leaves the missing ones to the comparison step.
+ */
+export function baselineMode(
+  scenario: Pick<VisualScenario, "baseline">,
+  hasBefore: boolean,
+  captureOnly: boolean,
+): BaselineMode {
+  if (captureOnly) return "capture-only";
+  if (hasBefore) return "compare";
+  return scenario.baseline === "optional" ? "new-optional" : "missing";
+}
+
 async function compareOrRecord(
   page: CdpPage,
   scenario: VisualScenario,
@@ -838,25 +866,33 @@ async function compareOrRecord(
     "status" | "details" | "beforePath" | "diffPath" | "diffRatio"
   >
 > {
-  if (captureOnly) {
+  const hasBefore = beforeSourcePath != null &&
+    await fileExists(beforeSourcePath);
+  const mode = baselineMode(scenario, hasBefore, captureOnly);
+  if (mode === "capture-only") {
     return {
       status: "pass",
       details: "Captured baseline-only screenshot for main-branch comparison",
     };
   }
-  const hasBefore = beforeSourcePath != null &&
-    await fileExists(beforeSourcePath);
-  if (!hasBefore) {
-    if (scenario.baseline === "optional") {
-      return {
-        status: "pass",
-        details: "New UI scenario captured; no origin/main baseline yet",
-      };
-    }
+  if (mode === "new-optional") {
+    return {
+      status: "pass",
+      details: "New UI scenario captured; no origin/main baseline yet",
+    };
+  }
+  if (mode === "missing") {
     return {
       status: "fail",
       details:
         `Missing visual baseline for ${scenario.id}. Run \`deno task verify:ui --update-baseline\` or provide --base-ref.`,
+    };
+  }
+  // `compare` implies the baseline file exists; narrow it for the copy/diff.
+  if (!beforeSourcePath) {
+    return {
+      status: "fail",
+      details: `Missing visual baseline file for ${scenario.id}.`,
     };
   }
 
@@ -950,18 +986,6 @@ async function captureScenario(
     "screenshots",
     `${scenario.id}.after.png`,
   );
-  if (opts.captureOnly && scenario.baseline === "optional") {
-    return {
-      id: scenario.id,
-      title: scenario.title,
-      featureId: scenario.featureId,
-      status: "skip",
-      durationMs: Math.round(performance.now() - t0),
-      details: "New UI scenario has no origin/main baseline yet",
-      threshold: opts.threshold,
-      caption: scenario.caption,
-    };
-  }
   let server: { url: string; close: () => Promise<void> } | null = null;
   let page: CdpPage | null = null;
   let url = "";
