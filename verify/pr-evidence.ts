@@ -8,6 +8,7 @@ import {
   isPerfSensitiveFile,
   isUiFile,
   type PerformanceEvidence,
+  type ProofEvidenceInput,
   type RiskAssessment,
   type UiGateState,
 } from "./risk.ts";
@@ -104,6 +105,12 @@ export interface BuildEvidenceInput {
   knownIssues?: string[];
   review?: EvidencePreview;
   testWeakening?: TestWeakeningReport;
+  /**
+   * Structured cross-machine evidence already verified for this head
+   * (`artifacts/proof-gate.json`). Absent = nothing mounted, which keeps every
+   * requires-external-evidence PR locked.
+   */
+  proof?: ProofEvidenceInput;
 }
 
 export function headMismatchIssue(
@@ -145,6 +152,8 @@ export function buildPrEvidence(input: BuildEvidenceInput): PrEvidence {
     uiGate,
     knownIssues: input.knownIssues,
     testWeakening: input.testWeakening,
+    proof: input.proof,
+    headSha: input.context.headSha,
   });
 
   const categories: Record<string, number> = {};
@@ -626,6 +635,28 @@ export async function loadPreviewLink(
   };
 }
 
+/**
+ * Read `evidence:verify --out` output and keep only what may unlock this PR.
+ *
+ * Fail-closed: unless the gate state is `satisfied`, no kind counts as mounted,
+ * so a stale, failing or hand-edited bundle can never unlock auto-merge.
+ * Approval is recorded for the comment but never enables automation on its own
+ * (see `verify/proof/gate.ts`).
+ */
+export async function loadProofEvidence(
+  path?: string,
+): Promise<ProofEvidenceInput | undefined> {
+  if (!path) return undefined;
+  const raw = await readJsonIfExists<Record<string, unknown>>(resolve(path));
+  if (!raw) return undefined;
+  const state = typeof raw.state === "string" ? raw.state : "";
+  const humanApproved = raw.humanApproved === true;
+  const satisfied = state === "satisfied" && Array.isArray(raw.satisfied)
+    ? raw.satisfied.filter((kind): kind is string => typeof kind === "string")
+    : [];
+  return { satisfied, humanApproved };
+}
+
 function parsePerf(raw: unknown): PerformanceEvidence | null {
   if (!raw || typeof raw !== "object") return null;
   const obj = raw as Record<string, unknown>;
@@ -656,6 +687,7 @@ interface EvidenceCliArgs {
   perfJson?: string;
   uiJson?: string;
   reviewJson?: string;
+  proofJson?: string;
   runUi: boolean;
   runChecks: boolean;
   buildGui: boolean;
@@ -706,6 +738,9 @@ function parseArgs(argv: string[]): EvidenceCliArgs {
       case "--review-json":
         args.reviewJson = argv[++i];
         break;
+      case "--proof-json":
+        args.proofJson = argv[++i];
+        break;
       case "--skip-ui":
         args.runUi = false;
         break;
@@ -752,6 +787,7 @@ Options:
   --perf-json <path>     Reuse performance baseline/current samples
   --ui-json <path>       Reuse a FeatureMap UI regression report
   --review-json <path>   Attach an R2 preview link (written by preview:r2)
+  --proof-json <path>    Mount cross-machine evidence (gate written by evidence:verify)
   --run-checks           Run fmt/lint/unit/static/invariant toolchains locally
   --skip-ui              Do not run the visual gate
   --build-gui            Build gui/dist when missing
@@ -860,6 +896,7 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
     knownIssues: args.issues,
     review: await loadPreviewLink(args.reviewJson),
     testWeakening,
+    proof: await loadProofEvidence(args.proofJson),
   });
 
   const outPath = resolve(args.out);
@@ -910,6 +947,16 @@ export async function main(argv: string[] = Deno.args): Promise<void> {
     }
     console.log(
       `Verdict:  Tier ${evidence.risk.tier} — autoMergeEligible=${evidence.risk.autoMergeEligible}`,
+    );
+    const proof = evidence.risk.proof;
+    console.log(
+      `Proof:    ${proof.boundary}${
+        proof.required.length > 0
+          ? ` required=${proof.required.join(",")} satisfied=${
+            proof.satisfied.join(",") || "none"
+          }`
+          : ""
+      }`,
     );
     if (testWeakening.findings.length > 0) {
       console.log(

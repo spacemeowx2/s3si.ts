@@ -79,3 +79,29 @@ rather than long prose rules.
   T3 `pr-triage-batch-review` workflow squash-merges the same Tier 1 set
   directly, re-checks the head with `--match-head-commit`, then deletes the
   merged branch.
+
+## Proof-Carrying Merge (external boundaries)
+
+See `docs/proof-carrying-merge.md`. Green checks are not proof: a PR touching
+the inference pipeline (`video-analyzer/live_next/**`, schemas, model weights)
+needs `ab-eval`, a release artifact (`nix/**`, `gui/CHANGELOG.md`,
+`src/constant.ts`) needs `release-audit`, a UI/visual file needs `ui-review`,
+and an external wire contract (`src/splatnet3.ts`, `src/exporters/**`, …) needs
+`contract-audit`.
+
+- Boundary classification is deterministic and unit-tested
+  (`verify/proof/boundary.ts`); it is recomputed from the diff on every run, so
+  no label, comment or agent memory can mark an external PR "internal".
+- Auto-merge stays **locked by default** for those boundaries. It unlocks only
+  when the current `head_sha` carries a `verdict: pass` block of every required
+  kind, published by the machine that ran the real thing:
+  `deno task evidence:publish --pr <N> --kind <kind> --machine <name> --verdict pass …`
+- `deno task evidence:verify --pr <N> --files-from artifacts/pr-evidence.json`
+  is fail-closed: stale `head_sha`, `verdict: fail`, malformed markers and
+  missing kinds all keep the gate locked. A human approval lets someone merge by
+  hand; it never re-enables automation.
+- Blocks are `<!-- s3si-evidence:v1 {…} -->` comments, one per (kind, machine),
+  rewritten in place. The T3 bot reads the hidden `<!-- s3si-proof:v1 {…} -->`
+  marker so it refuses the same PRs the CI gate refuses.
+- Never work around the gate by relabeling a file, splitting an external change
+  into an "internal" PR, or publishing a block for a head you did not test.
