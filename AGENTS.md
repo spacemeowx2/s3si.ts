@@ -63,8 +63,6 @@ rather than long prose rules.
   `fc-cache -fv` before capturing. `verify:static` enforces this with the
   `CI-CJK-FONTS` rule — without the package Chinese renders as `□` tofu while
   the visual gate still passes.
-- `deno task review:hub` — aggregates every open PR into
-  `artifacts/pr-review-hub.html` with before/after sliders and batch commands.
 - **Tier 1 auto-merge** needs all four: zero UI change, no perf regression, all
   static/lint/unit/invariant checks green, and E2E green. Non-macOS GitHub
   checks must also be green; macOS is post-merge/release signal, never a PR gate

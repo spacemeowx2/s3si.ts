@@ -14,7 +14,7 @@ Deno.test("repo satisfies the visual-model evaluation gate contract", async () =
   );
 });
 
-Deno.test("removing the leakage gate is a static error", async () => {
+Deno.test("removing the truth boundary is a static error", async () => {
   const dir = await Deno.makeTempDir({ prefix: "eval-gate-" });
   try {
     await Deno.mkdir(join(dir, "video-analyzer", "eval"), {
@@ -25,7 +25,7 @@ Deno.test("removing the leakage gate is a static error", async () => {
     assert(findings.every((finding) => finding.ruleId === "EVAL-GATE-MISSING"));
     assert(
       findings.some((finding) =>
-        finding.file === "video-analyzer/eval/train_audit_gate.ts"
+        finding.file === "video-analyzer/eval/truth_schema.ts"
       ),
     );
   } finally {

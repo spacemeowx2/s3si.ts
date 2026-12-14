@@ -205,7 +205,7 @@ Deno.test("PR comment links the interactive page and states the 30-day expiry", 
   );
   assert(
     comment.includes(
-      "gh pr checkout 301 && deno task verify:ui && deno task review:hub",
+      "gh pr checkout 301 && deno task verify:ui",
     ),
     "local repro command missing",
   );
@@ -537,7 +537,7 @@ Deno.test("review page renders all sections and passes the static self-check", (
   assert(html.includes("30-day"), "expiry notice missing");
   assert(
     html.includes("gh pr checkout 301") &&
-      html.includes("deno task review:hub"),
+      html.includes("deno task verify:ui"),
     "local repro command missing from page",
   );
   // Changed scenarios render expanded; 0% scenarios sit inside <details>.
@@ -655,7 +655,7 @@ Deno.test("review page renders without screenshots when the visual gate skipped"
 Deno.test("local repro command is the documented one-liner", () => {
   assertEquals(
     localReproCommand(123),
-    "gh pr checkout 123 && deno task verify:ui && deno task review:hub",
+    "gh pr checkout 123 && deno task verify:ui",
   );
   assertEquals(LOCAL_REPRO_COMMAND.includes("<PR>"), true);
   if (LOCAL_REPRO_COMMAND.length === 0) fail("empty command");

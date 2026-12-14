@@ -268,7 +268,7 @@ const CHECK_LABELS: Array<[keyof ChecksEvidence, string]> = [
  *
  * Tier 1 requires ALL of: zero UI change, no performance regression, every
  * static/lint/unit/invariant check green with no open warnings, and E2E green.
- * Everything else is Tier 2 and must pass through the batch review hub.
+ * Everything else is Tier 2 and must pass through batch human review.
  */
 export function classifyRisk(input: RiskInput): RiskAssessment {
   const files = input.changedFiles.map((f) =>

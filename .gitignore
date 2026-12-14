@@ -31,7 +31,7 @@ video-analyzer/live_next/*.log
 # Automated PR acceptance worktrees and run artifacts
 .accept/
 
-# Generated PR evidence packs and batch review hub
+# Generated PR evidence packs
 /artifacts/
 
 # Review screenshots must stay out of the repo (CI/R2 hosts them).

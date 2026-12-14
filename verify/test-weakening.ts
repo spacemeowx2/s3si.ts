@@ -11,9 +11,12 @@
  *      the real one-card-pitch move.
  *
  * The guard diffs existing `*.test.ts` files between the merge base and HEAD.
- * It deliberately does not fail `verify:static`: a legitimate threshold change
- * must remain possible.  Instead it produces findings that the PR Evidence
- * pack renders in red and that force the PR into Tier 2 for human review.
+ * Assertion and test-case drops are judged as a **suite-wide net delta**, so
+ * splitting one file into several is not a false positive while a real net
+ * deletion still fails. It deliberately does not fail `verify:static`: a
+ * legitimate threshold change must remain possible.  Instead it produces
+ * findings that the PR Evidence pack renders in red and that force the PR into
+ * Tier 2 for human review.
  */
 import { resolve } from "node:path";
 import { runCmd } from "./worktree.ts";
@@ -21,6 +24,7 @@ import { runCmd } from "./worktree.ts";
 export type TestWeakeningKind =
   | "assertion-drop"
   | "test-removed"
+  | "test-skipped"
   | "threshold-loosened"
   | "stimulus-weakened"
   | "threshold-changed";
@@ -53,6 +57,9 @@ export interface TestWeakeningReport {
 const TEST_FILE_RE = /\.(?:test|spec)\.[cm]?[jt]sx?$/i;
 const ASSERTION_RE = /\b(assert[A-Za-z]*|expect)\s*\(/g;
 const TEST_CASE_RE = /\b(?:Deno\.test|it|test)\s*\(/g;
+/** Newly disabled tests: `{ ignore: true }`, `Deno.test.ignore`, `it.skip`. */
+const SKIP_RE =
+  /(?:\bignore\s*:\s*true\b|\bDeno\.test\.ignore\b|\b(?:it|test|describe)\.skip\b)/g;
 
 /** Keywords whose number is an allowed error budget: a bigger number is weaker. */
 const LOOSENING_RE =
@@ -167,7 +174,9 @@ function compareNumbers(
 
 /**
  * Compare the assertions, test cases and tolerance numbers of two revisions of
- * one test file.  Pure so the guard is unit tested against snippets.
+ * one test file.  Threshold findings are per-file; assertion/test-case drops are
+ * filtered against the PR-wide net delta in `analyzeTestWeakening`.  Pure so the
+ * guard is unit tested against snippets.
  */
 export function analyzeTestFile(diff: TestFileDiff): TestWeakeningFinding[] {
   if (!TEST_FILE_RE.test(diff.path)) return [];
@@ -240,11 +249,35 @@ export function analyzeTestWeakening(
   files: readonly TestFileDiff[],
 ): TestWeakeningReport {
   const findings: TestWeakeningFinding[] = [];
+  const net = suiteNet(files);
   let checkedFiles = 0;
   for (const file of files) {
     if (!TEST_FILE_RE.test(file.path)) continue;
     checkedFiles++;
-    findings.push(...analyzeTestFile(file));
+    for (const finding of analyzeTestFile(file)) {
+      // A file split moves assertions/tests into new files: only a suite-wide
+      // net drop is real weakening.
+      if (finding.kind === "assertion-drop" && net.assertions >= 0) continue;
+      if (finding.kind === "test-removed" && net.tests >= 0) continue;
+      findings.push(finding);
+    }
+
+    // Disabling a test is weakening even when the assertion text still exists.
+    // Compare per file but gate on the suite net so moving an already-ignored
+    // test into a new file is not a false positive.
+    const beforeSkips = countSuite(file.before).skips;
+    const afterSkips = countSuite(file.after).skips;
+    if (net.skips > 0 && afterSkips > beforeSkips) {
+      findings.push({
+        path: file.path,
+        kind: "test-skipped",
+        subject: "ignore/skip",
+        before: String(beforeSkips),
+        after: String(afterSkips),
+        message:
+          `Test(s) disabled: ${beforeSkips} → ${afterSkips} ignore/skip marker(s)`,
+      });
+    }
   }
   findings.sort((a, b) =>
     a.path.localeCompare(b.path) ||
@@ -252,6 +285,49 @@ export function analyzeTestWeakening(
     a.subject.localeCompare(b.subject)
   );
   return { findings, checkedFiles };
+}
+
+interface SuiteCounts {
+  assertions: number;
+  tests: number;
+  skips: number;
+}
+
+function countSuite(source: string): SuiteCounts {
+  const clean = stripLineComments(source);
+  return {
+    assertions: total(countMatches(clean, ASSERTION_RE)),
+    tests: total(countMatches(clean, TEST_CASE_RE)),
+    skips: (clean.match(SKIP_RE) ?? []).length,
+  };
+}
+
+/**
+ * Net delta over every changed/added test file in the PR.
+ *
+ * Splitting one large test file into several files keeps the same assertions
+ * and test cases; only the per-file counts move. Judging the suite as a whole
+ * is the only way to distinguish that refactor from a real deletion.
+ */
+function suiteNet(files: readonly TestFileDiff[]): SuiteCounts {
+  const before: SuiteCounts = { assertions: 0, tests: 0, skips: 0 };
+  const after: SuiteCounts = { assertions: 0, tests: 0, skips: 0 };
+  for (const file of files) {
+    if (!TEST_FILE_RE.test(file.path)) continue;
+    const was = countSuite(file.before);
+    const now = countSuite(file.after);
+    before.assertions += was.assertions;
+    before.tests += was.tests;
+    before.skips += was.skips;
+    after.assertions += now.assertions;
+    after.tests += now.tests;
+    after.skips += now.skips;
+  }
+  return {
+    assertions: after.assertions - before.assertions,
+    tests: after.tests - before.tests,
+    skips: after.skips - before.skips,
+  };
 }
 
 export function summarizeTestWeakening(
@@ -319,7 +395,10 @@ export async function collectTestWeakening(
   const diffs: TestFileDiff[] = [];
   for (const path of paths) {
     const before = await runCmd("git", ["show", `${base}:${path}`], root);
-    if (!before.ok) continue; // newly added test file
+    // A new test file has no baseline side; that is not an error. Include it
+    // (with an empty `before`) so its assertions/tests count toward the PR-wide
+    // net delta instead of vanishing from the suite total.
+    const beforeContent = before.ok ? before.stdout : "";
     let after = "";
     try {
       after = await Deno.readTextFile(resolve(root, path));
@@ -327,7 +406,7 @@ export async function collectTestWeakening(
       // Deleted file: the empty side still proves assertions/tests vanished.
       after = "";
     }
-    diffs.push({ path, before: before.stdout, after });
+    diffs.push({ path, before: beforeContent, after });
   }
   return analyzeTestWeakening(diffs);
 }

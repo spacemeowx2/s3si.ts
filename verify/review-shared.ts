@@ -1,11 +1,10 @@
 /**
  * Shared primitives for the PR review surfaces:
- *   - the batch review hub (`scripts/batch-review-hub.ts`)
  *   - the per-PR interactive review page (`verify/review-page.ts`)
  *   - the GitHub comment renderer (`verify/pr-comment.ts`)
  *
  * Keeping escaping, status pills, compare markup and the R2 retention copy in
- * one place prevents the four surfaces from drifting apart.
+ * one place prevents the surfaces from drifting apart.
  */
 import type { ChecksEvidence, CheckState } from "./risk.ts";
 
@@ -106,8 +105,7 @@ export const GATE_LABELS: Array<[keyof ChecksEvidence, string]> = [
 /** Retention statement shared by the review page, the hub and the PR comment. */
 export const PREVIEW_RETENTION_DAYS = 30;
 
-export const LOCAL_REPRO_COMMAND =
-  "gh pr checkout <PR> && deno task verify:ui && deno task review:hub";
+export const LOCAL_REPRO_COMMAND = "gh pr checkout <PR> && deno task verify:ui";
 
 export function localReproCommand(prNumber?: number): string {
   if (!prNumber) return LOCAL_REPRO_COMMAND;

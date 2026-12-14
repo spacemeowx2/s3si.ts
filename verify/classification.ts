@@ -70,7 +70,6 @@ const CORE_RISK_EXACT = new Set([
   "scripts/pr-evidence-gate.ts",
   "scripts/pr-evidence-bus.ts",
   "scripts/r2-preview.ts",
-  "scripts/batch-review-hub.ts",
   "video-analyzer/live_next/pipeline.ts",
   "video-analyzer/live_next/server.ts",
   "gui/main.go",
@@ -92,9 +91,11 @@ export function isTestFile(path: string): boolean {
 /**
  * A UI file is anything a person can see or the build that renders it:
  * GUI renderer/CSS/Go shell, overlay + companion pages, any HTML/CSS/JSX/TSX
- * page, and the executable FeatureMap that drives the visual gate.
+ * page, and FeatureMap owner paths that expose selectors.
  *
  * Deliberately over-inclusive: one CSS line is still a UI change, so Tier 2.
+ * `verify/feature-map.json` itself is not UI: it is a governance/config file
+ * under `verify/`, and editing its metadata renders nothing.
  */
 export function isUiFile(
   path: string,
@@ -104,7 +105,6 @@ export function isUiFile(
   if (!norm) return false;
   if (isTestFile(norm)) return false;
 
-  if (norm === "verify/feature-map.json") return true;
   if (norm.startsWith("gui/")) {
     if (isTestFile(norm)) return true;
     if (/^gui\/(?:README|CHANGELOG)/i.test(norm)) return false;

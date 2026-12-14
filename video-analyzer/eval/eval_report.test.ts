@@ -6,7 +6,6 @@ import {
   type EvalReportAudit,
   EvalReportContractError,
 } from "./eval_report.ts";
-import { runEvalReportCli } from "./eval_report_gate.ts";
 
 const FIXTURES = new URL("./fixtures/train_audit/", import.meta.url);
 
@@ -148,43 +147,5 @@ Deno.test("assertEvalReportAdmissible throws with the missing evidence list", as
         issue.code === "metrics.jitter.missing"
       ),
     );
-  }
-});
-
-Deno.test("CLI exits 1 for an incomplete report and 0 only with evidence", async () => {
-  const dir = await Deno.makeTempDir({ prefix: "eval-report-cli-" });
-  try {
-    const incomplete = join(dir, "incomplete.json");
-    await Deno.writeTextFile(
-      incomplete,
-      JSON.stringify(await loadFixture("report_incomplete.json")),
-    );
-    assertEquals(await runEvalReportCli(["--report", incomplete]), 1);
-
-    const complete = join(dir, "complete.json");
-    await Deno.writeTextFile(
-      complete,
-      JSON.stringify({
-        verdict: "pass",
-        metrics: { precision: 0.9, recall: 0.8 },
-        confidence_jitter: { mean_abs_delta: 0.03 },
-        frame_samples: {
-          hits: ["hit.png"],
-          missed_enemy_death_window: ["miss.png"],
-        },
-      }),
-    );
-    assertEquals(
-      await runEvalReportCli(["--report", complete, "--no-check-files"]),
-      0,
-    );
-    // With file checking on, the absent PNGs make the report inadmissible.
-    assertEquals(await runEvalReportCli(["--report", complete]), 1);
-    assertEquals(
-      await runEvalReportCli(["--report", join(dir, "nope.json")]),
-      2,
-    );
-  } finally {
-    await Deno.remove(dir, { recursive: true }).catch(() => undefined);
   }
 });

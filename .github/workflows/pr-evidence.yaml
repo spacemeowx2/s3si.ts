@@ -209,14 +209,6 @@ jobs:
         env:
           CHROME_BIN: ${{ steps.chrome.outputs.chrome-path }}
         run: deno task verify:preview --page artifacts/pr-review-page/index.html
-      - name: Build batch review hub
-        if: always()
-        run: |
-          deno task review:hub \
-            --repo "$GITHUB_REPOSITORY" \
-            --out artifacts/pr-review-hub.html \
-            --evidence-dir artifacts/pr-evidence \
-            || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -228,8 +220,6 @@ jobs:
             artifacts/perf.json
             artifacts/pr-review-page/
             artifacts/r2-preview.json
-            artifacts/pr-review-hub.html
-            artifacts/pr-review-hub-assets/
           if-no-files-found: ignore
           retention-days: 14
 
