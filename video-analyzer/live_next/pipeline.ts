@@ -51,6 +51,16 @@ import { frameSize, wallSec } from "./domain_types.ts";
 import { PlayfieldClock } from "./playfield_clock.ts";
 import { NonFiniteModelOutputError } from "./model_manifest.ts";
 import { TwoStageGate } from "./two_stage_gate.ts";
+import {
+  createObservationRecorder,
+  type ObservationRecorder,
+} from "./observation_record.ts";
+import { buildObservationHeader } from "./observation_freshness.ts";
+import {
+  type FrameObservation,
+  OBSERVATION_KIND,
+  OBSERVATION_VERSION,
+} from "./kernel/observation.ts";
 import { CaptureDropCounter } from "./capture_drops.ts";
 import { Ewma, FrameRateMeter } from "./health.ts";
 import { NameBook } from "./names.ts";
@@ -128,6 +138,13 @@ export type PipelineOptions = CameraOptions & {
   log?: (line: string) => void;
   trace?: boolean;
   onObservation?: (observation: Observation) => void;
+  /**
+   * Write every frame's sensor output as a versioned `FrameObservation` JSONL
+   * stream (`.gz` compresses).  Off by default and best-effort: a recorder
+   * failure logs once and never stops the match.  This is the seam that makes
+   * `deno task replay:kernel` possible without a camera or a GPU.
+   */
+  recordObservations?: string;
   /** Late canonical name for an identity (LLM reading). */
   onName?: (
     update: {
@@ -144,6 +161,14 @@ function enemySlotsOf(slots: readonly string[]): boolean[] {
   const out: boolean[] = [];
   for (let i = 4; i < 8; i++) out.push(slots[i] !== "D");
   return out;
+}
+
+/** Collapse the temporal `Signal` union into the observation's tri-state flag. */
+function signalFlag(
+  value: boolean | { visible?: boolean } | null | undefined,
+): boolean | null {
+  if (value === null || value === undefined) return null;
+  return typeof value === "boolean" ? value : value.visible ?? null;
 }
 
 export type PipelineEvent =
@@ -479,6 +504,11 @@ export class LivePipeline {
   /** First frame the gate had no enemy data, for the delayed warning. */
   #noGateSince = -1;
   #lastMarkerT = -Infinity;
+  /** Last L2 detection list + whether inference ran, for the recorder. */
+  #lastDetections: YoloDetection[] = [];
+  #lastAssistEvaluated = false;
+  /** Optional `--record-observations` sink (see `PipelineOptions`). */
+  #recorder: ObservationRecorder | null = null;
   #battleId = 0;
   #battleStart = 0;
   #sessionStart = -1;
@@ -597,6 +627,39 @@ export class LivePipeline {
     );
     pipeline.#assist = assist;
     pipeline.#enemyReader = enemyReader;
+    if (opts.recordObservations) {
+      try {
+        const header = await buildObservationHeader({
+          liveNextDir: import.meta.dirname ?? ".",
+          modelSha256: assist?.modelSha256 ?? null,
+        }).catch((error) => {
+          log(
+            `observation header unavailable: ${
+              error instanceof Error ? error.message : String(error)
+            }`,
+          );
+          return undefined;
+        });
+        pipeline.#recorder = await createObservationRecorder(
+          opts.recordObservations,
+          { log, header },
+        );
+        log(
+          `recording FrameObservation stream -> ${opts.recordObservations}` +
+            (header
+              ? ` (model=${
+                header.modelSha256?.slice(0, 12) ?? "none"
+              }, sensor=${header.sensorFingerprint.slice(0, 12)})`
+              : " (unpinned)"),
+        );
+      } catch (error) {
+        log(
+          `observation recording disabled: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      }
+    }
     return pipeline;
   }
 
@@ -1059,6 +1122,14 @@ export class LivePipeline {
     events.push(...tactical);
     const markerEvents = await this.#stepAssists(frame, signals, active);
     if (markerEvents.length) events.push(...markerEvents);
+    // Record the exact sensor view this frame's recognition used.  The write is
+    // awaited only when recording is enabled, and it happens after every
+    // state-machine decision, so it can never change them.
+    if (this.#recorder) {
+      await this.#recorder.write(
+        this.#frameObservation(frame.t, signals, active),
+      );
+    }
     // Recover a buzzer-beater personal death cut off by the Finish banner
     // before the game's death card / respawn timer had time to appear (~2.8 s).
     // Only fires when the player's actual ally slot (0..3) was uniquely
@@ -1375,6 +1446,76 @@ export class LivePipeline {
   }
 
   /**
+   * The exact sensor view the recognition half consumed this frame.
+   *
+   * `#observation()` already applies the freshness / suppression gates for the
+   * temporal FSM; this wrapper reuses that result and adds the values that only
+   * exist later in the frame (YOLO detections, enemy icons, objective, special
+   * tiles).  It has no side effects and is only called when recording is on.
+   */
+  #frameObservation(
+    t: number,
+    signals: Signals,
+    active: boolean,
+  ): FrameObservation {
+    const temporal = this.#observation(t, signals, active);
+    const special = this.#special?.state();
+    return {
+      v: OBSERVATION_VERSION,
+      kind: OBSERVATION_KIND,
+      frame: this.#frames,
+      t,
+      screen: {
+        active,
+        scene: this.#assistScene(signals, active),
+        map_open: signalFlag(temporal.map),
+        hud: signalFlag(temporal.hud),
+        menu: signalFlag(temporal.menu),
+        finish_banner: signalFlag(temporal.finish_banner),
+        result_screen: signalFlag(temporal.result_screen),
+      },
+      timer: temporal.timer
+        ? {
+          visible: temporal.timer.visible !== false,
+          seconds: temporal.timer.seconds ?? null,
+        }
+        : null,
+      death_banner: signalFlag(temporal.death_banner),
+      respawn: temporal.respawn
+        ? {
+          visible: temporal.respawn.visible !== false,
+          seconds: temporal.respawn.seconds ?? null,
+        }
+        : null,
+      feed: {
+        observed: temporal.feedObserved ?? true,
+        cards: (temporal.feedCards ?? []).map((card) => ({
+          y: card.y,
+          fingerprint: Array.from(card.fingerprint.patch),
+        })),
+        rows: temporal.feedRows ?? [],
+        events: temporal.events ?? [],
+      },
+      assists: this.#lastDetections.map((detection) => ({
+        label: detection.label,
+        score: detection.score,
+        x: detection.x,
+        y: detection.y,
+        w: detection.w,
+        h: detection.h,
+      })),
+      assistEvaluated: this.#lastAssistEvaluated,
+      markers: { width: MARKER_W, height: MARKER_H },
+      enemy: {
+        slots: this.#enemySlots ? [...this.#enemySlots] : null,
+        count: null,
+      },
+      objective: this.#objective?.state ?? null,
+      special: special ? { self: special.self, enemy: special.enemy } : null,
+    };
+  }
+
+  /**
    * What the screen is showing, from the assist state machine's point of view.
    *
    * A menu or the result screen ends the playfield for good; an open map or the
@@ -1416,6 +1557,8 @@ export class LivePipeline {
     signals: Signals,
     active: boolean,
   ): Promise<PipelineEvent[]> {
+    this.#lastDetections = [];
+    this.#lastAssistEvaluated = false;
     const scene = this.#assistScene(signals, active);
     const now = this.#playfield.at(wallSec(frame.t));
     if (scene === "hidden") this.#playfield.pause(wallSec(frame.t));
@@ -1432,12 +1575,14 @@ export class LivePipeline {
     ) {
       this.#lastMarkerT = frame.t;
       this.#stageGate.noteEvaluated();
+      this.#lastAssistEvaluated = true;
       try {
         detections = await this.#assist.detect({
           data: frame.marker,
           width: MARKER_W,
           height: MARKER_H,
         });
+        this.#lastDetections = detections;
       } catch (error) {
         if (!(error instanceof NonFiniteModelOutputError)) throw error;
         // Never translate a broken export into a silent zero-assist frame.
@@ -1947,5 +2092,7 @@ export class LivePipeline {
     }
     const events = this.finish();
     if (events.length) yield { state: this.state, events };
+    // A recording is only useful once its gzip trailer is written.
+    await this.#recorder?.close();
   }
 }

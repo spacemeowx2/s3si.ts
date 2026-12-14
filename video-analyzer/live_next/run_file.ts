@@ -4,6 +4,9 @@
  *   deno run --allow-read --allow-run --allow-ffi video-analyzer/live_next/run_file.ts \
  *     --file "recordings/2026-11-29 07-04-37.mkv" --match m1129
  *
+ * Add `--record-observations artifacts/match.jsonl.gz` to write the versioned
+ * `FrameObservation` stream that `deno task replay:kernel` replays offline.
+ *
  * This is the file-mode twin of the live path: the same camera composite, the
  * same context model, the same OCR readers and the same temporal decoder.
  */
@@ -51,6 +54,7 @@ const match = value("--match");
 const uiLang = parseUiLangOption(value("--ui-lang"));
 const out = value("--out");
 const obsOut = value("--obs-out");
+const recordObservations = value("--record-observations");
 const rawOffset = value("--offset");
 const assistModel = value("--assist-model");
 const observations: string[] = [];
@@ -97,6 +101,7 @@ const pipeline = await LivePipeline.create({
   teamModels: flags.has("--team") ? join(HERE, "..", "models_b4") : undefined,
   layoutOffset: rawOffset ? parseOffset(rawOffset) : undefined,
   autoLayout: flags.has("--auto-layout"),
+  recordObservations,
   log: (line) => console.error(line),
   trace: flags.has("--trace"),
   onObservation: obsOut

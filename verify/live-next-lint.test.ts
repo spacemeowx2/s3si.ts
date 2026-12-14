@@ -11,6 +11,59 @@ async function tempRepo(): Promise<string> {
   return root;
 }
 
+Deno.test("live-next lint rejects IO / ONNX / clocks inside the kernel", async () => {
+  const root = await tempRepo();
+  try {
+    const dir = join(root, "video-analyzer", "live_next", "kernel");
+    await Deno.mkdir(dir, { recursive: true });
+    await Deno.writeTextFile(
+      join(dir, "leaky.ts"),
+      `import { readFile } from "node:fs/promises";\n` +
+        `import { AssistYoloDetector } from "../assist_yolo.ts";\n` +
+        `export function tick(t: number) {\n` +
+        `  const now = Date.now();\n` +
+        `  const jitter = Math.random();\n` +
+        `  Deno.env.get("HOME");\n` +
+        `  document.querySelector("#x");\n` +
+        `  return readFile(AssistYoloDetector, t, now, jitter);\n` +
+        `}\n`,
+    );
+    const findings = (await checkLiveNextGuardrails(root)).filter((f) =>
+      f.ruleId === "LIVE-KERNEL-BOUNDARY"
+    );
+    // node:fs, assist_yolo, Date.now, Math.random, Deno.*, document., querySelector
+    assertEquals(findings.length, 7);
+    for (const finding of findings) {
+      assertEquals(finding.severity, "error");
+      assertEquals(finding.file, "video-analyzer/live_next/kernel/leaky.ts");
+      assertEquals(finding.fix.length > 20, true);
+    }
+    assertEquals(
+      findings.some((f) => f.fix.includes("FrameObservation")),
+      true,
+    );
+    assertEquals(
+      findings.some((f) =>
+        f.fix.includes("obs.t") || f.fix.includes("PlayfieldClock")
+      ),
+      true,
+    );
+
+    // A test file is allowed to use Deno/performance: it is the harness, not
+    // the kernel.
+    await Deno.writeTextFile(
+      join(dir, "leaky.test.ts"),
+      `Deno.test("x", () => { performance.now(); Deno.exit(0); });\n`,
+    );
+    const after = (await checkLiveNextGuardrails(root)).filter((f) =>
+      f.ruleId === "LIVE-KERNEL-BOUNDARY"
+    );
+    assertEquals(after.length, 7);
+  } finally {
+    await Deno.remove(root, { recursive: true }).catch(() => undefined);
+  }
+});
+
 Deno.test("live-next lint rejects a new 1080p pixel ROI", async () => {
   const root = await tempRepo();
   try {

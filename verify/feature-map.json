@@ -63,7 +63,12 @@
         "domain_types.ts brands WallTimeSec / PlayfieldTimeSec / NormX / NormY / Px, so mixing the two clocks or scaling a normalised x by the frame height is a deno task check failure (asserted by the @ts-expect-error block in domain_types.test.ts)",
         "a marker that disappears on its own is an assist regardless of badge lifetime (< 6 s); only a marker that stays visible longer than EPISODE_STATIC_HUD_SECONDS is dropped as fixed HUD, and per-marker anchors fold a flicker without one badge overriding another",
         "model_manifest.schema.json is the single manifest contract shared by model_manifest.ts and schemas/model_manifest.py; task is canonical assist-marker, the exported assist_marker is normalised, anything else is refused before inference",
-        "assist_trace.test.ts replays fixtures/assist_trace.json through the production state machine and asserts end-to-end event conservation (every opened episode is emitted, filtered, deduped, static-HUD, weak, suppressed or still open) with no model, GPU or video decode"
+        "assist_trace.test.ts replays fixtures/assist_trace.json through the production state machine and asserts end-to-end event conservation (every opened episode is emitted, filtered, deduped, static-HUD, weak, suppressed or still open) with no model, GPU or video decode",
+        "The recognition core is a pure, versioned seam: sensor frames are recorded as FrameObservation JSONL and replayed through MatchKernel; video-analyzer/live_next/kernel/ imports no IO/ONNX/camera/OCR/DOM and reads no wall clock or randomness (LIVE-KERNEL-BOUNDARY).",
+        "MatchKernel.step(observation) returns { state, events, transitions }; every transition names its machine, edge and reason, so the R2 timeline can explain a behaviour change without a video.",
+        "KERNEL_STATE_GRAPH is generated from the state-machine constants (thresholds, hysteresis frames, cooldown windows), so the R2 state-chart diff cannot drift from the code.",
+        "deno task replay:kernel replays .jsonl/.jsonl.gz or the checked-in traces at >1,000 frames/s and reports events added/removed/moved plus state-track divergence against a baseline worktree.",
+        "kernel/fuzz.test.ts drives 1,000+ seeded adversarial streams (frame drops, 2 s blackouts, duplicate/backwards timestamps, one-frame noise, scene cuts, resolution scaling) and shrinks any failure to a minimal frame sequence."
       ],
       "uiSelectors": {
         "hud": "#hud",
@@ -88,7 +93,9 @@
         "guardrail:ARCH-BOUNDARY",
         "runtime:models-mirror",
         "runtime:camera-synthetic-ffmpeg",
-        "runtime:overlay-cdp"
+        "runtime:overlay-cdp",
+        "guardrail:LIVE-KERNEL-BOUNDARY",
+        "guardrail:LIVE-ASSIST-TICK"
       ]
     },
     {
@@ -510,8 +517,7 @@
         },
         "state": "live:recent",
         "caption": "Live tab recent matches with recognized vs SplatNet truth and the feedback action",
-        "waitFor": ".live-recent-card",
-        "baseline": "optional"
+        "waitFor": ".live-recent-card"
       },
       {
         "id": "gui.live-feedback",
@@ -524,8 +530,7 @@
         },
         "state": "live:feedback",
         "caption": "One-click feedback dialog with reasons, note, VOD link and timestamp",
-        "waitFor": ".feedback-dialog",
-        "baseline": "optional"
+        "waitFor": ".feedback-dialog"
       },
       {
         "id": "gui.live-language",
@@ -538,8 +543,7 @@
         },
         "state": "live:language",
         "caption": "Live config with the game-UI-language choice (auto / zh-Hans / zh-Hant / ja / en), defaulting to auto",
-        "waitFor": ".live-lang-grid",
-        "baseline": "optional"
+        "waitFor": ".live-lang-grid"
       },
       {
         "id": "gui.live-capture-drops",
@@ -552,8 +556,7 @@
         },
         "state": "live:capture",
         "caption": "Health pill when ffmpeg/dshow dropped 13694 frames upstream (250 in the last 5 s) while the in-process queue and drop counters stayed 0 — the SpaceI5-950 failure",
-        "waitFor": ".live-health-pill.tone-warn",
-        "baseline": "optional"
+        "waitFor": ".live-health-pill.tone-warn"
       },
       {
         "id": "gui.live-waiting",
@@ -566,8 +569,7 @@
         },
         "state": "live:waiting",
         "caption": "Freshly bound live server before the first analysed frame: the pill reads 'waiting for picture' in blue, never green 'running smoothly'",
-        "waitFor": ".live-health-pill.tone-run",
-        "baseline": "optional"
+        "waitFor": ".live-health-pill.tone-run"
       },
       {
         "id": "gui.live-lagging",
@@ -580,8 +582,7 @@
         },
         "state": "live:lagging",
         "caption": "Health pill after a CPU-starved run: no dropped frames and an empty queue, but the analysed picture is 2.4 s old, so it reads 'processing lag 2.4s' instead of 'running smoothly'",
-        "waitFor": ".live-health-pill.tone-warn",
-        "baseline": "optional"
+        "waitFor": ".live-health-pill.tone-warn"
       },
       {
         "id": "gui.live-layout-chart",
@@ -594,8 +595,7 @@
         },
         "state": "live:layout",
         "caption": "Overlay layout card with the left-chart style switch (zero-axis advantage vs classic K/D lines) and the GUI-local overlay preview",
-        "waitFor": ".live-layout-chart-style",
-        "baseline": "optional"
+        "waitFor": ".live-layout-chart-style"
       },
       {
         "id": "gui.settings-match-data",
@@ -608,8 +608,7 @@
         },
         "state": "settings:match-data",
         "caption": "Settings section with anonymous telemetry toggle, receiver URL and recording folder",
-        "waitFor": ".match-data-settings",
-        "baseline": "optional"
+        "waitFor": ".match-data-settings"
       },
       {
         "id": "gui.experience-consent",
@@ -622,8 +621,7 @@
         },
         "state": "consent:first-run",
         "caption": "First-run experience-program consent with explicit join / decline choices and privacy promises",
-        "waitFor": ".experience-consent",
-        "baseline": "optional"
+        "waitFor": ".experience-consent"
       },
       {
         "id": "overlay.objective",
@@ -652,8 +650,7 @@
           "chartStyle": "classic"
         },
         "caption": "Same HUD with the classic two-scale K/D timeline selected through /layout.json chartStyle",
-        "waitFor": "#chart-panel[data-chart-style='classic']",
-        "baseline": "optional"
+        "waitFor": "#chart-panel[data-chart-style='classic']"
       },
       {
         "id": "companion.objective",

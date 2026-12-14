@@ -93,10 +93,11 @@ async function main(): Promise<void> {
 
   const files: string[] = [];
 
-  // Runtime sources plus the overlay page. Tests, checks, the evaluator and
-  // the file runner are development entry points and are not shipped.
+  // Runtime sources plus the overlay page. Tests, checks, the evaluator, the
+  // file runner and the offline kernel workbench (replay/graph/fuzz) are
+  // development entry points and are not shipped.
   const skip =
-    /(\.test\.ts|_check\.ts|^eval_lomo\.ts$|^run_file\.ts$|\.md$|\.onnx\.data$|\.onnx$|^deno\.lock$)/;
+    /(\.test\.ts|_check\.ts|^eval_lomo\.ts$|^run_file\.ts$|^kernel_replay\.ts$|^replay\.ts$|^(?:kernel|graph|fuzz|replay|kernel_replay)\.ts$|\.md$|\.onnx\.data$|\.onnx$|^deno\.lock$)/;
   for (
     const name of await collect(join(videoAnalyzer, "live_next"), "live_next")
   ) {
