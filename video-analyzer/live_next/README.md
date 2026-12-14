@@ -108,14 +108,6 @@ slot state plus discrete events. No extra model and no extra ffmpeg pass:
 The X-map replaces the whole strip, so those frames pause the tracker (no
 evidence, no events), exactly like the roster ledger's covered frames.
 
-The X-map also draws the four ally loadout cards over the top-strip anchors, and
-the scene classifier can call those card frames `hud` for about a second while
-the map is still open. The team ledger therefore latches the map scene for 1.5 s
-after two consecutive `map_open` frames and reads neither screen during a
-flicker. Without that hold, the cards' "alive" reads closed real enemy deaths
-and the next map frame reopened them, which added an extra team kill whenever a
-player toggled the map (BV1jVCSzfENg, 2026-12-14, first match, 3:30 left).
-
 Personal deaths also carry the killer from the centre death banner
 (`killer?: string`, `with_special?: boolean`) and are kept in `state.death_log`.
 Chinese `因 <weapon> 而阵亡` / `被 <name> 击倒`, Japanese `<name> にやられた`
