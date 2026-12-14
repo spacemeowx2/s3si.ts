@@ -64,6 +64,57 @@ function truncated(value: string, siblings: string[]): boolean {
   );
 }
 
+/**
+ * The assist step must tick the episode tracker on every frame.
+ *
+ * `pipeline.ts` used to return on `!detections.length` *before*
+ * `AssistEpisodeTracker.update()`, so an open episode never aged past
+ * `maxGapSeconds` and was never emitted: the shipped pipeline counted 0 assists
+ * on a recording whose model detects 29/30.  Only a per-frame tick can observe
+ * a marker going stale, so no `return` may sit between the frame's detection
+ * list and the tick.
+ */
+function assistTickFindings(rel: string, source: string): Finding[] {
+  const step = source.indexOf("async #stepAssists(");
+  if (step < 0) return [];
+  const tail = source.slice(step);
+  // Bound the scan to this method so a later `#private()` does not leak in.
+  const next = /\n {2}(?:async )?#/.exec(tail.slice(1));
+  const body = next ? tail.slice(0, next.index + 1) : tail;
+  const lineAt = (offset: number) =>
+    source.slice(0, step + offset).split("\n").length;
+  const tick = body.indexOf("#episodes.update(");
+  if (tick < 0) {
+    return [{
+      ruleId: "LIVE-ASSIST-TICK",
+      severity: "error",
+      file: rel,
+      line: lineAt(0),
+      message: "`#stepAssists` never feeds `AssistEpisodeTracker.update()`.",
+      why:
+        "A marker only becomes an assist once it has been missing for `maxGapSeconds`; without a tick the episode stays open forever and nothing is ever emitted.",
+      fix:
+        "Call `this.#episodes.update(frame.t, detections, MARKER_H, MARKER_W)` on every playfield frame and gate only the ONNX inference on the L1/L2 window.",
+    }];
+  }
+  const detections = /(?:let|const)\s+detections\b/.exec(body);
+  if (!detections) return [];
+  const early = /\breturn\b/.exec(body.slice(detections.index, tick));
+  if (!early) return [];
+  return [{
+    ruleId: "LIVE-ASSIST-TICK",
+    severity: "error",
+    file: rel,
+    line: lineAt(detections.index + early.index),
+    message:
+      "A `return` between the detection list and `#episodes.update()` skips the tracker tick.",
+    why:
+      "Frames without a detection are exactly the frames where a marker goes stale; returning before the tick means the assist episode is never emitted (the shipped pipeline counted 0/3 while the model detected 3/3).",
+    fix:
+      "Always call `this.#episodes.update(frame.t, detections, MARKER_H, MARKER_W)`; keep `detections` as an empty array when inference is skipped or finds nothing.",
+  }];
+}
+
 function tables(
   source: string,
 ): Array<{ name: string; line: number; values: string[] }> {
@@ -142,6 +193,7 @@ export async function checkLiveNextGuardrails(
         });
       }
     }
+    findings.push(...assistTickFindings(rel, source));
   }
   return findings;
 }

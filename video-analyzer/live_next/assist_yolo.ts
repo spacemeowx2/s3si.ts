@@ -706,10 +706,7 @@ export type EpisodeTrackerOptions = {
   /** Association radius as a fraction of the frame height. */
   linkDistancePct?: number;
   minVotes?: number;
-  /**
-   * Same-badge dedupe window in seconds, measured from the previous emitted
-   * episode's last frame.  `0` disables the merge.
-   */
+  /** Same-badge dedupe window from the previous emit; `0` disables it. */
   dedupeWindowSeconds?: number;
   /** Same-badge radius as a fraction of the frame height. */
   dedupeRadiusPct?: number;
@@ -721,8 +718,12 @@ export const EPISODE_DEDUPE_SECONDS = 1.5;
 export const EPISODE_DEDUPE_RADIUS_PCT = 0.05;
 
 type OpenEpisode = {
+  /** Pipeline clock, reported on emit and paired with deaths. */
   startT: number;
   lastT: number;
+  /** Playfield clock: gap, age and velocity. */
+  startP: number;
+  lastP: number;
   x: number;
   y: number;
   vx: number;
@@ -734,40 +735,41 @@ type OpenEpisode = {
 };
 
 /**
- * Anchor of a badge that was just emitted, used to fold a re-detection of the
- * same marker into one event.  One anchor per marker, so two assists that
- * interleave in time cannot overwrite each other.
+ * Anchor of a badge that was just emitted: one per marker, so two interleaved
+ * assists cannot overwrite each other.
  */
 type EmittedCluster = {
   x: number;
   y: number;
-  endT: number;
+  /** Playfield-clock time of the marker's last hit. */
+  endP: number;
 };
 
-/** The analyzer delivers 16:9 frames (640x360 marker crop by default). */
+/** Analyzer frame aspect (640x360 marker crop by default). */
 export const ANALYZER_FRAME_ASPECT = 16 / 9;
 
 /**
  * Collapse per-frame detections into one episode per marker.
  *
- * A panning camera moves the badge and Splatoon 3 clamps off-screen markers to
- * the edge, so association uses a velocity prediction plus a still-position
- * fallback.  Anything that is still on screen after `maxAgeSeconds` is a fixed
- * UI element, not a splat, and is dropped.
+ * Association uses a velocity prediction plus a still-position fallback; a
+ * marker still visible after `maxAgeSeconds` is fixed UI and is dropped.
  *
- * One badge can also outlive the association gap: a dropped detection leaves
- * the marker within `maxGapSeconds` of its last frame, so the next hit starts a
- * *second* episode at the same place.  Both would clear `minVotes` and each
- * would spend a different enemy death, which inflates the assist count (SpaceTB
- * hold-out `13-48`: 9 events vs 7 truth).  Every emitted episode is therefore
- * kept as a dedupe anchor: a new episode that starts inside
- * `dedupeWindowSeconds` of it and within `dedupeRadiusPct` of the frame height
- * is folded into the same cluster instead of emitting again.  Anchors are
- * per-marker, so badge A flickering while badge B also emits still dedupes.
+ * A badge that flickers across `maxGapSeconds` starts a second episode at the
+ * same place, and each one would spend a different enemy death (SpaceTB 13-48:
+ * 9 events vs 7 truth).  Every emitted episode is therefore a dedupe anchor: a
+ * new episode inside `dedupeWindowSeconds` and `dedupeRadiusPct` of it is
+ * folded into the same cluster.
+ *
+ * Two clocks: gap/age/velocity use the *playfield* clock (an open map or death
+ * cam freezes time), while the emitted `startT`/`endT` stay on the *pipeline*
+ * clock because `enemy_death_gate` pairs them with raw `frame.t` deaths.
+ * Shifting the event timestamps by the pause length (the old behaviour) moved
+ * the ±1.5 s pairing window off the real death.
  */
 export class AssistEpisodeTracker {
   #open: OpenEpisode[] = [];
   #pausedAt: number | null = null;
+  #pausedTotal = 0;
   #maxGap: number;
   #maxAge: number;
   #linkPct: number;
@@ -796,6 +798,7 @@ export class AssistEpisodeTracker {
   reset(): void {
     this.#open = [];
     this.#pausedAt = null;
+    this.#pausedTotal = 0;
     this.#recentEmits = [];
     this.#deduped = 0;
   }
@@ -812,50 +815,40 @@ export class AssistEpisodeTracker {
     if (this.#pausedAt === null) this.#pausedAt = t;
   }
 
+  /** Resume the playfield clock; the hidden interval is not counted as age. */
   resume(t: number): void {
     if (this.#pausedAt === null) return;
-    const dt = Math.max(0, t - this.#pausedAt);
-    for (const episode of this.#open) {
-      episode.startT += dt;
-      episode.lastT += dt;
-    }
-    for (const cluster of this.#recentEmits) cluster.endT += dt;
+    this.#pausedTotal += Math.max(0, t - this.#pausedAt);
     this.#pausedAt = null;
   }
 
+  /** Pipeline time minus every pause seen so far. */
+  #clock(t: number): number {
+    return (this.#pausedAt ?? t) - this.#pausedTotal;
+  }
+
   /**
-   * Drop dedupe anchors whose window has closed.
-   *
-   * `dedupeWindowSeconds: 0` disables the fold entirely, so every anchor is
-   * dropped as well.
-   *
-   * The horizon cannot be the bare window: an anchor is back-dated to the
-   * marker's last *detection*, while the fold is only decided when its
-   * successor goes stale — up to `maxGapSeconds` later — and that successor may
-   * itself have been open for `maxAgeSeconds`.  Pruning on `t - endT <=
-   * dedupeWindow` would remove every anchor before it is consulted; the exact
-   * `startT - endT <= dedupeWindow` test lives in `#matchRecentEmit`.
+   * Drop dedupe anchors past the window (`0` disables the fold).  The horizon
+   * exceeds it because the fold is decided when the successor goes stale, up
+   * to `maxGap` after the last detection; see `#matchRecentEmit`.
    */
-  #pruneEmits(t: number): void {
+  #pruneEmits(now: number): void {
     if (this.#dedupeWindow <= 0) {
       this.#recentEmits = [];
       return;
     }
     const horizon = this.#dedupeWindow + this.#maxAge + this.#maxGap;
     this.#recentEmits = this.#recentEmits.filter((cluster) =>
-      t - cluster.endT <= horizon
+      now - cluster.endP <= horizon
     );
   }
 
   /**
-   * Nearest recently emitted badge that this episode continues, if any.
+   * Nearest recently emitted badge this episode continues, if any.
    *
-   * `x` is normalised by the frame width and `y` by its height, so the
-   * horizontal delta must be scaled by `frameWidth`: scaling both axes by
-   * `frameHeight` made the horizontal radius 16:9 (1.78x) wider than intended
-   * on a 640x360 frame.  The association test in `update` keeps the legacy
-   * `frameHeight`-for-both convention on purpose; re-tuning linking would move
-   * the AB baseline and is out of scope for this dedupe fix.
+   * `x` is normalised by the width, so scaling it by `frameHeight` widened the
+   * horizontal radius by the 16:9 aspect.  Linking keeps that legacy
+   * convention on purpose: re-tuning it would move the AB baseline.
    */
   #matchRecentEmit(
     episode: OpenEpisode,
@@ -867,7 +860,7 @@ export class AssistEpisodeTracker {
     let best: EmittedCluster | null = null;
     let bestDist = Infinity;
     for (const cluster of this.#recentEmits) {
-      const gap = episode.startT - cluster.endT;
+      const gap = episode.startP - cluster.endP;
       if (gap < 0 || gap > this.#dedupeWindow) continue;
       const dist = Math.hypot(
         (episode.x - cluster.x) * frameWidth,
@@ -880,13 +873,20 @@ export class AssistEpisodeTracker {
     return best;
   }
 
+  /**
+   * Advance the tracker by one frame.
+   *
+   * Must tick on *every* playfield frame, including frames without a detection:
+   * a marker only becomes an event once it goes stale.
+   */
   update(
     t: number,
     detections: readonly YoloDetection[],
     frameHeight = 360,
     frameWidth = frameHeight * ANALYZER_FRAME_ASPECT,
   ): AssistEpisode[] {
-    this.#pruneEmits(t);
+    const now = this.#clock(t);
+    this.#pruneEmits(now);
     const predicted = Math.max(10, frameHeight * this.#linkPct);
     const still = Math.max(16, frameHeight * this.#linkPct * 1.8);
     for (const detection of detections) {
@@ -894,7 +894,7 @@ export class AssistEpisodeTracker {
       let best: OpenEpisode | null = null;
       let bestDist = Infinity;
       for (const episode of this.#open) {
-        const dt = t - episode.lastT;
+        const dt = now - episode.lastP;
         if (dt > this.#maxGap) continue;
         // `vx` / `vy` are normalised units per second, so the predicted
         // position must stay normalised and only the final distance is scaled
@@ -920,6 +920,8 @@ export class AssistEpisodeTracker {
         best = {
           startT: t,
           lastT: t,
+          startP: now,
+          lastP: now,
           x: detection.x,
           y: detection.y,
           vx: 0,
@@ -932,7 +934,7 @@ export class AssistEpisodeTracker {
         };
         this.#open.push(best);
       } else {
-        const dt = Math.max(1e-3, t - best.lastT);
+        const dt = Math.max(1e-3, now - best.lastP);
         best.vx = best.vx * 0.5 +
           ((detection.x - best.x) / dt) * 0.5;
         best.vy = best.vy * 0.5 +
@@ -940,6 +942,7 @@ export class AssistEpisodeTracker {
       }
       if (t !== best.lastT) best.frames++;
       best.lastT = t;
+      best.lastP = now;
       best.x = detection.x;
       best.y = detection.y;
       best.assist++;
@@ -949,10 +952,14 @@ export class AssistEpisodeTracker {
     const out: AssistEpisode[] = [];
     const keep: OpenEpisode[] = [];
     for (const episode of this.#open) {
-      const stale = t - episode.lastT > this.#maxGap;
-      const aged = t - episode.startT > this.#maxAge;
+      // Both bounds use the playfield clock.  `age` runs from the marker's own
+      // last hit, not from "now": the emit happens one `maxGap` after it
+      // disappears, so measuring from `now` dropped every badge older than
+      // `maxAge - maxGap` (2.0 s with the defaults) as fixed UI.
+      const stale = now - episode.lastP > this.#maxGap;
+      const aged = episode.lastP - episode.startP > this.#maxAge;
       if (stale || aged) {
-        // A marker still visible after `maxAge` is fixed UI: drop it.
+        // A marker continuously visible for `maxAge` is fixed UI: drop it.
         if (
           !episode.emitted && stale && !aged &&
           episode.frames >= 2 && episode.assist >= this.#minVotes
@@ -969,7 +976,7 @@ export class AssistEpisodeTracker {
           if (anchor) {
             this.#deduped++;
             // Slide the cluster so a long flicker stays one event.
-            anchor.endT = episode.lastT;
+            anchor.endP = episode.lastP;
             anchor.x = episode.x;
             anchor.y = episode.y;
             continue;
@@ -986,7 +993,7 @@ export class AssistEpisodeTracker {
           this.#recentEmits.push({
             x: episode.x,
             y: episode.y,
-            endT: episode.lastT,
+            endP: episode.lastP,
           });
         }
         continue;

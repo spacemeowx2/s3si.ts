@@ -1425,34 +1425,35 @@ export class LivePipeline {
       return out;
     }
     this.#noGateSince = -1;
-    // Outside the L1 activation window L2 preprocessing and ONNX inference are
-    // skipped entirely; the frame is counted as a gate skip instead.
-    if (!l2Open) return out;
-    if (frame.t - this.#lastMarkerT < 0.19) return out;
-    this.#lastMarkerT = frame.t;
-    this.#stageGate.noteEvaluated();
-    let detections: YoloDetection[];
-    try {
-      detections = await this.#assist.detect({
-        data: frame.marker,
-        width: MARKER_W,
-        height: MARKER_H,
-      });
-    } catch (error) {
-      if (!(error instanceof NonFiniteModelOutputError)) throw error;
-      // Never translate a broken export into a silent zero-assist frame.
-      this.#assistNonFinite = true;
-      if (!this.#warnedNonFinite) {
-        this.#warnedNonFinite = true;
-        this.#log(
-          `assist model emitted non-finite values (${error.nonFinite}/` +
-            `${error.total}, first index ${error.firstIndex}); ` +
-            `assists are disabled until the export is fixed`,
-        );
+    // Only inference is gated by L1/L2 and the 5 Hz rate.  The tracker is the
+    // clock that turns hits into events and must tick on every playfield frame:
+    // returning early on a frame without a detection left the episode un-aged
+    // and never emitted (en1 counted 0/3 while the model detected 29/30).
+    let detections: YoloDetection[] = [];
+    if (l2Open && frame.t - this.#lastMarkerT >= 0.19) {
+      this.#lastMarkerT = frame.t;
+      this.#stageGate.noteEvaluated();
+      try {
+        detections = await this.#assist.detect({
+          data: frame.marker,
+          width: MARKER_W,
+          height: MARKER_H,
+        });
+      } catch (error) {
+        if (!(error instanceof NonFiniteModelOutputError)) throw error;
+        // Never translate a broken export into a silent zero-assist frame.
+        this.#assistNonFinite = true;
+        if (!this.#warnedNonFinite) {
+          this.#warnedNonFinite = true;
+          this.#log(
+            `assist model emitted non-finite values (${error.nonFinite}/` +
+              `${error.total}, first index ${error.firstIndex}); ` +
+              `assists are disabled until the export is fixed`,
+          );
+        }
+        // Fall through empty: the tracker still ticks and later frames skip.
       }
-      return out;
     }
-    if (!detections.length) return out;
     for (
       const episode of this.#episodes.update(
         frame.t,
