@@ -4,8 +4,9 @@
  * The comment is the executive summary a reviewer sees on the PR page:
  *   1. sticky link to the interactive R2-hosted review page,
  *   2. gate table,
- *   3. inline before/after/diff thumbnails for every scenario that actually
- *      changed (0%-diff scenarios collapse into <details>),
+ *   3. a compact text summary of the scenarios that actually changed, plus a
+ *      link to the full-width interactive slider/diff page (never a thumbnail
+ *      table with empty Before/Diff columns),
  *   4. an explicit 30-day expiry notice plus the exact local rebuild command.
  *
  * Every string here is covered by `verify/r2-preview.test.ts` — keep the
@@ -16,7 +17,6 @@ import type { CheckState } from "./risk.ts";
 import { buildPerfRows } from "./review-page.ts";
 import { liveNextSummary } from "./live-next-charts.ts";
 import {
-  escapeHtml,
   exceedsNoiseFloor,
   formatBytes,
   formatPercent,
@@ -49,53 +49,13 @@ export function isChangedScreenshot(shot: EvidenceScreenshot): boolean {
   return exceedsNoiseFloor(shot.diffRatio, shot.threshold);
 }
 
-function assetUrl(
-  evidence: PrEvidence,
-  shot: EvidenceScreenshot,
-  kind: "before" | "after" | "diff",
-): string | undefined {
-  return evidence.review?.assets?.[`${shot.scenarioId}:${kind}`];
-}
-
-function thumb(url: string | undefined, alt: string): string {
-  if (!url) return "—";
-  return `<img src="${safeHref(url)}" width="260" alt="${escapeHtml(alt)}">`;
-}
-
-function screenshotTable(
-  evidence: PrEvidence,
-  shots: EvidenceScreenshot[],
-): string[] {
-  const lines: string[] = [];
-  lines.push("| Scenario | Before (main) | After (PR) | Diff |");
-  lines.push("| --- | --- | --- | --- |");
-  for (const shot of shots) {
-    const before = assetUrl(evidence, shot, "before");
-    const after = assetUrl(evidence, shot, "after");
-    const diff = assetUrl(evidence, shot, "diff");
-    const ratio = shot.diffRatio !== undefined
-      ? formatPercent(shot.diffRatio)
-      : shot.beforePath
-      ? "—"
-      : "new";
-    lines.push(
-      `| **${cell(shot.title)}**<br>\`${cell(shot.scenarioId)}\`<br>${
-        cell(shot.status)
-      } · diff ${ratio} | ${thumb(before, `before ${shot.title}`)} | ${
-        thumb(after, `after ${shot.title}`)
-      } | ${thumb(diff, `diff ${shot.title}`)} |`,
-    );
-  }
-  return lines;
-}
-
 function expiryNotice(evidence: PrEvidence): string[] {
   const pr = evidence.context.prNumber;
   const command = localReproCommand(pr);
   const expiresAt = evidence.review?.expiresAt;
   const when = expiresAt ? ` around **${expiresAt.slice(0, 10)}**` : "";
   return [
-    `> ⏱️ **Previews expire ${PREVIEW_RETENTION_DAYS} days after generation**${when}. The interactive page and every image above live in the public-read R2 bucket \`${
+    `> ⏱️ **Previews expire ${PREVIEW_RETENTION_DAYS} days after generation**${when}. The full-width interactive slider/diff page (and its images) lives in the public-read R2 bucket \`${
       evidence.review?.bucket ?? "s3si-pr-previews"
     }\` with a ` +
     `${PREVIEW_RETENTION_DAYS}-day lifecycle rule; nothing is committed to git.`,
@@ -381,52 +341,56 @@ export function renderEvidenceComment(evidence: PrEvidence): string {
     const unchanged = evidence.screenshots.filter((s) =>
       !isChangedScreenshot(s)
     );
-    const hasImages = evidence.screenshots.some((shot) =>
-      assetUrl(evidence, shot, "before") || assetUrl(evidence, shot, "after")
-    );
     lines.push("");
     lines.push(
       `### Visual evidence — ${changed.length} changed · ${unchanged.length} unchanged`,
     );
     lines.push("");
     if (changed.length > 0) {
-      if (hasImages) {
-        lines.push(...screenshotTable(evidence, changed));
-      } else {
-        for (const shot of changed) {
-          lines.push(
-            `- **${cell(shot.title)}** — ${cell(shot.status)}${
-              shot.diffRatio !== undefined
-                ? ` (${formatPercent(shot.diffRatio)} pixels changed)`
-                : ""
-            }`,
-          );
-        }
-        lines.push("");
+      // Text-only summary: a four-column thumbnail table rendered empty
+      // `Before (main): —` / `Diff: —` cells for new scenarios, which is
+      // unreadable on a phone. The full-width slider/diff panes live on R2.
+      for (const shot of changed.slice(0, 12)) {
+        const ratio = shot.diffRatio !== undefined
+          ? `${formatPercent(shot.diffRatio)} pixels changed`
+          : "new scenario";
+        const gate = shot.status === "fail" ? " · gate fail" : "";
         lines.push(
-          `<sub>PNGs are inside the \`pr-evidence\` Actions artifact for this run.</sub>`,
+          `- **${cell(shot.title)}** (\`${
+            cell(shot.scenarioId)
+          }\`) — ${ratio}${gate}`,
         );
+      }
+      if (changed.length > 12) {
+        lines.push(`- … +${changed.length - 12} more changed scenario(s)`);
       }
     } else {
       lines.push(
         "No captured scenario changed pixels against `origin/main`.",
       );
     }
-    if (unchanged.length > 0) {
+    if (evidence.review?.url) {
       lines.push("");
       lines.push(
-        `<details><summary>${unchanged.length} unchanged scenario(s) with 0% pixel diff — collapsed to keep this comment scannable</summary>`,
+        `[▶ Open the full-width interactive slider / diff page →](${
+          safeHref(evidence.review.url)
+        })`,
       );
       lines.push("");
-      if (hasImages) {
-        lines.push(...screenshotTable(evidence, unchanged));
-      } else {
-        for (const shot of unchanged) {
-          lines.push(`- ${cell(shot.title)} — ${cell(shot.status)}`);
-        }
-      }
+      lines.push(
+        "<sub>Before/after/diff images live on the R2 page; this comment keeps only the summary.</sub>",
+      );
+    } else if (changed.length > 0) {
       lines.push("");
-      lines.push("</details>");
+      lines.push(
+        "<sub>Full-width before/after/diff panes are inside the `pr-evidence` Actions artifact (no R2 preview this run).</sub>",
+      );
+    }
+    if (unchanged.length > 0 && changed.length > 0) {
+      lines.push("");
+      lines.push(
+        `<sub>${unchanged.length} pixel-identical scenario(s) omitted.</sub>`,
+      );
     }
   }
 

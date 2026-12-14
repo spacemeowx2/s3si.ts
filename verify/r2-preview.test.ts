@@ -300,54 +300,45 @@ Deno.test("a failing scenario is changed even with a zero diff", () => {
   assert(comment.includes("1 changed · 0 unchanged"), "failures stay expanded");
 });
 
-Deno.test("changed scenarios render inline; 0% scenarios collapse into details", () => {
+Deno.test("changed scenarios are a compact text summary; 0% scenarios are omitted", () => {
   const comment = renderEvidenceComment(uiEvidence());
-  const detailsIndex = comment.indexOf("<details>");
-  assert(detailsIndex > 0, "details block for unchanged scenarios missing");
   const changedIndex = comment.indexOf("Upload · auth");
   const newScenarioIndex = comment.indexOf("New brand panel");
   const unchangedIndex = comment.indexOf("Overview · idle");
+  assert(changedIndex > 0, "changed scenario missing");
+  assert(newScenarioIndex > 0, "new scenario missing");
+  assertEquals(unchangedIndex, -1, "pixel-identical scenario must be omitted");
   assert(
-    changedIndex > 0 && changedIndex < detailsIndex,
-    "changed scenario not expanded",
+    comment.includes("1 unchanged") || comment.includes("2 unchanged"),
+    "unchanged count missing from the heading",
   );
   assert(
-    newScenarioIndex > 0 && newScenarioIndex < detailsIndex,
-    "new scenario should be expanded",
-  );
-  assert(unchangedIndex > detailsIndex, "unchanged scenario must be collapsed");
-  assert(
-    comment.includes("2 unchanged scenario(s) with 0% pixel diff") ||
-      comment.includes("1 unchanged scenario(s) with 0% pixel diff"),
-    "details summary must count unchanged scenarios",
+    comment.includes(`${PREVIEW.url}`),
+    "full-width R2 review page link missing",
   );
   assert(
-    comment.includes("| Scenario | Before (main) | After (PR) | Diff |"),
-    "before/after/diff table header missing",
-  );
-  assert(
-    comment.includes(
-      '<img src="https://pub-example.r2.dev/pr-301/abc301/assets/a-before.png"',
-    ),
-    "hero image missing from the table",
+    comment.includes("Open the full-width interactive slider / diff page"),
+    "visual summary must link to the R2 page",
   );
 });
 
-Deno.test("pixel-identical scenarios still ship thumbnails inside <details>", () => {
+Deno.test("the PR comment never embeds a thumbnail table or empty diff cells", () => {
   const comment = renderEvidenceComment(uiEvidence());
-  const open = comment.indexOf("<details>");
-  const close = comment.indexOf("</details>", open);
-  assert(open > 0 && close > open, "collapsed block missing");
-  const collapsed = comment.slice(open, close);
   assert(
-    collapsed.includes(
-      '<img src="https://pub-example.r2.dev/pr-301/abc301/assets/b-before.png"',
-    ),
-    "unchanged scenario thumbnails must survive the collapse",
+    !comment.includes("| Scenario | Before (main) | After (PR) | Diff |"),
+    "four-column thumbnail table returned",
   );
   assert(
-    !comment.slice(0, open).includes("b-before.png"),
-    "unchanged thumbnails must not be expanded above the fold",
+    !comment.includes("<img "),
+    "inline screenshot markup returned",
+  );
+  assert(
+    !/<td>—<\/td>/.test(comment) && !comment.includes("| — | — |"),
+    "empty before/diff cells returned",
+  );
+  assert(
+    comment.includes("New brand panel") && comment.includes("new scenario"),
+    "new scenario should be a text summary, not an empty image row",
   );
 });
 
@@ -952,13 +943,21 @@ Deno.test("republishing from an artifact reuses page-local PNGs", async () => {
       screenshots: [{
         scenarioId: "gui.gone",
         title: "Gone",
-        status: "pass",
+        status: "fail",
         beforePath: "/nowhere/before.png",
         afterPath: "/nowhere/after.png",
       }],
     }, join(dir, "empty"));
     assertEquals(missing.assets.length, 0);
     assertEquals(missing.warnings.length, 2);
+
+    // A non-UI PR (or an all-zero UI run) uploads no images at all.
+    const hidden = await copyAssets(
+      noiseEvidence(0, 0.0015),
+      join(dir, "hidden"),
+    );
+    assertEquals(hidden.assets.length, 0);
+    assertEquals(hidden.warnings.length, 0);
   } finally {
     await Deno.remove(dir, { recursive: true });
   }

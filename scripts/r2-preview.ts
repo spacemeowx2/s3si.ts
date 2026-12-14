@@ -136,6 +136,16 @@ export async function copyAssets(
   }> = [];
   const localUrls: Record<string, string> = {};
   const warnings: string[] = [];
+  // If the page will hide the captures (non-UI PR or every shot 0.000%), do
+  // not upload 60+ unused PNGs.  The reviewer gets the compact summary and the
+  // Actions artifact; R2 only stores visuals someone can actually see.
+  const anyChanged = evidence.screenshots.some((shot) =>
+    shot.status === "fail" || (shot.afterPath && !shot.beforePath) ||
+    (shot.diffRatio ?? 0) > 0
+  );
+  if (!evidence.changes.touchesUi || !anyChanged) {
+    return { assets, localUrls, warnings };
+  }
   await Deno.mkdir(assetsDir, { recursive: true });
   for (const shot of evidence.screenshots) {
     const sources: Record<(typeof ASSET_KINDS)[number], string | undefined> = {
