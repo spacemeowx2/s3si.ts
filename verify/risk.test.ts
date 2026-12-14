@@ -253,3 +253,78 @@ Deno.test("evaluatePerformance honors per-metric thresholds", () => {
   assertEquals(perf.regressions.length, 1);
   assert(perf.regressions[0].includes("binary size"));
 });
+
+Deno.test("proof: an external boundary is locked without structured evidence", () => {
+  const risk = classifyRisk(
+    baseInput([
+      "video-analyzer/live_next/temporal.ts",
+      "video-analyzer/detect/models/assist-yolo.onnx",
+    ]),
+  );
+  assertEquals(risk.proof.boundary, "requires-external-evidence");
+  assertEquals(risk.proof.required, ["ab-eval"]);
+  assertEquals(risk.proof.satisfied, []);
+  assertEquals(risk.proof.missing, ["ab-eval"]);
+  assertEquals(risk.proof.unlocked, false);
+  assertEquals(risk.proof.unlockedBy, null);
+  assertEquals(risk.tier, 2);
+  assertEquals(risk.autoMergeEligible, false);
+  assert(
+    risk.reasons.some((reason) =>
+      reason.startsWith("Requires external evidence")
+    ),
+    risk.reasons.join("; "),
+  );
+});
+
+Deno.test("proof: mounted ab-eval on the head restores Tier 1 for the pipeline", () => {
+  const files = ["video-analyzer/live_next/temporal.ts"];
+  const risk = classifyRisk({
+    ...baseInput(files),
+    proof: { satisfied: ["ab-eval"] },
+  });
+  assertEquals(risk.proof.unlocked, true);
+  assertEquals(risk.proof.unlockedBy, "evidence");
+  assertEquals(risk.tier, 1);
+  assertEquals(risk.autoMergeEligible, true);
+  assertEquals(risk.reasons, []);
+});
+
+Deno.test("proof: release artifacts need release-audit, not ab-eval", () => {
+  const risk = classifyRisk({
+    ...baseInput(["src/constant.ts", "gui/CHANGELOG.md", "nix/s3si-gui.nix"]),
+    proof: { satisfied: ["ab-eval"] },
+  });
+  assertEquals(risk.proof.required, ["release-audit"]);
+  assertEquals(risk.proof.satisfied, []);
+  assertEquals(risk.autoMergeEligible, false);
+  assert(
+    risk.reasons.some((reason) => reason.includes("release-audit")),
+    risk.reasons.join("; "),
+  );
+});
+
+Deno.test("proof: human approval allows a manual merge, never automation", () => {
+  const risk = classifyRisk({
+    ...baseInput(["video-analyzer/live_next/temporal.ts"]),
+    headSha: "0123456789abcdef0123456789abcdef01234567",
+    proof: { humanApproved: true },
+  });
+  assertEquals(risk.proof.unlockedBy, "human-approval");
+  assertEquals(risk.proof.unlocked, false);
+  assertEquals(risk.tier, 2);
+  assertEquals(risk.autoMergeEligible, false);
+  assert(
+    risk.reasons.some((reason) => reason.includes("merged manually")),
+    risk.reasons.join("; "),
+  );
+});
+
+Deno.test("proof: internal logic needs no evidence and stays auto-mergeable", () => {
+  const risk = classifyRisk(baseInput(["src/RankTracker.ts"]));
+  assertEquals(risk.proof.boundary, "proven-internal");
+  assertEquals(risk.proof.required, []);
+  assertEquals(risk.proof.unlocked, true);
+  assertEquals(risk.proof.unlockedBy, null);
+  assertEquals(risk.autoMergeEligible, true);
+});

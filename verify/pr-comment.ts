@@ -150,6 +150,98 @@ function testWeakeningSection(evidence: PrEvidence): string[] {
   return lines;
 }
 
+/**
+ * Hidden, machine-readable gate state. The T3 triage workflow parses this to
+ * decide whether a `requires-external-evidence` PR may auto-merge, so the bot
+ * and the CI gate read the *same* unlock decision instead of re-deriving it.
+ */
+export function renderProofMarker(evidence: PrEvidence): string {
+  const proof = evidence.risk.proof;
+  const payload = {
+    head_sha: evidence.context.headSha,
+    boundary: proof.boundary,
+    required: proof.required,
+    satisfied: proof.satisfied,
+    unlocked: proof.unlocked,
+    unlocked_by: proof.unlockedBy,
+    human_approved: proof.humanApproved,
+  };
+  return `<!-- s3si-proof:v1 ${JSON.stringify(payload)} -->`;
+}
+
+const PROOF_STATE_LABEL: Record<string, string> = {
+  pass: "🟢 pass",
+  fail: "🔴 fail",
+  stale: "🟡 stale head",
+  missing: "⚪ missing",
+};
+
+/**
+ * Proof-Carrying Merge block.
+ *
+ * Every external boundary is listed with the exact kind that must be mounted,
+ * so a reviewer never has to guess why auto-merge is off — and never mistakes
+ * a green unit suite for proof that the model still works on real footage.
+ */
+function proofSection(evidence: PrEvidence): string[] {
+  const proof = evidence.risk.proof;
+  const lines: string[] = [];
+  lines.push("");
+  if (proof.boundary === "proven-internal") {
+    lines.push("### 🧾 Proof boundary — proven-internal");
+    lines.push("");
+    lines.push(
+      "Static checks, unit tests, the state-machine model and trace replay are a complete proof for this diff; no external evidence is required.",
+    );
+    return lines;
+  }
+
+  lines.push("### 🧾 Proof boundary — requires-external-evidence");
+  lines.push("");
+  if (proof.unlocked) {
+    lines.push(
+      `> ✅ Evidence for \`${
+        proof.satisfied.join("`, `")
+      }\` is mounted on head \`${
+        evidence.context.headSha.slice(0, 12)
+      }\`. Auto-merge is allowed while every other gate stays green.`,
+    );
+  } else if (proof.humanApproved) {
+    lines.push(
+      "> ✍️ A human approved this head while the required evidence is absent. " +
+        "**Merge this PR manually** — automation stays off, because approval is not proof.",
+    );
+  } else {
+    lines.push(
+      "> 🔒 **Fail-closed.** This diff crosses a boundary CI cannot observe, so auto-merge stays off until a remote machine publishes a `pass` block for this exact head with `deno task evidence:publish`.",
+    );
+  }
+  lines.push("");
+  lines.push("| Proof kind | State | Files that demanded it |");
+  lines.push("| --- | --- | --- |");
+  for (const kind of proof.required) {
+    const state = proof.satisfied.includes(kind)
+      ? PROOF_STATE_LABEL.pass
+      : proof.missing.includes(kind)
+      ? PROOF_STATE_LABEL.missing
+      : PROOF_STATE_LABEL.missing;
+    const files = (proof.filesByKind[kind] ?? []).slice(0, 4).map((file) =>
+      `\`${cell(file)}\``
+    ).join("<br>");
+    const more = (proof.filesByKind[kind]?.length ?? 0) - 4;
+    lines.push(
+      `| \`${kind}\` | ${state} | ${files}${
+        more > 0 ? `<br>+${more} more` : ""
+      } |`,
+    );
+  }
+  lines.push("");
+  lines.push(
+    "<sub>Evidence blocks live in PR comments as `<!-- s3si-evidence:v1 {…} -->`. The gate accepts only `verdict: pass` on the current `head_sha`; stale heads, `fail` and missing fields are rejected.</sub>",
+  );
+  return lines;
+}
+
 export function renderEvidenceComment(evidence: PrEvidence): string {
   const risk = evidence.risk;
   const ctx = evidence.context;
@@ -162,6 +254,8 @@ export function renderEvidenceComment(evidence: PrEvidence): string {
         : "⛔ auto-merge blocked"
     }`,
   );
+  lines.push("");
+  lines.push(renderProofMarker(evidence));
   lines.push("");
 
   if (evidence.review?.url) {
@@ -245,10 +339,15 @@ export function renderEvidenceComment(evidence: PrEvidence): string {
     for (const reason of risk.reasons) lines.push(`- ${cell(reason)}`);
   } else {
     lines.push(
-      "All four Tier 1 conditions are green. Auto-merge may be enabled by the gate job.",
+      risk.proof.required.length > 0
+        ? `All Tier 1 conditions are green, including mounted \`${
+          risk.proof.satisfied.join("`, `")
+        }\` evidence for this head. Auto-merge may be enabled by the gate job.`
+        : "All four Tier 1 conditions are green. Auto-merge may be enabled by the gate job.",
     );
   }
 
+  lines.push(...proofSection(evidence));
   lines.push(...testWeakeningSection(evidence));
 
   const tests = evidence.changes.files.filter((file) => isTestPath(file.path));

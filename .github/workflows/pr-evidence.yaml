@@ -277,8 +277,38 @@ jobs:
             fi
             sleep 15
           done
+      - name: Verify cross-machine evidence (fail-closed)
+        id: proof
+        # Read-only against the PR timeline. A locked gate is not a red check on
+        # purpose: the block is expressed by *not* enabling auto-merge, so a
+        # human can still squash-merge an approved external PR by hand.
+        continue-on-error: true
+        run: |
+          set +e
+          FILE_ARGS=""
+          if [ -s artifacts/pr-evidence.json ]; then
+            FILE_ARGS="--files-from artifacts/pr-evidence.json"
+          fi
+          deno task evidence:verify \
+            --pr "$PR_NUMBER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --head-sha "${{ github.event.pull_request.head.sha }}" \
+            --human-approval \
+            --out artifacts/proof-gate.json \
+            $FILE_ARGS
+          EXIT=$?
+          echo "proof_gate_exit=$EXIT" >> "$GITHUB_ENV"
+          if [ "$EXIT" != "0" ]; then
+            echo "::notice::external evidence is not mounted on this head — auto-merge stays locked"
+          fi
+          exit 0
+
       - name: Refresh evidence with completed checks
         run: |
+          PROF_ARGS=""
+          if [ -s artifacts/proof-gate.json ]; then
+            PROF_ARGS="--proof-json artifacts/proof-gate.json"
+          fi
           UI_ARGS=""
           if [ -s artifacts/ui-regression/report.json ]; then
             UI_ARGS="--ui-json artifacts/ui-regression/report.json"
@@ -300,6 +330,7 @@ jobs:
             --skip-ui \
             --exclude-check "build (macos-latest, 2.x)" \
             --exclude-check "build (macos-latest, canary)" \
+            $PROF_ARGS \
             $PERF_ARGS \
             $UI_ARGS \
             $REVIEW_ARGS || true
@@ -359,9 +390,13 @@ jobs:
           gh label create auto-merge-eligible --repo "$GITHUB_REPOSITORY" \
             --color 0E8A16 --description "Evidence pack: all Tier 1 gates green" \
             2>/dev/null || true
+          gh label create requires-external-evidence --repo "$GITHUB_REPOSITORY" \
+            --color B60205 --description "External boundary: structured proof required before auto-merge" \
+            2>/dev/null || true
 
           TOUCHES_UI=$(jq -r '.changes.touchesUi' artifacts/pr-evidence.json)
           ELIGIBLE=$(jq -r '.risk.autoMergeEligible' artifacts/pr-evidence.json)
+          BOUNDARY=$(jq -r '.risk.proof.boundary' artifacts/pr-evidence.json)
 
           if [ "$TOUCHES_UI" = "true" ]; then
             gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label needs-ui-review
@@ -374,6 +409,12 @@ jobs:
           else
             gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label auto-merge-eligible 2>/dev/null || true
           fi
+
+          if [ "$BOUNDARY" = "requires-external-evidence" ]; then
+            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label requires-external-evidence
+          else
+            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label requires-external-evidence 2>/dev/null || true
+          fi
       - name: Enable safe squash auto-merge for Tier 1 only
         run: |
           IS_DRAFT=$(gh pr view "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --json isDraft --jq '.isDraft')
@@ -382,8 +423,13 @@ jobs:
             exit 0
           fi
           if deno run -A scripts/pr-evidence-gate.ts \
-            --evidence artifacts/pr-evidence.json --gate; then
+            --evidence artifacts/pr-evidence.json \
+            --proof artifacts/proof-gate.json --gate; then
             gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --squash --auto
           else
+            # A push after an earlier unlock must re-lock the PR: auto-merge
+            # armed for the previous head would merge the new head unattended.
+            gh pr merge "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --disable-auto \
+              2>/dev/null || true
             echo "Tier 2: auto-merge stays disabled pending batch review."
           fi

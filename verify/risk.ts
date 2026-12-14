@@ -1,10 +1,34 @@
-import { basename } from "node:path";
+import {
+  isCoreRiskFile,
+  isPerfSensitiveFile,
+  isUiFile,
+  normalizePath,
+} from "./classification.ts";
+import { type BoundaryReport, classifyBoundary } from "./proof/boundary.ts";
+import {
+  type BoundaryClass,
+  isProofKind,
+  type ProofKind,
+} from "./proof/types.ts";
 import type { FeatureMap } from "./types.ts";
 import { mapChangedFilesToFeatures } from "./worktree.ts";
 import {
   summarizeTestWeakening,
   type TestWeakeningReport,
 } from "./test-weakening.ts";
+
+/**
+ * File-class predicates live in `verify/classification.ts` (shared with the
+ * proof boundary classifier without an import cycle); re-exported here so
+ * every existing import path keeps working.
+ */
+export {
+  isCoreRiskFile,
+  isPerfSensitiveFile,
+  isTestFile,
+  isUiFile,
+  normalizePath,
+} from "./classification.ts";
 
 export type CheckState =
   | "pass"
@@ -73,6 +97,14 @@ export interface RiskInput {
    * a green suite less meaningful, so it can never be Tier 1.
    */
   testWeakening?: TestWeakeningReport;
+  /**
+   * Structured external evidence mounted on the PR head (`evidence:verify`
+   * output). Absent means nothing is mounted, which is exactly the fail-closed
+   * default for an external boundary.
+   */
+  proof?: ProofEvidenceInput;
+  /** Current PR head, used only in human-facing reason strings. */
+  headSha?: string;
 }
 
 export interface RiskAssessment {
@@ -91,165 +123,34 @@ export interface RiskAssessment {
     measured: boolean;
   };
   coreRiskFiles: string[];
-}
-
-const UI_EXTENSIONS = [
-  ".css",
-  ".scss",
-  ".sass",
-  ".less",
-  ".html",
-  ".htm",
-  ".tsx",
-  ".jsx",
-  ".vue",
-  ".svelte",
-];
-
-const UI_ROOT_EXTENSIONS = [
-  ".tsx",
-  ".jsx",
-  ".html",
-  ".htm",
-  ".css",
-  ".scss",
-  ".sass",
-  ".less",
-];
-
-const PERF_PREFIXES = [
-  "src/",
-  "share-receiver/",
-  "video-analyzer/live_next/",
-];
-
-const PERF_EXACT = new Set([
-  "s3si.ts",
-  "initRank.ts",
-  "deps.ts",
-]);
-
-/**
- * Governance red lines. A change here can weaken or rewrite the very gates
- * that decide whether a PR is safe to merge, so it always needs a human even
- * when every check is green.
- *
- * `.t3/` is included because the durable triage workflow is the auto-merge
- * policy itself: if it were Tier 1, the bot could approve its own new powers.
- */
-const CORE_RISK_PREFIXES = [
-  ".github/workflows/",
-  ".t3/workflows/",
-  "verify/",
-];
-
-const CORE_RISK_EXACT = new Set([
-  "deno.json",
-  "deno.lock",
-  "AGENTS.md",
-  "scripts/install-t3-workflows.ts",
-  "scripts/pr-evidence-gate.ts",
-  "scripts/r2-preview.ts",
-  "scripts/batch-review-hub.ts",
-  "video-analyzer/live_next/pipeline.ts",
-  "video-analyzer/live_next/server.ts",
-  "gui/main.go",
-  "gui/core.go",
-  "gui/service.go",
-  "gui/live.go",
-  "gui/runtime.go",
-]);
-
-export function normalizePath(path: string): string {
-  return path.replaceAll("\\", "/").replace(/^\.\//, "");
-}
-
-function isTestFile(path: string): boolean {
-  return /(?:^|\/)(?:test|tests|__tests__)\/|\.(?:test|spec)\.[cm]?[jt]sx?$|_test\.go$/i
-    .test(path);
+  /** Proof-Carrying Merge boundary + mounted evidence. */
+  proof: ProofStatus;
 }
 
 /**
- * A UI file is anything a person can see or the build that renders it:
- * GUI renderer/CSS/Go shell, overlay + companion pages, any HTML/CSS/JSX/TSX
- * page, and the executable FeatureMap that drives the visual gate.
+ * Evidence kinds mounted on the current head, as parsed by the evidence bus.
  *
- * Deliberately over-inclusive: one CSS line is still a UI change, so Tier 2.
+ * Only `satisfied` is read, and only for kinds this classifier derives itself:
+ * the boundary is always recomputed from the changed files, so a stale or
+ * hand-written JSON bundle cannot declare a PR "internal" or unlock a kind it
+ * never required.
  */
-export function isUiFile(
-  path: string,
-  featureMap?: FeatureMap,
-): boolean {
-  const norm = normalizePath(path);
-  if (!norm) return false;
-  if (isTestFile(norm)) return false;
-
-  if (norm === "verify/feature-map.json") return true;
-  if (norm.startsWith("gui/")) {
-    if (isTestFile(norm)) return true;
-    if (/^gui\/(?:README|CHANGELOG)/i.test(norm)) return false;
-    if (/^gui\/(?:docs?|\.github)\//i.test(norm)) return false;
-    return true;
-  }
-
-  // Anything that renders a page, styles a page, or lives in the live UI layer.
-  if (UI_EXTENSIONS.some((ext) => norm.toLowerCase().endsWith(ext))) {
-    return true;
-  }
-
-  const base = basename(norm).toLowerCase();
-  if (/^overlay[^/]*\.(?:ts|js)$/.test(base)) return true;
-  if (/^companion[^/]*\.(?:html?|tsx?|jsx?)$/.test(base)) return true;
-
-  // FeatureMap-driven UI layer: owner paths of features that expose selectors,
-  // but only files that can actually affect rendering.
-  if (featureMap) {
-    for (const feature of featureMap.features) {
-      if (
-        !feature.uiSelectors || Object.keys(feature.uiSelectors).length === 0
-      ) {
-        continue;
-      }
-      for (const owner of feature.ownerPaths) {
-        const owned = owner.endsWith("/")
-          ? norm.startsWith(owner)
-          : norm === normalizePath(owner);
-        if (
-          owned &&
-          UI_ROOT_EXTENSIONS.some((ext) => norm.toLowerCase().endsWith(ext)) &&
-          !isTestFile(norm)
-        ) {
-          return true;
-        }
-      }
-    }
-  }
-
-  return false;
+export interface ProofEvidenceInput {
+  satisfied?: string[];
+  humanApproved?: boolean;
 }
 
-export function isCoreRiskFile(path: string): boolean {
-  const norm = normalizePath(path);
-  if (!norm) return false;
-  // Test-only edits under a governance directory change no gate behaviour;
-  // they are unit tests, not the governance red line itself.
-  if (isTestFile(norm)) return false;
-  if (CORE_RISK_EXACT.has(norm)) return true;
-  return CORE_RISK_PREFIXES.some((prefix) => norm.startsWith(prefix));
-}
-
-export function isPerfSensitiveFile(
-  path: string,
-  featureMap?: FeatureMap,
-): boolean {
-  const norm = normalizePath(path);
-  if (!norm || isTestFile(norm)) return false;
-  if (isUiFile(norm, featureMap)) return false;
-  if (/(?:\.md|\.json|\.png|\.jpg|\.svg|\.yml|\.yaml)$/i.test(norm)) {
-    return false;
-  }
-  if (PERF_EXACT.has(norm)) return true;
-  return PERF_PREFIXES.some((prefix) => norm.startsWith(prefix));
+export interface ProofStatus {
+  boundary: BoundaryClass;
+  required: ProofKind[];
+  satisfied: ProofKind[];
+  missing: ProofKind[];
+  humanApproved: boolean;
+  /** True when every required kind passed on this head (vacuously for internal). */
+  unlocked: boolean;
+  unlockedBy: "evidence" | "human-approval" | null;
+  /** `required kind -> files that demanded it`, for the PR comment. */
+  filesByKind: Record<string, string[]>;
 }
 
 function uiFeatureIds(
@@ -384,6 +285,31 @@ export function classifyRisk(input: RiskInput): RiskAssessment {
   const uiFeatures = uiFeatureIds(uiFiles, input.featureMap);
   const perf = evaluatePerformance(input.performance);
 
+  // The boundary is always derived from the diff, never from the evidence JSON:
+  // an externally supplied "internal" claim must not weaken the gate.
+  const boundary: BoundaryReport = classifyBoundary(files, input.featureMap);
+  const mounted = (input.proof?.satisfied ?? []).filter(isProofKind);
+  const required = boundary.required;
+  const satisfied = required.filter((kind) => mounted.includes(kind));
+  const missing = required.filter((kind) => !satisfied.includes(kind));
+  const humanApproved = input.proof?.humanApproved === true;
+  const proof: ProofStatus = {
+    boundary: boundary.boundary,
+    required,
+    satisfied,
+    missing,
+    humanApproved,
+    unlocked: missing.length === 0,
+    unlockedBy: required.length === 0
+      ? null
+      : missing.length === 0
+      ? "evidence"
+      : humanApproved
+      ? "human-approval"
+      : null,
+    filesByKind: boundary.byKind,
+  };
+
   const reasons: string[] = [];
   if (touchesUi) {
     reasons.push(
@@ -433,6 +359,28 @@ export function classifyRisk(input: RiskInput): RiskAssessment {
     if (issue.trim()) reasons.push(`Known issue: ${issue.trim()}`);
   }
 
+  if (
+    boundary.boundary === "requires-external-evidence" && missing.length > 0
+  ) {
+    const head = input.headSha ? ` on head ${input.headSha.slice(0, 12)}` : "";
+    const files = missing.flatMap((kind) => boundary.byKind[kind] ?? []);
+    const examples = files.slice(0, 3).join(", ") +
+      (files.length > 3 ? ` (+${files.length - 3} more)` : "");
+    if (humanApproved) {
+      reasons.push(
+        `External boundary approved by a human${head}: ${
+          missing.join(", ")
+        } evidence is not mounted, so this PR must be merged manually — auto-merge stays off.`,
+      );
+    } else {
+      reasons.push(
+        `Requires external evidence${head}: ${missing.join(", ")}${
+          examples ? ` (affected: ${examples})` : ""
+        }. Publish a pass block with \`deno task evidence:publish\`.`,
+      );
+    }
+  }
+
   const weakening = input.testWeakening;
   if (weakening && weakening.findings.length > 0) {
     const examples = weakening.findings.slice(0, 3).map((finding) =>
@@ -452,6 +400,7 @@ export function classifyRisk(input: RiskInput): RiskAssessment {
   const autoMergeEligible = tier === 1 &&
     !touchesUi &&
     !coreRiskFiles.length &&
+    proof.unlocked &&
     (perf.verdict === "pass" || perf.verdict === "not-applicable") &&
     allChecksGreen &&
     input.checks.e2e === "pass" &&
@@ -472,6 +421,7 @@ export function classifyRisk(input: RiskInput): RiskAssessment {
     checks: input.checks,
     performance: perf,
     coreRiskFiles,
+    proof,
   };
 }
 

@@ -12,9 +12,13 @@ import {
   isUiFile,
   latestChecks,
   parseEvidence,
+  parseProofMarker,
+  proofRequirements,
+  proofUnlocked,
   tier1Eligible,
   tier2Reason,
 } from "../.t3/workflows/lib/pr-triage-lib.mjs";
+import { classifyBoundary, classifyFile } from "./proof/boundary.ts";
 
 function assert(cond: boolean, msg?: string): asserts cond {
   if (!cond) throw new Error(msg ?? "Assertion failed");
@@ -277,4 +281,138 @@ Deno.test("triage UI/core classification mirrors verify/risk.ts", () => {
   ) {
     assertEquals(isCoreRiskFile(file), riskIsCoreRiskFile(file), file);
   }
+});
+
+const EXTERNAL_SAMPLES = [
+  "video-analyzer/live_next/temporal.ts",
+  "video-analyzer/live_next/overlay.html",
+  "video-analyzer/detect/models/x.onnx",
+  "video-analyzer/schemas/feed.json",
+  "nix/s3si-gui.nix",
+  "gui/CHANGELOG.md",
+  "src/constant.ts",
+  "src/splatnet3.ts",
+  "src/exporters/statink.ts",
+  "share-receiver-worker/src/index.ts",
+  "gui/src/style.css",
+  "verify/feature-map.json",
+  "src/RankTracker.ts",
+  "verify/risk.test.ts",
+  "docs/guide.md",
+  "README.md",
+  "video-analyzer/README.md",
+  "scripts/delete.ts",
+];
+
+Deno.test("triage proof mirror matches the TypeScript boundary classifier", () => {
+  for (const file of EXTERNAL_SAMPLES) {
+    const expected = classifyFile(file, FEATURE_MAP);
+    const actual = proofRequirements([file]);
+    assertEquals(actual.boundary, expected.boundary, file);
+    assertEquals(actual.required, expected.required, file);
+  }
+
+  const combined = EXTERNAL_SAMPLES.filter((file) =>
+    classifyFile(file, FEATURE_MAP).boundary === "requires-external-evidence"
+  );
+  const ts = classifyBoundary(combined, FEATURE_MAP);
+  const js = proofRequirements(combined);
+  assertEquals(js.boundary, ts.boundary);
+  assertEquals(js.required, ts.required);
+});
+
+Deno.test("triage: external boundary without a proof marker is never Tier 1", () => {
+  const files = ["video-analyzer/live_next/temporal.ts"];
+  const evidence = parsed(files);
+  assert(evidence !== null);
+  assertEquals(evidence.tier, 2);
+  assertEquals(tier1Eligible(pr(), files, evidence), false);
+  assert(
+    tier2Reason(files, evidence).includes("Requires external evidence"),
+    tier2Reason(files, evidence),
+  );
+
+  // Even a hand-written "Tier 1 / auto-merge eligible" comment cannot bypass
+  // the bot's own boundary derivation.
+  const forged = {
+    ...evidence,
+    tier: 1,
+    ui: false,
+    autoMerge: true,
+    gatesGreen: true,
+    why: [],
+    stale: false,
+  };
+  assertEquals(tier1Eligible(pr(), files, forged), false);
+  assert(
+    tier2Reason(files, forged).includes("external boundary needs ab-eval"),
+    tier2Reason(files, forged),
+  );
+});
+
+Deno.test("triage: mounted ab-eval unlocks the bot for the same head", () => {
+  const files = ["video-analyzer/live_next/temporal.ts"];
+  const evidence = parseEvidence(
+    renderEvidenceComment(
+      buildPrEvidence({
+        context: { prNumber: 901, title: "assist yolo", headSha: HEAD },
+        changedFiles: files.map((path) => ({ path })),
+        featureMap: FEATURE_MAP,
+        checks: GREEN_CHECKS,
+        performance: FLAT_PERF,
+        proof: { satisfied: ["ab-eval"] },
+      }),
+    ),
+    HEAD,
+  ) as ParsedEvidence | null;
+  assert(evidence !== null);
+  assertEquals(evidence.tier, 1);
+  assertEquals(evidence.autoMerge, true);
+  assertEquals(proofUnlocked(files, evidence), true);
+  assertEquals(tier1Eligible(pr(), files, evidence), true);
+
+  // A head move invalidates the mounted proof.
+  assertEquals(
+    tier1Eligible(
+      pr("ffffffffffffffffffffffffffffffffffffffff"),
+      files,
+      evidence,
+    ),
+    false,
+  );
+});
+
+Deno.test("triage: a proof marker claiming the wrong boundary is rejected", () => {
+  const files = ["video-analyzer/live_next/temporal.ts"];
+  const body = [
+    "<!-- s3si-pr-evidence -->",
+    '<!-- s3si-proof:v1 {"head_sha":"' + HEAD +
+    '","boundary":"proven-internal","required":[],"satisfied":[],"unlocked":true,"unlocked_by":"evidence","human_approved":false} -->',
+    "## PR Evidence — Tier 1 · ✅ auto-merge eligible",
+  ].join("\n");
+  const evidence = parseEvidence(body, HEAD) as ParsedEvidence | null;
+  assert(evidence !== null);
+  assertEquals(proofUnlocked(files, evidence), false);
+  assertEquals(proofRequirements(files).required, ["ab-eval"]);
+});
+
+Deno.test("triage: proof marker parsing is fail-closed", () => {
+  const missing = parseProofMarker("no marker here", HEAD);
+  assertEquals(missing.marker, false);
+  assertEquals(missing.unlocked, false);
+  assertEquals(missing.stale, true);
+
+  const broken = parseProofMarker(
+    "<!-- s3si-proof:v1 {oops} -->",
+    HEAD,
+  );
+  assertEquals(broken.invalid, true);
+  assertEquals(broken.unlocked, false);
+
+  const stale = parseProofMarker(
+    '<!-- s3si-proof:v1 {"head_sha":"ffffffff","boundary":"requires-external-evidence","required":["ab-eval"],"satisfied":["ab-eval"],"unlocked":true} -->',
+    HEAD,
+  );
+  assertEquals(stale.unlocked, true);
+  assertEquals(stale.stale, true);
 });

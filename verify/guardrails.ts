@@ -1574,6 +1574,7 @@ export async function runStaticGuardrails(
     ...(await checkAntiSlopRules(root)),
     ...(await checkCiCjkFonts(root)),
     ...(await checkCiMacosPrIsolation(root)),
+    ...(await checkProofGateWiring(root)),
     ...(await checkEvalGateContract(root)),
     ...(await checkLiveNextGuardrails(root)),
     ...(await checkLivePixelAnchors(root)),
@@ -1809,6 +1810,95 @@ export async function checkCiMacosPrIsolation(
           "Move the macOS job out of the PR path: gate it with `if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/'))`, or run it in a separate push/tag-only workflow. Keep ubuntu/windows/check/E2E mandatory on PRs.",
       });
     }
+  }
+  return findings;
+}
+
+/**
+ * The proof gate must stay wired into the PR workflow.
+ *
+ * PR #167 merged on green unit tests because nothing structural stopped the
+ * auto-merge step from running on a `requires-external-evidence` diff. This
+ * rule makes deleting (or quietly rewiring) the evidence step a `verify:static`
+ * failure instead of a policy nobody re-reads:
+ *
+ * - `pr-evidence.yaml` must call `deno task evidence:verify`;
+ * - that call must pin `--head-sha` (a stale gate would verify the wrong commit);
+ * - the merge gate must re-check the raw proof artifact with `--proof`;
+ * - the external-evidence label must be synced.
+ */
+export const PROOF_WORKFLOW = "pr-evidence.yaml";
+
+export async function checkProofGateWiring(
+  targetDir: string,
+): Promise<Finding[]> {
+  const root = resolve(targetDir);
+  const path = join(root, ".github", "workflows", PROOF_WORKFLOW);
+  let text: string;
+  try {
+    text = await Deno.readTextFile(path);
+  } catch {
+    return [];
+  }
+  const findings: Finding[] = [];
+  const lineOf = (needle: string): number => {
+    const index = text.split("\n").findIndex((line) => line.includes(needle));
+    return index < 0 ? 1 : index + 1;
+  };
+  const error = (needle: string, message: string, fix: string) => {
+    findings.push({
+      ruleId: "PROOF-GATE-WIRING",
+      severity: "error",
+      file: `.github/workflows/${PROOF_WORKFLOW}`,
+      line: lineOf(needle),
+      message,
+      why:
+        "Without the proof step, auto-merge is decided by green unit tests alone — exactly how PR #167 shipped real-recording regressions and PR #163 merged a release without an audit.",
+      fix,
+    });
+  };
+
+  if (!text.includes("deno task evidence:verify")) {
+    error(
+      "deno task evidence:verify",
+      `${PROOF_WORKFLOW} does not run \`deno task evidence:verify\`.`,
+      "Add an `evidence:verify` step to the gate job that writes `artifacts/proof-gate.json`.",
+    );
+  }
+  if (!text.includes("--head-sha")) {
+    error(
+      "--head-sha",
+      "`evidence:verify` is not pinned to the PR head (`--head-sha`).",
+      'Pass `--head-sha "${{ github.event.pull_request.head.sha }}"` so stale evidence can never unlock a newer commit.',
+    );
+  }
+  if (!text.includes("--proof artifacts/proof-gate.json")) {
+    error(
+      "--proof artifacts/proof-gate.json",
+      "The auto-merge gate does not consume the raw proof artifact (`--proof`).",
+      "Call `scripts/pr-evidence-gate.ts --evidence artifacts/pr-evidence.json --proof artifacts/proof-gate.json --gate` before `gh pr merge --auto`.",
+    );
+  }
+  if (!text.includes("--human-approval")) {
+    error(
+      "--human-approval",
+      "`evidence:verify` ignores the GitHub review state (`--human-approval`).",
+      "Pass `--human-approval` so an approved external PR is reported as a manual merge instead of a silent block.",
+    );
+  }
+  if (text.includes("--squash --auto") && !text.includes("--disable-auto")) {
+    error(
+      "--disable-auto",
+      "Auto-merge is armed but never disarmed when the gate locks again.",
+      "Call `gh pr merge --disable-auto` in the blocked branch: a push after an earlier unlock would otherwise keep auto-merge armed for a head that carries no evidence.",
+    );
+  }
+  if (!text.includes("requires-external-evidence")) {
+    error(
+      "requires-external-evidence",
+      `No step labels external boundaries in ${PROOF_WORKFLOW}.`,
+      "Sync a `requires-external-evidence` label from `.risk.proof.boundary` so the lock is visible on the PR.",
+    );
   }
   return findings;
 }

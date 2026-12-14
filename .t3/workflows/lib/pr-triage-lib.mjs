@@ -80,6 +80,105 @@ export function isCoreRiskFile(path) {
   return CORE_RISK_PREFIXES.some((prefix) => norm.startsWith(prefix));
 }
 
+const MODEL_WEIGHT_EXTS = [
+  ".onnx",
+  ".onnx.data",
+  ".pt",
+  ".pth",
+  ".tflite",
+  ".mlmodel",
+];
+const MODEL_WEIGHT_PREFIXES = [
+  "video-analyzer/models_b4/",
+  "video-analyzer/detect/models/",
+  "video-analyzer/recognition/models/",
+  "video-analyzer/recognition/gold/",
+  "video-analyzer/temporal/models/",
+];
+const CONTRACT_EXACT = new Set([
+  "src/iksmt.ts",
+  "src/splatnet3.ts",
+  "src/types.ts",
+  "src/nsoAppVersion.ts",
+]);
+const CONTRACT_PREFIXES = ["src/exporters/", "share-receiver-worker/src/"];
+const RELEASE_EXACT = new Set([
+  "flake.nix",
+  "flake.lock",
+  "gui/CHANGELOG.md",
+  "src/constant.ts",
+]);
+const PIPELINE_PREFIXES = [
+  "video-analyzer/live_next/",
+  "video-analyzer/schemas/",
+  "video-analyzer/eval/",
+  "video-analyzer/classifier/",
+  "video-analyzer/detect/",
+  "video-analyzer/recognition/",
+  "video-analyzer/temporal/",
+  "video-analyzer/models_b4/",
+];
+
+const under = (path, prefix) =>
+  path === prefix.replace(/\/$/, "") || path.startsWith(prefix);
+
+const isDocFile = (path) =>
+  /(?:^|\/)README[^/]*\.md$/i.test(path) ||
+  path.startsWith("docs/") ||
+  /^(?:CHANGELOG|LICENSE|CONTRIBUTING)\.md$/i.test(path) ||
+  /^gui\/(?:README|CHANGELOG)/i.test(path) ||
+  /^video-analyzer\/README\.md$/i.test(path);
+
+/**
+ * Mirror of `verify/proof/boundary.ts` for the durable workflow, which cannot
+ * import TypeScript. `verify/triage-workflow.test.ts` asserts parity on a
+ * sample file list, so a rule added on one side without the other fails CI.
+ */
+export function proofRequirements(files) {
+  const required = new Set();
+  for (const raw of files ?? []) {
+    const path = normalizePath(raw);
+    if (!path) continue;
+    if (isTestFile(path)) continue;
+    if (
+      under(path, "nix/") || RELEASE_EXACT.has(path)
+    ) {
+      required.add("release-audit");
+      continue;
+    }
+    if (
+      MODEL_WEIGHT_PREFIXES.some((prefix) => under(path, prefix)) ||
+      MODEL_WEIGHT_EXTS.some((ext) => path.toLowerCase().endsWith(ext))
+    ) {
+      required.add("ab-eval");
+      continue;
+    }
+    if (isUiFile(path)) {
+      required.add("ui-review");
+      continue;
+    }
+    if (isDocFile(path)) continue;
+    if (PIPELINE_PREFIXES.some((prefix) => under(path, prefix))) {
+      required.add("ab-eval");
+      continue;
+    }
+    if (
+      CONTRACT_EXACT.has(path) ||
+      CONTRACT_PREFIXES.some((prefix) => under(path, prefix))
+    ) {
+      required.add("contract-audit");
+    }
+  }
+  const order = ["ab-eval", "release-audit", "ui-review", "contract-audit"];
+  const sorted = order.filter((kind) => required.has(kind));
+  return {
+    boundary: sorted.length > 0
+      ? "requires-external-evidence"
+      : "proven-internal",
+    required: sorted,
+  };
+}
+
 export function isMacosCheck(name) {
   return MACOS_CHECK.test(String(name ?? ""));
 }
@@ -149,6 +248,49 @@ function gateState(value) {
   return "unknown";
 }
 
+export function parseProofMarker(body, headSha) {
+  const match = /<!-- s3si-proof:v1 (\{.*?\}) -->/.exec(String(body ?? ""));
+  if (!match) {
+    return {
+      marker: false,
+      unlocked: false,
+      boundary: null,
+      required: [],
+      satisfied: [],
+      head: "",
+      stale: true,
+      humanApproved: false,
+    };
+  }
+  let data = {};
+  try {
+    data = JSON.parse(match[1]);
+  } catch {
+    return {
+      marker: true,
+      invalid: true,
+      unlocked: false,
+      boundary: null,
+      required: [],
+      satisfied: [],
+      head: "",
+      stale: true,
+      humanApproved: false,
+    };
+  }
+  const head = String(data.head_sha ?? "");
+  return {
+    marker: true,
+    unlocked: data.unlocked === true,
+    boundary: typeof data.boundary === "string" ? data.boundary : null,
+    required: Array.isArray(data.required) ? data.required : [],
+    satisfied: Array.isArray(data.satisfied) ? data.satisfied : [],
+    head,
+    stale: !(head !== "" && String(headSha ?? "").startsWith(head)),
+    humanApproved: data.human_approved === true,
+  };
+}
+
 export function parseEvidence(body, headSha) {
   if (!body || !body.includes("<!-- s3si-pr-evidence -->")) return null;
   const tier = Number(/Tier\s+(\d)/i.exec(body)?.[1] ?? NaN);
@@ -191,10 +333,31 @@ export function parseEvidence(body, headSha) {
     gatesGreen,
     why,
     stale: head !== "" && !String(headSha ?? "").startsWith(head),
+    proof: parseProofMarker(body, headSha),
   };
 }
 
 const HOLD_LABELS = /^(?:hold|do-not-merge|needs-work|needs-ui-review)$/i;
+
+/**
+ * Proof-Carrying Merge: an external boundary is Tier 1 only when the sticky
+ * comment carries a proof marker for this head saying `unlocked`, with the same
+ * boundary the diff implies and every required kind satisfied. Missing marker,
+ * stale head or a narrower required set keeps the PR in batch review.
+ */
+export function proofUnlocked(files, evidence) {
+  const external = proofRequirements(files);
+  if (external.boundary === "proven-internal") return true;
+  const proof = evidence?.proof;
+  if (!proof || proof.marker !== true) return false;
+  if (proof.invalid === true) return false;
+  if (proof.unlocked !== true) return false;
+  if (proof.stale === true) return false;
+  if (proof.boundary !== external.boundary) return false;
+  return external.required.every((kind) =>
+    proof.required.includes(kind) && proof.satisfied.includes(kind)
+  );
+}
 
 export function tier1Eligible(pr, files, evidence) {
   const reviewDecision = String(pr.reviewDecision ?? "").toUpperCase();
@@ -220,6 +383,7 @@ export function tier1Eligible(pr, files, evidence) {
       files.length > 0 &&
       !files.some(isUiFile) &&
       !files.some(isCoreRiskFile) &&
+      proofUnlocked(files, evidence) &&
       evidence.why.length === 0,
   );
 }
@@ -240,6 +404,15 @@ export function tier2Reason(files, evidence) {
     return `Core architecture/governance risk: ${
       coreRisk.slice(0, 3).join(", ")
     }`;
+  }
+  const external = proofRequirements(files);
+  if (
+    external.boundary === "requires-external-evidence" &&
+    !proofUnlocked(files, evidence)
+  ) {
+    return `external boundary needs ${
+      external.required.join(", ")
+    } evidence on this head (deno task evidence:publish)`;
   }
   if (evidence.autoMerge === false) {
     return "evidence heading says auto-merge blocked";

@@ -1,7 +1,7 @@
 {
   "nodeModulesDir": "auto",
   "tasks": {
-    "check": "deno check s3si.ts video-analyzer/eval/train_audit_gate.ts video-analyzer/eval/truth_schema.ts video-analyzer/eval/eval_report.ts video-analyzer/eval/eval_report_gate.ts video-analyzer/eval/golden_gate.ts video-analyzer/eval/smoke_5clip.ts video-analyzer/live_next/model_manifest.ts video-analyzer/live_next/two_stage_gate.ts video-analyzer/live_next/trace_format.ts video-analyzer/live_next/live_trace.ts video-analyzer/live_next/feed_geometry.ts",
+    "check": "deno check s3si.ts video-analyzer/eval/train_audit_gate.ts video-analyzer/eval/truth_schema.ts video-analyzer/eval/eval_report.ts video-analyzer/eval/eval_report_gate.ts video-analyzer/eval/golden_gate.ts video-analyzer/eval/smoke_5clip.ts video-analyzer/live_next/model_manifest.ts video-analyzer/live_next/two_stage_gate.ts video-analyzer/live_next/trace_format.ts video-analyzer/live_next/live_trace.ts video-analyzer/live_next/feed_geometry.ts scripts/pr-evidence-bus.ts verify/proof/types.ts verify/proof/boundary.ts verify/proof/evidence.ts verify/proof/gate.ts verify/proof/bus.ts",
     "fmt": "deno fmt",
     "fmt:check": "deno fmt --check",
     "lint": "deno lint",
@@ -27,12 +27,15 @@
     "verify:self": "deno test --allow-read --allow-write --allow-run --allow-net --allow-env verify/ video-analyzer/eval/ video-analyzer/live_next/model_manifest.test.ts video-analyzer/live_next/two_stage_gate.test.ts",
     "feedback:pull": "deno run -A ./scripts/pull_feedback_vods.ts",
     "worker:test": "deno test share-receiver-worker/src/",
-    "workflows:install": "deno run -A ./scripts/install-t3-workflows.ts"
+    "workflows:install": "deno run -A ./scripts/install-t3-workflows.ts",
+    "evidence:publish": "deno run -A ./scripts/pr-evidence-bus.ts publish",
+    "evidence:verify": "deno run -A ./scripts/pr-evidence-bus.ts verify"
   },
   "test": {
     "include": [
       "src/",
-      "share-receiver-worker/src/"
+      "share-receiver-worker/src/",
+      "verify/proof/"
     ]
   },
   "fmt": {
