@@ -320,9 +320,19 @@ only, `[1, 5, N]`) and `2` (legacy `direct_kill_marker` + `assist_marker`,
 `yolo-v8-attributes` (`[1, 4+classes, N]`) and `yolo-v8-anchors`
 (`[1, N, 4+classes]`) decode to the same normalised boxes. `min_confidence` is
 the runtime gate (0.45 for the v8 artifact) and an explicit
-`AssistYoloOptions.confidence` still overrides it. `task` ids are compared after
-folding case and `-`/`_`, so an export that names the class (`assist_marker`)
-loads under the runtime task `assist-marker`.
+`AssistYoloOptions.confidence` still overrides it.
+
+The manifest contract lives in exactly one file,
+`video-analyzer/schemas/model_manifest.schema.json`, and both sides read it:
+`model_manifest.ts` validates with constants (`MODEL_MANIFEST_TASK_CANONICAL`,
+`MODEL_MANIFEST_LIMITS`, `MODEL_OUTPUT_FORMATS`) that
+`model_manifest_schema.test.ts` asserts against the schema, and
+`schemas/model_manifest.py` loads the schema itself when an exporter builds or
+writes a manifest. The canonical task id is `assist-marker`. The loader
+normalises case and `-`/`_`, so an already-exported artifact that names the
+class (`assist_marker`) still loads, while any other task is refused with
+`unsupported_model_contract` — a manifest for another model can no longer be
+reused by accident.
 
 ```sh
 # sign (only with a passing audit + complete report + finite smoke)
@@ -349,6 +359,36 @@ structured error instead of decoding to an empty detection set. A badge that
 flickers across the episode tracker's association gap is folded into one event
 (`AssistEpisodeTracker.deduped`), so the same marker cannot spend two enemy
 deaths; `dedupeWindowSeconds: 0` restores one event per detection burst.
+
+### Assist clock, state machine and the pinned trace
+
+Three modules own the assist event path:
+
+- `domain_types.ts` — nominal units (`WallTimeSec`, `PlayfieldTimeSec`, `NormX`,
+  `NormY`, `Px`) plus the only conversions between them. `deno task check`
+  type-checks `pipeline.ts` and `domain_types.test.ts`, whose `@ts-expect-error`
+  block fails the build if a wall time, a playfield time, or a `NormX` scaled by
+  the frame height ever type-checks again.
+- `playfield_clock.ts` — the single monotonic `PlayfieldTimeSec` producer. It
+  freezes on `pause()` (open map, death cam), resumes without shifting any
+  timestamp, and `toWall()` is the one sanctioned mapping back for the wire.
+- `assist_events.ts` — `AssistEventMachine`: episode tracker + `EnemyDeathGate`
+  - the ±1.5 s decision window on that one clock. `tick()` runs on every frame,
+    including frames with no detection, and its `stats` ledger proves that every
+    episode either became an assist, was filtered (no death), folded into a
+    neighbouring badge, dropped as fixed HUD, dropped as weak, suppressed, or is
+    still open.
+
+`assist_trace.test.ts` replays `fixtures/assist_trace.json` — a deterministic
+frame-by-frame trace of marker hits and enemy-icon states, no video or model
+needed — through those exact classes and asserts the end-to-end event count for
+six scenarios (plain assist, 2.6 s pause, 2.0 s badge, interleaved pair, empty
+frames, static HUD) plus both conservation laws. It runs in `deno task test`
+(hence CI and `verify:static`) and standalone as `deno task verify:trace`.
+
+The fixed-HUD threshold is 6 s: a badge that disappears on its own is an assist
+however long it lived (`EPISODE_STATIC_HUD_SECONDS`), which is why the 2.0 s
+badges that the old `maxAgeSeconds = 3` dropped now count.
 
 Dev-only override: `S3SI_ALLOW_UNVERIFIED_MODEL=1` skips the admission checks
 for an unmanifested model. Never ship with it set.

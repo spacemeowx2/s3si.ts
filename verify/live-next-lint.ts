@@ -65,14 +65,14 @@ function truncated(value: string, siblings: string[]): boolean {
 }
 
 /**
- * The assist step must tick the episode tracker on every frame.
+ * The assist step must tick the state machine on every frame.
  *
  * `pipeline.ts` used to return on `!detections.length` *before*
  * `AssistEpisodeTracker.update()`, so an open episode never aged past
  * `maxGapSeconds` and was never emitted: the shipped pipeline counted 0 assists
  * on a recording whose model detects 29/30.  Only a per-frame tick can observe
  * a marker going stale, so no `return` may sit between the frame's detection
- * list and the tick.
+ * list and the tick, and the step must read the playfield clock exactly there.
  */
 function assistTickFindings(rel: string, source: string): Finding[] {
   const step = source.indexOf("async #stepAssists(");
@@ -83,18 +83,34 @@ function assistTickFindings(rel: string, source: string): Finding[] {
   const body = next ? tail.slice(0, next.index + 1) : tail;
   const lineAt = (offset: number) =>
     source.slice(0, step + offset).split("\n").length;
-  const tick = body.indexOf("#episodes.update(");
+  const tick = body.indexOf("#assistEvents.tick(");
   if (tick < 0) {
     return [{
       ruleId: "LIVE-ASSIST-TICK",
       severity: "error",
       file: rel,
       line: lineAt(0),
-      message: "`#stepAssists` never feeds `AssistEpisodeTracker.update()`.",
+      message:
+        "`#stepAssists` never ticks the assist state machine (`#assistEvents.tick()`).",
       why:
         "A marker only becomes an assist once it has been missing for `maxGapSeconds`; without a tick the episode stays open forever and nothing is ever emitted.",
       fix:
-        "Call `this.#episodes.update(frame.t, detections, MARKER_H, MARKER_W)` on every playfield frame and gate only the ONNX inference on the L1/L2 window.",
+        "Call `this.#assistEvents.tick({ now, scene, detections, slots, frame })` on every frame and gate only the ONNX inference on the L1/L2 window.",
+    }];
+  }
+  const clock = body.indexOf("#playfield.at(");
+  if (clock < 0 || clock > tick) {
+    return [{
+      ruleId: "LIVE-ASSIST-TICK",
+      severity: "error",
+      file: rel,
+      line: lineAt(0),
+      message:
+        "`#stepAssists` ticks the state machine without reading the playfield clock.",
+      why:
+        "The tracker and the enemy-death gate must share one clock; feeding either of them `frame.t` is what let a death cam move a marker out of its own death window (D2).",
+      fix:
+        "Read `const now = this.#playfield.at(wallSec(frame.t))` once per frame and pass that `now` to `#assistEvents.tick()`.",
     }];
   }
   const detections = /(?:let|const)\s+detections\b/.exec(body);
@@ -107,12 +123,43 @@ function assistTickFindings(rel: string, source: string): Finding[] {
     file: rel,
     line: lineAt(detections.index + early.index),
     message:
-      "A `return` between the detection list and `#episodes.update()` skips the tracker tick.",
+      "A `return` between the detection list and `#assistEvents.tick()` skips the state machine.",
     why:
       "Frames without a detection are exactly the frames where a marker goes stale; returning before the tick means the assist episode is never emitted (the shipped pipeline counted 0/3 while the model detected 3/3).",
     fix:
-      "Always call `this.#episodes.update(frame.t, detections, MARKER_H, MARKER_W)`; keep `detections` as an empty array when inference is skipped or finds nothing.",
+      "Always call `this.#assistEvents.tick({ ... })`; keep `detections` as an empty array when inference is skipped or finds nothing.",
   }];
+}
+
+/**
+ * The playfield clock is the only producer of `PlayfieldTimeSec`.
+ *
+ * `#playfield.at()`, `.pause()` and `.resume()` take analyzer-clock seconds, so
+ * every call site must say `wallSec(frame.t)` out loud.  An unwrapped `frame.t`
+ * would type-check as a `number` and silently reintroduce the split clock (D2).
+ */
+function assistClockFindings(rel: string, source: string): Finding[] {
+  const findings: Finding[] = [];
+  for (
+    const match of source.matchAll(/#playfield\.(at|pause|resume)\(([^)]*)\)/g)
+  ) {
+    const args = match[2];
+    if (args.includes("wallSec(")) continue;
+    findings.push({
+      ruleId: "LIVE-ASSIST-CLOCK",
+      severity: "error",
+      file: rel,
+      line: source.slice(0, match.index ?? 0).split("\n").length,
+      message: `\`#playfield.${
+        match[1]
+      }(...)\` is fed an unbranded analyzer time.`,
+      why:
+        "The playfield clock is the single source of `PlayfieldTimeSec`; passing a bare number across that boundary is how the episode tracker and the death gate ended up on different clocks.",
+      fix:
+        "Wrap the frame time: `this.#playfield.at(wallSec(frame.t))` (same for pause/resume).",
+    });
+  }
+  return findings;
 }
 
 function tables(
@@ -173,6 +220,7 @@ export async function checkLiveNextGuardrails(
           "Use normalized geometry in `layout.ts` / `overlay-layout.ts`, or derive the ROI from `detectFeedCards()` / `FeedCard.textX1`.",
       });
     });
+    findings.push(...assistClockFindings(rel, source));
     for (const table of tables(source)) {
       for (const value of table.values) {
         if (!truncated(value, table.values)) continue;
