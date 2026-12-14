@@ -437,7 +437,7 @@ func (a *AppUI) liveHeadline() string {
 		}
 		switch st.State {
 		case liveRunning:
-			if st.Health != nil && st.Health.Active {
+			if st.Health != nil && st.Health.Active && st.Health.Status != "waiting" {
 				return T(a.lang, "live.headline.active", map[string]any{"kills": st.Health.Kills, "deaths": st.Health.Deaths})
 			}
 			if a.liveKind() == "file" {
@@ -1759,6 +1759,7 @@ func (a *AppUI) liveLayoutCard() {
 					a.layout.Set(next)
 					a.commitLayout(next)
 				}).Style(s.Width(190))
+				ui.Text(T(a.lang, "live.layout.chartStyleHint", nil)).Style(styleTiny)
 			})
 			ui.Box().Style(
 				s.Width(s.Fill), s.Height(380), s.Radius(10), s.Overflow(s.Clip),

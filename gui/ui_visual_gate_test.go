@@ -78,49 +78,93 @@ func TestNativeVisualGate(t *testing.T) {
 	for _, scenario := range scenarios {
 		t.Run(scenario.ID, func(t *testing.T) {
 			c := testCore(t)
+			c.ui.appInfo.Version = "0.10.1"
+			settings := defaultLiveSettings()
+			c.ui.liveSettings.Set(&settings)
 			profile := gateProfile()
 			c.ui.profiles.Set([]ProfileView{profile})
 			c.ui.selectProfileInitial(profile.ID)
 			c.ui.dismissed[profile.ID] = true
 			c.ui.now.Set(nativeVisualGateTime)
+			history := syntheticHistory()
+			for i := range history.Items {
+				history.Items[i].PlayedAt = "2026-01-10T01:30:00Z"
+			}
+			c.ui.history.Set(history)
+			c.ui.historyLoading.Set(false)
+			info := LiveInfo{
+				Platform: "darwin", Supported: true,
+				DenoPath: "/usr/local/bin/deno", DenoVersion: "deno 2.9.8",
+				FFmpegPath: "/usr/local/bin/ffmpeg", FFmpegVersion: "ffmpeg 6.0",
+				ModelsReady: true, ModelsBytes: 24 << 20, ModelsTotal: 24 << 20,
+				RuntimeRoot: "/tmp/runtime", ScriptVersion: "live-1",
+				Port: 8765, PortAvailable: true,
+			}
+			baseHealth := &LiveHealth{
+				Active: true, Status: "smooth", FramesTotal: 300,
+				Kills: 4, Deaths: 2, AliveSelf: 3, AliveEnemy: 2,
+				TeamKills: 12, TeamDeaths: 9, Scene: "battle",
+				Context: "battle", HMM: "battle", BattleT: 120, Timer: 120,
+				HasTimer: true, FPSActual: 10, TargetFPS: 10,
+			}
+			liveStatus := func() *LiveStatus {
+				return &LiveStatus{
+					State: liveRunning, Running: true, Port: 8765,
+					SourceKind: "live", Source: "OBS Virtual Camera",
+					UptimeSeconds: 120, Health: baseHealth,
+				}
+			}
 
 			switch scenario.State {
 			case "live:language":
 				// The Live guide renders the game-UI language picker from settings.
+				c.ui.liveStatus.Set(liveStatus())
 			case "live:capture":
-				c.ui.liveStatus.Set(&LiveStatus{
-					State: liveRunning, Running: true, Port: 8765,
-					Health: &LiveHealth{
-						Active: true, Status: "dropping", Reason: "capture",
-						CaptureDroppedFrames: 1546, CaptureDropsRecent: 42,
-						FramesTotal: 300, FPSActual: 10, TargetFPS: 10,
-						Kills: 4, Deaths: 2, AliveSelf: 3, AliveEnemy: 2,
-					},
-				})
+				status := liveStatus()
+				status.Health = &LiveHealth{
+					Active: true, Status: "dropping", Reason: "capture",
+					CaptureDroppedFrames: 1546, CaptureDropsRecent: 42,
+					FramesTotal: 300, FPSActual: 10, TargetFPS: 10,
+					Kills: 4, Deaths: 2, AliveSelf: 3, AliveEnemy: 2,
+					TeamKills: 12, TeamDeaths: 9, Scene: "battle",
+					Context: "battle", HMM: "battle", BattleT: 120, Timer: 120, HasTimer: true,
+				}
+				c.ui.liveStatus.Set(status)
+				info.FFmpegPath = ""
+				info.FFmpegDownloadable = true
+				info.FFmpegDownloadSize = 18_400_000
 			case "live:waiting":
-				c.ui.liveStatus.Set(&LiveStatus{
-					State: liveRunning, Running: true, Port: 8765,
-					Health: &LiveHealth{
-						Active: true, Status: "waiting", FramesTotal: 0,
-						FPSActual: 0, TargetFPS: 10,
-					},
-				})
+				status := liveStatus()
+				status.Health = &LiveHealth{
+					Active: true, Status: "waiting", FramesTotal: 0,
+					FPSActual: 0, TargetFPS: 10,
+				}
+				c.ui.liveStatus.Set(status)
+				info.FFmpegPath = ""
+				info.FFmpegDownloadable = true
+				info.FFmpegDownloadSize = 18_400_000
 			case "live:lagging":
-				c.ui.liveStatus.Set(&LiveStatus{
-					State: liveRunning, Running: true, Port: 8765,
-					Health: &LiveHealth{
-						Active: true, Status: "lagging", Reason: "stall",
-						LastFrameAgeMs: 2400, FPSActual: 4, TargetFPS: 10,
-						Kills: 4, Deaths: 2, AliveSelf: 3, AliveEnemy: 2,
-					},
-				})
+				status := liveStatus()
+				status.Health = &LiveHealth{
+					Active: true, Status: "lagging", Reason: "stall",
+					LastFrameAgeMs: 2400, FPSActual: 4, TargetFPS: 10,
+					Kills: 4, Deaths: 2, AliveSelf: 3, AliveEnemy: 2,
+					TeamKills: 12, TeamDeaths: 9, Scene: "battle",
+					Context: "battle", HMM: "battle", BattleT: 120, Timer: 120, HasTimer: true,
+				}
+				c.ui.liveStatus.Set(status)
+				info.FFmpegPath = ""
+				info.FFmpegDownloadable = true
+				info.FFmpegDownloadSize = 18_400_000
 			case "live:layout":
 				c.ui.overlayHTML = "<html></html>"
 				c.ui.layoutEdit.Set(true)
 				layout := defaultLayout()
 				layout.ChartStyle = overlayChartStyleClassic
 				c.ui.layout.Set(layout)
+				c.ui.liveStatus.Set(liveStatus())
 			case "live:recent", "live:feedback":
+				c.ui.liveStatus.Set(liveStatus())
 				c.ui.matches.Set(gateRecentMatches())
 				c.ui.matchesLoading.Set(false)
 				if scenario.State == "live:feedback" {
@@ -136,12 +180,6 @@ func TestNativeVisualGate(t *testing.T) {
 			case "consent:first-run":
 				c.ui.experienceOpen.Set(true)
 			case "history":
-				history := syntheticHistory()
-				for i := range history.Items {
-					history.Items[i].PlayedAt = "2026-01-10T01:30:00Z"
-				}
-				c.ui.history.Set(history)
-				c.ui.historyLoading.Set(false)
 				c.ui.tab.Set(tabBattles)
 			default:
 				upload, ok := nativeGateUploads[scenario.State]
@@ -169,6 +207,7 @@ func TestNativeVisualGate(t *testing.T) {
 				})
 				c.ui.tab.Set(tabOverview)
 			}
+			c.ui.liveInfo.Set(&info)
 			if scenario.State == "live:recent" || scenario.State == "live:feedback" ||
 				scenario.State == "live:language" || scenario.State == "live:capture" ||
 				scenario.State == "live:waiting" || scenario.State == "live:lagging" ||
@@ -189,10 +228,8 @@ func TestNativeVisualGate(t *testing.T) {
 			switch scenario.State {
 			case "live:recent":
 				scrollTestLabelToTop(tt, "最近对局", ui.Point{X: 800, Y: 500}, 150)
-			case "settings:match-data":
-				scrollTestLabelToTop(tt, "参与体验改进计划", ui.Point{X: 640, Y: 500}, 200)
 			case "live:layout":
-				scrollTestLabelToTop(tt, "左侧曲线样式", ui.Point{X: 800, Y: 500}, 150)
+				scrollTestLabelToTop(tt, "悬浮层布局", ui.Point{X: 800, Y: 500}, 70)
 			}
 			path := filepath.Join(outDir, scenario.ID+".after.png")
 			if err := writePNG(path, tt.Image()); err != nil {

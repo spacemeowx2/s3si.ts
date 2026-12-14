@@ -259,18 +259,23 @@ func (a *AppUI) feedbackDialog() {
 		vodTime := ui.NewSignal("")
 		busy := ui.NewSignal(false)
 		ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-			ui.Text(func() string {
-				if autoReported {
-					return T(a.lang, "live.feedback.titleDetails", nil)
-				}
-				return T(a.lang, "live.feedback.title", nil)
-			}).Style(styleH2)
-			ui.Text(func() string {
-				if autoReported {
-					return T(a.lang, "live.feedback.subtitleDetails", nil)
-				}
-				return T(a.lang, "live.feedback.subtitle", nil)
-			}).Style(styleSmallMuted)
+			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+				ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
+					ui.Text(func() string {
+						if autoReported {
+							return T(a.lang, "live.feedback.titleDetails", nil)
+						}
+						return T(a.lang, "live.feedback.title", nil)
+					}).Style(styleH2)
+					ui.Text(func() string {
+						if autoReported {
+							return T(a.lang, "live.feedback.subtitleDetails", nil)
+						}
+						return T(a.lang, "live.feedback.subtitle", nil)
+					}).Style(styleSmallMuted)
+				})
+				iconButton(T(a.lang, "common.close", nil), iconX, func() { a.feedbackMatch.Set(nil) })
+			})
 			ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
 				ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
 					ui.Text(T(a.lang, "live.feedback.recognized", nil)).Style(styleTiny)
@@ -284,6 +289,12 @@ func (a *AppUI) feedbackDialog() {
 							Style(s.FontWeight(s.Semibold))
 					})
 				}
+			})
+			ui.Show(func() bool { return autoReported }, func() {
+				ui.Row().Style(s.Gap(7), s.Align(s.Start)).Children(func() {
+					ui.Icon(iconCheck).Style(icon15, s.TextColor(s.Palette.Success), s.MarginTop(1))
+					ui.Text(T(a.lang, "live.feedback.autoNote", nil)).Style(s.FontSize(11.5), s.TextColor(s.Palette.Success), s.Grow(1), s.Wrap(true))
+				})
 			})
 			ui.Text(T(a.lang, "live.feedback.reasons", nil)).Style(styleFieldLabel)
 			ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Wrap(true)).Children(func() {
@@ -419,7 +430,7 @@ func (a *AppUI) matchDataSection() {
 			ui.Row().Style(s.Width(s.Fill)).Children(func() {
 				formField(T(a.lang, "settings.matchData.recordingDir", nil), 0, func() {
 					ui.Row().Style(styleInputRow).Children(func() {
-						ui.TextInput(recordingDir).Placeholder("~/Videos/Splatoon")
+						ui.TextInput(recordingDir).Placeholder("~/Videos/Splatoon").Style(s.Grow(1), s.MinWidth(240))
 						ui.Button("").Label(T(a.lang, "settings.matchData.pickDir", nil)).Style(styleToolbarButton).OnClick(func() {
 							go func() {
 								dir, err := a.svc.PickRecordingDir()

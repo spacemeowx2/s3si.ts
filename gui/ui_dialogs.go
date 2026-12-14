@@ -412,8 +412,15 @@ func (a *AppUI) updateDialog() {
 		auto := ui.NewSignal(runtime.AutoCheckUpdate)
 		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(600)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-				ui.Text(T(a.lang, "update.title", nil)).Style(styleH2)
-				ui.Text(T(a.lang, "update.subtitle", nil)).Style(styleSmallMuted)
+				ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+					ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
+						ui.Text(T(a.lang, "update.title", nil)).Style(styleH2)
+						ui.Text(T(a.lang, "update.subtitle", nil)).Style(styleSmallMuted)
+					})
+					iconButton(T(a.lang, "common.close", nil), iconX, func() { a.updateOpen.Set(false) })
+				})
+
+				a.matchDataSection()
 
 				card(func() {
 					ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween)).Children(func() {
@@ -509,8 +516,6 @@ func (a *AppUI) updateDialog() {
 					})
 					ui.Text(T(a.lang, "update.languageHint", nil)).Style(styleSmallMuted)
 				})
-
-				a.matchDataSection()
 
 				cardTitled(T(a.lang, "update.s3siSection", nil), T(a.lang, "update.s3siHint", nil), func() {
 					ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
