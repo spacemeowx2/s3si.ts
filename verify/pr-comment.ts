@@ -14,6 +14,7 @@
 import type { EvidenceScreenshot, PrEvidence } from "./pr-evidence.ts";
 import type { CheckState } from "./risk.ts";
 import { buildPerfRows } from "./review-page.ts";
+import { liveNextSummary } from "./live-next-charts.ts";
 import {
   escapeHtml,
   exceedsNoiseFloor,
@@ -290,7 +291,7 @@ export function renderEvidenceComment(evidence: PrEvidence): string {
   );
   lines.push("");
 
-  const perfRows = buildPerfRows(evidence.performance);
+  const perfRows = buildPerfRows(evidence.performance, evidence.liveNext);
   if (perfRows.length > 0) {
     const parts = perfRows.map((row) => {
       const unit = row.unit === "bytes"
@@ -298,12 +299,26 @@ export function renderEvidenceComment(evidence: PrEvidence): string {
         : (value?: number) =>
           value === undefined
             ? "—"
+            : row.unit === "frames/s"
+            ? value.toFixed(0)
+            : row.unit === "ms/frame" && value < 0.1
+            ? value.toFixed(4)
             : value.toFixed(row.unit === "ms/frame" ? 2 : 1);
-      return `${row.label} ${unit(row.before)} → ${unit(row.after)} (${
-        signedPercent(row.deltaPct)
-      })`;
+      const value = row.before !== undefined && row.after !== undefined
+        ? `${unit(row.before)} → ${unit(row.after)}`
+        : `${unit(row.after)} (current)`;
+      return `${row.label} ${value} (${signedPercent(row.deltaPct)})`;
     });
     lines.push(`**Perf** ${cell(parts.join(" · "))}`);
+    if (evidence.liveNext) {
+      lines.push(
+        `**Kernel** ${
+          cell(
+            liveNextSummary(evidence.liveNext),
+          )
+        }`,
+      );
+    }
     lines.push("");
   }
 

@@ -63,7 +63,12 @@
         "domain_types.ts brands WallTimeSec / PlayfieldTimeSec / NormX / NormY / Px, so mixing the two clocks or scaling a normalised x by the frame height is a deno task check failure (asserted by the @ts-expect-error block in domain_types.test.ts)",
         "a marker that disappears on its own is an assist regardless of badge lifetime (< 6 s); only a marker that stays visible longer than EPISODE_STATIC_HUD_SECONDS is dropped as fixed HUD, and per-marker anchors fold a flicker without one badge overriding another",
         "model_manifest.schema.json is the single manifest contract shared by model_manifest.ts and schemas/model_manifest.py; task is canonical assist-marker, the exported assist_marker is normalised, anything else is refused before inference",
-        "assist_trace.test.ts replays fixtures/assist_trace.json through the production state machine and asserts end-to-end event conservation (every opened episode is emitted, filtered, deduped, static-HUD, weak, suppressed or still open) with no model, GPU or video decode"
+        "assist_trace.test.ts replays fixtures/assist_trace.json through the production state machine and asserts end-to-end event conservation (every opened episode is emitted, filtered, deduped, static-HUD, weak, suppressed or still open) with no model, GPU or video decode",
+        "The recognition core is a pure, versioned seam: sensor frames are recorded as FrameObservation JSONL and replayed through MatchKernel; video-analyzer/live_next/kernel/ imports no IO/ONNX/camera/OCR/DOM and reads no wall clock or randomness (LIVE-KERNEL-BOUNDARY).",
+        "MatchKernel.step(observation) returns { state, events, transitions }; every transition names its machine, edge and reason, so the R2 timeline can explain a behaviour change without a video.",
+        "KERNEL_STATE_GRAPH is generated from the state-machine constants (thresholds, hysteresis frames, cooldown windows), so the R2 state-chart diff cannot drift from the code.",
+        "deno task replay:kernel replays .jsonl/.jsonl.gz or the checked-in traces at >1,000 frames/s and reports events added/removed/moved plus state-track divergence against a baseline worktree.",
+        "kernel/fuzz.test.ts drives 1,000+ seeded adversarial streams (frame drops, 2 s blackouts, duplicate/backwards timestamps, one-frame noise, scene cuts, resolution scaling) and shrinks any failure to a minimal frame sequence."
       ],
       "uiSelectors": {
         "hud": "#hud",
@@ -88,7 +93,9 @@
         "guardrail:ARCH-BOUNDARY",
         "runtime:models-mirror",
         "runtime:camera-synthetic-ffmpeg",
-        "runtime:overlay-cdp"
+        "runtime:overlay-cdp",
+        "guardrail:LIVE-KERNEL-BOUNDARY",
+        "guardrail:LIVE-ASSIST-TICK"
       ]
     },
     {

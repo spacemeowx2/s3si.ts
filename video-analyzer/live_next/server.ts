@@ -59,6 +59,8 @@ type Args = {
   team: boolean;
   /** Override for the assist YOLO model. */
   assistModel?: string;
+  /** Write every frame's sensor output as a versioned FrameObservation JSONL. */
+  recordObservations?: string;
   noLlm: boolean;
   uiLang: UiLangOption;
   llmUrl: string;
@@ -154,6 +156,10 @@ function parseArgs(argv: string[]): Args {
         args.assistModel = value;
         i++;
         break;
+      case "--record-observations":
+        args.recordObservations = value;
+        i++;
+        break;
       case "--no-llm":
         args.noLlm = true;
         break;
@@ -196,6 +202,7 @@ function parseArgs(argv: string[]): Args {
             "[--ui-lang zh-Hans|zh-Hant|ja|en|auto] " +
             "[--offset dx,dy] [--auto-layout] [--max-buffer-sec 8] " +
             "[--layout-file path] [--lan] [--lan-token token] " +
+            "[--record-observations obs.jsonl.gz] " +
             "[--llm-url url] [--llm-model model]",
         );
         Deno.exit(0);
@@ -701,6 +708,7 @@ const pipeline = await LivePipeline.create({
   uiLang: args.uiLang,
   teamModels: args.team ? join(HERE, "..", "models_b4") : undefined,
   assistModel: args.assistModel,
+  recordObservations: args.recordObservations,
   layoutOffset: args.offset,
   autoLayout: args.autoLayout,
   llm: args.noLlm ? undefined : { url: args.llmUrl, model: args.llmModel },

@@ -14,6 +14,13 @@ import type {
 } from "./risk.ts";
 import type { PrEvidence } from "./pr-evidence.ts";
 import type { FeatureEntry, FeatureMap } from "./types.ts";
+import type { LiveNextEvidence } from "./live-next-types.ts";
+import { isLiveNextPath } from "./live-next-types.ts";
+import {
+  LIVE_NEXT_CSS,
+  liveNextSummary,
+  renderLiveNextWorkbench,
+} from "./live-next-charts.ts";
 import {
   aggregateChecks,
   categoryOf,
@@ -67,6 +74,7 @@ export interface ReviewPagePerfRow {
   after?: number;
   deltaPct?: number;
   lowerIsBetter: boolean;
+  source?: "perf" | "verify:perf" | "live-next";
 }
 
 export interface ReviewPageModel {
@@ -92,6 +100,7 @@ export interface ReviewPageModel {
     rows: ReviewPagePerfRow[];
     regressions: string[];
     notes?: string;
+    source: "live-next" | "verify:perf" | "none";
   };
   features: string[];
   uiFeatures: string[];
@@ -102,6 +111,12 @@ export interface ReviewPageModel {
   shots: ReviewPageShot[];
   changedShots: ReviewPageShot[];
   unchangedShots: ReviewPageShot[];
+  /** Total captures in the bundle, before the non-UI filter. */
+  shotsTotal: number;
+  /** True when GUI captures exist but the PR cannot have changed them. */
+  shotsHidden: boolean;
+  liveNext?: LiveNextEvidence;
+  liveNextTouched: boolean;
   narrative: string[];
   generatedAt: string;
   expiresAt: string;
@@ -133,7 +148,62 @@ export function shotAssetName(scenarioId: string, kind: string): string {
   return `${slugify(scenarioId)}-${kind}.png`;
 }
 
-export function buildPerfRows(perf: PerformanceEvidence): ReviewPagePerfRow[] {
+function formatPerfValue(
+  row: { unit: string },
+  value?: number,
+): string {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  if (row.unit === "bytes") return formatBytes(value);
+  if (row.unit === "frames/s") return value.toFixed(0);
+  if (row.unit === "ms/frame") {
+    return value < 0.1 ? value.toFixed(4) : value.toFixed(2);
+  }
+  return value.toFixed(1);
+}
+
+export function buildPerfRows(
+  perf: PerformanceEvidence,
+  liveNext?: LiveNextEvidence,
+): ReviewPagePerfRow[] {
+  // A `live_next` PR is measured by the real kernel replay, not by the HMM
+  // fusion probe.  When a kernel measurement exists it replaces the frame-time
+  // row entirely: showing `0.00 → 0.00 ms/frame` from a different workload was
+  // the fake signal this page used to leak.
+  if (liveNext) {
+    const kernel = liveNext.kernel;
+    const rows: ReviewPagePerfRow[] = [];
+    if (Number.isFinite(kernel.msPerFrame) && kernel.msPerFrame > 0) {
+      rows.push({
+        label: "kernel replay",
+        unit: "ms/frame",
+        before: kernel.baselineMsPerFrame,
+        after: kernel.msPerFrame,
+        deltaPct: kernel.baselineMsPerFrame && kernel.msPerFrame > 0
+          ? ((kernel.msPerFrame - kernel.baselineMsPerFrame) /
+            kernel.baselineMsPerFrame) * 100
+          : undefined,
+        lowerIsBetter: true,
+        source: "live-next",
+      });
+    }
+    if (
+      Number.isFinite(kernel.framesPerSecond) && kernel.framesPerSecond > 0
+    ) {
+      rows.push({
+        label: "kernel throughput",
+        unit: "frames/s",
+        before: kernel.baselineFramesPerSecond,
+        after: kernel.framesPerSecond,
+        deltaPct: kernel.baselineFramesPerSecond && kernel.framesPerSecond > 0
+          ? ((kernel.framesPerSecond - kernel.baselineFramesPerSecond) /
+            kernel.baselineFramesPerSecond) * 100
+          : undefined,
+        lowerIsBetter: false,
+        source: "live-next",
+      });
+    }
+    if (rows.length > 0) return rows;
+  }
   if (!perf.measured || !perf.baseline || !perf.current) return [];
   const before = perf.baseline;
   const after = perf.current;
@@ -155,6 +225,7 @@ export function buildPerfRows(perf: PerformanceEvidence): ReviewPagePerfRow[] {
       after: frameAfter,
       deltaPct: delta(frameBefore, frameAfter),
       lowerIsBetter: true,
+      source: "verify:perf",
     },
     {
       label: "RSS",
@@ -163,6 +234,7 @@ export function buildPerfRows(perf: PerformanceEvidence): ReviewPagePerfRow[] {
       after: after.memoryMb,
       deltaPct: delta(before.memoryMb, after.memoryMb),
       lowerIsBetter: true,
+      source: "verify:perf",
     },
     {
       label: "bundle size",
@@ -171,10 +243,14 @@ export function buildPerfRows(perf: PerformanceEvidence): ReviewPagePerfRow[] {
       after: after.binaryBytes,
       deltaPct: delta(before.binaryBytes, after.binaryBytes),
       lowerIsBetter: true,
+      source: "verify:perf",
     },
   ];
+  // Unmeasured metrics are hidden, never rendered as a fake `0 → 0`.
   return rows.filter((row) =>
-    row.before !== undefined || row.after !== undefined
+    typeof row.before === "number" && Number.isFinite(row.before) &&
+    typeof row.after === "number" && Number.isFinite(row.after) &&
+    !(row.before === 0 && row.after === 0)
   );
 }
 
@@ -248,10 +324,26 @@ export function buildReviewPageModel(
       .toISOString();
   const assets = input.assets ?? {};
 
-  const shots: ReviewPageShot[] = evidence.screenshots.map((shot) => {
+  const liveNextTouched = evidence.changes.files.some((file) =>
+    isLiveNextPath(file.path)
+  );
+  const liveNextHead = evidence.liveNext?.headSha;
+  const contextHead = evidence.context.headSha;
+  const liveNextFresh = !liveNextHead || !contextHead ||
+    liveNextHead.startsWith(contextHead) ||
+    contextHead.startsWith(liveNextHead);
+  const liveNext = liveNextTouched && liveNextFresh
+    ? evidence.liveNext
+    : undefined;
+
+  const shotsAll: ReviewPageShot[] = evidence.screenshots.map((shot) => {
     const newlyAdded = Boolean(shot.afterPath && !shot.beforePath);
-    const changed = newlyAdded || shot.status === "fail" ||
-      exceedsNoiseFloor(shot.diffRatio, shot.threshold);
+    // A screenshot can only be "changed" when the PR can actually alter the
+    // rendered UI.  A kernel/verify PR still receives the FeatureMap captures,
+    // and marking their 0.000% diffs as `changed` was a pure false signal.
+    const changed = evidence.changes.touchesUi &&
+      (newlyAdded || shot.status === "fail" ||
+        exceedsNoiseFloor(shot.diffRatio, shot.threshold));
     return {
       id: shot.scenarioId,
       title: shot.title,
@@ -264,7 +356,13 @@ export function buildReviewPageModel(
       diff: assets[`${shot.scenarioId}:diff`],
     };
   });
-
+  // Non-UI PRs (or a UI PR whose every capture is pixel-identical) hide the
+  // unrelated GUI captures entirely instead of shipping 21 thumbnails that all
+  // say "0.000%".
+  const anyShotChanged = shotsAll.some((shot) => shot.changed);
+  const shotsHidden = shotsAll.length > 0 &&
+    (!evidence.changes.touchesUi || !anyShotChanged);
+  const shots = shotsHidden ? [] : shotsAll;
   const changedShots = shots.filter((shot) => shot.changed);
   const unchangedShots = shots.filter((shot) => !shot.changed);
 
@@ -274,7 +372,9 @@ export function buildReviewPageModel(
   }));
   gates.push({
     label: "performance",
-    state: evidence.risk.performance.measured
+    state: liveNext
+      ? "measured"
+      : evidence.risk.performance.measured
       ? evidence.risk.performance.verdict ?? "unknown"
       : "unmeasured",
   });
@@ -289,12 +389,21 @@ export function buildReviewPageModel(
       detail: item.detail,
     }));
 
+  const perfRows = buildPerfRows(evidence.performance, liveNext);
+  const perfSource: "live-next" | "verify:perf" | "none" = liveNext
+    ? "live-next"
+    : perfRows.length > 0
+    ? "verify:perf"
+    : "none";
   const perf = {
-    measured: evidence.risk.performance.measured,
-    verdict: evidence.risk.performance.verdict ?? "unknown",
-    rows: buildPerfRows(evidence.performance),
+    measured: perfRows.length > 0 || evidence.risk.performance.measured,
+    verdict: liveNext
+      ? "measured"
+      : evidence.risk.performance.verdict ?? "unknown",
+    rows: perfRows,
     regressions: evidence.risk.performance.regressions ?? [],
     notes: evidence.performance.notes,
+    source: perfSource,
   };
 
   const files = evidence.changes.files;
@@ -309,7 +418,25 @@ export function buildReviewPageModel(
       groups.map((g) => g.name).join(", ") || "no domain"
     }.`,
   );
-  if (evidence.changes.touchesUi) {
+  if (evidence.liveNext && !liveNextFresh) {
+    narrative.push(
+      `live_next workbench evidence is for head ${
+        liveNextHead?.slice(0, 12)
+      } but this bundle is ${
+        contextHead.slice(0, 12)
+      }; the stale panels are hidden. Re-run \`deno task evidence:live-next\`.`,
+    );
+  }
+  if (liveNext) narrative.push(liveNextSummary(liveNext));
+  if (shotsHidden) {
+    narrative.push(
+      `${shotsAll.length} GUI screenshot(s) were captured for the FeatureMap baseline but ${
+        evidence.changes.touchesUi
+          ? "every capture is pixel-identical"
+          : "no UI-rendering file changed"
+      }, so they are hidden.`,
+    );
+  } else if (evidence.changes.touchesUi) {
     const worst = changedShots
       .map((shot) => shot.diffRatio ?? 0)
       .sort((a, b) => b - a)[0];
@@ -325,20 +452,27 @@ export function buildReviewPageModel(
       "No UI-rendering file changed, so the visual gate was not the deciding factor.",
     );
   }
-  if (perf.rows.length > 0) {
+  if (liveNext) {
+    const kernel = liveNext.kernel;
+    narrative.push(
+      `Kernel replay: ${
+        formatPerfValue({ unit: "ms/frame" }, kernel.msPerFrame)
+      } ms/frame (${
+        formatPerfValue({ unit: "frames/s" }, kernel.framesPerSecond)
+      } frames/s) over ${kernel.frames} recorded frames, ${kernel.traces} trace(s).`,
+    );
+  } else if (perf.rows.length > 0) {
     const frame = perf.rows[0];
     narrative.push(
-      `Perf: ${perf.verdict}${
-        frame.after !== undefined
-          ? ` — frame ${frame.before?.toFixed(2)} → ${
-            frame.after.toFixed(2)
-          } ${frame.unit} (${signedPercent(frame.deltaPct)})`
-          : ""
-      }.`,
+      `Perf: ${perf.verdict} — ${frame.label} ${
+        formatPerfValue(frame, frame.before)
+      } → ${formatPerfValue(frame, frame.after)} ${frame.unit} (${
+        signedPercent(frame.deltaPct)
+      }).`,
     );
   } else {
     narrative.push(
-      `Perf: ${perf.verdict} (no measured sample in this bundle).`,
+      `Perf: no measured sample in this bundle; unmeasured metrics are hidden.`,
     );
   }
   const failingGates = gates.filter((gate) => statusTone(gate.state) === "fail")
@@ -387,6 +521,10 @@ export function buildReviewPageModel(
     shots,
     changedShots,
     unchangedShots,
+    shotsTotal: shotsAll.length,
+    shotsHidden,
+    liveNext,
+    liveNextTouched,
     narrative,
     generatedAt,
     expiresAt,
@@ -396,47 +534,24 @@ export function buildReviewPageModel(
   };
 }
 
-function renderFileList(files: ChangedFile[], limit = 40): string {
-  const sorted = [...files].sort(
-    (a, b) =>
-      (b.additions ?? 0) + (b.deletions ?? 0) -
-      ((a.additions ?? 0) + (a.deletions ?? 0)),
-  );
-  const shown = sorted.slice(0, limit);
-  const rest = sorted.length - shown.length;
-  return `<ul class="filelist">${
-    shown.map((file) =>
-      `<li><code title="${escapeHtml(file.path)}">${
-        escapeHtml(file.path)
-      }</code><span class="add">+${
-        file.additions ?? 0
-      }</span><span class="del">−${file.deletions ?? 0}</span></li>`
-    ).join("")
-  }${
-    rest > 0
-      ? `<li class="muted">… ${rest} more file(s), see the Actions artifact</li>`
-      : ""
-  }</ul>`;
-}
-
 function renderPerfCard(row: ReviewPagePerfRow, thresholdsLabel: string) {
   const tone = row.deltaPct === undefined
     ? "warn"
     : (row.lowerIsBetter ? row.deltaPct > 0 : row.deltaPct < 0)
     ? "fail"
     : "pass";
-  const fmt = (value?: number) => {
-    if (value === undefined) return "—";
-    if (row.unit === "bytes") return formatBytes(value);
-    return value.toFixed(row.unit === "ms/frame" ? 2 : 1);
-  };
+  const before = formatPerfValue(row, row.before);
+  const after = formatPerfValue(row, row.after);
+  const value = row.before !== undefined && row.after !== undefined
+    ? `${before} <span class="arrow">→</span> ${after}`
+    : row.after !== undefined
+    ? `${after} <span class="muted">(current)</span>`
+    : before;
   return `<div class="metric metric-${tone}">
     <div class="metric-label">${escapeHtml(row.label)}</div>
-    <div class="metric-value">${fmt(row.before)} <span class="arrow">→</span> ${
-    fmt(row.after)
-  }</div>
+    <div class="metric-value">${value}</div>
     <div class="metric-delta">${
-    signedPercent(row.deltaPct)
+    row.deltaPct === undefined ? "—" : signedPercent(row.deltaPct)
   } <span class="muted">${escapeHtml(row.unit)}</span></div>
     <div class="metric-note muted">${escapeHtml(thresholdsLabel)}</div>
   </div>`;
@@ -467,9 +582,6 @@ function renderGroupBar(group: ReviewPageGroup, max: number): string {
       <span class="add">+${group.additions}</span><span class="del">−${group.deletions}</span>
     </div>
     <div class="bar"><span style="width:${width}%"></span></div>
-    <details><summary>files</summary>${
-    renderFileList(group.files, 30)
-  }</details>
   </div>`;
 }
 
@@ -516,20 +628,30 @@ export function renderReviewPage(model: ReviewPageModel): string {
           <code>${escapeHtml(feature.id)}</code>
           <span class="add">+${feature.additions}</span><span class="del">−${feature.deletions}</span>
         </div>
-        ${renderFileList(feature.files, 20)}
         ${
         feature.invariants.length > 0
           ? `<div class="chips">${
-            feature.invariants.map((inv) =>
+            feature.invariants.slice(0, 4).map((inv) =>
               `<span class="chip chip-ui">${escapeHtml(inv)}</span>`
             ).join("")
-          }</div>`
+          }</div>${
+            feature.invariants.length > 4
+              ? `<details class="quiet"><summary>${
+                feature.invariants.length - 4
+              } more invariant(s)</summary><ul class="filelist">${
+                feature.invariants.slice(4).map((inv) =>
+                  `<li>${escapeHtml(inv)}</li>`
+                ).join("")
+              }</ul></details>`
+              : ""
+          }`
           : ""
       }
       </div>`
     ).join("")
     : `<div class="empty">Changed files are not covered by a FeatureMap owner path (likely infrastructure/CI).</div>`;
-  const invariantList = model.invariants.length > 0
+  const kernelInvariants = model.liveNext?.invariants ?? [];
+  const serverInvariants = model.invariants.length > 0
     ? `<ul class="filelist">${
       model.invariants.map((inv) =>
         `<li><code>${escapeHtml(inv.id)}</code> ${pill(inv.status)}${
@@ -540,8 +662,20 @@ export function renderReviewPage(model: ReviewPageModel): string {
       ).join("")
     }</ul>`
     : `<div class="empty">No state-machine invariant results in this bundle.</div>`;
+  const invariantList = kernelInvariants.length > 0
+    ? `<ul class="filelist">${
+      kernelInvariants.map((inv) =>
+        `<li><code>${escapeHtml(inv.id)}</code> ${
+          pill(inv.status)
+        }<span class="muted">${escapeHtml(inv.label)} — ${
+          escapeHtml(inv.detail)
+        }</span></li>`
+      ).join("")
+    }</ul>
+      <details class="quiet"><summary>LiveServer lifecycle invariants (${model.invariants.length}) — not the subject of this PR</summary>${serverInvariants}</details>`
+    : serverInvariants;
   const testsBlock = model.tests.length > 0
-    ? renderFileList(model.tests, 20)
+    ? `<p class="muted">${model.tests.length} test file(s) touched — the diff links are in GitHub's Files view; this page shows the executed results above.</p>`
     : `<div class="empty">No test file changed — rely on the invariant/E2E evidence above.</div>`;
   const knownIssues = model.knownIssues.length > 0
     ? `<ul class="reasons">${
@@ -643,6 +777,7 @@ ul.filelist li .add { margin-left:auto; }
 .notice code { background:#241f10; }
 footer.page-foot { max-width:1180px; margin:24px auto 0; padding:0 20px; color:var(--muted); font-size:11px; }
 ${COMPARE_CSS}
+${LIVE_NEXT_CSS}
 </style>
 </head>
 <body data-pr="${model.prNumber ?? ""}" data-expires="${
@@ -705,37 +840,68 @@ ${COMPARE_CSS}
     </div>
   </div>
 
-  <section id="performance">
+  ${model.liveNext ? renderLiveNextWorkbench(model.liveNext) : ""}
+
+  ${
+    model.perf.rows.length > 0
+      ? `<section id="performance">
     <div class="card">
       <div class="section-head">
-        <h2>Performance</h2>
-        <span class="muted">verdict: ${escapeHtml(model.perf.verdict)}</span>
+        <h2>${
+        model.perf.source === "live-next" ? "MatchKernel replay" : "Performance"
+      }</h2>
+        <span class="muted">${
+        model.perf.source === "live-next"
+          ? "real ms/frame + frames/sec from the offline kernel replay"
+          : `verdict: ${escapeHtml(model.perf.verdict)}`
+      }</span>
         <span class="spacer"></span>
-        <span class="muted">baseline = main, current = this PR</span>
+        <span class="muted">baseline = ${
+        escapeHtml(model.liveNext?.baseRef ?? "main")
+      }, current = this PR</span>
       </div>
       <div class="section-body">
         <div class="metrics">${perfCards}</div>
         ${
-    model.perf.regressions.length > 0
-      ? `<ul class="reasons">${
-        model.perf.regressions.map((r) => `<li>${escapeHtml(r)}</li>`).join("")
-      }</ul>`
-      : ""
-  }
+        model.perf.regressions.length > 0
+          ? `<ul class="reasons">${
+            model.perf.regressions.map((r) => `<li>${escapeHtml(r)}</li>`).join(
+              "",
+            )
+          }</ul>`
+          : ""
+      }
         ${
-    model.perf.notes
-      ? `<p class="muted">${escapeHtml(model.perf.notes)}</p>`
-      : ""
-  }
+        model.perf.notes
+          ? `<p class="muted">${escapeHtml(model.perf.notes)}</p>`
+          : ""
+      }
+        ${
+        model.perf.source === "live-next" && model.liveNext
+          ? `<p class="muted">${
+            escapeHtml(
+              liveNextSummary(model.liveNext),
+            )
+          }</p>`
+          : ""
+      }
       </div>
     </div>
-  </section>
+  </section>`
+      : ""
+  }
 
   <section id="visual">
     <div class="card">
       <div class="section-head">
         <h2>Interactive visual review</h2>
-        <span class="muted">${model.changedShots.length} changed · ${model.unchangedShots.length} unchanged</span>
+        <span class="muted">${
+    model.shotsHidden
+      ? `${model.shotsTotal} capture(s) hidden · ${
+        model.touchesUi ? "pixel-identical" : "not a UI PR"
+      }`
+      : `${model.changedShots.length} changed · ${model.unchangedShots.length} unchanged`
+  }</span>
         <span class="spacer"></span>
         <div class="toolbar" id="mode-toolbar">
           <button type="button" data-mode-btn="slider" aria-pressed="true">Before / After slider</button>
@@ -746,7 +912,13 @@ ${COMPARE_CSS}
       </div>
       <div class="section-body">
         ${
-    hasShots
+    model.shotsHidden
+      ? `<div class="empty"><strong>${model.shotsTotal} GUI screenshot(s) hidden.</strong> ${
+        model.touchesUi
+          ? "Every captured scenario is pixel-identical to the baseline beyond the anti-aliasing noise floor."
+          : "This PR does not touch a UI-rendering file, so those captures cannot differ from the baseline (0.000% by construction)."
+      } They remain in the Actions artifact if needed.</div>`
+      : hasShots
       ? `${
         changedShots ||
         `<div class="empty">No scenario changed pixels, but the gate still captured ${model.unchangedShots.length} unchanged scene(s) below.</div>`
@@ -849,6 +1021,31 @@ ${COMPARE_CSS}
     if (event.key === "2") setMode("side");
     if (event.key === "3") setMode("diff");
   });
+
+  // live_next trace ticks: the detail text is pre-rendered into the attribute,
+  // so the evidence still reads with JS disabled and the handler only reveals
+  // the reason + event delta for the clicked tick.
+  Array.prototype.slice
+    .call(document.querySelectorAll("[data-tick]"))
+    .forEach(function (button) {
+      button.addEventListener("click", function () {
+        var timeline = button.closest(".ln-timeline");
+        var detail = timeline && timeline.querySelector(".ln-detail");
+        if (!detail) return;
+        Array.prototype.slice
+          .call(timeline.querySelectorAll("[data-tick][aria-pressed='true']"))
+          .forEach(function (other) {
+            other.setAttribute("aria-pressed", "false");
+          });
+        button.setAttribute("aria-pressed", "true");
+        var raw = button.getAttribute("data-detail") || "";
+        try {
+          detail.textContent = decodeURIComponent(raw);
+        } catch (_error) {
+          detail.textContent = raw;
+        }
+      });
+    });
 })();
 </script>
 </body>
@@ -913,6 +1110,34 @@ export function selfCheckReviewPage(
     if (!html.includes(escapeHtml(reason))) {
       errors.push(`risk reason missing: ${reason}`);
     }
+  }
+  if (model.liveNext) {
+    for (
+      const panel of [
+        "live-next-state-chart",
+        "live-next-trace",
+        "live-next-fuzz",
+      ]
+    ) {
+      if (!html.includes(`data-panel="${panel}"`)) {
+        errors.push(`missing live_next panel ${panel}`);
+      }
+    }
+    if (!html.includes('class="ln-graph"')) {
+      errors.push("missing SVG state chart");
+    }
+    if (!html.includes("data-tick")) {
+      errors.push("missing interactive trace ticks");
+    }
+    if (!html.includes("KERNEL-FUZZ") && !html.includes("KERNEL-BOUNDARY")) {
+      errors.push("missing kernel invariants in the fuzz panel");
+    }
+  }
+  if (/metric-value">0\.00 <span class="arrow">→<\/span> 0\.00/.test(html)) {
+    errors.push("fake 0.00 → 0.00 performance metric present");
+  }
+  if (model.shotsHidden && html.includes('data-shot-card="')) {
+    errors.push("non-UI PR still renders GUI screenshot cards");
   }
   const scripts = Array.from(
     html.matchAll(/<script>([\s\S]*?)<\/script>/g),

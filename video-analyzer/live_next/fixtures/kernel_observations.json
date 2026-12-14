@@ -1,0 +1,369 @@
+{
+  "version": 1,
+  "description": "Typical kernel observation streams: sessions, death/respawn, a map pause across a badge, a physical kill-feed capsule, finish/result and a resolution change. `deno task replay:kernel --input fixtures/kernel_observations.json` replays every scenario, and the R2 page diffs the baseline branch against the PR over the same frames.",
+  "frame_seconds": 0.2,
+  "marker_frame": {
+    "width": 640,
+    "height": 360
+  },
+  "scenarios": [
+    {
+      "id": "battle-death-respawn",
+      "description": "A full battle: HUD confirms a session, the death card is up for 1 s, the respawn countdown disappears, live evidence closes the episode, then the result screen ends the session.",
+      "frames": [
+        {
+          "t": 0.0,
+          "repeat": 3,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 100
+          },
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "t": 0.6,
+          "repeat": 2,
+          "hud": false,
+          "death_banner": true,
+          "slots": [
+            false,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "t": 1.0,
+          "repeat": 3,
+          "hud": false,
+          "death_banner": true,
+          "respawn": {
+            "visible": true,
+            "seconds": 5
+          },
+          "slots": [
+            false,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "t": 1.6,
+          "repeat": 6,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 95
+          },
+          "death_banner": false,
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "t": 2.8,
+          "repeat": 3,
+          "result_screen": true,
+          "timer": null,
+          "hud": false
+        },
+        {
+          "t": 3.4,
+          "repeat": 4,
+          "menu": true,
+          "result_screen": false,
+          "hud": false
+        }
+      ]
+    },
+    {
+      "id": "map-pause-badge",
+      "description": "D2: a badge is on screen, the map opens for 2.6 s, the enemy icon only reports after the resume. The playfield clock must freeze, so the marker still overlaps its death.",
+      "frames": [
+        {
+          "t": 10.0,
+          "repeat": 2,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 90
+          },
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "t": 10.4,
+          "repeat": 2,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 90
+          },
+          "det": [
+            [
+              0.5,
+              0.3,
+              0.9
+            ]
+          ],
+          "assist_evaluated": true
+        },
+        {
+          "t": 10.8,
+          "repeat": 13,
+          "map_open": true,
+          "hud": false,
+          "timer": null,
+          "slots": null
+        },
+        {
+          "t": 13.4,
+          "repeat": 2,
+          "map_open": false,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 85
+          },
+          "slots": [
+            false,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "t": 13.8,
+          "repeat": 12,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 84
+          },
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ]
+    },
+    {
+      "id": "finish-killfeed-and-result",
+      "description": "A physical kill-feed capsule is confirmed twice, the enemy icon flips for the same kill, the Finish banner ends the battle, the menu releases it and the result screen is observed.",
+      "frames": [
+        {
+          "t": 20.0,
+          "repeat": 3,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 60
+          },
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "t": 20.6,
+          "repeat": 3,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 59
+          },
+          "slots": [
+            false,
+            true,
+            true,
+            true
+          ],
+          "cards": [
+            {
+              "y": 20,
+              "fingerprint": [
+                0.0,
+                0.4,
+                0.8,
+                0.1,
+                0.5,
+                0.9,
+                0.2,
+                0.6,
+                1.0,
+                0.3,
+                0.7,
+                0.0,
+                0.4,
+                0.8,
+                0.1,
+                0.5,
+                0.9,
+                0.2,
+                0.6,
+                1.0,
+                0.3,
+                0.7,
+                0.0,
+                0.4,
+                0.8,
+                0.1,
+                0.5,
+                0.9,
+                0.2,
+                0.6,
+                1.0,
+                0.3
+              ]
+            }
+          ],
+          "rows": [
+            {
+              "marker": "kill",
+              "victim": "OctoFan",
+              "key": "k1",
+              "confidence": 0.93,
+              "y": 20
+            }
+          ]
+        },
+        {
+          "t": 21.2,
+          "repeat": 4,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 58
+          },
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "t": 21.8,
+          "repeat": 3,
+          "hud": false,
+          "finish_banner": true,
+          "timer": null
+        },
+        {
+          "t": 22.4,
+          "repeat": 4,
+          "hud": false,
+          "menu": true,
+          "finish_banner": false,
+          "timer": null
+        },
+        {
+          "t": 23.2,
+          "repeat": 3,
+          "hud": false,
+          "menu": false,
+          "result_screen": true,
+          "timer": null
+        },
+        {
+          "t": 23.8,
+          "repeat": 4,
+          "hud": false,
+          "menu": true,
+          "result_screen": false,
+          "timer": null
+        }
+      ]
+    },
+    {
+      "id": "resolution-scale",
+      "description": "Same normalised badge at 640x360; the replay engine also replays it at 1280x720 in the fuzz scale-invariance check.",
+      "marker_frame": {
+        "width": 640,
+        "height": 360
+      },
+      "frames": [
+        {
+          "t": 30.0,
+          "repeat": 3,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 45
+          },
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "t": 30.6,
+          "repeat": 2,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 44
+          },
+          "slots": [
+            false,
+            true,
+            true,
+            true
+          ]
+        },
+        {
+          "t": 31.0,
+          "repeat": 4,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 43
+          },
+          "det": [
+            [
+              0.33,
+              0.66,
+              0.91
+            ]
+          ],
+          "assist_evaluated": true
+        },
+        {
+          "t": 31.8,
+          "repeat": 12,
+          "hud": true,
+          "timer": {
+            "visible": true,
+            "seconds": 42
+          },
+          "slots": [
+            true,
+            true,
+            true,
+            true
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -171,10 +171,24 @@ jobs:
           deno task verify:perf --base-ref origin/main --out artifacts/perf.json
           echo "perf_probe_exit=$?" >> "$GITHUB_ENV"
           set -e
+      - name: live_next verification workbench
+        # Only for PRs that touch the recognition pipeline: the fuzz corpus and
+        # the baseline worktree are real work, not a checkbox on every PR.
+        run: |
+          BASE="origin/${{ github.event.pull_request.base.ref }}"
+          if ! git diff --name-only "$BASE...HEAD" | grep -q '^video-analyzer/live_next/'; then
+            echo "no live_next change; workbench not generated"
+            exit 0
+          fi
+          deno task evidence:live-next \
+            --base-ref "$BASE" \
+            --pr "$PR_NUMBER" \
+            --repo "$GITHUB_REPOSITORY" \
+            --out artifacts/live-next-evidence.json \
+            || echo "::warning::live_next workbench reported a failure; the evidence bundle still records it"
       - name: Collect PR evidence
         run: |
-          UI_ARGS=""
-          if [ -s artifacts/ui-regression/report.json ]; then
+          UI_ARGS=""          if [ -s artifacts/ui-regression/report.json ]; then
             UI_ARGS="--ui-json artifacts/ui-regression/report.json"
           fi
           PERF_ARGS=""
@@ -215,6 +229,7 @@ jobs:
           name: pr-evidence
           path: |
             artifacts/pr-evidence.json
+            artifacts/live-next-evidence.json
             artifacts/pr-evidence/
             artifacts/ui-regression/
             artifacts/perf.json

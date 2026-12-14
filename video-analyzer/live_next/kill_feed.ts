@@ -54,14 +54,19 @@ export type KillInfo = {
   session_id: number | null;
 };
 
-/** A new physical capsule is confirmed after two detections. */
-const CARD_MIN_FRAMES = 2;
+/**
+ * A new physical capsule is confirmed after two detections.
+ *
+ * Exported for `kernel/graph.ts`: the state chart is generated from these
+ * constants, so the graph can never drift from the counter it describes.
+ */
+export const CARD_MIN_FRAMES = 2;
 /** Detection may miss a frame or two; a real toast stays much longer. */
-const CARD_RELEASE_SECONDS = 0.75;
+export const CARD_RELEASE_SECONDS = 0.75;
 /** Same slot is the same capsule unless it was empty this long. */
-const CARD_SLOT_CONTINUITY_SECONDS = CARD_RELEASE_SECONDS;
+export const CARD_SLOT_CONTINUITY_SECONDS = CARD_RELEASE_SECONDS;
 /** A toast never lasts longer than this; a new card after it is a new kill. */
-const CARD_MAX_LIFETIME_SECONDS = 4.5;
+export const CARD_MAX_LIFETIME_SECONDS = 4.5;
 /**
  * The HUD can hide the feed for a moment (death cam, special, transition) and
  * the capsule comes back unchanged.  Re-attach it when the ink patch matches;
@@ -70,14 +75,14 @@ const CARD_MAX_LIFETIME_SECONDS = 4.5;
  */
 const CARD_REACQUIRE_SECONDS = CARD_MAX_LIFETIME_SECONDS;
 /** Ink-patch similarity that proves two detections are one physical capsule. */
-const CARD_CAPSULE_SIMILARITY = 0.8;
+export const CARD_CAPSULE_SIMILARITY = 0.8;
 /**
  * A toast lives ~4.5 s.  Before then a new kill would push the old row up, so
  * a different patch in the same slot is detector jitter, never a replacement.
  */
-const CARD_REPLACE_MIN_AGE_SECONDS = 3.5;
+export const CARD_REPLACE_MIN_AGE_SECONDS = 3.5;
 /** The replacement's own frames must nearly match before the split is real. */
-const CARD_REPLACE_CONFIRM = 0.9;
+export const CARD_REPLACE_CONFIRM = 0.9;
 /** One pitch is 65 px; a card may jitter up to ~0.45 pitch. */
 const CARD_SLOT_TOLERANCE = FEED_CARD_PITCH * 0.45;
 /** A queue shift is one pitch; allow only ~22 px of detector error. */
