@@ -38,13 +38,17 @@ import {
   type UiLangOption,
 } from "./ocr.ts";
 import {
-  type AssistEpisode,
-  AssistEpisodeTracker,
   AssistYoloDetector,
   defaultAssistModelPath,
   type YoloDetection,
 } from "./assist_yolo.ts";
-import { EnemyDeathGate } from "./enemy_death_gate.ts";
+import {
+  AssistEventMachine,
+  type AssistHit,
+  type AssistScene,
+} from "./assist_events.ts";
+import { frameSize, wallSec } from "./domain_types.ts";
+import { PlayfieldClock } from "./playfield_clock.ts";
 import { NonFiniteModelOutputError } from "./model_manifest.ts";
 import { TwoStageGate } from "./two_stage_gate.ts";
 import { CaptureDropCounter } from "./capture_drops.ts";
@@ -67,6 +71,14 @@ import {
   WipeoutLatch,
 } from "./special_hud.ts";
 import { TeamLedger, type TeamState } from "./team.ts";
+
+/**
+ * Geometry of the marker crop the detector runs on.
+ *
+ * The two axes are separate types, so the episode tracker's pixel distances
+ * cannot mix them (PR #167 scaled a normalised x by the frame height).
+ */
+const MARKER_FRAME = frameSize(MARKER_W, MARKER_H);
 
 export type PipelineOptions = CameraOptions & {
   models: string;
@@ -446,10 +458,14 @@ export class LivePipeline {
   #assists = 0;
   /** Assist YOLO detector; null when the model has not been shipped yet. */
   #assist: AssistYoloDetector | null = null;
-  /** Cross-frame episode tracker for raw YOLO hits. */
-  #episodes = new AssistEpisodeTracker();
-  /** Causal gate: an assist marker needs an enemy death to explain it. */
-  #enemyGate = new EnemyDeathGate();
+  /**
+   * The single playfield clock.  Paused while the playfield is hidden, it is the
+   * only producer of `PlayfieldTimeSec`, so the episode tracker and the enemy
+   * death gate can never disagree about time (D2).
+   */
+  #playfield = new PlayfieldClock();
+  /** Assist decision state machine: episodes, deaths, ±1.5 s pairing. */
+  #assistEvents = new AssistEventMachine();
   /** L1 -> L2 scheduler: YOLO only runs inside enemy-death / kill windows. */
   #stageGate = new TwoStageGate();
   /** One-shot warning when an export starts emitting non-finite values. */
@@ -462,16 +478,7 @@ export class LivePipeline {
   #warnedNoGate = false;
   /** First frame the gate had no enemy data, for the delayed warning. */
   #noGateSince = -1;
-  #hudFiltered = 0;
-  /**
-   * Episodes waiting for their ±1.5 s window to close.  The enemy icon lags
-   * the event, so a marker is only judged once the death it explains can
-   * still appear on the HUD.
-   */
-  #pendingAssists: Array<{ episode: AssistEpisode; decideAt: number }> = [];
   #lastMarkerT = -Infinity;
-  /** Start of the last emitted assist, to collapse pan-split episodes. */
-  #lastAssistT = -Infinity;
   #battleId = 0;
   #battleStart = 0;
   #sessionStart = -1;
@@ -984,11 +991,9 @@ export class LivePipeline {
     } else if (enemyPromise) {
       this.#enemySlots = enemySlotsOf((await enemyPromise).slots);
     }
-    // Ground truth for the assist gate: an enemy icon flipping alive -> dead.
-    // The same transitions open the L2 activation window, so the expensive
-    // detector only runs while a marker is causally possible.
-    const enemyDeaths = this.#enemyGate.updateSlots(frame.t, this.#enemySlots);
-    this.#stageGate.observeDeaths(frame.t, enemyDeaths);
+    // Ground truth for the assist gate: an enemy icon flipping alive -> dead is
+    // consumed by the state machine (see `#stepAssists`), which owns the gate
+    // and the playfield clock.  Only the top-strip read belongs here.
     const observation = this.#observation(frame.t, signals, active);
     this.#opts.onObservation?.(observation);
     const result = this.#fusion.step(observation);
@@ -1370,6 +1375,29 @@ export class LivePipeline {
   }
 
   /**
+   * What the screen is showing, from the assist state machine's point of view.
+   *
+   * A menu or the result screen ends the playfield for good; an open map or the
+   * death cam only hides it for a moment, so those frames pause the playfield
+   * clock instead of dropping a badge that is still being voted on.
+   */
+  #assistScene(signals: Signals, active: boolean): AssistScene {
+    if (
+      !active || signals.menu === true || signals.result_screen === true ||
+      this.#lastScene === "finish"
+    ) {
+      return "ended";
+    }
+    if (
+      signals.map_open === true || this.#lastScene === "map" ||
+      this.#lastScene === "dead_map"
+    ) {
+      return "hidden";
+    }
+    return "playfield";
+  }
+
+  /**
    * Assist markers: full-frame YOLO at 5 Hz, gated by an enemy death.
    *
    * The model proposes round badges; the top-HUD enemy icons decide whether
@@ -1377,60 +1405,31 @@ export class LivePipeline {
    * unconsumed `alive -> dead` transition from the enemy team inside its
    * ±1.5 s window, which is what keeps the localised "Nice!" prompt, the
    * objective plate and teammate deaths out of the count.
+   *
+   * Only the inference is gated by L1/L2 and the 5 Hz rate.  The state machine
+   * is ticked on every single frame — including frames with no detection, a
+   * closed L2 window or a hidden playfield — because an episode only becomes an
+   * event once it goes stale (D1).
    */
   async #stepAssists(
     frame: CameraFrame,
     signals: Signals,
     active: boolean,
   ): Promise<PipelineEvent[]> {
-    const out: PipelineEvent[] = [];
-    // Decide anything whose window has closed before the scene gates return,
-    // so a marker that is still waiting when the map opens is not lost.
-    this.#resolvePendingAssists(frame.t, out);
-    // L1 always runs (HUD state machine); this only decides whether the
+    const scene = this.#assistScene(signals, active);
+    const now = this.#playfield.at(wallSec(frame.t));
+    if (scene === "hidden") this.#playfield.pause(wallSec(frame.t));
+    else if (scene === "playfield") this.#playfield.resume(wallSec(frame.t));
+
+    // L1 always runs (the HUD state machine); this only decides whether the
     // expensive L2 inference may spend this frame.
     const l2Open = this.#stageGate.beginFrame(frame.t);
-
-    // A menu or the result screen ends the playfield for good; an open map or
-    // the death cam only hides it for a moment, so those frames pause the
-    // tracker instead of dropping an assist that is still being voted on.
-    if (
-      !active || signals.menu === true || signals.result_screen === true ||
-      this.#lastScene === "finish"
-    ) {
-      this.#episodes.suppress();
-      return out;
-    }
-    if (
-      signals.map_open === true || this.#lastScene === "map" ||
-      this.#lastScene === "dead_map"
-    ) {
-      this.#episodes.pause(frame.t);
-      return out;
-    }
-    this.#episodes.resume(frame.t);
-    if (!this.#assist) return out;
-    if (this.#assistNonFinite) return out;
-    if (!this.#enemyGate.active) {
-      // The icon ledger needs a HUD frame before it reports; only complain
-      // once the battle has been running for a few seconds without data.
-      if (this.#noGateSince < 0) this.#noGateSince = frame.t;
-      if (!this.#warnedNoGate && frame.t - this.#noGateSince > 3) {
-        this.#warnedNoGate = true;
-        this.#log(
-          "assist detection is waiting for top-HUD enemy readings; " +
-            "no assists will be counted until they appear",
-        );
-      }
-      return out;
-    }
-    this.#noGateSince = -1;
-    // Only inference is gated by L1/L2 and the 5 Hz rate.  The tracker is the
-    // clock that turns hits into events and must tick on every playfield frame:
-    // returning early on a frame without a detection left the episode un-aged
-    // and never emitted (en1 counted 0/3 while the model detected 29/30).
     let detections: YoloDetection[] = [];
-    if (l2Open && frame.t - this.#lastMarkerT >= 0.19) {
+    if (
+      scene === "playfield" && l2Open && this.#assist &&
+      !this.#assistNonFinite &&
+      frame.t - this.#lastMarkerT >= 0.19
+    ) {
       this.#lastMarkerT = frame.t;
       this.#stageGate.noteEvaluated();
       try {
@@ -1451,64 +1450,60 @@ export class LivePipeline {
               `assists are disabled until the export is fixed`,
           );
         }
-        // Fall through empty: the tracker still ticks and later frames skip.
+        // Fall through with an empty list: the tick below still runs.
       }
     }
-    for (
-      const episode of this.#episodes.update(
-        frame.t,
-        detections,
-        MARKER_H,
-        MARKER_W,
-      )
-    ) {
-      // Wait until the enemy icon has had its ±1.5 s to flip before judging.
-      this.#pendingAssists.push({
-        episode,
-        decideAt: episode.endT + 1.5,
-      });
+
+    // The one state-machine tick of this frame.  No `return` may sit between
+    // `detections` and here: empty frames are exactly when badges go stale.
+    const tick = this.#assistEvents.tick({
+      now,
+      scene,
+      detections,
+      slots: scene === "playfield" ? this.#enemySlots : null,
+      frame: MARKER_FRAME,
+    });
+    // Deaths opened by this tick feed the L1 -> L2 window (next frames' YOLO).
+    this.#stageGate.observeDeaths(frame.t, tick.deaths);
+    if (this.#assist && !this.#assistNonFinite && tick.gateActive === false) {
+      // The icon ledger needs a HUD frame before it reports; only complain
+      // once the battle has been running for a few seconds without data.
+      if (this.#noGateSince < 0) this.#noGateSince = frame.t;
+      if (!this.#warnedNoGate && frame.t - this.#noGateSince > 3) {
+        this.#warnedNoGate = true;
+        this.#log(
+          "assist detection is waiting for top-HUD enemy readings; " +
+            "no assists will be counted until they appear",
+        );
+      }
+    } else {
+      this.#noGateSince = -1;
     }
-    this.#resolvePendingAssists(frame.t, out);
+
+    const out: PipelineEvent[] = [];
+    for (const hit of tick.assists) this.#emitAssist(hit, out);
     return out;
   }
 
-  /** Pair due episodes with an enemy death; emit or count as filtered. */
-  #resolvePendingAssists(t: number, out: PipelineEvent[]): void {
-    const keep: Array<{ episode: AssistEpisode; decideAt: number }> = [];
-    for (const pending of this.#pendingAssists) {
-      if (pending.decideAt > t) {
-        keep.push(pending);
-        continue;
-      }
-      const episode = pending.episode;
-      // A pan can split one marker into two episodes; one assist per 1.5 s.
-      if (episode.startT - this.#lastAssistT < 1.5) continue;
-      const death = this.#enemyGate.consumeAssist(
-        episode.startT,
-        episode.endT,
-      );
-      if (!death) {
-        this.#hudFiltered++;
-        continue;
-      }
-      this.#assists++;
-      this.#lastAssistT = episode.startT;
-      out.push({
-        type: "assist",
-        t: episode.startT,
-        session_id: this.#fusion.sessions.length
-          ? this.#fusion.sessions[this.#fusion.sessions.length - 1].id
-          : 0,
-        battle_id: this.#battleId,
-        victim: null,
-        victim_id: 0,
-        victim_meaning: null,
-        marker: "assist",
-        kills: this.#kills,
-        assists: this.#assists,
-      });
-    }
-    this.#pendingAssists = keep;
+  /** Put one gated marker on the wire, on the analyzer clock. */
+  #emitAssist(hit: AssistHit, out: PipelineEvent[]): void {
+    this.#assists++;
+    out.push({
+      type: "assist",
+      // The badge happened at this analyzer instant; a pause *after* it must
+      // not shift it (the old `resume()` timestamp shift did — D2).
+      t: this.#playfield.toWall(hit.startP),
+      session_id: this.#fusion.sessions.length
+        ? this.#fusion.sessions[this.#fusion.sessions.length - 1].id
+        : 0,
+      battle_id: this.#battleId,
+      victim: null,
+      victim_id: 0,
+      victim_meaning: null,
+      marker: "assist",
+      kills: this.#kills,
+      assists: this.#assists,
+    });
   }
 
   #mapEvents(events: StepEvent[], t: number): PipelineEvent[] {
@@ -1562,17 +1557,14 @@ export class LivePipeline {
         this.#kills = 0;
         this.#deaths = 0;
         this.#assists = 0;
-        this.#episodes.reset();
-        this.#enemyGate.reset();
+        this.#playfield.reset();
+        this.#assistEvents.reset();
         this.#stageGate.reset();
         this.#warnedNonFinite = false;
         this.#enemySlots = null;
         this.#warnedNoGate = false;
         this.#noGateSince = -1;
-        this.#hudFiltered = 0;
-        this.#pendingAssists = [];
         this.#lastMarkerT = -Infinity;
-        this.#lastAssistT = -Infinity;
         this.#team?.reset();
         this.#teamState = null;
         this.#names.reset();
@@ -1707,7 +1699,11 @@ export class LivePipeline {
           );
         }
         this.#kills++;
-        this.#enemyGate.consumeKill(event.t);
+        // The gate runs on the playfield clock, so map the OCR row's analyzer
+        // timestamp once instead of letting two clocks pair a death.
+        this.#assistEvents.consumeKill(
+          this.#playfield.toPlayfield(wallSec(event.t)),
+        );
         // The feed is fast and the enemy icon lags: open the L2 window now so
         // the marker is not skipped while the HUD catches up.
         this.#stageGate.observeKill(event.t);
@@ -1835,7 +1831,7 @@ export class LivePipeline {
       deaths: this.#deaths,
       assists: this.#assists,
       kills_total: this.#kills + this.#assists,
-      assists_filtered: this.#hudFiltered,
+      assists_filtered: this.#assistEvents.stats.filtered,
       ...(this.#assist ? { assist_l2: this.#stageGate.stats() } : {}),
       alive_self: this.#teamState?.aliveSelf ?? 4,
       alive_enemy: this.#teamState?.aliveEnemy ?? 4,

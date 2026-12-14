@@ -20,6 +20,11 @@
  * resized and normalised dynamically instead of hard-coding 640x360.  Boxes
  * are mapped back to normalised `[0, 1]` coordinates in the original frame.
  *
+ * This module only decodes.  Turning those hits into events lives in
+ * `assist_episodes.ts` (badge tracking) and `assist_events.ts` (the ±1.5 s
+ * enemy-death decision on the playfield clock), so both are replayable without
+ * ONNX.
+ *
  * Everything except the ONNX call is pure and covered by `assist_yolo.test.ts`.
  */
 
@@ -33,6 +38,8 @@ import {
   NonFiniteModelOutputError,
   yoloOutputAttributes,
 } from "./model_manifest.ts";
+import type { MarkerDetection } from "./assist_episodes.ts";
+import { normX, normY } from "./domain_types.ts";
 
 export const YOLO_INPUT_W = 640;
 export const YOLO_INPUT_H = 384;
@@ -122,15 +129,14 @@ export function letterboxParams(
   };
 }
 
-export type YoloDetection = {
-  label: "kill" | "assist";
-  score: number;
-  /** Centre and size in normalised coordinates of the original frame. */
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-};
+/**
+ * One decoded marker box.
+ *
+ * The coordinates are the branded `NormX`/`NormY` units from `domain_types.ts`,
+ * so a box cannot be scaled by the wrong frame dimension: the tracker measures
+ * with `distancePx()` instead of `x * frameHeight`.
+ */
+export type YoloDetection = MarkerDetection;
 
 /**
  * Letterbox + normalise a source RGB24 frame into the tensor layout the
@@ -320,8 +326,8 @@ export function decodeYolo(
     detections.push({
       label,
       score: Math.min(1, score),
-      x,
-      y,
+      x: normX(x),
+      y: normY(y),
       w: Math.min(1, nw),
       h: Math.min(1, nh),
     });
@@ -686,321 +692,4 @@ function transpose(
     }
   }
   return out;
-}
-
-/** One tracked marker: several hits over its ~1.5-2 s life become one event. */
-export type AssistEpisode = {
-  startT: number;
-  endT: number;
-  x: number;
-  y: number;
-  votes: number;
-  assistVotes: number;
-  /** Mean confidence of the assist votes. */
-  confidence: number;
-};
-
-export type EpisodeTrackerOptions = {
-  maxGapSeconds?: number;
-  maxAgeSeconds?: number;
-  /** Association radius as a fraction of the frame height. */
-  linkDistancePct?: number;
-  minVotes?: number;
-  /** Same-badge dedupe window from the previous emit; `0` disables it. */
-  dedupeWindowSeconds?: number;
-  /** Same-badge radius as a fraction of the frame height. */
-  dedupeRadiusPct?: number;
-};
-
-/** Default same-badge window: one badge life plus one analyzer frame. */
-export const EPISODE_DEDUPE_SECONDS = 1.5;
-/** Default same-badge radius as a fraction of the frame height (~18 px @360p). */
-export const EPISODE_DEDUPE_RADIUS_PCT = 0.05;
-
-type OpenEpisode = {
-  /** Pipeline clock, reported on emit and paired with deaths. */
-  startT: number;
-  lastT: number;
-  /** Playfield clock: gap, age and velocity. */
-  startP: number;
-  lastP: number;
-  x: number;
-  y: number;
-  vx: number;
-  vy: number;
-  frames: number;
-  assist: number;
-  score: number;
-  emitted: boolean;
-};
-
-/**
- * Anchor of a badge that was just emitted: one per marker, so two interleaved
- * assists cannot overwrite each other.
- */
-type EmittedCluster = {
-  x: number;
-  y: number;
-  /** Playfield-clock time of the marker's last hit. */
-  endP: number;
-};
-
-/** Analyzer frame aspect (640x360 marker crop by default). */
-export const ANALYZER_FRAME_ASPECT = 16 / 9;
-
-/**
- * Collapse per-frame detections into one episode per marker.
- *
- * Association uses a velocity prediction plus a still-position fallback; a
- * marker still visible after `maxAgeSeconds` is fixed UI and is dropped.
- *
- * A badge that flickers across `maxGapSeconds` starts a second episode at the
- * same place, and each one would spend a different enemy death (SpaceTB 13-48:
- * 9 events vs 7 truth).  Every emitted episode is therefore a dedupe anchor: a
- * new episode inside `dedupeWindowSeconds` and `dedupeRadiusPct` of it is
- * folded into the same cluster.
- *
- * Two clocks: gap/age/velocity use the *playfield* clock (an open map or death
- * cam freezes time), while the emitted `startT`/`endT` stay on the *pipeline*
- * clock because `enemy_death_gate` pairs them with raw `frame.t` deaths.
- * Shifting the event timestamps by the pause length (the old behaviour) moved
- * the ±1.5 s pairing window off the real death.
- */
-export class AssistEpisodeTracker {
-  #open: OpenEpisode[] = [];
-  #pausedAt: number | null = null;
-  #pausedTotal = 0;
-  #maxGap: number;
-  #maxAge: number;
-  #linkPct: number;
-  #minVotes: number;
-  #dedupeWindow: number;
-  #dedupePct: number;
-  /** Recently emitted badges; re-detections near one are not a new assist. */
-  #recentEmits: EmittedCluster[] = [];
-  #deduped = 0;
-
-  constructor(options: EpisodeTrackerOptions = {}) {
-    this.#maxGap = options.maxGapSeconds ?? 1.0;
-    this.#maxAge = options.maxAgeSeconds ?? 3.0;
-    this.#linkPct = options.linkDistancePct ?? 0.09;
-    this.#minVotes = options.minVotes ?? 2;
-    this.#dedupeWindow = options.dedupeWindowSeconds ??
-      EPISODE_DEDUPE_SECONDS;
-    this.#dedupePct = options.dedupeRadiusPct ?? EPISODE_DEDUPE_RADIUS_PCT;
-  }
-
-  /** Episodes folded into a recent marker instead of being reported. */
-  get deduped(): number {
-    return this.#deduped;
-  }
-
-  reset(): void {
-    this.#open = [];
-    this.#pausedAt = null;
-    this.#pausedTotal = 0;
-    this.#recentEmits = [];
-    this.#deduped = 0;
-  }
-
-  /** Drop every open episode (menu, result screen, session boundary). */
-  suppress(): void {
-    this.#open = [];
-    this.#pausedAt = null;
-    this.#recentEmits = [];
-  }
-
-  /** Freeze the clock while the playfield is hidden (open map, death cam). */
-  pause(t: number): void {
-    if (this.#pausedAt === null) this.#pausedAt = t;
-  }
-
-  /** Resume the playfield clock; the hidden interval is not counted as age. */
-  resume(t: number): void {
-    if (this.#pausedAt === null) return;
-    this.#pausedTotal += Math.max(0, t - this.#pausedAt);
-    this.#pausedAt = null;
-  }
-
-  /** Pipeline time minus every pause seen so far. */
-  #clock(t: number): number {
-    return (this.#pausedAt ?? t) - this.#pausedTotal;
-  }
-
-  /**
-   * Drop dedupe anchors past the window (`0` disables the fold).  The horizon
-   * exceeds it because the fold is decided when the successor goes stale, up
-   * to `maxGap` after the last detection; see `#matchRecentEmit`.
-   */
-  #pruneEmits(now: number): void {
-    if (this.#dedupeWindow <= 0) {
-      this.#recentEmits = [];
-      return;
-    }
-    const horizon = this.#dedupeWindow + this.#maxAge + this.#maxGap;
-    this.#recentEmits = this.#recentEmits.filter((cluster) =>
-      now - cluster.endP <= horizon
-    );
-  }
-
-  /**
-   * Nearest recently emitted badge this episode continues, if any.
-   *
-   * `x` is normalised by the width, so scaling it by `frameHeight` widened the
-   * horizontal radius by the 16:9 aspect.  Linking keeps that legacy
-   * convention on purpose: re-tuning it would move the AB baseline.
-   */
-  #matchRecentEmit(
-    episode: OpenEpisode,
-    frameHeight: number,
-    frameWidth: number,
-  ): EmittedCluster | null {
-    if (this.#dedupeWindow <= 0) return null;
-    const radius = Math.max(12, frameHeight * this.#dedupePct);
-    let best: EmittedCluster | null = null;
-    let bestDist = Infinity;
-    for (const cluster of this.#recentEmits) {
-      const gap = episode.startP - cluster.endP;
-      if (gap < 0 || gap > this.#dedupeWindow) continue;
-      const dist = Math.hypot(
-        (episode.x - cluster.x) * frameWidth,
-        (episode.y - cluster.y) * frameHeight,
-      );
-      if (dist > radius || dist >= bestDist) continue;
-      best = cluster;
-      bestDist = dist;
-    }
-    return best;
-  }
-
-  /**
-   * Advance the tracker by one frame.
-   *
-   * Must tick on *every* playfield frame, including frames without a detection:
-   * a marker only becomes an event once it goes stale.
-   */
-  update(
-    t: number,
-    detections: readonly YoloDetection[],
-    frameHeight = 360,
-    frameWidth = frameHeight * ANALYZER_FRAME_ASPECT,
-  ): AssistEpisode[] {
-    const now = this.#clock(t);
-    this.#pruneEmits(now);
-    const predicted = Math.max(10, frameHeight * this.#linkPct);
-    const still = Math.max(16, frameHeight * this.#linkPct * 1.8);
-    for (const detection of detections) {
-      if (detection.label !== "assist") continue;
-      let best: OpenEpisode | null = null;
-      let bestDist = Infinity;
-      for (const episode of this.#open) {
-        const dt = now - episode.lastP;
-        if (dt > this.#maxGap) continue;
-        // `vx` / `vy` are normalised units per second, so the predicted
-        // position must stay normalised and only the final distance is scaled
-        // to pixels.  Adding `vx * dt` straight to `x * frameHeight` was a
-        // 360x unit mismatch that silently disabled the prediction.
-        const predictedX = episode.x + episode.vx * dt;
-        const predictedY = episode.y + episode.vy * dt;
-        const predictedDist = Math.hypot(
-          (detection.x - predictedX) * frameHeight,
-          (detection.y - predictedY) * frameHeight,
-        );
-        const stillDist = Math.hypot(
-          (detection.x - episode.x) * frameHeight,
-          (detection.y - episode.y) * frameHeight,
-        );
-        if (predictedDist > predicted && stillDist > still) continue;
-        const dist = Math.min(predictedDist, stillDist);
-        if (dist >= bestDist) continue;
-        best = episode;
-        bestDist = dist;
-      }
-      if (!best) {
-        best = {
-          startT: t,
-          lastT: t,
-          startP: now,
-          lastP: now,
-          x: detection.x,
-          y: detection.y,
-          vx: 0,
-          vy: 0,
-          // The creating frame already counts; `frames` gates the emit.
-          frames: 1,
-          assist: 0,
-          score: 0,
-          emitted: false,
-        };
-        this.#open.push(best);
-      } else {
-        const dt = Math.max(1e-3, now - best.lastP);
-        best.vx = best.vx * 0.5 +
-          ((detection.x - best.x) / dt) * 0.5;
-        best.vy = best.vy * 0.5 +
-          ((detection.y - best.y) / dt) * 0.5;
-      }
-      if (t !== best.lastT) best.frames++;
-      best.lastT = t;
-      best.lastP = now;
-      best.x = detection.x;
-      best.y = detection.y;
-      best.assist++;
-      best.score += detection.score;
-    }
-
-    const out: AssistEpisode[] = [];
-    const keep: OpenEpisode[] = [];
-    for (const episode of this.#open) {
-      // Both bounds use the playfield clock.  `age` runs from the marker's own
-      // last hit, not from "now": the emit happens one `maxGap` after it
-      // disappears, so measuring from `now` dropped every badge older than
-      // `maxAge - maxGap` (2.0 s with the defaults) as fixed UI.
-      const stale = now - episode.lastP > this.#maxGap;
-      const aged = episode.lastP - episode.startP > this.#maxAge;
-      if (stale || aged) {
-        // A marker continuously visible for `maxAge` is fixed UI: drop it.
-        if (
-          !episode.emitted && stale && !aged &&
-          episode.frames >= 2 && episode.assist >= this.#minVotes
-        ) {
-          episode.emitted = true;
-          // Same badge re-detected after a dropout: one marker, one event.
-          // Anchors are per-marker, so an interleaved second badge keeps its
-          // own window instead of being overwritten by the latest emit.
-          const anchor = this.#matchRecentEmit(
-            episode,
-            frameHeight,
-            frameWidth,
-          );
-          if (anchor) {
-            this.#deduped++;
-            // Slide the cluster so a long flicker stays one event.
-            anchor.endP = episode.lastP;
-            anchor.x = episode.x;
-            anchor.y = episode.y;
-            continue;
-          }
-          out.push({
-            startT: episode.startT,
-            endT: episode.lastT,
-            x: episode.x,
-            y: episode.y,
-            votes: episode.assist,
-            assistVotes: episode.assist,
-            confidence: episode.assist ? episode.score / episode.assist : 0,
-          });
-          this.#recentEmits.push({
-            x: episode.x,
-            y: episode.y,
-            endP: episode.lastP,
-          });
-        }
-        continue;
-      }
-      keep.push(episode);
-    }
-    this.#open = keep;
-    return out;
-  }
 }

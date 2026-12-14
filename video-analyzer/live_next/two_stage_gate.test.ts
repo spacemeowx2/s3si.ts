@@ -1,9 +1,11 @@
 import { assert, assertEquals } from "../../dev_deps.ts";
 import { type EnemyDeath, EnemyDeathGate } from "./enemy_death_gate.ts";
 import { TwoStageGate } from "./two_stage_gate.ts";
+import { playfieldSec } from "./domain_types.ts";
 
+/** The gate is a causal consumer: its inputs are playfield instants. */
 function death(t: number, id = 1): EnemyDeath {
-  return { id, t, slot: 0, consumedBy: null };
+  return { id, t: playfieldSec(t), slot: 0, consumedBy: null };
 }
 
 Deno.test("two-stage gate: no window means L2 never runs", () => {
@@ -53,7 +55,7 @@ Deno.test("two-stage gate: L1 deaths drive L2 only inside the window", () => {
   for (let i = 0; i < 100; i++) {
     const t = i * 0.1;
     const slots = t >= 5 && t < 8 ? [false, true, true, true] : alive;
-    gate.observeDeaths(t, l1.updateSlots(t, slots));
+    gate.observeDeaths(t, l1.updateSlots(playfieldSec(t), slots));
     total++;
     if (gate.beginFrame(t)) {
       evaluated++;
