@@ -21,9 +21,35 @@ export type TeamState = RosterState & {
   slots: string[];
 };
 
+/**
+ * The X-map draws four ally cards over the top-strip anchors; the classifier
+ * calls them `hud` for up to ~1 s and their "alive" reads closed real enemy
+ * deaths that the next map frame reopened. Latch the map for 1.5 s after two
+ * consecutive map frames, and read neither screen during the flicker.
+ */
+export const MAP_ENTER_FRAMES = 2;
+export const MAP_HOLD_SECONDS = 1.5;
+
+export class MapSceneGate {
+  #run = 0;
+  #mapUntil = -Infinity;
+
+  observe(t: number, mapOpen: boolean | null): "map" | "hud" | "unknown" {
+    if (mapOpen !== true) {
+      this.#run = 0;
+      return t < this.#mapUntil ? "unknown" : "hud";
+    }
+    this.#run++;
+    if (this.#run < MAP_ENTER_FRAMES) return "unknown";
+    this.#mapUntil = t + MAP_HOLD_SECONDS;
+    return "map";
+  }
+}
+
 export class TeamLedger {
   #roster: RosterTracker;
   #map: MapScreenReader | null;
+  #scene = new MapSceneGate();
 
   private constructor(roster: RosterTracker, map: MapScreenReader | null) {
     this.#roster = roster;
@@ -73,10 +99,11 @@ export class TeamLedger {
     signals: Signals,
   ): Promise<TeamState> {
     let update: RosterPush | null = null;
-    if (signals.map_open === true && this.#map) {
+    const scene = this.#scene.observe(frame.t, signals.map_open);
+    if (scene === "map" && this.#map) {
       const read = await this.#map.read(frame.map, frame.enemies);
       if (read) update = this.#roster.observeMap(frame.t, read);
-    } else if (signals.hud === true) {
+    } else if (scene === "hud" && signals.hud === true) {
       const reads = await this.#roster.read(frame.top);
       update = this.#roster.observe(frame.t, reads);
     }
