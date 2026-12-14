@@ -188,7 +188,8 @@ jobs:
             || echo "::warning::live_next workbench reported a failure; the evidence bundle still records it"
       - name: Collect PR evidence
         run: |
-          UI_ARGS=""          if [ -s artifacts/ui-regression/report.json ]; then
+          UI_ARGS=""
+          if [ -s artifacts/ui-regression/report.json ]; then
             UI_ARGS="--ui-json artifacts/ui-regression/report.json"
           fi
           PERF_ARGS=""
