@@ -510,7 +510,7 @@ func (c *Core) CheckS3siUpdate() (UpdateInfo, error) {
 	c.settingsMu.Unlock()
 	c.saveSettings()
 	if rel == nil {
-		UpdateEvent.Broadcast(info)
+		c.emit("update", info)
 		return info, nil
 	}
 	latest := strings.TrimPrefix(rel.TagName, s3siTagPrefix)
@@ -522,7 +522,7 @@ func (c *Core) CheckS3siUpdate() (UpdateInfo, error) {
 	c.runtime.mu.Lock()
 	c.runtime.lastCheck = info
 	c.runtime.mu.Unlock()
-	UpdateEvent.Broadcast(info)
+	c.emit("update", info)
 	c.broadcastRuntime()
 	return info, nil
 }

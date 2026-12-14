@@ -15,11 +15,15 @@ rather than long prose rules.
   client.
 - `video-analyzer/live_next/`: Real-time 5-model ONNX + OCR + HMM overlay server
   & `overlay.html`.
-- `gui/`: MyGo (Go backend + React frontend) desktop shell (`gui/src/` is
-  browser renderer only; direct `useEffect`/`useLayoutEffect` is forbidden in
-  product code and allowed only inside `gui/src/framework/`).
+- `gui/`: MyGo desktop shell whose main window is native UI written in Go
+  (`ui_*.go`): profiles, battle history, diagnostics, ⌘K palette and the live
+  workspace. Only the OBS overlay preview surfaces load a page in a `ui.WebView`
+  (the layout editor and the file-replay player, which composites the analyzer
+  HUD over the recording); there is no React, Vite or generated TypeScript
+  client.
 - `verify/`: Automated acceptance pipeline, deterministic guardrails,
-  state-machine model checker, and CDP runtime verifier.
+  state-machine model checker, native `ui.Tester` view checks, and the CDP
+  verifier for the OBS browser source.
 - `.t3/workflows/`: Durable T3 outer-loop workflows. `lib/pr-triage-lib.mjs` is
   the unit-tested Tier 1/Tier 2 decision logic the running bot uses; install
   with `deno task workflows:install`.
@@ -44,8 +48,11 @@ rather than long prose rules.
 
 ## PR Evidence & Tiered Merge
 
-- `deno task verify:ui` — FeatureMap-driven fixed-viewport screenshots compared
-  with a same-runner `origin/main` capture (no OS-specific baseline files).
+- `deno task verify:ui` — FeatureMap-driven fixed-viewport screenshots. Native
+  GUI scenarios render through `ui.Tester` (`kind: native`) and compare with a
+  same-runner `origin/main` capture when that checkout has native UI; the OBS
+  overlay and LAN companion still compare their real pages. No OS-specific
+  baseline files are committed.
 - `deno task verify:perf` — live_next HMM frame throughput, RSS and bundle bytes
   vs `origin/main` (`artifacts/perf.json`).
 - `deno task evidence --pr <N>` — writes `artifacts/pr-evidence.json`: changed

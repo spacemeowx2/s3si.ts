@@ -22,11 +22,6 @@ import (
 	"github.com/egoist/mygo"
 )
 
-var (
-	LiveChanged  = mygo.NewEvent[LiveStatus]("live:changed")
-	LiveLogEvent = mygo.NewEvent[LogEntry]("live:log")
-)
-
 const (
 	liveStopped      = "stopped"
 	livePreparing    = "preparing"
@@ -518,7 +513,7 @@ func (m *LiveManager) SaveSettings(in LiveSettings) (LiveSettings, error) {
 // ------------------------------------------------------------------ status
 
 func (m *LiveManager) broadcast() {
-	LiveChanged.Broadcast(m.Status())
+	m.core.emit("live", m.Status())
 }
 
 func (m *LiveManager) Status() LiveStatus {
@@ -1966,7 +1961,7 @@ func (m *LiveManager) appendLog(stream, text string) {
 		}
 	}
 	m.handleProgress(text)
-	LiveLogEvent.Broadcast(entry)
+	m.core.emit("liveLog", entry)
 }
 
 type liveProgressLine struct {

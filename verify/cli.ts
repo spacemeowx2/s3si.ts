@@ -2,7 +2,7 @@ import { join, resolve } from "node:path";
 import { findChromiumBinary } from "./cdp.ts";
 import { runStaticGuardrails } from "./guardrails.ts";
 import { buildArtifactPaths, writeArtifacts } from "./report.ts";
-import { runGuiRuntimeVerification } from "./runtime-gui.ts";
+import { runNativeUIRuntime } from "./runtime-native.ts";
 import {
   verifyCameraSyntheticFfmpeg,
   verifyModelsRuntime,
@@ -157,7 +157,7 @@ async function runRuntimeSuite(
 
   const browserPath = await findChromiumBinary();
   const scenarios: RuntimeScenarioResult[] = [];
-  let fuzz = null;
+  const fuzz = null;
   const screenshots: Array<{ name: string; path: string; caption: string }> =
     [];
 
@@ -165,17 +165,15 @@ async function runRuntimeSuite(
   scenarios.push(await verifyModelsRuntime(targetDir));
   scenarios.push(await verifyCameraSyntheticFfmpeg(targetDir));
 
-  // 2. Real headless Chromium CDP checks (MyGo GUI + Property Fuzzing + OBS overlay.html).
-  if (browserPath) {
-    const guiRes = await runGuiRuntimeVerification(
-      targetDir,
-      screenshotsDir,
-      browserPath,
-    );
-    scenarios.push(...guiRes.scenarios);
-    fuzz = guiRes.fuzz;
-    screenshots.push(...guiRes.screenshots);
+  // 2. Native UI view tests: the app shell no longer has a page to drive, so
+  //    its runtime checks render the Go views in ui.Tester and write PNGs.
+  const nativeRes = await runNativeUIRuntime(targetDir, screenshotsDir);
+  scenarios.push(nativeRes.scenario);
+  screenshots.push(...nativeRes.screenshots);
 
+  // 3. OBS overlay.html still runs in Chromium: it is a browser source, not
+  //    part of the native window.
+  if (browserPath) {
     const overlayRes = await verifyOverlayHtmlCdp(
       targetDir,
       screenshotsDir,
@@ -188,10 +186,10 @@ async function runRuntimeSuite(
       id: "cdp-browser-missing",
       name: "Chromium CDP Runtime Driver",
       featureId: "gui.live-workspace",
-      status: "fail",
+      status: "warn",
       durationMs: 0,
       details:
-        "No Chromium binary found. Set CHROME_BIN or install Playwright chromium to run CDP verification.",
+        "No Chromium binary found; the OBS overlay CDP check was skipped. Set CHROME_BIN or install Playwright chromium.",
       screenshots: [],
       assertions: [{ name: "Chromium binary discovered", passed: false }],
     });
