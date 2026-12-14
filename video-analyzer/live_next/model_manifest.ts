@@ -178,7 +178,7 @@ export interface LoadModelManifestOptions {
   manifestPath?: string;
   /** Dev/test escape hatch; strict is the default. */
   allowUnverified?: boolean;
-  /** Reject a manifest generated for another detector. */
+  /** Reject another detector's manifest; compared via `normalizeModelTask`. */
   expectedTask?: string;
   log?: (line: string) => void;
 }
@@ -460,6 +460,14 @@ function parseAudit(
 }
 
 /**
+ * Normalise a manifest task id for comparison: the export names it after the
+ * class (`assist_marker`), the runtime after the task (`assist-marker`).
+ */
+export function normalizeModelTask(task: string): string {
+  return task.trim().toLowerCase().replace(/[\s_]+/g, "-");
+}
+
+/**
  * Structural validation.  A structurally valid manifest may still be
  * inadmissible (e.g. `zero_leakage: false`); the loader reports those with
  * dedicated error codes.
@@ -704,11 +712,16 @@ export async function loadVerifiedModelManifest(
     log(`DEV: ${modelPath} SHA-256 differs from its manifest; continuing`);
   }
 
-  if (options.expectedTask && manifest.task !== options.expectedTask) {
+  if (
+    options.expectedTask &&
+    normalizeModelTask(manifest.task) !==
+      normalizeModelTask(options.expectedTask)
+  ) {
     throw new ModelManifestError(
       "unsupported_model_contract",
       `${modelPath}: manifest task "${manifest.task}" does not match ` +
-        `"${options.expectedTask}"`,
+        `"${options.expectedTask}" (task ids are compared after folding ` +
+        `case and "-"/"_" separators)`,
       {
         modelPath,
         manifestPath,

@@ -70,10 +70,13 @@ only counts when an unconsumed top-HUD enemy `alive -> dead` transition sits
 inside its ±1.5 s window, and a feed kill spends one of those transitions too.
 One badge can flicker across the tracker's association gap, so a marker
 re-detected at the same place within 1.5 s of the previous one is folded into
-the same event instead of spending a second death. `state.assists` is the assist
-count, `state.kills_total` is `kills + assists` (the result screen's counter),
-and `state.assists_filtered` reports markers the gate rejected. The kill counter
-itself is unchanged.
+the same event instead of spending a second death. The tracker ticks on every
+playfield frame — a marker only becomes an event once it has been missing for
+`maxGap` — and that clock pauses with the map / death cam while the emitted
+timestamps stay on the pipeline clock the death gate matches against.
+`state.assists` is the assist count, `state.kills_total` is `kills + assists`
+(the result screen's counter), and `state.assists_filtered` reports markers the
+gate rejected. The kill counter itself is unchanged.
 
 Drop the trained weights at `video-analyzer/models_b4/assist-yolo.onnx` (or pass
 `--assist-model <path>`). Without the file the pipeline logs once and runs with

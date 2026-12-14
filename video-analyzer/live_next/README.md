@@ -320,7 +320,9 @@ only, `[1, 5, N]`) and `2` (legacy `direct_kill_marker` + `assist_marker`,
 `yolo-v8-attributes` (`[1, 4+classes, N]`) and `yolo-v8-anchors`
 (`[1, N, 4+classes]`) decode to the same normalised boxes. `min_confidence` is
 the runtime gate (0.45 for the v8 artifact) and an explicit
-`AssistYoloOptions.confidence` still overrides it.
+`AssistYoloOptions.confidence` still overrides it. `task` ids are compared after
+folding case and `-`/`_`, so an export that names the class (`assist_marker`)
+loads under the runtime task `assist-marker`.
 
 ```sh
 # sign (only with a passing audit + complete report + finite smoke)

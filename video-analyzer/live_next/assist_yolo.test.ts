@@ -181,17 +181,53 @@ Deno.test("yolo episodes: a static badge never reports", () => {
   assertEquals(out.length, 0);
 });
 
-Deno.test("yolo episodes: pause freezes the episode clock", () => {
+Deno.test("yolo episodes: a pause freezes age but keeps pipeline timestamps", () => {
   const tracker = new AssistEpisodeTracker();
   tracker.update(30, [detection()], H);
   tracker.update(30.2, [detection()], H);
   tracker.pause(30.4);
   tracker.resume(33.4);
-  // Without the pause shift this would be 3 s old and dropped as static UI;
-  // with it the episode is still fresh and ends normally.
+  // Without the pause the episode is 4.6 s old at t=34.6 and would be dropped
+  // as static UI; on the playfield clock it is only 1.6 s old and ends normally.
   const out = tracker.update(34.6, [], H);
   assertEquals(out.length, 1);
-  assertEquals(Math.round(out[0].startT * 10) / 10, 33);
+  // The event stays on the pipeline clock: the death gate pairs it with raw
+  // `frame.t` deaths, so shifting it by the pause length broke the ±1.5 s
+  // window (D2).
+  assertEquals(out[0].startT, 30);
+  assertEquals(out[0].endT, 30.2);
+});
+
+Deno.test("yolo episodes: a badge visible for 2 s is an assist, not fixed UI", () => {
+  // The emit happens one `maxGap` after the last hit, and the old age check ran
+  // from "now", so any marker that lived >= maxAge - maxGap (3.0 - 1.0 = 2.0 s)
+  // was dropped as a fixed UI element.  en1's third badge lived exactly 2.0 s.
+  const tracker = new AssistEpisodeTracker();
+  const out: AssistEpisode[] = [];
+  for (let i = 0; i <= 10; i++) {
+    out.push(...tracker.update(10 + i * 0.2, [detection()], H));
+  }
+  out.push(...tracker.update(13.2, [], H));
+  assertEquals(out.length, 1);
+  assertEquals(out[0].votes, 11);
+});
+
+Deno.test("assist clock: a paused marker still pairs with its real death time", () => {
+  // D2: `enemy_death_gate` records deaths from raw `frame.t`, while the tracker
+  // used to shift episode timestamps by the pause length.  After a 3 s death
+  // cam the ±1.5 s pairing window no longer contained the death.
+  const tracker = new AssistEpisodeTracker();
+  const gate = new EnemyDeathGate();
+  gate.updateSlots(30, ALIVE);
+  tracker.update(30, [detection()], H);
+  tracker.update(30.2, [detection()], H);
+  tracker.pause(30.4);
+  // The enemy dies at 30.6 while the playfield is hidden (death cam).
+  gate.updateSlots(30.6, [false, true, true, true]);
+  tracker.resume(33.4);
+  const out = tracker.update(34.6, [], H);
+  assertEquals(out.length, 1);
+  assertEquals(gate.consumeAssist(out[0].startT, out[0].endT)?.slot, 0);
 });
 
 Deno.test("yolo detector: a missing model degrades instead of throwing", async () => {
@@ -721,11 +757,15 @@ const SHA_TRAIN = "b".repeat(64);
 const SHA_EVAL = "c".repeat(64);
 
 /** A structurally valid, admissible single/two-class v8 manifest. */
-function manifestJson(onnxSha256: string, classes: number) {
+function manifestJson(
+  onnxSha256: string,
+  classes: number,
+  task = "assist-marker",
+) {
   return {
     schema_version: 1,
     model_id: `assist-yolo-v8-c${classes}`,
-    task: "assist-marker",
+    task,
     onnx_sha256: onnxSha256,
     input: {
       width: 960,
@@ -758,6 +798,7 @@ function manifestJson(onnxSha256: string, classes: number) {
 async function withManifestedModel(
   classes: number,
   fn: (modelPath: string) => Promise<void>,
+  task = "assist-marker",
 ): Promise<void> {
   const dir = await Deno.makeTempDir({ prefix: "assist-v8-" });
   try {
@@ -766,7 +807,7 @@ async function withManifestedModel(
     const sha = await fileSha256(modelPath);
     await Deno.writeTextFile(
       manifestPathForModel(modelPath),
-      JSON.stringify(manifestJson(sha, classes), null, 2),
+      JSON.stringify(manifestJson(sha, classes, task), null, 2),
     );
     await fn(modelPath);
   } finally {
@@ -785,6 +826,26 @@ Deno.test("yolo detector: a 3-class manifest is refused before ONNX loads", asyn
       assertEquals(error.details.expected, "1|2");
     }
   });
+});
+
+Deno.test("yolo detector: the export's `assist_marker` task id is admitted", async () => {
+  // SpaceTB's manifest names the task after the class (`assist_marker`) while
+  // the detector asks for `assist-marker`; punctuation must not reject a valid
+  // artifact.
+  await withManifestedModel(1, async (modelPath) => {
+    let failure: unknown = null;
+    try {
+      await AssistYoloDetector.create({ modelPath });
+    } catch (error) {
+      failure = error;
+    }
+    assert(failure !== null, "fake ONNX bytes must not open a session");
+    assertEquals(
+      failure instanceof ModelManifestError &&
+        failure.code === "unsupported_model_contract",
+      false,
+    );
+  }, "assist_marker");
 });
 
 Deno.test("yolo detector: a 1-class manifest passes the contract gate", async () => {
