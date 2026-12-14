@@ -1,8 +1,6 @@
 import { assert, assertEquals, fail } from "../../dev_deps.ts";
 import { join } from "node:path";
 import {
-  type AssistEpisode,
-  AssistEpisodeTracker,
   assistOutputClasses,
   AssistYoloDetector,
   decodeYolo,
@@ -20,7 +18,7 @@ import {
   type YoloDetection,
   type YoloInputSpec,
 } from "./assist_yolo.ts";
-import { EnemyDeathGate } from "./enemy_death_gate.ts";
+import { normX, normY } from "./domain_types.ts";
 import {
   fileSha256,
   manifestPathForModel,
@@ -76,17 +74,22 @@ function yoloAnchorsTensor(rows: number[][]): Float32Array {
   return out;
 }
 
+/** A detection literal; the coordinates are branded here, not at the caller. */
 function detection(
-  partial: Partial<YoloDetection> = {},
+  partial: Omit<Partial<YoloDetection>, "x" | "y"> & {
+    x?: number;
+    y?: number;
+  } = {},
 ): YoloDetection {
+  const { x, y, ...rest } = partial;
   return {
     label: "assist",
     score: 0.9,
-    x: 0.5,
-    y: 0.5,
     w: 0.05,
     h: 0.09,
-    ...partial,
+    ...rest,
+    x: normX(x ?? 0.5),
+    y: normY(y ?? 0.5),
   };
 }
 
@@ -159,39 +162,6 @@ Deno.test("yolo nms: overlapping same-class boxes collapse, classes do not", () 
   assertEquals(Math.round(iou(a, b) * 100) / 100 > 0.45, true);
   assertEquals(nonMaxSuppression([a, b]).length, 1);
   assertEquals(nonMaxSuppression([a, c]).length, 2);
-});
-
-Deno.test("yolo episodes: one marker over four frames is one episode", () => {
-  const tracker = new AssistEpisodeTracker();
-  const out = [];
-  for (let i = 0; i < 4; i++) {
-    out.push(...tracker.update(10 + i * 0.2, [detection()], H));
-  }
-  out.push(...tracker.update(11.8, [], H));
-  assertEquals(out.length, 1);
-  assertEquals(out[0].votes, 4);
-});
-
-Deno.test("yolo episodes: a static badge never reports", () => {
-  const tracker = new AssistEpisodeTracker();
-  const out = [];
-  for (let i = 0; i < 40; i++) {
-    out.push(...tracker.update(20 + i * 0.2, [detection()], H));
-  }
-  assertEquals(out.length, 0);
-});
-
-Deno.test("yolo episodes: pause freezes the episode clock", () => {
-  const tracker = new AssistEpisodeTracker();
-  tracker.update(30, [detection()], H);
-  tracker.update(30.2, [detection()], H);
-  tracker.pause(30.4);
-  tracker.resume(33.4);
-  // Without the pause shift this would be 3 s old and dropped as static UI;
-  // with it the episode is still fresh and ends normally.
-  const out = tracker.update(34.6, [], H);
-  assertEquals(out.length, 1);
-  assertEquals(Math.round(out[0].startT * 10) / 10, 33);
 });
 
 Deno.test("yolo detector: a missing model degrades instead of throwing", async () => {
@@ -474,206 +444,19 @@ Deno.test("yolo preprocess: the legacy 640x384 default is unchanged", () => {
   assertEquals(tensor[0], 0);
 });
 
-/**
- * The pipeline's decision loop without ONNX: the tracker proposes episodes,
- * the gate pairs them with enemy deaths after their ±1.5 s window closes.
- */
-function runCausality(options: {
-  steps: number;
-  detections: (t: number) => YoloDetection[];
-  slots: (t: number) => boolean[];
-  kills: number[];
-  tracker?: AssistEpisodeTracker;
-}): AssistEpisode[] {
-  const tracker = options.tracker ?? new AssistEpisodeTracker();
-  const gate = new EnemyDeathGate();
-  const pending: Array<{ episode: AssistEpisode; decideAt: number }> = [];
-  const emitted: AssistEpisode[] = [];
-  let killIndex = 0;
-  for (let i = 0; i < options.steps; i++) {
-    const t = Math.round((10 + i * 0.2) * 10) / 10;
-    while (killIndex < options.kills.length && options.kills[killIndex] <= t) {
-      gate.consumeKill(options.kills[killIndex]);
-      killIndex++;
-    }
-    gate.updateSlots(t, options.slots(t));
-    for (const episode of tracker.update(t, options.detections(t), H)) {
-      pending.push({ episode, decideAt: episode.endT + 1.5 });
-    }
-    for (let p = pending.length - 1; p >= 0; p--) {
-      if (pending[p].decideAt > t) continue;
-      const { episode } = pending[p];
-      if (gate.consumeAssist(episode.startT, episode.endT)) {
-        emitted.push(episode);
-      }
-      pending.splice(p, 1);
-    }
-  }
-  return emitted;
-}
-
-const ALIVE = [true, true, true, true];
-
-Deno.test("causality: one death and one kill leave no assist", () => {
-  const emitted = runCausality({
-    steps: 40,
-    detections: () => [detection()],
-    slots: () => ALIVE,
-    kills: [],
-  });
-  assertEquals(emitted.length, 0);
-  // With the kill spending the only death, the marker has nothing to explain.
-  const withKill = runCausality({
-    steps: 40,
-    detections: (t) => (t < 12 ? [detection()] : []),
-    slots: (t) => (t >= 10.4 && t < 13 ? [false, true, true, true] : ALIVE),
-    kills: [10.2],
-  });
-  assertEquals(withKill.length, 0);
-});
-
-Deno.test("causality: two deaths back one kill and one marker", () => {
-  const emitted = runCausality({
-    steps: 40,
-    detections: (t) => (t >= 10.2 && t < 11.4 ? [detection()] : []),
-    slots: (t) => t >= 10.4 && t < 13.2 ? [false, false, true, true] : ALIVE,
-    kills: [10.2],
-  });
-  assertEquals(emitted.length, 1);
-});
-
-Deno.test("causality: a marker without any enemy death is rejected", () => {
-  const emitted = runCausality({
-    steps: 40,
-    detections: (t) => (t >= 10.2 && t < 11.4 ? [detection()] : []),
-    slots: () => ALIVE,
-    kills: [],
-  });
-  assertEquals(emitted.length, 0);
-});
-
-Deno.test("yolo episodes: velocity prediction links a fast pan", () => {
-  // The marker accelerates: 40 px, 40 px, 55 px, then 63 px per frame at 360p.
-  // The last step is outside the 58 px still radius, so only the learned
-  // velocity can link it (prediction residual ~20 px).  With the old
-  // pixel/normalised unit mismatch the prediction was a frame-width off and
-  // the episode split at the last step.
-  const tracker = new AssistEpisodeTracker();
-  const xs = [0.3, 0.411, 0.522, 0.675, 0.85];
-  const out: AssistEpisode[] = [];
-  for (let i = 0; i < xs.length; i++) {
-    out.push(
-      ...tracker.update(10 + i * 0.2, [detection({ x: xs[i], y: 0.5 })], H),
-    );
-  }
-  out.push(...tracker.update(12.0, [], H));
-  assertEquals(out.length, 1);
-  assertEquals(out[0].votes, 5);
-});
-
-Deno.test("yolo episodes: a badge re-detected after a dropout is one event", () => {
-  // Two hits, a 1.2 s detection dropout (> maxGap 1.0 s) and two more hits at
-  // the same spot.  The second burst used to start a second episode, clear
-  // minVotes and spend a second enemy death.
-  const tracker = new AssistEpisodeTracker();
-  const out: AssistEpisode[] = [];
-  for (const t of [10, 10.2]) out.push(...tracker.update(t, [detection()], H));
-  out.push(...tracker.update(11.4, [], H));
-  assertEquals(out.length, 1);
-  for (const t of [11.6, 11.8]) {
-    out.push(...tracker.update(t, [detection()], H));
-  }
-  out.push(...tracker.update(13.0, [], H));
-  assertEquals(out.length, 1);
-  assertEquals(tracker.deduped, 1);
-});
-
-Deno.test("yolo episodes: a second badge elsewhere still reports", () => {
-  const tracker = new AssistEpisodeTracker();
-  const out: AssistEpisode[] = [];
-  for (const t of [10, 10.2]) out.push(...tracker.update(t, [detection()], H));
-  out.push(...tracker.update(11.4, [], H));
-  for (const t of [11.6, 11.8]) {
-    out.push(...tracker.update(t, [detection({ x: 0.2 })], H));
-  }
-  out.push(...tracker.update(13.0, [], H));
-  assertEquals(out.length, 2);
-  assertEquals(tracker.deduped, 0);
-});
-
-Deno.test("yolo episodes: the same badge outside the dedupe window reports", () => {
-  const tracker = new AssistEpisodeTracker();
-  const out: AssistEpisode[] = [];
-  for (const t of [10, 10.2]) out.push(...tracker.update(t, [detection()], H));
-  out.push(...tracker.update(11.4, [], H));
-  // 2.4 s after the first marker ended: a fresh assist, not a flicker.
-  for (const t of [12.6, 12.8]) {
-    out.push(...tracker.update(t, [detection()], H));
-  }
-  out.push(...tracker.update(14.0, [], H));
-  assertEquals(out.length, 2);
-  assertEquals(tracker.deduped, 0);
-});
-
-Deno.test("yolo episodes: dedupeWindowSeconds 0 restores one event per burst", () => {
-  const tracker = new AssistEpisodeTracker({ dedupeWindowSeconds: 0 });
-  const out: AssistEpisode[] = [];
-  for (const t of [10, 10.2]) out.push(...tracker.update(t, [detection()], H));
-  out.push(...tracker.update(11.4, [], H));
-  for (const t of [11.6, 11.8]) {
-    out.push(...tracker.update(t, [detection()], H));
-  }
-  out.push(...tracker.update(13.0, [], H));
-  assertEquals(out.length, 2);
-  assertEquals(tracker.deduped, 0);
-});
-
-Deno.test("yolo episodes: reset forgets the dedupe anchor", () => {
-  const tracker = new AssistEpisodeTracker();
-  for (const t of [10, 10.2]) tracker.update(t, [detection()], H);
-  tracker.update(11.4, [], H);
-  tracker.reset();
-  const out: AssistEpisode[] = [];
-  for (const t of [11.6, 11.8]) {
-    out.push(...tracker.update(t, [detection()], H));
-  }
-  out.push(...tracker.update(13.0, [], H));
-  assertEquals(out.length, 1);
-  assertEquals(tracker.deduped, 0);
-});
-
-Deno.test("causality: one flickering badge spends one enemy death", () => {
-  // Two enemies die at 10.4 and no kill is read, so a split marker would have
-  // two deaths to spend.  The dedupe keeps it at one assist.
-  const scenario = {
-    steps: 70,
-    detections: (t: number) =>
-      (t >= 10.2 && t < 10.6) || (t >= 11.6 && t < 12.0) ? [detection()] : [],
-    slots: (t: number) =>
-      t >= 10.4 && t < 15 ? [false, false, true, true] : ALIVE,
-    kills: [],
-  };
-  assertEquals(runCausality(scenario).length, 1);
-  // The guard is the only thing that folds the two bursts: without it the
-  // second burst spends the second death.
-  assertEquals(
-    runCausality({
-      ...scenario,
-      tracker: new AssistEpisodeTracker({ dedupeWindowSeconds: 0 }),
-    }).length,
-    2,
-  );
-});
-
 const SHA_TRAIN = "b".repeat(64);
 const SHA_EVAL = "c".repeat(64);
 
 /** A structurally valid, admissible single/two-class v8 manifest. */
-function manifestJson(onnxSha256: string, classes: number) {
+function manifestJson(
+  onnxSha256: string,
+  classes: number,
+  task = "assist-marker",
+) {
   return {
     schema_version: 1,
     model_id: `assist-yolo-v8-c${classes}`,
-    task: "assist-marker",
+    task,
     onnx_sha256: onnxSha256,
     input: {
       width: 960,
@@ -706,6 +489,7 @@ function manifestJson(onnxSha256: string, classes: number) {
 async function withManifestedModel(
   classes: number,
   fn: (modelPath: string) => Promise<void>,
+  task = "assist-marker",
 ): Promise<void> {
   const dir = await Deno.makeTempDir({ prefix: "assist-v8-" });
   try {
@@ -714,7 +498,7 @@ async function withManifestedModel(
     const sha = await fileSha256(modelPath);
     await Deno.writeTextFile(
       manifestPathForModel(modelPath),
-      JSON.stringify(manifestJson(sha, classes), null, 2),
+      JSON.stringify(manifestJson(sha, classes, task), null, 2),
     );
     await fn(modelPath);
   } finally {
@@ -733,6 +517,26 @@ Deno.test("yolo detector: a 3-class manifest is refused before ONNX loads", asyn
       assertEquals(error.details.expected, "1|2");
     }
   });
+});
+
+Deno.test("yolo detector: the export's `assist_marker` task id is admitted", async () => {
+  // SpaceTB's manifest names the task after the class (`assist_marker`) while
+  // the detector asks for `assist-marker`; punctuation must not reject a valid
+  // artifact.
+  await withManifestedModel(1, async (modelPath) => {
+    let failure: unknown = null;
+    try {
+      await AssistYoloDetector.create({ modelPath });
+    } catch (error) {
+      failure = error;
+    }
+    assert(failure !== null, "fake ONNX bytes must not open a session");
+    assertEquals(
+      failure instanceof ModelManifestError &&
+        failure.code === "unsupported_model_contract",
+      false,
+    );
+  }, "assist_marker");
 });
 
 Deno.test("yolo detector: a 1-class manifest passes the contract gate", async () => {

@@ -10,6 +10,7 @@ import {
   type ModelManifest,
   ModelManifestError,
   NonFiniteModelOutputError,
+  normalizeModelTask,
   parseModelManifest,
   sha256Hex,
   videoIdsHash,
@@ -254,6 +255,23 @@ Deno.test("zero_leakage / audit / finite-smoke false each block admission", asyn
       "finite_smoke_not_passed",
     );
   }, { manifest: (sha) => rawManifest(sha, { finite_smoke_passed: false }) });
+});
+
+Deno.test("task ids match across separators", async () => {
+  assertEquals(normalizeModelTask("assist_marker"), "assist-marker");
+  assertEquals(normalizeModelTask(" Assist Marker "), "assist-marker");
+  assertEquals(normalizeModelTask("assist-marker"), "assist-marker");
+  assertEquals(normalizeModelTask("HUD_State"), "hud-state");
+  // SpaceTB's export writes the class name `assist_marker`; the runtime asks
+  // for `assist-marker`.  Same detector, so the loader must admit it.
+  await withModel(async (_dir, modelPath) => {
+    const loaded = await loadVerifiedModelManifest({
+      modelPath,
+      expectedTask: "assist-marker",
+    });
+    assertEquals(loaded.verified, true);
+    assertEquals(loaded.manifest?.task, "assist_marker");
+  }, { manifest: (sha) => rawManifest(sha, { task: "assist_marker" }) });
 });
 
 Deno.test("a manifest for another task is never reused", async () => {

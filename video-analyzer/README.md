@@ -70,10 +70,24 @@ only counts when an unconsumed top-HUD enemy `alive -> dead` transition sits
 inside its ±1.5 s window, and a feed kill spends one of those transitions too.
 One badge can flicker across the tracker's association gap, so a marker
 re-detected at the same place within 1.5 s of the previous one is folded into
-the same event instead of spending a second death. `state.assists` is the assist
-count, `state.kills_total` is `kills + assists` (the result screen's counter),
-and `state.assists_filtered` reports markers the gate rejected. The kill counter
-itself is unchanged.
+the same event instead of spending a second death. `live_next/assist_events.ts`
+owns that whole decision (episodes + enemy deaths + the ±1.5 s window) and is
+ticked on every frame — including frames with no detection — on one monotonic
+`PlayfieldTimeSec` clock from `live_next/playfield_clock.ts`, which freezes with
+the open map / death cam and maps back to `frame.t` exactly once, when the event
+is emitted. A badge that disappears on its own is an assist however long it
+lived (< 6 s); only a marker that never leaves is dropped as fixed HUD.
+`state.assists` is the assist count, `state.kills_total` is `kills + assists`
+(the result screen's counter), and `state.assists_filtered` reports markers the
+gate rejected.
+
+The deployed model manifests are described by one schema,
+`schemas/model_manifest.schema.json`, shared by `live_next/model_manifest.ts`
+and the Python exporter helper `schemas/model_manifest.py`. The event path is
+pinned by `live_next/fixtures/assist_trace.json` and replayed by
+`live_next/assist_trace.test.ts` (`deno task verify:trace`), which asserts
+end-to-end event conservation without a model or a video decode. The kill
+counter itself is unchanged.
 
 Drop the trained weights at `video-analyzer/models_b4/assist-yolo.onnx` (or pass
 `--assist-model <path>`). Without the file the pipeline logs once and runs with

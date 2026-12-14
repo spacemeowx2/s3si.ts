@@ -7,9 +7,11 @@ import { auditEvalReport } from "../video-analyzer/eval/eval_report.ts";
 
 // Live runtime sources plus the two HTML pages; no models or binaries.  The
 // four-mode objective/rule OCR adds ~55 KB of source on top of the special-HUD
-// work, and the capture-drop counter plus the health verdict add ~13 KB, so
-// keep a small headroom while still guaranteeing a sub-1 MB install.
-const LIVE_BUNDLE_MAX_BYTES = 680 * 1024;
+// work, and the capture-drop counter plus the health verdict add ~13 KB.  The
+// assist event refactor adds ~36 KB (domain_types + playfield_clock +
+// assist_episodes + assist_events), so the budget moves from 680 KiB to 736 KiB:
+// still a sub-1 MB install, with ~27 KB of headroom for the next feature.
+const LIVE_BUNDLE_MAX_BYTES = 736 * 1024;
 const REACT_FILE_MAX_LINES = 1200;
 const REACT_FRAMEWORK_PREFIX = "gui/src/framework/";
 

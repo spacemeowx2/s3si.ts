@@ -17,12 +17,24 @@
  * That makes the arithmetic explicit: one enemy death can back one event, so
  * "1 death + 1 kill" yields 0 assists and "2 deaths + 1 kill + 1 marker"
  * yields exactly 1.
+ *
+ * Every timestamp here is `PlayfieldTimeSec`.  The gate is paired with
+ * `AssistEpisodeTracker`, so it must share that one clock: when it kept raw
+ * `frame.t` while the tracker shifted episodes by the pause length, a death cam
+ * moved the marker out of the death's ±1.5 s window (D2).  The brand makes
+ * passing `frame.t` a type error.
  */
+
+import {
+  type PlayfieldTimeSec,
+  plusSeconds,
+  secondsBetween,
+} from "./domain_types.ts";
 
 export type EnemyDeath = {
   id: number;
-  /** Analyzer-clock time of the alive -> dead transition. */
-  t: number;
+  /** Playfield instant of the alive -> dead transition. */
+  t: PlayfieldTimeSec;
   /** Enemy slot 0..3, or null when only the aggregate count was available. */
   slot: number | null;
   /** Which event paired with this death, if any. */
@@ -48,7 +60,7 @@ type SlotTrack = {
   /** Last observed alive state, null until the first sample. */
   alive: boolean | null;
   /** When this slot was first seen dead in the current run. */
-  deadSince: number | null;
+  deadSince: PlayfieldTimeSec | null;
 };
 
 export class EnemyDeathGate {
@@ -66,7 +78,7 @@ export class EnemyDeathGate {
    * first; without this queue every such kill would leave its death free for
    * a later assist.
    */
-  #pendingKills: number[] = [];
+  #pendingKills: PlayfieldTimeSec[] = [];
   #nextId = 1;
   #sawData = false;
   #retain: number;
@@ -101,9 +113,14 @@ export class EnemyDeathGate {
   }
 
   /** Enemy deaths still inside the retention window, oldest first. */
-  recent(t: number): EnemyDeath[] {
+  recent(t: PlayfieldTimeSec): EnemyDeath[] {
     this.#prune(t);
     return this.#deaths.map((death) => ({ ...death }));
+  }
+
+  /** The ± window an assist marker gets around its episode. */
+  get assistWindowSeconds(): number {
+    return this.#assistWindow;
   }
 
   /**
@@ -112,7 +129,10 @@ export class EnemyDeathGate {
    * Returns the deaths that opened on this sample.  `null` means the ledger
    * has no reading for this frame and is ignored.
    */
-  updateSlots(t: number, alive: readonly boolean[] | null): EnemyDeath[] {
+  updateSlots(
+    t: PlayfieldTimeSec,
+    alive: readonly boolean[] | null,
+  ): EnemyDeath[] {
     if (!alive || alive.length < this.#slots.length) return [];
     this.#sawData = true;
     const opened: EnemyDeath[] = [];
@@ -135,7 +155,7 @@ export class EnemyDeathGate {
           // this frame.
           for (let i = this.#deaths.length - 1; i >= 0; i--) {
             const death = this.#deaths[i];
-            if (t - death.t > this.#flicker) break;
+            if (secondsBetween(t, death.t) > this.#flicker) break;
             if (death.slot !== slot || death.consumedBy !== null) continue;
             this.#deaths.splice(i, 1);
             break;
@@ -167,7 +187,7 @@ export class EnemyDeathGate {
    * Fallback for runs without per-slot state: feed the aggregate alive count.
    * A drop opens `previous - current` deaths with `slot: null`.
    */
-  updateCount(t: number, enemyAlive: number | null): EnemyDeath[] {
+  updateCount(t: PlayfieldTimeSec, enemyAlive: number | null): EnemyDeath[] {
     if (enemyAlive === null || !Number.isFinite(enemyAlive)) return [];
     this.#sawData = true;
     const count = Math.max(0, Math.min(4, Math.round(enemyAlive)));
@@ -200,13 +220,13 @@ export class EnemyDeathGate {
    * as the death appears, so a fast OCR row cannot free the death up for an
    * assist.
    */
-  consumeKill(t: number): EnemyDeath | null {
+  consumeKill(t: PlayfieldTimeSec): EnemyDeath | null {
     this.#prune(t);
     let best: EnemyDeath | null = null;
     let bestDist = Infinity;
     for (const death of this.#deaths) {
       if (death.consumedBy !== null) continue;
-      const dist = Math.abs(death.t - t);
+      const dist = Math.abs(secondsBetween(death.t, t));
       if (dist > this.#killWindow || dist >= bestDist) continue;
       best = death;
       bestDist = dist;
@@ -216,7 +236,7 @@ export class EnemyDeathGate {
       return { ...best };
     }
     this.#pendingKills.push(t);
-    const horizon = t - this.#retain;
+    const horizon = plusSeconds(t, -this.#retain);
     this.#pendingKills = this.#pendingKills.filter((time) => time >= horizon);
     return null;
   }
@@ -225,7 +245,7 @@ export class EnemyDeathGate {
     let index = -1;
     let bestDist = Infinity;
     for (let i = 0; i < this.#pendingKills.length; i++) {
-      const dist = Math.abs(this.#pendingKills[i] - death.t);
+      const dist = Math.abs(secondsBetween(this.#pendingKills[i], death.t));
       if (dist > this.#killWindow || dist >= bestDist) continue;
       index = i;
       bestDist = dist;
@@ -240,10 +260,13 @@ export class EnemyDeathGate {
    * `[start - window, end + window]`.  Returns null when the marker has no
    * death to explain it, which is the whole point of the gate.
    */
-  consumeAssist(startT: number, endT: number): EnemyDeath | null {
-    const lo = startT - this.#assistWindow;
-    const hi = endT + this.#assistWindow;
-    this.#prune(Math.max(startT, endT));
+  consumeAssist(
+    startT: PlayfieldTimeSec,
+    endT: PlayfieldTimeSec,
+  ): EnemyDeath | null {
+    const lo = plusSeconds(startT, -this.#assistWindow);
+    const hi = plusSeconds(endT, this.#assistWindow);
+    this.#prune(startT > endT ? startT : endT);
     let best: EnemyDeath | null = null;
     let bestDist = Infinity;
     const middle = (startT + endT) / 2;
@@ -259,7 +282,9 @@ export class EnemyDeathGate {
     return best ? { ...best } : null;
   }
 
-  #prune(t: number): void {
-    this.#deaths = this.#deaths.filter((death) => t - death.t <= this.#retain);
+  #prune(t: PlayfieldTimeSec): void {
+    this.#deaths = this.#deaths.filter((death) =>
+      secondsBetween(t, death.t) <= this.#retain
+    );
   }
 }

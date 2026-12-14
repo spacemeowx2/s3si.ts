@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/SpaceInk/s3si.ts/video-analyzer/schemas/model_manifest.schema.json",
+  "title": "s3si live analyzer model manifest",
+  "description": "The single authority for `<model>.manifest.json` beside a live analyzer ONNX artifact. The TypeScript admission loader (`video-analyzer/live_next/model_manifest.ts`), the Python exporter helper (`video-analyzer/schemas/model_manifest.py`) and `deno task audit:train emit-manifest` all write and read this contract. `deno test` asserts that the loader's constants and bounds match this file, so a change here without a code change (or the reverse) fails CI.",
+  "type": "object",
+  "required": [
+    "schema_version",
+    "model_id",
+    "task",
+    "onnx_sha256",
+    "input",
+    "output",
+    "audit"
+  ],
+  "properties": {
+    "schema_version": {
+      "description": "Contract revision. Bumped when a field changes meaning; the loader refuses any other value.",
+      "const": 1
+    },
+    "model_id": {
+      "description": "Stable identity of the artifact, used in logs and errors.",
+      "type": "string",
+      "minLength": 1
+    },
+    "task": {
+      "description": "Task id this artifact implements. The canonical form is `assist-marker`: that is what `emit-manifest` writes and what `AssistYoloDetector` asks for. SpaceTB's Ultralytics export names the task after its single class (`assist_marker`); the loader normalises case and `-`/`_` separators so an already-exported artifact still loads, and rejects any other task with `unsupported_model_contract`. New exports must write the canonical form.",
+      "type": "string",
+      "pattern": "^assist[-_]marker$",
+      "default": "assist-marker",
+      "examples": ["assist-marker", "assist_marker"]
+    },
+    "onnx_sha256": {
+      "description": "SHA-256 of the exact ONNX bytes. A stale or half-copied export is refused before inference.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "input": {
+      "description": "Preprocessing contract. The runtime letterboxes and normalises the marker crop according to these fields instead of hard-coding a resolution. `mean` and `std` must carry exactly `channels` values (a cross-field rule JSON Schema cannot express; the loader enforces it).",
+      "type": "object",
+      "required": [
+        "width",
+        "height",
+        "channels",
+        "layout",
+        "color_space",
+        "normalize"
+      ],
+      "properties": {
+        "width": {
+          "description": "Tensor width after letterboxing.",
+          "type": "integer",
+          "minimum": 8
+        },
+        "height": {
+          "description": "Tensor height after letterboxing.",
+          "type": "integer",
+          "minimum": 8
+        },
+        "channels": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 4
+        },
+        "layout": {
+          "type": "string",
+          "enum": ["nchw", "nhwc"]
+        },
+        "color_space": {
+          "type": "string",
+          "enum": ["rgb", "bgr"]
+        },
+        "normalize": {
+          "type": "object",
+          "required": ["scale", "mean", "std"],
+          "properties": {
+            "scale": {
+              "description": "Multiplicative scale applied before mean/std, e.g. 1/255.",
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "mean": {
+              "type": "array",
+              "items": { "type": "number" }
+            },
+            "std": {
+              "type": "array",
+              "items": { "type": "number", "exclusiveMinimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "output": {
+      "description": "Decoded output contract. `classes` selects the stride (`4 + classes` attributes per anchor), so a single-class v8 export (`[1, 5, N]`) and the legacy two-class export (`[1, 6, N]`) cannot be decoded with each other's layout.",
+      "type": "object",
+      "required": [
+        "format",
+        "classes",
+        "min_confidence",
+        "finite_smoke_passed"
+      ],
+      "properties": {
+        "format": {
+          "type": "string",
+          "enum": ["yolo-v8-attributes", "yolo-v8-anchors", "raw"]
+        },
+        "classes": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 256
+        },
+        "min_confidence": {
+          "description": "Decode threshold the runtime must use for this artifact.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "finite_smoke_passed": {
+          "description": "The export ran a non-NaN / non-Inf smoke test successfully.",
+          "const": true
+        }
+      }
+    },
+    "audit": {
+      "description": "Leakage and hold-out verdict from the evaluation gates. `zero_leakage`, `audit_passed` and `output.finite_smoke_passed` must all be true before strict mode admits the artifact.",
+      "type": "object",
+      "required": [
+        "gate_version",
+        "train_video_ids_hash",
+        "eval_video_ids_hash",
+        "zero_leakage",
+        "split_strategy",
+        "holdout_precision",
+        "holdout_recall",
+        "audit_passed"
+      ],
+      "properties": {
+        "gate_version": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "train_video_ids_hash": {
+          "description": "Stable digest of the sorted train recording ids.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "eval_video_ids_hash": {
+          "description": "Stable digest of the sorted hold-out recording ids.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "zero_leakage": {
+          "description": "True only when the leakage gate proved train ∩ holdout = ∅.",
+          "const": true
+        },
+        "split_strategy": {
+          "type": "string",
+          "minLength": 1
+        },
+        "holdout_precision": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "holdout_recall": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "audit_passed": {
+          "const": true
+        }
+      }
+    }
+  }
+}

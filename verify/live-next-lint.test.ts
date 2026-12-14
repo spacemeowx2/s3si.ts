@@ -47,6 +47,132 @@ Deno.test("live-next lint rejects new clipped KILL_PREFIXES fragments", async ()
   }
 });
 
+Deno.test("live-next lint rejects an assist tick skipped on empty frames", async () => {
+  const root = await tempRepo();
+  try {
+    const file = join(root, "video-analyzer", "live_next", "pipeline.ts");
+    const header =
+      `class LivePipeline {\n  async #stepAssists(frame: Frame) {\n` +
+      `    const now = this.#playfield.at(wallSec(frame.t));\n` +
+      `    let detections: YoloDetection[] = [];\n`;
+    // The pre-fix shape: a frame without a detection returns before the tick.
+    await Deno.writeTextFile(
+      file,
+      `${header}` +
+        `    if (!detections.length) return [];\n` +
+        `    const tick = this.#assistEvents.tick({ now, detections });\n` +
+        `  }\n}\n`,
+    );
+    let ticks = (await checkLiveNextGuardrails(root)).filter((f) =>
+      f.ruleId === "LIVE-ASSIST-TICK"
+    );
+    assertEquals(ticks.length, 1);
+    assertEquals(ticks[0].severity, "error");
+    assertEquals(ticks[0].fix.includes("#assistEvents.tick"), true);
+
+    // The fixed shape: an empty detection list falls through to the tick.
+    await Deno.writeTextFile(
+      file,
+      `${header}` +
+        `    const tick = this.#assistEvents.tick({ now, detections });\n` +
+        `  }\n}\n`,
+    );
+    ticks = (await checkLiveNextGuardrails(root)).filter((f) =>
+      f.ruleId === "LIVE-ASSIST-TICK"
+    );
+    assertEquals(ticks.length, 0);
+
+    // Never ticking the state machine is an error too.
+    await Deno.writeTextFile(
+      file,
+      `class LivePipeline {\n` +
+        `  async #stepAssists(frame: Frame) {\n` +
+        `    await this.#assist?.detect(frame);\n` +
+        `  }\n` +
+        `}\n`,
+    );
+    ticks = (await checkLiveNextGuardrails(root)).filter((f) =>
+      f.ruleId === "LIVE-ASSIST-TICK"
+    );
+    assertEquals(ticks.length, 1);
+  } finally {
+    await Deno.remove(root, { recursive: true }).catch(() => undefined);
+  }
+});
+
+Deno.test("live-next lint rejects a tick that never reads the playfield clock", async () => {
+  const root = await tempRepo();
+  try {
+    const file = join(root, "video-analyzer", "live_next", "pipeline.ts");
+    await Deno.writeTextFile(
+      file,
+      `class LivePipeline {\n` +
+        `  async #stepAssists(frame: Frame) {\n` +
+        `    let detections: YoloDetection[] = [];\n` +
+        `    const tick = this.#assistEvents.tick({ now: frame.t, detections });\n` +
+        `  }\n` +
+        `}\n`,
+    );
+    const ticks = (await checkLiveNextGuardrails(root)).filter((f) =>
+      f.ruleId === "LIVE-ASSIST-TICK"
+    );
+    assertEquals(ticks.length, 1);
+    assertEquals(ticks[0].message.includes("playfield clock"), true);
+  } finally {
+    await Deno.remove(root, { recursive: true }).catch(() => undefined);
+  }
+});
+
+Deno.test("live-next lint rejects an unbranded playfield clock argument", async () => {
+  const root = await tempRepo();
+  try {
+    const file = join(root, "video-analyzer", "live_next", "pipeline.ts");
+    // D2's shape: the clock is paused with the raw analyzer time.
+    await Deno.writeTextFile(
+      file,
+      `class LivePipeline {\n` +
+        `  tick(frame: Frame) {\n` +
+        `    this.#playfield.pause(frame.t);\n` +
+        `  }\n` +
+        `}\n`,
+    );
+    const clocks = (await checkLiveNextGuardrails(root)).filter((f) =>
+      f.ruleId === "LIVE-ASSIST-CLOCK"
+    );
+    assertEquals(clocks.length, 1);
+    assertEquals(clocks[0].severity, "error");
+    assertEquals(clocks[0].fix.includes("wallSec(frame.t)"), true);
+
+    // The branded form is accepted.
+    await Deno.writeTextFile(
+      file,
+      `class LivePipeline {\n` +
+        `  tick(frame: Frame) {\n` +
+        `    this.#playfield.pause(wallSec(frame.t));\n` +
+        `  }\n` +
+        `}\n`,
+    );
+    assertEquals(
+      (await checkLiveNextGuardrails(root)).filter((f) =>
+        f.ruleId === "LIVE-ASSIST-CLOCK"
+      ).length,
+      0,
+    );
+  } finally {
+    await Deno.remove(root, { recursive: true }).catch(() => undefined);
+  }
+});
+
+Deno.test("the shipped assist step ticks the tracker on every frame", async () => {
+  const root = decodeURIComponent(
+    new URL("..", import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1"),
+  );
+  const ticks = (await checkLiveNextGuardrails(root)).filter((f) =>
+    f.ruleId === "LIVE-ASSIST-TICK"
+  );
+  assertEquals(ticks, []);
+});
+
 Deno.test("live-next lint is wired into the static guardrail report", async () => {
   const root = await tempRepo();
   try {
