@@ -9,6 +9,7 @@
  *     same end-to-end result as the direct `AssistEventMachine` trace test.
  */
 import { assert, assertEquals } from "../../../dev_deps.ts";
+import { fileURLToPath } from "node:url";
 import {
   buildStateGraphFromThresholds,
   CURRENT_THRESHOLDS,
@@ -94,7 +95,7 @@ Deno.test("graph: an identical graph diffs to nothing", () => {
 
 Deno.test("kernel: the assist trace keeps its end-to-end result", async () => {
   const trace = await loadTrace(
-    new URL("../fixtures/assist_trace.json", import.meta.url).pathname,
+    fileURLToPath(new URL("../fixtures/assist_trace.json", import.meta.url)),
   );
   const expected = new Map([
     ["plain-assist", 1],
@@ -121,7 +122,9 @@ Deno.test("kernel: the assist trace keeps its end-to-end result", async () => {
 
 Deno.test("kernel: replay is deterministic and returns transitions", async () => {
   const trace = await loadTrace(
-    new URL("../fixtures/kernel_observations.json", import.meta.url).pathname,
+    fileURLToPath(
+      new URL("../fixtures/kernel_observations.json", import.meta.url),
+    ),
   );
   const scenario = trace.scenarios[0];
   const a = replayFrames(scenario.frames, scenario.id, { samples: 1 });
