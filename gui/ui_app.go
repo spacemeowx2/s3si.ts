@@ -917,14 +917,32 @@ func (a *AppUI) viewRoot() {
 	a.dialogs()
 }
 
+// Base padding of the custom title bar, matching the React layout and the
+// sidebar/main edges. The system controls' own room comes on top of it.
+const (
+	titleBarPadLeft  = 18
+	titleBarPadRight = 10
+)
+
+// titleBarInsets returns the custom title bar's left and right padding for the
+// room mygo reports for the system window controls. macOS draws its traffic
+// lights on the left (TitleBar.Left), Windows draws three 46-DIP caption
+// buttons on the right (TitleBar.Right = 138), and Linux reports whichever
+// buttons gtk-decoration-layout places on either side. A zero bar (the
+// Tester, or full screen where the controls hide) keeps just the base padding.
+func titleBarInsets(bar ui.TitleBar) (left, right float32) {
+	return bar.Left + titleBarPadLeft, bar.Right + titleBarPadRight
+}
+
 func (a *AppUI) titleBar() {
 	bar := ui.Current().TitleBar()
 	ui.Row().DragWindow().Style(s.Dynamic(func() s.Attr {
 		b := bar.Get()
+		left, right := titleBarInsets(b)
 		return s.Of(
 			s.Width(s.Fill), s.Height(44), s.NoShrink(true),
 			s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(16),
-			s.Padding(0, 10, 0, b.Left+18),
+			s.Padding(0, right, 0, left),
 			s.Background(s.Palette.Background),
 			s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 		)

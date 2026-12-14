@@ -529,7 +529,7 @@ func (c *Core) Start() {
 
 func (c *Core) createWindow() {
 	// MyGo derives the macOS titlebar room from the traffic lights, so center
-	// them in the same 46px row the Windows/Linux titlebar uses.
+	// them in the same 44px row the Windows/Linux titlebar uses.
 	var trafficLights *mygo.Point
 	if runtime.GOOS == "darwin" {
 		trafficLights = &mygo.Point{X: 20, Y: 16}
@@ -542,6 +542,7 @@ func (c *Core) createWindow() {
 		MinHeight:            600,
 		StateKey:             "main",
 		TitleBarStyle:        mygo.TitleBarHidden,
+		TitleBarHeight:       44,
 		TrafficLightPosition: trafficLights,
 		BackgroundColor:      "light-dark(#f3f5f9, #0c0e13)",
 		Content:              ui.View(c.ui.viewRoot),
