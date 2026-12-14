@@ -47,6 +47,13 @@ deno task audit:train --manifest meta.json --out artifacts/train-audit.json
 
 ### Model artifact manifest (`emit-manifest` / `verify-manifest`)
 
+The contract is `video-analyzer/schemas/model_manifest.schema.json`; `task` is
+`assist-marker` (the exported class name `assist_marker` is normalised by the
+loader, anything else is refused), and the Python exporter helper
+`video-analyzer/schemas/model_manifest.py` builds and validates against the same
+file. `live_next/model_manifest_schema.test.ts` fails if the TypeScript loader
+and the schema disagree on a required field, an enum or a bound.
+
 `train_audit_gate.ts` also signs the runtime admission contract. It writes
 `<model>.manifest.json` beside the `.onnx` only when the audit report passed
 with **zero** recording leakage, the evaluation report is complete/admissible,

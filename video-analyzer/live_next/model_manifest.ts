@@ -34,6 +34,35 @@ export type ModelOutputFormat =
   | "yolo-v8-anchors"
   | "raw";
 
+/** Every declared input layout; the schema's `enum` mirrors this list. */
+export const MODEL_INPUT_LAYOUTS: readonly ModelInputLayout[] = [
+  "nchw",
+  "nhwc",
+];
+
+/** Every declared colour space; the schema's `enum` mirrors this list. */
+export const MODEL_COLOR_SPACES: readonly ModelColorSpace[] = ["rgb", "bgr"];
+
+/** Every decodable output layout; the schema's `enum` mirrors this list. */
+export const MODEL_OUTPUT_FORMATS: readonly ModelOutputFormat[] = [
+  "yolo-v8-attributes",
+  "yolo-v8-anchors",
+  "raw",
+];
+
+/**
+ * Numeric bounds of the manifest contract.
+ *
+ * These are the dataclass a schema change has to move: `parseModelManifest()`
+ * validates with them and `model_manifest_schema.test.ts` asserts
+ * `video-analyzer/schemas/model_manifest.schema.json` declares the same numbers.
+ */
+export const MODEL_MANIFEST_LIMITS = {
+  input: { minSize: 8, channelsMin: 1, channelsMax: 4 },
+  output: { classesMin: 1, classesMax: 256 },
+  audit: { gateVersionMin: 1 },
+} as const;
+
 export interface ModelManifestNormalize {
   /** Multiplicative scale applied before mean/std, e.g. 1/255. */
   scale: number;
@@ -332,29 +361,41 @@ function parseInput(
   errors: string[],
 ): ModelManifestInput {
   const obj = requireRecord(value, path, errors);
+  const { minSize, channelsMin, channelsMax } = MODEL_MANIFEST_LIMITS.input;
   const width = asFiniteNumber(obj, "width", path, errors);
   const height = asFiniteNumber(obj, "height", path, errors);
   const channels = asFiniteNumber(obj, "channels", path, errors);
-  if (Number.isFinite(width) && (!Number.isInteger(width) || width < 8)) {
-    errors.push(`${path}.width: expected an integer >= 8`);
+  if (Number.isFinite(width) && (!Number.isInteger(width) || width < minSize)) {
+    errors.push(`${path}.width: expected an integer >= ${minSize}`);
   }
-  if (Number.isFinite(height) && (!Number.isInteger(height) || height < 8)) {
-    errors.push(`${path}.height: expected an integer >= 8`);
+  if (
+    Number.isFinite(height) && (!Number.isInteger(height) || height < minSize)
+  ) {
+    errors.push(`${path}.height: expected an integer >= ${minSize}`);
   }
   if (
     Number.isFinite(channels) &&
-    (!Number.isInteger(channels) || channels < 1 || channels > 4)
+    (!Number.isInteger(channels) || channels < channelsMin ||
+      channels > channelsMax)
   ) {
-    errors.push(`${path}.channels: expected an integer in 1..4`);
+    errors.push(
+      `${path}.channels: expected an integer in ${channelsMin}..${channelsMax}`,
+    );
   }
 
   const layout = asString(obj, "layout", path, errors);
-  if (layout && layout !== "nchw" && layout !== "nhwc") {
-    errors.push(`${path}.layout: expected "nchw" or "nhwc"`);
+  if (layout && !MODEL_INPUT_LAYOUTS.includes(layout as ModelInputLayout)) {
+    errors.push(
+      `${path}.layout: expected one of ${MODEL_INPUT_LAYOUTS.join(", ")}`,
+    );
   }
   const colorSpace = asString(obj, "color_space", path, errors);
-  if (colorSpace && colorSpace !== "rgb" && colorSpace !== "bgr") {
-    errors.push(`${path}.color_space: expected "rgb" or "bgr"`);
+  if (
+    colorSpace && !MODEL_COLOR_SPACES.includes(colorSpace as ModelColorSpace)
+  ) {
+    errors.push(
+      `${path}.color_space: expected one of ${MODEL_COLOR_SPACES.join(", ")}`,
+    );
   }
   const normalize = parseNormalize(
     obj.normalize,
@@ -372,11 +413,7 @@ function parseInput(
   };
 }
 
-const OUTPUT_FORMATS = new Set<string>([
-  "yolo-v8-attributes",
-  "yolo-v8-anchors",
-  "raw",
-]);
+const OUTPUT_FORMATS = new Set<string>(MODEL_OUTPUT_FORMATS);
 
 function parseOutput(
   value: unknown,
@@ -391,11 +428,15 @@ function parseOutput(
     );
   }
   const classes = asFiniteNumber(obj, "classes", path, errors);
+  const { classesMin, classesMax } = MODEL_MANIFEST_LIMITS.output;
   if (
     Number.isFinite(classes) &&
-    (!Number.isInteger(classes) || classes < 1 || classes > 256)
+    (!Number.isInteger(classes) || classes < classesMin ||
+      classes > classesMax)
   ) {
-    errors.push(`${path}.classes: expected an integer in 1..256`);
+    errors.push(
+      `${path}.classes: expected an integer in ${classesMin}..${classesMax}`,
+    );
   }
   const minConfidence = asFiniteNumber(obj, "min_confidence", path, errors);
   if (
@@ -424,11 +465,14 @@ function parseAudit(
 ): ModelManifestAudit {
   const obj = requireRecord(value, path, errors);
   const gateVersion = asFiniteNumber(obj, "gate_version", path, errors);
+  const { gateVersionMin } = MODEL_MANIFEST_LIMITS.audit;
   if (
     Number.isFinite(gateVersion) &&
-    (!Number.isInteger(gateVersion) || gateVersion < 1)
+    (!Number.isInteger(gateVersion) || gateVersion < gateVersionMin)
   ) {
-    errors.push(`${path}.gate_version: expected an integer >= 1`);
+    errors.push(
+      `${path}.gate_version: expected an integer >= ${gateVersionMin}`,
+    );
   }
   const precision = asFiniteNumber(obj, "holdout_precision", path, errors);
   const recall = asFiniteNumber(obj, "holdout_recall", path, errors);
@@ -460,11 +504,38 @@ function parseAudit(
 }
 
 /**
+ * The one task id the runtime implements.
+ *
+ * `video-analyzer/schemas/model_manifest.schema.json` is the authority:
+ * `properties.task.default` carries this value and `properties.task.pattern`
+ * carries the accepted forms.  `model_manifest_schema.test.ts` asserts the two
+ * stay equal, so the runtime constant and the published contract cannot drift
+ * the way `assist_marker` vs `assist-marker` did (D0).
+ */
+export const MODEL_MANIFEST_TASK_CANONICAL = "assist-marker";
+
+/**
+ * Accepted task ids, case-insensitive: the canonical task and the class name
+ * SpaceTB's Ultralytics export writes.  Anything else is refused.
+ */
+export const MODEL_MANIFEST_TASK_PATTERN = /^assist[-_]marker$/;
+
+/**
  * Normalise a manifest task id for comparison: the export names it after the
  * class (`assist_marker`), the runtime after the task (`assist-marker`).
  */
 export function normalizeModelTask(task: string): string {
   return task.trim().toLowerCase().replace(/[\s_]+/g, "-");
+}
+
+/** Alias of {@link normalizeModelTask}, named for what it produces. */
+export const canonicalModelTask = normalizeModelTask;
+
+/** True when the runtime has an implementation for this manifest task. */
+export function isSupportedModelTask(task: string): boolean {
+  // Normalise first, so the loader is as lenient as `expectedTask` is: the
+  // schema pins the canonical spelling, this accepts the already-exported ones.
+  return MODEL_MANIFEST_TASK_PATTERN.test(normalizeModelTask(task));
 }
 
 /**
@@ -497,6 +568,22 @@ export function parseModelManifest(raw: unknown): ModelManifest {
         errors.map((line) => `- ${line}`).join("\n")
       }`,
       { issues: errors },
+    );
+  }
+  // Structural validation passes, but this runtime only implements one task.
+  // Refusing here (not just in `expectedTask`) means a caller that forgets to
+  // pass `expectedTask` still cannot load another model's artifact.
+  if (!isSupportedModelTask(manifest.task)) {
+    throw new ModelManifestError(
+      "unsupported_model_contract",
+      `$.task: "${manifest.task}" is not a task this runtime implements ` +
+        `(expected "${MODEL_MANIFEST_TASK_CANONICAL}"; the exported class name ` +
+        `"assist_marker" is normalised, anything else is refused)`,
+      {
+        expected: MODEL_MANIFEST_TASK_CANONICAL,
+        actual: manifest.task,
+        issues: [`$.task: unsupported task "${manifest.task}"`],
+      },
     );
   }
   return manifest;
