@@ -72,11 +72,18 @@ Deno.test("boundary: overlay/companion pages are a visual boundary, not inferenc
       "video-analyzer/live_next/companion.html",
       "gui/src/App.tsx",
       "gui/src/style.css",
-      "verify/feature-map.json",
     ]
   ) {
     assertEquals(kindsFor(path), ["ui-review"], path);
   }
+});
+
+Deno.test("boundary: feature-map metadata is internal, not a visual boundary", () => {
+  assertEquals(kindsFor("verify/feature-map.json"), []);
+  assertEquals(
+    classifyFile("verify/feature-map.json").boundary,
+    "proven-internal",
+  );
 });
 
 Deno.test("boundary: release artifacts need release-audit", () => {

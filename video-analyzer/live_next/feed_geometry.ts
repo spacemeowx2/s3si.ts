@@ -2,10 +2,10 @@
  * Nominal 1920x1080 kill-feed geometry, in one module with no model or
  * `onnxruntime-node` import.
  *
- * Both the live camera composite (`camera.ts`) and the model-free
- * `live:trace` diagnostic (`live_trace.ts`) crop exactly this rectangle, so a
- * future calibration change cannot silently make the trace describe a
- * different region than the pipeline it is supposed to explain.
+ * The live camera composite (`camera.ts`) and the kill-feed OCR both crop this
+ * rectangle, so a future calibration change cannot silently make the feed
+ * reader describe a different region than the pipeline it is supposed to
+ * explain.
  */
 export type FeedCropBox = {
   x1: number;

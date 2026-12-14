@@ -194,14 +194,6 @@ deno run -A video-analyzer/live_next/objective_check.ts \
 ## Commands
 
 ```sh
-# 10-second per-frame kill-feed trace: no ONNX model, no OCR
-# columns: t, y1/y2/yc, x1/x2/textX1, sim, track, event
-# events:  appear / same / shift_up / reappear / vanish
-# `reappear` is the duplicate-count suspect: the same physical capsule was
-# re-counted after a gap. Use a 2-4 s window around the incident.
-deno task live:trace --video "recordings/2026-12-09 13-19-25.mkv" \
-  --range 294..297
-
 # offline replay, writes events and observations
 deno run --allow-read --allow-run --allow-write --allow-ffi \
   video-analyzer/live_next/run_file.ts \
@@ -333,22 +325,6 @@ normalises case and `-`/`_`, so an already-exported artifact that names the
 class (`assist_marker`) still loads, while any other task is refused with
 `unsupported_model_contract` — a manifest for another model can no longer be
 reused by accident.
-
-```sh
-# sign (only with a passing audit + complete report + finite smoke)
-deno task audit:train emit-manifest \
-  --audit artifacts/train-audit.json \
-  --report artifacts/eval-report.json \
-  --smoke artifacts/finite-smoke.json \
-  --onnx models/assist-yolo.onnx \
-  --model-id assist-yolo-v8 \
-  --input-width 960 --input-height 576 \
-  --classes 1 --min-confidence 0.45
-
-# verify the manifest and the exact ONNX bytes
-deno task audit:train verify-manifest \
-  --manifest models/assist-yolo.manifest.json
-```
 
 The two-stage gate (`two_stage_gate.ts`) runs the HUD state machine and
 `enemy_death_gate` on every frame (L1), and only runs the YOLO detector (L2)

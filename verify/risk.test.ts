@@ -99,7 +99,6 @@ Deno.test("Tier 2: one CSS line is always a UI change and never auto-merges", ()
       "video-analyzer/live_next/overlay.html",
       "video-analyzer/live_next/companion.html",
       "docs/landing.html",
-      "verify/feature-map.json",
     ]
   ) {
     const risk = classifyRisk(baseInput([file]));
@@ -107,6 +106,13 @@ Deno.test("Tier 2: one CSS line is always a UI change and never auto-merges", ()
     assertEquals(risk.autoMergeEligible, false, file);
     assertEquals(risk.touchesUi, true, file);
   }
+});
+
+Deno.test("Tier 2: FeatureMap metadata edit is Tier 2 but not a UI change", () => {
+  const risk = classifyRisk(baseInput(["verify/feature-map.json"]));
+  assertEquals(risk.tier, 2);
+  assertEquals(risk.autoMergeEligible, false);
+  assertEquals(risk.touchesUi, false);
 });
 
 Deno.test("Tier 2: UI change stays blocked even when every check and perf gate is green", () => {
@@ -185,7 +191,7 @@ Deno.test("UI classification is exact for UI, backend, and FeatureMap UI layers"
   assert(isUiFile("video-analyzer/live_next/overlay.html", FEATURE_MAP));
   assert(isUiFile("video-analyzer/live_next/companion.html", FEATURE_MAP));
   assert(isUiFile("video-analyzer/live_next/overlay-layout.ts", FEATURE_MAP));
-  assert(isUiFile("verify/feature-map.json", FEATURE_MAP));
+  assert(!isUiFile("verify/feature-map.json", FEATURE_MAP));
   assert(!isUiFile("video-analyzer/live_next/companion.test.ts", FEATURE_MAP));
   assert(
     !isUiFile("video-analyzer/live_next/overlay-layout.test.ts", FEATURE_MAP),

@@ -16,7 +16,7 @@
 const MACOS_CHECK = /macos-(?:latest|\d+)/i;
 
 const UI_FILE =
-  /(^gui\/|^verify\/feature-map\.json$|\.(?:html?|css|scss|sass|less|tsx|jsx|vue|svelte|astro)$)/i;
+  /(^gui\/|\.(?:html?|css|scss|sass|less|tsx|jsx|vue|svelte|astro)$)/i;
 const UI_EXEMPT =
   /(?:^gui\/(?:README|CHANGELOG)|^gui\/(?:docs?|\.github)\/|\.(?:test|spec)\.[cm]?[jt]sx?$)/i;
 const TEST_FILE =
@@ -34,7 +34,6 @@ const CORE_RISK_EXACT = new Set([
   "scripts/install-t3-workflows.ts",
   "scripts/pr-evidence-gate.ts",
   "scripts/r2-preview.ts",
-  "scripts/batch-review-hub.ts",
   "video-analyzer/live_next/pipeline.ts",
   "video-analyzer/live_next/server.ts",
   "gui/main.go",
@@ -57,7 +56,6 @@ export function isUiFile(path) {
   if (!norm) return false;
   if (isTestFile(norm)) return false;
 
-  if (norm === "verify/feature-map.json") return true;
   if (norm.startsWith("gui/")) {
     if (/^gui\/(?:README|CHANGELOG)/i.test(norm)) return false;
     if (/^gui\/(?:docs?|\.github)\//i.test(norm)) return false;
