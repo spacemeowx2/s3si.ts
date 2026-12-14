@@ -515,6 +515,15 @@ func (a *AppUI) loadHistory(id string) {
 		a.historyError.Set("")
 		return
 	}
+	// A view test may select a profile before a window exists. Starting the
+	// async read then races the temp folder's cleanup and can recreate a file
+	// after the test ends; the real window loads history from applyProfiles.
+	a.mu.Lock()
+	win := a.win
+	a.mu.Unlock()
+	if win == nil {
+		return
+	}
 	a.historyGen++
 	gen := a.historyGen
 	a.historyFor = id
