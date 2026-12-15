@@ -16,6 +16,7 @@ func (a *AppUI) dialogs() {
 	a.feedbackDialog()
 	a.experienceDialog()
 	a.diagnosticsDialog()
+	a.supportDialog()
 	a.battleDetailDialog()
 	a.paletteDialog()
 	a.shortcutsDialog()

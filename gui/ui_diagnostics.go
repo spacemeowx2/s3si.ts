@@ -94,6 +94,12 @@ func (a *AppUI) diagnosticsDialog() {
 								ui.Icon(iconTrash).Style(icon15)
 								ui.Text(T(a.lang, "logs.clear", nil))
 							})
+							ui.Button("").Label(T(a.lang, "support.button", nil)).Style(styleSmallGhost).OnClick(func() {
+								a.openSupport(p.ID)
+							}).Children(func() {
+								ui.Icon(iconUpload).Style(icon15)
+								ui.Text(T(a.lang, "support.button", nil))
+							})
 						})
 					})
 

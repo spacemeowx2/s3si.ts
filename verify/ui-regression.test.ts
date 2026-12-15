@@ -11,7 +11,12 @@
  * route/state).
  */
 import { assert, assertEquals } from "../dev_deps.ts";
-import { baselineMode } from "./ui-regression.ts";
+import { join } from "node:path";
+import {
+  baselineMode,
+  copyVerifySupport,
+  nativeBaselinePlan,
+} from "./ui-regression.ts";
 
 Deno.test("capture-only never skips an optional scenario", () => {
   assertEquals(
@@ -74,4 +79,103 @@ Deno.test("stable main scenarios are not marked optional", async () => {
       `${id} exists on origin/main and must not be optional`,
     );
   }
+  // Scenarios this repository adds must say so: the base checkout cannot
+  // render them, so they are captured without a diff until the next branch.
+  assertEquals(
+    byId.get("gui.support-logs-dialog")?.baseline,
+    "optional",
+    "gui.support-logs-dialog is new and must be optional",
+  );
+});
+
+Deno.test("a new native scenario is optional, a failed base capture is not", () => {
+  const nativeBase = { captureOnly: false, baseNativeUI: true };
+  // The PR adds a state origin/main has never rendered: capture it, do not
+  // fail the gate on the missing baseline.
+  assertEquals(
+    nativeBaselinePlan({
+      ...nativeBase,
+      hasBefore: false,
+      baseListsScenario: false,
+    }),
+    "new-scenario",
+  );
+  // origin/main lists the state, so its capture should have produced an image.
+  // A missing one means the baseline pass itself broke.
+  assertEquals(
+    nativeBaselinePlan({
+      ...nativeBase,
+      hasBefore: false,
+      baseListsScenario: true,
+    }),
+    "missing",
+  );
+  assertEquals(
+    nativeBaselinePlan({
+      ...nativeBase,
+      hasBefore: true,
+      baseListsScenario: true,
+    }),
+    "compare",
+  );
+  // A base ref from before the native UI migration has nothing to compare.
+  assertEquals(
+    nativeBaselinePlan({
+      captureOnly: false,
+      baseNativeUI: false,
+      hasBefore: false,
+      baseListsScenario: false,
+    }),
+    "no-native-ui",
+  );
+  assertEquals(
+    nativeBaselinePlan({
+      captureOnly: true,
+      baseNativeUI: true,
+      hasBefore: false,
+      baseListsScenario: true,
+    }),
+    "captured",
+  );
+});
+
+Deno.test("the base pass keeps its own feature map", async () => {
+  // The base checkout must render the scenarios its own code understands. If
+  // the PR's map is copied over it, every newly added scenario turns into an
+  // "unknown visual gate state" crash in the baseline pass.
+  const root = await Deno.makeTempDir();
+  const target = join(root, "pr");
+  const base = join(root, "base");
+  await Deno.mkdir(join(target, "verify"), { recursive: true });
+  await Deno.mkdir(join(base, "verify"), { recursive: true });
+  await Deno.writeTextFile(
+    join(target, "verify", "feature-map.json"),
+    JSON.stringify({ scenarios: ["gui.support-logs-dialog"] }),
+  );
+  await Deno.writeTextFile(
+    join(base, "verify", "feature-map.json"),
+    JSON.stringify({ scenarios: ["gui.live-window"] }),
+  );
+  await Deno.writeTextFile(join(target, "verify", "cli.ts"), "// harness");
+  await copyVerifySupport(target, base);
+  assertEquals(
+    JSON.parse(
+      await Deno.readTextFile(join(base, "verify", "feature-map.json")),
+    ).scenarios,
+    ["gui.live-window"],
+  );
+  assertEquals(
+    await Deno.readTextFile(join(base, "verify", "cli.ts")),
+    "// harness",
+  );
+  // A ref without a map at all still gets the current one.
+  await Deno.remove(join(base, "verify", "feature-map.json"));
+  await copyVerifySupport(target, base);
+  assertEquals(
+    JSON.parse(
+      await Deno.readTextFile(join(base, "verify", "feature-map.json")),
+    ).scenarios,
+    ["gui.support-logs-dialog"],
+  );
+  await Deno.remove(root, { recursive: true });
 });

@@ -851,6 +851,36 @@ export function baselineMode(
   return scenario.baseline === "optional" ? "new-optional" : "missing";
 }
 
+export type NativeBaselinePlan =
+  | "captured"
+  | "compare"
+  | "new-scenario"
+  | "no-native-ui"
+  | "missing";
+
+/**
+ * Decide what a native scenario's baseline means.
+ *
+ * Native screenshots come from `TestNativeVisualGate` running in the *base*
+ * checkout, so the base ref can only have an image for a state its own code
+ * knows.  The base checkout keeps its own FeatureMap for exactly that reason:
+ * a scenario this branch adds is a new optional capture, while a scenario the
+ * base map *does* list but did not render means the baseline pass itself
+ * failed and must stay red instead of silently passing.
+ */
+export function nativeBaselinePlan(opts: {
+  hasBefore: boolean;
+  captureOnly: boolean;
+  baseNativeUI: boolean;
+  baseListsScenario: boolean;
+}): NativeBaselinePlan {
+  if (opts.captureOnly) return "captured";
+  if (opts.hasBefore) return "compare";
+  if (!opts.baseNativeUI) return "no-native-ui";
+  if (opts.baseListsScenario) return "missing";
+  return "new-scenario";
+}
+
 async function compareOrRecord(
   page: CdpPage,
   scenario: VisualScenario,
@@ -1155,7 +1185,32 @@ async function captureScenario(
   }
 }
 
-async function copyVerifySupport(
+/**
+ * Capture a scenario, retrying once when the capture itself failed (CDP launch,
+ * websocket fixture or `waitFor` timeout). A *visual* difference is never
+ * retried: that is the gate doing its job. The baseline pass used to fail the
+ * whole gate when the first browser scenario flaked after a cold `go test`.
+ */
+async function captureScenarioWithRetry(
+  scenario: VisualScenario,
+  opts: Parameters<typeof captureScenario>[1],
+): Promise<UiScenarioResult> {
+  const first = await captureScenario(scenario, opts);
+  if (first.status !== "fail" || !first.details.startsWith("Capture failed")) {
+    return first;
+  }
+  return await captureScenario(scenario, opts);
+}
+
+/**
+ * Copy the current harness code into the base-ref worktree so both passes run
+ * the same rules, but keep the base checkout's own `feature-map.json`: the map
+ * is data about *that* UI. Overwriting it made the base pass render scenarios
+ * its code has never heard of, so a PR that adds a scenario (for example the
+ * send-logs dialog) crashed the baseline capture instead of producing a
+ * `new-optional` screenshot.
+ */
+export async function copyVerifySupport(
   targetDir: string,
   workDir: string,
 ): Promise<void> {
@@ -1163,12 +1218,41 @@ async function copyVerifySupport(
   const destDir = join(workDir, "verify");
   await Deno.mkdir(destDir, { recursive: true });
   for await (const entry of Deno.readDir(sourceDir)) {
-    if (entry.isFile && /\.(?:ts|json|js)$/.test(entry.name)) {
-      await Deno.copyFile(
-        join(sourceDir, entry.name),
-        join(destDir, entry.name),
-      );
+    if (!entry.isFile || !/\.(?:ts|json|js)$/.test(entry.name)) continue;
+    if (entry.name === "feature-map.json") {
+      // The base checkout already has its own map; only fill in a missing one
+      // (a ref that predates the FeatureMap, where nothing else would run).
+      if (await fileExists(join(destDir, entry.name))) continue;
     }
+    await Deno.copyFile(
+      join(sourceDir, entry.name),
+      join(destDir, entry.name),
+    );
+  }
+}
+
+/** What the `origin/main` capture pass could see. */
+export interface BaseCapture {
+  /** Screenshot dir with `<id>.png` baselines, or null when no base ran. */
+  screenshots: string | null;
+  /** Whether the base checkout has the native Go UI at all. */
+  nativeUI: boolean;
+  /** Scenario ids the base checkout's own FeatureMap lists. */
+  scenarioIds: Set<string>;
+}
+
+async function readBaseScenarioIds(workDir: string): Promise<Set<string>> {
+  try {
+    const raw = JSON.parse(
+      await Deno.readTextFile(join(workDir, "verify", "feature-map.json")),
+    ) as { visualGate?: { scenarios?: Array<{ id?: string }> } };
+    return new Set(
+      (raw.visualGate?.scenarios ?? [])
+        .map((scenario) => scenario.id)
+        .filter((id): id is string => typeof id === "string"),
+    );
+  } catch {
+    return new Set();
   }
 }
 
@@ -1180,9 +1264,14 @@ async function captureBaseRef(
   targetDir: string,
   outDir: string,
   baseRef: string,
-): Promise<string | null> {
+): Promise<BaseCapture> {
+  const unchanged: BaseCapture = {
+    screenshots: null,
+    nativeUI: false,
+    scenarioIds: new Set(),
+  };
   const resolved = await runCmd("git", ["rev-parse", baseRef], targetDir);
-  if (!resolved.ok) return null;
+  if (!resolved.ok) return unchanged;
   const workDir = join(targetDir, "artifacts", "ui-baseline-worktree");
   await runCmd("git", ["worktree", "remove", "--force", workDir], targetDir);
   const add = await runCmd(
@@ -1193,7 +1282,15 @@ async function captureBaseRef(
   if (!add.ok) {
     throw new Error(`git worktree add failed: ${add.stderr.slice(-800)}`);
   }
+  const base: BaseCapture = {
+    screenshots: null,
+    nativeUI: await hasNativeGui(workDir),
+    scenarioIds: new Set(),
+  };
   try {
+    // Read the base checkout's own map *before* the harness copy fills in a
+    // missing one: the ids it lists are the states its own code renders.
+    base.scenarioIds = await readBaseScenarioIds(workDir);
     await copyVerifySupport(targetDir, workDir);
     const baseOut = join(outDir, "base");
     await Deno.remove(baseOut, { recursive: true }).catch(() => undefined);
@@ -1227,7 +1324,8 @@ async function captureBaseRef(
         );
       }
     }
-    return screenshotsDir;
+    base.screenshots = screenshotsDir;
+    return base;
   } finally {
     await runCmd("git", ["worktree", "remove", "--force", workDir], targetDir);
   }
@@ -1337,13 +1435,18 @@ export async function runUiRegression(
   const baseRef = options.baseRef ?? "origin/main";
 
   let beforeSourceDir: string | undefined;
+  let baseNativeUI = false;
+  let baseScenarioIds = new Set<string>();
   if (!captureOnly && !options.noBase) {
     try {
-      beforeSourceDir = await captureBaseRef(
+      const base = await captureBaseRef(
         targetDir,
         outDir,
         options.baseRef ?? "origin/main",
-      ) ?? undefined;
+      );
+      beforeSourceDir = base.screenshots ?? undefined;
+      baseNativeUI = base.nativeUI;
+      baseScenarioIds = base.scenarioIds;
     } catch (err) {
       console.error(
         `warning: ${err instanceof Error ? err.message : String(err)}`,
@@ -1430,16 +1533,67 @@ export async function runUiRegression(
         const beforePath = beforeSourceDir
           ? join(beforeSourceDir, `${scenario.id}.png`)
           : undefined;
-        if (captureOnly || !beforePath || !(await fileExists(beforePath))) {
+        const hasBefore = beforePath != null &&
+          await fileExists(beforePath);
+        const plan = nativeBaselinePlan({
+          hasBefore,
+          captureOnly,
+          baseNativeUI,
+          baseListsScenario: baseScenarioIds.has(scenario.id),
+        });
+        if (plan === "captured") {
           scenarios.push({
             id: scenario.id,
             title: scenario.title,
             featureId: scenario.featureId,
             status: "pass",
             durationMs: 0,
-            details: captureOnly
-              ? "Captured a native UI screenshot for the baseline."
-              : `Native UI screenshot captured; ${baseRef} has no native UI to compare with.`,
+            details: "Captured a native UI screenshot for the baseline.",
+            afterPath,
+            threshold: gate.threshold,
+            caption: scenario.caption,
+          });
+          continue;
+        }
+        if (plan === "new-scenario") {
+          scenarios.push({
+            id: scenario.id,
+            title: scenario.title,
+            featureId: scenario.featureId,
+            status: "pass",
+            durationMs: 0,
+            details:
+              `New native UI scenario captured; ${baseRef} predates it and has no baseline yet.`,
+            afterPath,
+            threshold: gate.threshold,
+            caption: scenario.caption,
+          });
+          continue;
+        }
+        if (plan === "no-native-ui") {
+          scenarios.push({
+            id: scenario.id,
+            title: scenario.title,
+            featureId: scenario.featureId,
+            status: "pass",
+            durationMs: 0,
+            details:
+              `Native UI screenshot captured; ${baseRef} has no native UI to compare with.`,
+            afterPath,
+            threshold: gate.threshold,
+            caption: scenario.caption,
+          });
+          continue;
+        }
+        if (plan === "missing") {
+          scenarios.push({
+            id: scenario.id,
+            title: scenario.title,
+            featureId: scenario.featureId,
+            status: "fail",
+            durationMs: 0,
+            details:
+              `${baseRef} lists ${scenario.id} but the baseline capture produced no screenshot for it.`,
             afterPath,
             threshold: gate.threshold,
             caption: scenario.caption,
@@ -1540,7 +1694,7 @@ export async function runUiRegression(
         continue;
       }
       scenarios.push(
-        await captureScenario(scenario, {
+        await captureScenarioWithRetry(scenario, {
           targetDir,
           outDir,
           beforeSourcePath: beforeSourceDir

@@ -863,5 +863,18 @@
   "live.recent.aligned": "照合済み",
   "live.recent.recognizedMatch": "認識した対戦",
   "live.recent.manage": "設定",
-  "quickSetup.step2NotNeeded": "ローカルファイル出力のみのため、API Key は不要です"
+  "quickSetup.step2NotNeeded": "ローカルファイル出力のみのため、API Key は不要です",
+  "support.button": "ログを送信",
+  "support.title": "開発者にログを送る",
+  "support.subtitle": "問題が起きたときは直近の実行ログを送ってください。原因の特定に使います。",
+  "support.privacy": "送信するのはバージョン、OS 情報、キャプチャ設定、直近のログです。アカウント、Cookie、ニックネーム、ゲーム画面は送信しません。",
+  "support.note": "メモ（任意）",
+  "support.notePlaceholder": "例：起動時にデバイス obs が見つからないと表示される",
+  "support.submit": "ログを送信",
+  "support.sending": "送信中…",
+  "support.sent": "ログを送信しました。ありがとうございます！",
+  "support.reportIdLabel": "レポート ID",
+  "support.copyId": "ID をコピー",
+  "support.copied": "ID をコピーしました",
+  "support.hintAfter": "この ID を教えていただければ、今回アップロードされた {{lines}} 行のログを確認できます。"
 }
