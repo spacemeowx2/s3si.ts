@@ -1,7 +1,6 @@
 import { assertEquals } from "../../dev_deps.ts";
 import type { CardFingerprint } from "./feed_cards.ts";
 import {
-  CARD_RELEASE_SECONDS,
   type FeedObservation,
   KillFeedCounter,
   type PhysicalCard,
@@ -72,24 +71,73 @@ Deno.test("young-track hold refreshes lastT and converges settled slide-in capsu
   assertEquals(counter.events[0].t, 716.3);
 });
 
-Deno.test("slide-in fingerprint drift past 3.5 s stays one kill and still allows real 4.6 s replacement", () => {
+function blendFingerprints(
+  a: CardFingerprint,
+  b: CardFingerprint,
+  weightB: number,
+): CardFingerprint {
+  const patch = new Float32Array(a.patch.length);
+  const weightA = 1 - weightB;
+  for (let i = 0; i < patch.length; i++) {
+    patch[i] = a.patch[i] * weightA + b.patch[i] * weightB;
+  }
+  return { patch };
+}
+
+Deno.test("anchorFingerprint survives gradual box drift past 3.5 s and still allows real replacement", () => {
   const counter = new KillFeedCounter();
+  const settled = makeFingerprint("yufuin-settled");
+  const drifted = makeFingerprint("yufuin-drifted");
+  // Two intermediate steps keep frame-to-frame NCC >= 0.8 so `track.fingerprint`
+  // drifts away from `settled` onto `drifted`, while `anchorFingerprint` keeps `settled`.
+  const mid1 = blendFingerprints(settled, drifted, 0.35);
+  const mid2 = blendFingerprints(settled, drifted, 0.65);
 
   // M4 `789.2->793.6 ゆうふいん` pattern:
-  // First frame is slide-in (y=216); subsequent frames settle at y=225.5 with
-  // a different fingerprint and live for the full ~4.5 s toast lifetime.
+  for (let i = 0; i <= 34; i++) {
+    const t = 789.2 + i * 0.1; // 789.2 .. 792.6
+    counter.update(
+      [{ y: 225, fingerprint: settled }],
+      [killRow("う", 225)],
+      [],
+      t,
+      1,
+    );
+  }
+  assertEquals(counter.events.length, 1);
+
+  // Gradual box drift through y=216 around t=792.7..793.4 (past age 3.5 s).
   counter.update(
-    [card(216, "yufuin-slidein")],
-    [killRow("ゆうふいん", 216)],
+    [{ y: 221, fingerprint: mid1 }],
+    [killRow("うふん", 221)],
     [],
-    789.2,
+    792.7,
     1,
   );
-  for (let i = 1; i <= 45; i++) {
-    const t = 789.2 + i * 0.1; // runs through 793.7 (age 4.5 s, past 3.5 s split threshold)
+  counter.update(
+    [{ y: 218, fingerprint: mid2 }],
+    [killRow("うふん", 218)],
+    [],
+    792.8,
+    1,
+  );
+  for (let i = 0; i < 6; i++) {
     counter.update(
-      [card(225.5, "yufuin-settled")],
-      [killRow("ゆうふいん", 225.5)],
+      [{ y: 216, fingerprint: drifted }],
+      [killRow("うふん", 216)],
+      [],
+      792.9 + i * 0.1,
+      1,
+    );
+  }
+
+  // Snaps back to the original settled patch at age 4.3..4.8 s (> 3.5 s):
+  // without `anchorFingerprint`, this would trigger an in-place SPLIT duplicate.
+  for (let i = 0; i < 6; i++) {
+    const t = 793.5 + i * 0.1;
+    counter.update(
+      [{ y: 226, fingerprint: settled }],
+      [killRow("ゆうふいん", 226)],
       [],
       t,
       1,
@@ -102,7 +150,7 @@ Deno.test("slide-in fingerprint drift past 3.5 s stays one kill and still allows
 
   // Now the old toast genuinely expires and a new kill replaces the slot in-place.
   for (let i = 0; i < 6; i++) {
-    const t = 793.8 + i * 0.1;
+    const t = 794.2 + i * 0.1;
     counter.update(
       [card(225.5, "next-victim")],
       [killRow("次の敵", 225.5)],
@@ -117,6 +165,31 @@ Deno.test("slide-in fingerprint drift past 3.5 s stays one kill and still allows
     counter.events.map((event) => event.victim),
     ["ゆうふいん", "次の敵"],
   );
+});
+
+Deno.test("young-track jitter never corrupts settled fingerprint across a later re-acquire gap (en1 282.6->286.2)", () => {
+  const counter = new KillFeedCounter();
+
+  // Confirmed toast at y=224.5.
+  counter.update([card(224.5, "wata")], [killRow("た", 225)], [], 282.6, 1);
+  counter.update([card(225, "wata")], [killRow("た", 225)], [], 282.7, 1);
+  assertEquals(counter.events.length, 1);
+
+  // Two frames of vertical jitter at y=214 while young must be held WITHOUT
+  // overwriting the settled fingerprint or y anchor.
+  counter.update([card(214, "wata-jitter")], [], [], 283.2, 1);
+  counter.update([card(214, "wata-jitter")], [], [], 283.3, 1);
+
+  // Detector misses cards for 2.9 s (rows only on upper slot), then the exact
+  // same `wata` capsule reappears at y=225.5.
+  for (let i = 0; i < 20; i++) {
+    counter.update([], [killRow("upper", 162)], [], 283.5 + i * 0.1, 1);
+  }
+  counter.update([card(225.5, "wata")], [killRow("わ", 226)], [], 286.2, 1);
+  counter.update([card(225.5, "wata")], [killRow("わた", 226)], [], 286.3, 1);
+
+  assertEquals(counter.events.length, 1);
+  assertEquals(counter.events[0].t, 282.6);
 });
 
 Deno.test("young track survives > 0.75 s of frame-to-frame fingerprint jitter without duplicating", () => {
@@ -138,11 +211,11 @@ Deno.test("young track survives > 0.75 s of frame-to-frame fingerprint jitter wi
       1,
     );
   }
-  // Then stabilizes onto a settled patch through 4.5 s.
+  // Then stabilizes back onto its settled patch through 4.5 s.
   for (let i = 0; i < 30; i++) {
     const t = 1474.2 + i * 0.1;
     counter.update(
-      [card(225, "chi-settled")],
+      [card(225, "chi-init")],
       [killRow("chi", 225)],
       [],
       t,
@@ -261,23 +334,29 @@ Deno.test("a recent 1-frame unconfirmed singleton cannot block topTaken for a co
   );
 });
 
-Deno.test("unconfirmed singleton expires after CARD_RELEASE_SECONDS instead of 4.5 s", () => {
+Deno.test("singleton track re-acquires the same capsule after a 2.3 s occlusion gap (jp3 48.8->51.1)", () => {
   const counter = new KillFeedCounter();
 
-  // Single detection at t=1.0, then absent past CARD_RELEASE_SECONDS (0.75 s).
-  counter.update([card(225, "blip")], [killRow("blip", 225)], [], 1.0, 1);
+  // Single detection at t=48.8, then detector misses frames for 2.3 s.
+  counter.update([card(225.5, "jp3-kill")], [], [], 48.8, 1);
   assertEquals(counter.events.length, 0);
 
-  // Even if the exact same capsule appears 1.0 s later (> 0.75 s, < 4.5 s),
-  // the unconfirmed singleton was pruned so this single frame must NOT confirm it.
+  for (let i = 1; i <= 22; i++) {
+    counter.update([], [], [], 48.8 + i * 0.1, 1);
+  }
+
+  // Same physical capsule returns at 51.1 with kill OCR row: must re-acquire
+  // and emit the real kill instead of being dropped.
   counter.update(
-    [card(225, "blip")],
-    [killRow("blip", 225)],
+    [card(224, "jp3-kill")],
+    [killRow("ん~まアウッ", 224)],
     [],
-    1.0 + CARD_RELEASE_SECONDS + 0.25,
+    51.1,
     1,
   );
-  assertEquals(counter.events.length, 0);
+  assertEquals(counter.events.length, 1);
+  assertEquals(counter.events[0].t, 48.8);
+  assertEquals(counter.events[0].victim, "ん~まアウッ");
 });
 
 Deno.test("unobservable gap does not keep an unconfirmed singleton alive into a later shift", () => {
