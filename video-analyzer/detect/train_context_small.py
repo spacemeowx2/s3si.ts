@@ -31,6 +31,25 @@ Two details matter for the offset head to work at all (both measured):
 Frames are preloaded into RAM once (~0.9 GB for train+val), which cuts an epoch
 from ~1.5 min of disk reads to ~5 s end-to-end on an RTX 4060.
 
+Augmentation (2026-12-15, after the dirty-label / GAP audit):
+a full-hue rotation (±128) so every team colour pair is reachable, a *moderate*
+translucent in-game notification banner pass (p=0.25, at most 2 small banners,
+so it cannot imitate a full menu screen), and a map-over-gameplay alpha blend
+(p=0.25, alpha 0.6-0.95) for the 0.2-0.8 s X-map fade-in/out that the 1 fps
+interval labels never sampled.  The blend keeps the `map_open` label and only
+uses hud frames as backdrop.
+
+Spatial ROI fusion (2026-12-15): 512x288 stride-32 GAP throws away the spatial
+evidence needed to separate `map_open + death banner` from `hud + death banner`.
+The classifier concatenates GAP(feat_map) (576) with average-pooled features
+from four fixed semantic ROIs on the stride-16 tap ([B,48,18,32] projected to
+24 ch): centre map floorplan, bottom-centre map pill, top-right enemy loadout
+panel, and peripheral/bottom-left death context (96 dims).  A training-only
+auxiliary map-presence head (BCE, weight 0.2) regularises the ROI vector and is
+omitted from ``forward()`` so the exported ONNX still has exactly two outputs
+(``logits``, ``offset``).  ``WeightedRandomSampler`` caps the stream source's
+sampled step share so clean non-overlay recordings keep >= 65% of steps.
+
     python train_context_small.py --epochs 45 --batch 32
 
 Writes ``models/context_mnv3s_512.pt`` and ``models/context_small_train.json``.
@@ -61,6 +80,8 @@ OFFSET_SCALE = (80.0, 60.0)  # nominal px, also the tanh bound
 MEAN = np.array([0.485, 0.456, 0.406], np.float32)
 STD = np.array([0.229, 0.224, 0.225], np.float32)
 PIXEL_PER_NOMINAL = SIZE[0] / NOMINAL[0]  # 512/1920 == 288/1080
+# Death-screen blur probability; overridden by --death-blur-prob.
+DEATH_BLUR_PROB = 0.0
 
 
 def seed_all(seed: int) -> None:
@@ -159,10 +180,56 @@ def _crop(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     return img[y:y + ch, x:x + cw]
 
 
+def _banner(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Random translucent in-game notification / death banner (capped size).
+
+    Measured on BV1jVCSzfENg: the X-map plus the death/Wipeout banner and the
+    enlarged team-status/loadout cards is called `hud` at 0.95, while the same
+    map without a banner is correct.  The banner card is a dark block, so
+    training must see it over every class and never learn "dark block = hud".
+    Banners are capped to at most 2 small strips so an augmentation can never
+    mimic a full-screen menu overlay.
+    """
+    h, w = img.shape[:2]
+    out = img
+    for _ in range(int(rng.integers(1, 3))):  # 1..2 banners
+        bw = int(rng.uniform(0.10, 0.45) * w)
+        bh = int(rng.uniform(0.04, 0.17) * h)
+        x = int(rng.integers(0, max(1, w - bw)))
+        # Bias to the top third / sides where killfeed and status cards live.
+        y = int(rng.integers(0, max(1, int(h * 0.55))))
+        if rng.random() < 0.5:
+            y = int(rng.integers(max(0, h - bh - int(h * 0.25)), max(1, h - bh)))
+        colour = np.array([int(rng.integers(0, 235)) for _ in range(3)], np.uint8)
+        patch = np.full((bh, bw, 3), colour, np.uint8)
+        alpha = float(rng.uniform(0.35, 0.85))
+        roi = out[y:y + bh, x:x + bw]
+        out = out.copy()
+        out[y:y + bh, x:x + bw] = cv2.addWeighted(roi, 1.0 - alpha, patch, alpha, 0)
+    return out
+
+
+def _death_blur(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    """Death-screen blur + darkening, applied to every class.
+
+    The reported miss is 'X-map + death card': the death overlay blurs and dims
+    whatever is behind it.  Applied to one class only it would become a class cue,
+    so it runs on all of them and the model has to read the blurred background
+    (map floor plan vs arena).  Measured: with the blur on, the 129.8-131.5 s
+    frames went to hud 0.90-0.94 (worse), so the default is off and the run that
+    needs it passes --death-blur-prob explicitly.
+    """
+    out = cv2.GaussianBlur(img, (0, 0), float(rng.uniform(1.5, 4.5)))
+    scale = float(rng.uniform(0.55, 0.85))
+    return np.clip(out.astype(np.float32) * scale, 0, 255).astype(np.uint8)
+
+
 def _photo_finish(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+    # ±128 on OpenCV's 0..179 hue wheel is a full rotation with wraparound, so
+    # every team colour pair (not only blue/orange) is reachable per sample.
     if rng.random() < 0.9:
-        img = _hue(img, int(rng.integers(-90, 91)), rng.uniform(0.65, 1.35),
-                   rng.uniform(0.75, 1.25))
+        img = _hue(img, int(rng.integers(-128, 129)), rng.uniform(0.55, 1.45),
+                   rng.uniform(0.72, 1.28))
     if rng.random() < 0.35:
         sigma = rng.uniform(0.3, 1.4)
         img = cv2.GaussianBlur(img, (0, 0), sigma)
@@ -170,6 +237,10 @@ def _photo_finish(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
         noise = np.empty(img.shape, np.float32)
         cv2.randn(noise, 0.0, rng.uniform(2.0, 9.0))
         img = np.clip(img.astype(np.float32) + noise, 0, 255).astype(np.uint8)
+    if rng.random() < 0.25:
+        img = _banner(img, rng)
+    if rng.random() < DEATH_BLUR_PROB:
+        img = _death_blur(img, rng)
     return img
 
 
@@ -180,6 +251,25 @@ def augment(img: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     img = _layout(img, rng)
     img = cv2.resize(img, SIZE, interpolation=cv2.INTER_AREA)
     return _photo_finish(img, rng)
+
+
+def map_fade_augment(img: np.ndarray, backdrop: np.ndarray,
+                     rng: np.random.Generator) -> np.ndarray:
+    """Semi-transparent map over gameplay (the 0.2..0.8 s X-map fade-in/out).
+
+    The labelled dataset only samples whole seconds, so fade frames were neither
+    train nor val.  On BV1jVCSzfENg 23/64 confident misses sit on a fading map.
+    The map stays `map_open` while it is visible, so alpha-blending a map frame
+    onto a battle frame keeps the map_open label and teaches the fade directly.
+    Geometry aug runs after the blend so both layers share one warp.
+    """
+    alpha = float(rng.uniform(0.6, 0.95))
+    blended = cv2.addWeighted(img, alpha, backdrop, 1.0 - alpha, 0.0)
+    blended = _crop(blended, rng)
+    blended = _letterbox(blended, rng)
+    blended = _layout(blended, rng)
+    blended = cv2.resize(blended, SIZE, interpolation=cv2.INTER_AREA)
+    return _photo_finish(blended, rng)
 
 
 def translate_augment(img: np.ndarray, rng: np.random.Generator,
@@ -242,12 +332,16 @@ class ContextOffsetData(Dataset):
     def __init__(self, rows: list[dict], train: bool,
                  offsets: dict[str, dict], seed: int = 0,
                  translate_prob: float = 0.5,
-                 targets: dict[str, tuple[float, float]] | None = None) -> None:
+                 targets: dict[str, tuple[float, float]] | None = None,
+                 map_fade_prob: float = 0.25,
+                 clean_prob: float = 0.35) -> None:
         self.rows = rows
         self.train = train
         self.offsets = offsets
         self.seed = seed
         self.translate_prob = translate_prob
+        self.map_fade_prob = map_fade_prob
+        self.clean_prob = clean_prob
         if targets is None:
             targets = {rid: (o["dx"], o["dy"]) for rid, o in offsets.items()}
         self.targets = targets
@@ -261,6 +355,9 @@ class ContextOffsetData(Dataset):
             img = np.ascontiguousarray(img)
             img.setflags(write=False)
             self.frames.append(img)
+        # Pools for the map-fade augmentation: a map frame blended over a battle
+        # frame must keep `map_open`, so only hud frames are used as backdrops.
+        self.hud_idx = [i for i, r in enumerate(rows) if r["cls"] == "hud"]
         cache_mb = sum(f.nbytes for f in self.frames) / 1e6
         print(f"  preloaded {len(self.frames)} frames "
               f"({cache_mb:.0f} MB BGR cache)")
@@ -287,6 +384,19 @@ class ContextOffsetData(Dataset):
                 img, tx, ty = translate_augment(img, rng)
                 off = np.array([target[0] + tx, target[1] + ty], np.float32)
                 valid = 1.0
+            elif rng.random() < self.clean_prob:
+                # Keep an un-warped view in the training distribution: always
+                # applying crop/letterbox/layout made subtle hard-status forms
+                # (X-map death status bar) fit only their augmented versions and
+                # collapse back to hud on clean frames.
+                if rng.random() < 0.5:
+                    img = img.copy()
+                else:
+                    img = _photo_finish(img.copy(), rng)
+            elif (row["cls"] == "map_open" and self.hud_idx
+                  and rng.random() < self.map_fade_prob):
+                j = self.hud_idx[int(rng.integers(0, len(self.hud_idx)))]
+                img = map_fade_augment(img, self.frames[j], rng)
             else:
                 img = augment(img, rng)
 
@@ -323,6 +433,22 @@ TAP8_SPLIT = 4             # features[:4] -> 24 ch at stride 8
 TAP8_CH = 24
 TAP8_R0, TAP8_R1 = 0, 5    # nominal y 0..150
 TAP8_C0, TAP8_C1 = 16, 48  # nominal x 480..1440
+# Spatial ROI fusion on the stride-16 tap [B, 48, 18, 32] (rows 0..17, cols 0..31):
+#   1. core centre map overview  (r2:16, c7:25)
+#   2. bottom-centre map pill   (r15:18, c13:19)
+#   3. top-right enemy loadout  (r0:6, c25:32)
+#   4. peripheral / bottom-left (r10:18, c5:13)
+# Coordinates are measured on the 512x288 input / stride-16 grid.
+ROI_BOXES = (
+    (2, 16, 7, 25),
+    (15, 18, 13, 19),
+    (0, 6, 25, 32),
+    (10, 18, 5, 13),
+)
+ROI_CH = 24
+ROI_DIM = len(ROI_BOXES) * ROI_CH  # 96
+GAP_DIM = 576                     # MobileNetV3-Small final channels
+FUSED_DIM = GAP_DIM + ROI_DIM     # 672
 # The pure-translation augmentation fills at most 48 nominal px (~13 input px)
 # at each side with a replicated strip.  That strip is a cheating cue: the head
 # learns "strip width = shift" and then has no idea what to do on real frames,
@@ -331,22 +457,27 @@ TAP8_C0, TAP8_C1 = 16, 48  # nominal x 480..1440
 # far inside the frame, so it never sees the strip at all.
 EDGE_COLS = 1
 TAP_GEOMETRY = {
-    "8": dict(split=TAP8_SPLIT, ch=TAP8_CH, band=(TAP8_R0, TAP8_R1, TAP8_C0, TAP8_C1)),
-    "16": dict(split=TAP16_SPLIT, ch=TAP16_CH,
+    "8": dict(ch=TAP8_CH, band=(TAP8_R0, TAP8_R1, TAP8_C0, TAP8_C1)),
+    "16": dict(ch=TAP16_CH,
                band=(0, TAP16_ROWS, EDGE_COLS, TAP16_COLS - EDGE_COLS)),
-    "32": dict(split=None, ch=576,
+    "32": dict(ch=GAP_DIM,
                band=(0, BAND_ROWS, EDGE_COLS, FEAT_COLS - EDGE_COLS)),
 }
 
 
 class MultiTaskMobileNetV3Small(nn.Module):
-    """MobileNetV3-Small with a 6-way head and a bounded offset head.
+    """MobileNetV3-Small + spatial ROI fusion, 6-way head and bounded offset.
 
-    The context head is translation invariant (global average pool), as a
-    screen-type classifier should be.  The offset head is the opposite: it
-    consumes a *spatial* feature map cropped to the HUD icon window so the
-    (x, y) position of the icons is preserved, projects it with a 1x1
-    bottleneck and regresses the translation with a small MLP.
+    The classifier concatenates the global average-pooled stride-32 feature
+    (576) with average-pooled features from four fixed semantic ROIs on the
+    stride-16 tap (4 x 24 = 96), so spatial evidence (map floorplan vs 3D arena,
+    map pill, enemy loadout panel, death context) directly feeds the exported
+    ``logits``.  The offset head consumes the stride-8 spatial map cropped to
+    the HUD icon window, as before.
+
+    A training-only auxiliary binary map-presence head on the ROI vector is
+    exposed through ``forward_train``; ``forward`` returns exactly
+    ``(logits, offset)`` so the ONNX output contract is unchanged.
     """
 
     def __init__(self, num_classes: int = len(CLASSES),
@@ -359,13 +490,36 @@ class MultiTaskMobileNetV3Small(nn.Module):
         weights = MobileNet_V3_Small_Weights.DEFAULT if pretrained else None
         base = mobilenet_v3_small(weights=weights)
         blocks = list(base.features)
-        split = geom["split"] if geom["split"] is not None else len(blocks)
-        self.slice_blocks = nn.Sequential(*blocks[:split])
-        self.deep_blocks = nn.Sequential(*blocks[split:])
+        self.slice_blocks = nn.Sequential(*blocks[:TAP8_SPLIT])            # stride 8
+        self.mid_blocks = nn.Sequential(*blocks[TAP8_SPLIT:TAP16_SPLIT])   # stride 16
+        self.deep_blocks = nn.Sequential(*blocks[TAP16_SPLIT:])            # stride 32
         self.avgpool = base.avgpool
-        self.classifier = base.classifier
-        feat = self.classifier[0].in_features  # 576
-        self.classifier[3] = nn.Linear(self.classifier[3].in_features, num_classes)
+        old_cls = base.classifier
+        hidden = int(old_cls[0].out_features)  # 1024
+        self.classifier = nn.Sequential(
+            nn.Linear(FUSED_DIM, hidden),
+            nn.Hardswish(),
+            nn.Dropout(0.2),
+            nn.Linear(hidden, num_classes),
+        )
+        # Transfer the pretrained 576->1024 weights into the first 576 columns;
+        # the 96 ROI columns start small and learn from the ROI branch.
+        pretrained_w = old_cls[0].weight.detach().clone()
+        with torch.no_grad():
+            self.classifier[0].weight.zero_()
+            self.classifier[0].weight[:, :GAP_DIM] = pretrained_w[:, :GAP_DIM]
+            nn.init.normal_(self.classifier[0].weight[:, GAP_DIM:], 0.0, 0.02)
+            if old_cls[0].bias is not None:
+                self.classifier[0].bias.copy_(old_cls[0].bias)
+        self.roi_proj = nn.Sequential(
+            nn.Conv2d(TAP16_CH, ROI_CH, kernel_size=1),
+            nn.Hardswish(),
+        )
+        self.map_aux_head = nn.Sequential(
+            nn.Linear(ROI_DIM, 32),
+            nn.Hardswish(),
+            nn.Linear(32, 1),
+        )
         self.offset_tap = offset_tap
         self.band = tuple(geom["band"])
         bottleneck = 16 if offset_tap != "32" else BAND_BOTTLENECK
@@ -386,22 +540,52 @@ class MultiTaskMobileNetV3Small(nn.Module):
         self.register_buffer("offset_scale", torch.tensor(OFFSET_SCALE))
 
     def arch(self) -> dict:
-        return {"name": "multitask_mnv3s_512", "offset_tap": self.offset_tap,
+        return {"name": "multitask_mnv3s_512", "spatial_roi": True,
+                "roi_boxes": [list(b) for b in ROI_BOXES],
+                "roi_ch": ROI_CH, "offset_tap": self.offset_tap,
                 "offset_band": list(self.band),
                 "num_classes": len(self.classifier[-1].bias)}
 
-    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
-        tap = self.slice_blocks(x)        # stride 8, 16 or 32 depending on tap
-        feat_map = self.deep_blocks(tap)  # [B, 576, 9, 16] at 512x288
+    def _encode(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        tap8 = self.slice_blocks(x)          # stride 8:  [B, 24, 36, 64]
+        tap16 = self.mid_blocks(tap8)        # stride 16: [B, 48, 18, 32]
+        feat_map = self.deep_blocks(tap16)   # stride 32: [B, 576, 9, 16]
         if feat_map.shape[2:] != (FEAT_ROWS, FEAT_COLS):
             raise ValueError(
                 f"expected feature map {(FEAT_ROWS, FEAT_COLS)} for a "
                 f"{SIZE[1]}x{SIZE[0]} input, got {tuple(feat_map.shape[2:])}")
-        logits = self.classifier(torch.flatten(self.avgpool(feat_map), 1))
+        return tap8, tap16, feat_map
+
+    def _heads(self, x: torch.Tensor
+               ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        tap8, tap16, feat_map = self._encode(x)
+        gap = torch.flatten(self.avgpool(feat_map), 1)  # [B, 576]
+        roi_feat = self.roi_proj(tap16)                  # [B, 24, 18, 32]
+        roi = torch.cat(
+            [roi_feat[:, :, r0:r1, c0:c1].mean(dim=(2, 3))
+             for (r0, r1, c0, c1) in ROI_BOXES], dim=1)  # [B, 96]
+        fused = torch.cat([gap, roi], dim=1)             # [B, 672]
+        logits = self.classifier(fused)
+        if self.offset_tap == "16":
+            tap = tap16
+        elif self.offset_tap == "32":
+            tap = feat_map
+        else:
+            tap = tap8
         r0, r1, c0, c1 = self.band
         top_feat = tap[:, :, r0:r1, c0:c1]
         offset = torch.tanh(self.offset_head(top_feat)) * self.offset_scale
+        return logits, offset, roi
+
+    def forward(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        logits, offset, _ = self._heads(x)
         return logits, offset
+
+    def forward_train(self, x: torch.Tensor
+                      ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        logits, offset, roi = self._heads(x)
+        aux = self.map_aux_head(roi).squeeze(1)
+        return logits, offset, aux
 
 
 # ------------------------------------------------------------------ evaluation
@@ -469,13 +653,22 @@ def main() -> None:
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--translate-prob", type=float, default=0.5)
+    ap.add_argument("--map-fade-prob", type=float, default=0.25)
+    ap.add_argument("--clean-prob", type=float, default=0.35)
+    ap.add_argument("--death-blur-prob", type=float, default=0.0)
+    ap.add_argument("--aux-weight", type=float, default=0.2)
+    ap.add_argument("--stream-weight-cap", type=float, default=0.35)
     ap.add_argument("--offset-tap", choices=["8", "16", "32"], default="8")
     ap.add_argument("--offset-target", choices=["record_median", "frame"],
                     default="record_median")
     ap.add_argument("--offsets", type=Path, default=DATA / "hud_offsets.json")
+    ap.add_argument("--init-ckpt", type=Path, default=None,
+                    help="optional checkpoint to initialise weights (fine-tune)")
     ap.add_argument("--out", type=Path, default=MODELS / "context_mnv3s_512.pt")
     args = ap.parse_args()
 
+    global DEATH_BLUR_PROB
+    DEATH_BLUR_PROB = args.death_blur_prob
     seed_all(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     if device.type == "cuda":
@@ -494,8 +687,24 @@ def main() -> None:
     for r in train_rows:
         counts[CLS_TO_IDX[r["cls"]]] += 1
     weights = 1.0 / np.maximum(counts, 1) ** 0.5
-    sample_w = [float(weights[CLS_TO_IDX[r["cls"]]]) for r in train_rows]
-    sampler = WeightedRandomSampler(sample_w, num_samples=len(train_rows),
+    sample_w = np.array([float(weights[CLS_TO_IDX[r["cls"]]]) for r in train_rows])
+    # Cap the stream source's sampled-step share so clean non-overlay
+    # recordings keep at least (1 - cap) of training steps.
+    is_stream = np.array([r.get("match") == "s1j" for r in train_rows])
+    stream_sum = float(sample_w[is_stream].sum())
+    clean_sum = float(sample_w[~is_stream].sum())
+    if stream_sum > 0 and clean_sum > 0 and args.stream_weight_cap < 1.0:
+        current = stream_sum / (stream_sum + clean_sum)
+        if current > args.stream_weight_cap:
+            factor = (args.stream_weight_cap / (1.0 - args.stream_weight_cap)
+                      * clean_sum / stream_sum)
+            sample_w[is_stream] *= factor
+            print(f"stream step share {current:.3f} > cap "
+                  f"{args.stream_weight_cap:.2f}; rescaling by {factor:.3f}")
+    clean_share = float(sample_w[~is_stream].sum() / sample_w.sum())
+    print(f"sampler step shares: clean {clean_share:.3f} "
+          f"stream {1.0 - clean_share:.3f} (s1j frames {int(is_stream.sum())})")
+    sampler = WeightedRandomSampler(sample_w.tolist(), num_samples=len(train_rows),
                                     replacement=True)
 
     if args.offset_target == "record_median":
@@ -505,6 +714,8 @@ def main() -> None:
     train_ds = ContextOffsetData(train_rows, train=True, offsets=offsets,
                                  seed=args.seed,
                                  translate_prob=args.translate_prob,
+                                 map_fade_prob=args.map_fade_prob,
+                                 clean_prob=args.clean_prob,
                                  targets=train_targets)
     val_ds = ContextOffsetData(val_rows, train=False, offsets=offsets)
     train_loader = DataLoader(train_ds, batch_size=args.batch, sampler=sampler,
@@ -517,22 +728,30 @@ def main() -> None:
                             persistent_workers=args.workers > 0)
 
     model = MultiTaskMobileNetV3Small(pretrained=True, offset_tap=args.offset_tap).to(device)
+    if args.init_ckpt is not None:
+        init_state = torch.load(args.init_ckpt, map_location="cpu", weights_only=False)
+        model.load_state_dict(init_state["model"])
+        print(f"initialised weights from {args.init_ckpt} "
+              f"(epoch {init_state.get('epoch')})")
     print(f"offset tap {args.offset_tap}  params "
           f"{sum(p.numel() for p in model.parameters()) / 1e6:.2f}M")
     opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
     sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs)
     ce = nn.CrossEntropyLoss(label_smoothing=0.05)
     smooth = nn.SmoothL1Loss(reduction="mean")
+    bce = nn.BCEWithLogitsLoss()
     scale = torch.tensor(OFFSET_SCALE, device=device)
+    map_idx = CLS_TO_IDX["map_open"]
 
     best_f1 = -1.0
     best_mae = float("inf")
+    best_joint = -1.0
     history = []
     args.out.parent.mkdir(parents=True, exist_ok=True)
     for epoch in range(args.epochs):
         t_epoch = time.perf_counter()
         model.train()
-        total, correct, loss_sum, ce_sum = 0, 0, 0.0, 0.0
+        total, correct, loss_sum, ce_sum, aux_sum = 0, 0, 0.0, 0.0, 0.0
         valid_count = 0
         train_off_abs = 0.0
         for x, y, off, valid in train_loader:
@@ -540,9 +759,10 @@ def main() -> None:
             y = y.to(device)
             off, valid = off.to(device), valid.to(device)
             opt.zero_grad(set_to_none=True)
-            logits, pred_off = model(x)
+            logits, pred_off, aux = model.forward_train(x)
             cls_loss = ce(logits, y)
-            loss = cls_loss
+            aux_loss = bce(aux, (y == map_idx).float()) * args.aux_weight
+            loss = cls_loss + aux_loss
             mask = valid > 0.5
             if mask.any():
                 off_loss = smooth(pred_off[mask] / scale, off[mask] / scale)
@@ -553,6 +773,7 @@ def main() -> None:
             opt.step()
             loss_sum += float(loss.item()) * len(y)
             ce_sum += float(cls_loss.item()) * len(y)
+            aux_sum += float(aux_loss.item()) * len(y)
             correct += int((logits.argmax(1) == y).sum())
             total += len(y)
         sched.step()
@@ -563,6 +784,7 @@ def main() -> None:
         val_mae = val["offset"]["mae_px"]
         row = {"epoch": epoch + 1, "loss": loss_sum / max(1, total),
                "ce_loss": ce_sum / max(1, total),
+               "aux_loss": aux_sum / max(1, total),
                "offset_draws": valid_count,
                "train_offset_mae_px": (train_off_abs / (2 * valid_count)
                                        if valid_count else None),
@@ -577,11 +799,12 @@ def main() -> None:
         history.append(row)
         print(json.dumps(row))
 
-        # Classification saturates within a few epochs; keep the best joint
-        # checkpoint instead of freezing on the first epoch that hits peak F1.
-        f1_ok = val["macro_f1_5"] >= best_f1 - 0.005
-        mae_better = val_mae is not None and val_mae < best_mae - 1e-3
-        if (val["macro_f1_5"] > best_f1 + 1e-6 and not mae_better) or (f1_ok and mae_better):
+        # Pick the best checkpoint by joint 5-class + all-6 validation macro F1
+        # (including `other`), with the offset MAE as a light preference.
+        joint = (val["macro_f1_5"] + val["macro_f1"]
+                 - 0.002 * (val_mae if val_mae is not None else 0.0))
+        if joint > best_joint + 1e-6:
+            best_joint = joint
             best_f1 = max(best_f1, val["macro_f1_5"])
             if val_mae is not None:
                 best_mae = val_mae
@@ -591,6 +814,18 @@ def main() -> None:
                         "epoch": epoch + 1, "val": val,
                         "val_offset_mae_px": val_mae}, args.out)
 
+    # Also keep the final-epoch checkpoint: cosine annealing ends at the lowest
+    # LR and can have better hard-example / offset behaviour than an early
+    # validation peak.
+    last_out = args.out.with_name(f"{args.out.stem}_last{args.out.suffix}")
+    last_val = val if history else {}
+    torch.save({"model": model.state_dict(), "classes": CLASSES,
+                "size": SIZE, "offset_scale": list(OFFSET_SCALE),
+                "arch": model.arch(), "epoch": args.epochs, "val": last_val,
+                "val_offset_mae_px": last_val.get("offset", {}).get("mae_px")},
+               last_out)
+    print("saved last checkpoint", last_out)
+
     try:
         ckpt_display = str(args.out.relative_to(ROOT.parent.parent)).replace("\\", "/")
     except ValueError:
@@ -599,6 +834,14 @@ def main() -> None:
                "offset_labels": len(offsets),
                "arch": model.arch(),
                "class_counts": {c: int(counts[i]) for i, c in enumerate(CLASSES)},
+               "sampler_step_shares": {"clean": clean_share,
+                                       "stream": 1.0 - clean_share},
+               "stream_weight_cap": args.stream_weight_cap,
+               "aux_weight": args.aux_weight,
+               "map_fade_prob": args.map_fade_prob,
+               "clean_prob": args.clean_prob,
+               "banner_prob": 0.25,
+               "banner_max_count": 2,
                "best_val_macro_f1_5": best_f1,
                "best_val_offset_mae_px": best_mae,
                "history": history,

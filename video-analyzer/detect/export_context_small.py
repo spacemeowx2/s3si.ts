@@ -34,16 +34,117 @@ import numpy as np
 import onnxruntime as ort
 import torch
 
-from s3hud.context import CLASSES, preprocess
-from s3hud.inference import HudDetector
-
-import evaluate_context as ec
-from label_hud_offsets import estimate_offset
+from s3hud.context import CLASSES, SIGNAL_NAMES, preprocess, signals_from_class
 from train_context_small import (
     OFFSET_SCALE,
     PIXEL_PER_NOMINAL,
     MultiTaskMobileNetV3Small,
 )
+
+
+# ------------------------------------------------------- calibration helpers
+# Inlined from the retired evaluate_context.py so this export script is
+# self-contained (the screen-context pipeline only keeps s3hud/context.py).
+def confusion_matrix(y: list[str], p: list[str]) -> np.ndarray:
+    idx = {c: i for i, c in enumerate(CLASSES)}
+    m = np.zeros((len(CLASSES), len(CLASSES)), int)
+    for a, b in zip(y, p):
+        if b == "unknown":
+            continue
+        m[idx[a], idx[b]] += 1
+    return m
+
+
+def metrics_from_confusion(m: np.ndarray) -> dict:
+    per = {}
+    f1s = []
+    for i, c in enumerate(CLASSES):
+        tp = int(m[i, i])
+        fp = int(m[:, i].sum() - tp)
+        fn = int(m[i, :].sum() - tp)
+        prec = tp / (tp + fp) if tp + fp else 0.0
+        rec = tp / (tp + fn) if tp + fn else 0.0
+        f1 = 2 * prec * rec / (prec + rec) if prec + rec else 0.0
+        f1s.append(f1)
+        per[c] = {"tp": tp, "fp": fp, "fn": fn, "precision": prec,
+                  "recall": rec, "f1": f1, "support": int(m[i, :].sum())}
+    return {"accuracy": float(np.trace(m) / max(1, m.sum())),
+            "macro_f1": float(np.mean(f1s)),
+            "macro_f1_5": float(np.mean(f1s[:5])), "per_class": per,
+            "confusion": m.tolist(), "frames": int(m.sum())}
+
+
+def calibrated_predict(labels: list[str], probs: np.ndarray,
+                       thresholds: dict[str, float]) -> list[str]:
+    out = []
+    for lab, p in zip(labels, probs):
+        conf = float(p[CLASSES.index(lab)])
+        if lab == "other" or conf < float(thresholds.get(lab, 0.5)):
+            out.append("unknown")
+        else:
+            out.append(lab)
+    return out
+
+
+def choose_threshold(y: list[str], probs: np.ndarray) -> dict:
+    thresholds: dict[str, float] = {}
+    negatives: dict[str, dict] = {}
+    y_idx = np.array([CLASSES.index(c) for c in y])
+    for i, c in enumerate(CLASSES):
+        neg = probs[y_idx != i, i]
+        pos = probs[y_idx == i, i]
+        negatives[c] = {
+            "pos_min": float(pos.min()) if len(pos) else None,
+            "pos_median": float(np.median(pos)) if len(pos) else None,
+            "neg_p95": float(np.percentile(neg, 95)) if len(neg) else None,
+            "neg_p99": float(np.percentile(neg, 99)) if len(neg) else None,
+            "neg_max": float(neg.max()) if len(neg) else None,
+        }
+        if c == "other":
+            thresholds[c] = 0.90
+        else:
+            thresholds[c] = round(max(0.5, float(np.percentile(neg, 95)) + 0.10), 2)
+    rows = []
+    for thr in [round(0.30 + 0.05 * i, 2) for i in range(14)]:
+        pred = calibrated_predict([CLASSES[int(p.argmax())] for p in probs], probs,
+                                  {c: thr for c in CLASSES})
+        known = [(a, b) for a, b in zip(y, pred) if b != "unknown"]
+        correct = sum(a == b for a, b in known)
+        acc = correct / len(known) if known else 0.0
+        rows.append({"threshold": thr, "coverage": len(known) / len(y),
+                     "known_accuracy": acc, "unknown_rate": 1 - len(known) / len(y),
+                     "confident_errors": len(known) - correct})
+    return {"thresholds": thresholds, "negative_stats": negatives, "sweep": rows}
+
+
+def signal_metrics(y: list[str], pred: list[str]) -> dict:
+    out = {}
+    for sig in SIGNAL_NAMES:
+        tp = fp = fn = tn = abst = 0
+        for gt, pr in zip(y, pred):
+            truth = (gt == "hud" or gt == "finish_banner") if sig == "hud" else gt == sig
+            if pr == "unknown":
+                abst += 1
+                if truth:
+                    fn += 1
+                else:
+                    tn += 1
+                continue
+            got = signals_from_class(pr)[sig]
+            if truth and got:
+                tp += 1
+            elif truth and not got:
+                fn += 1
+            elif not truth and got:
+                fp += 1
+            else:
+                tn += 1
+        prec = tp / (tp + fp) if tp + fp else 0.0
+        rec = tp / (tp + fn) if tp + fn else 0.0
+        f1 = 2 * prec * rec / (prec + rec) if prec + rec else 0.0
+        out[sig] = {"tp": tp, "fp": fp, "fn": fn, "tn": tn, "abstain": abst,
+                    "precision": prec, "recall": rec, "f1": f1}
+    return out
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data_context"
@@ -129,15 +230,15 @@ def evaluate_classifier(onnx_path: Path, eval_rows: list[dict],
     val_rows = raw[val_match][0]
     val_labels = [r["cls"] for r in val_rows]
     val_probs = raw[val_match][2]
-    calib = ec.choose_threshold(val_labels, val_probs)
+    calib = choose_threshold(val_labels, val_probs)
     thresholds = calib["thresholds"]
 
     def score(rows, labels, probs):
-        pred = ec.calibrated_predict(labels, probs, thresholds)
+        pred = calibrated_predict(labels, probs, thresholds)
         y = [r["cls"] for r in rows]
-        m = ec.confusion_matrix(y, pred)
-        met = ec.metrics_from_confusion(m)
-        met["signals"] = ec.signal_metrics(y, pred)
+        m = confusion_matrix(y, pred)
+        met = metrics_from_confusion(m)
+        met["signals"] = signal_metrics(y, pred)
         met["unknown_rate"] = sum(1 for p in pred if p == "unknown") / max(1, len(pred))
         met["coverage"] = 1.0 - met["unknown_rate"]
         return met
@@ -265,6 +366,13 @@ def find_hud_frames(session, detector, recording: Path, want: int = 5,
 
 
 def eval_real_recordings(session, max_frames: int = 5) -> dict:
+    try:
+        from s3hud.inference import HudDetector
+        from label_hud_offsets import estimate_offset
+    except Exception as exc:  # optional legacy teacher stack
+        return {"skipped": f"legacy teacher unavailable: {exc}"}
+    if not OFFSET_MODEL.exists():
+        return {"skipped": f"missing teacher model {OFFSET_MODEL.name}"}
     detector = HudDetector(OFFSET_MODEL, conf=0.25)
     out = {}
     for match, (rel, expected_dx) in REAL_RECORDINGS.items():
@@ -368,6 +476,7 @@ def main() -> None:
                     default=MODELS / "context_mnv3l_512.onnx")
     ap.add_argument("--latency-iters", type=int, default=100)
     ap.add_argument("--real-frames", type=int, default=5)
+    ap.add_argument("--skip-baseline", action="store_true")
     args = ap.parse_args()
 
     if not args.ckpt.exists():
@@ -380,6 +489,9 @@ def main() -> None:
     out_size_mb = args.out.stat().st_size / 1e6
     print(f"  size {out_size_mb:.2f} MB  parity logits {d_logits:.2e} "
           f"offset {d_offset:.2e}")
+    if not (d_logits < 1e-4 and d_offset < 1e-4):
+        raise SystemExit(f"ONNX parity exceeds 1e-4: logits {d_logits:.2e} "
+                         f"offset {d_offset:.2e}")
 
     sess = make_session(args.out)
     print("outputs:", [(o.name, o.shape, o.type) for o in sess.get_outputs()])
@@ -388,8 +500,13 @@ def main() -> None:
     eval_rows = load_manifest(DATA / "eval_manifest.jsonl")
     print("classifying dense eval set ...")
     small = evaluate_classifier(args.out, eval_rows, "m1122a", "m0304")
-    print("calibrating baseline ...")
-    base = evaluate_classifier(args.baseline, eval_rows, "m1122a", "m0304")
+    has_base = (not args.skip_baseline) and args.baseline.exists()
+    if has_base:
+        print("calibrating baseline ...")
+        base = evaluate_classifier(args.baseline, eval_rows, "m1122a", "m0304")
+    else:
+        print(f"baseline model {args.baseline} unavailable; skipping baseline")
+        base = None
 
     calib_payload = {
         "model": repo_rel(args.out),
@@ -422,19 +539,23 @@ def main() -> None:
     frame = rng2.integers(0, 255, (720, 1280, 3), dtype=np.uint8)
     print("latency (single thread) ...")
     lat_small = measure_latency(args.out, frame, args.latency_iters)
-    lat_base = measure_latency(args.baseline, frame, args.latency_iters)
-    base_size_mb = args.baseline.stat().st_size / 1e6
+    lat_base = (measure_latency(args.baseline, frame, args.latency_iters)
+                if has_base else None)
+    e2e = lat_small["preprocess_and_inference"]
+    if not (e2e["p50_ms"] < 9.5 and e2e["p95_ms"] < 11.0):
+        raise SystemExit(f"single-thread CPU e2e latency exceeds budget: {e2e}")
+    base_size_mb = args.baseline.stat().st_size / 1e6 if has_base else None
 
     pooled = small["pooled_test"]
-    base_pooled = base["pooled_test"]
+    base_pooled = base["pooled_test"] if base else None
     result = {
         "model": repo_rel(args.out),
         "checkpoint": repo_rel(args.ckpt),
         "size_mb": round(out_size_mb, 2),
-        "baseline": {
+        "baseline": ({
             "model": repo_rel(args.baseline),
             "size_mb": round(base_size_mb, 2),
-        },
+        } if has_base else None),
         "inputs": [{"name": i.name, "shape": i.shape, "type": i.type}
                    for i in sess.get_inputs()],
         "outputs": [{"name": o.name, "shape": o.shape, "type": o.type}
@@ -451,27 +572,27 @@ def main() -> None:
             "real_recordings": real,
         },
         "latency": {"small": lat_small, "baseline": lat_base},
-        "ab_delta_test": {
+        "ab_delta_test": ({
             "accuracy": pooled["accuracy"] - base_pooled["accuracy"],
             "macro_f1_5": pooled["macro_f1_5"] - base_pooled["macro_f1_5"],
             "unknown_rate": pooled["unknown_rate"] - base_pooled["unknown_rate"],
-        },
+        } if base_pooled else None),
     }
     (MODELS / "context_small_metrics.json").write_text(
         json.dumps(result, indent=2), encoding="utf-8")
 
     summary = {
         "size_mb": result["size_mb"],
-        "baseline_size_mb": result["baseline"]["size_mb"],
+        "baseline_size_mb": base_size_mb,
         "latency_small_inference": lat_small["inference_only"],
-        "latency_base_inference": lat_base["inference_only"],
-        "latency_small_e2e": lat_small["preprocess_and_inference"],
-        "latency_base_e2e": lat_base["preprocess_and_inference"],
+        "latency_base_inference": lat_base["inference_only"] if lat_base else None,
+        "latency_small_e2e": e2e,
+        "latency_base_e2e": lat_base["preprocess_and_inference"] if lat_base else None,
         "test": {k: pooled[k] for k in
                  ("frames", "accuracy", "macro_f1", "macro_f1_5", "unknown_rate")},
-        "baseline_test": {k: base_pooled[k] for k in
-                          ("frames", "accuracy", "macro_f1", "macro_f1_5",
-                           "unknown_rate")},
+        "baseline_test": ({k: base_pooled[k] for k in
+                           ("frames", "accuracy", "macro_f1", "macro_f1_5",
+                            "unknown_rate")} if base_pooled else None),
         "per_class_f1": pooled["per_class_f1"],
         "offset": result["offset"],
     }
