@@ -68,6 +68,8 @@ type AppUI struct {
 
 	diagnosticsOpen *ui.Signal[bool]
 	diagnosticsFor  string
+	supportOpen     *ui.Signal[bool]
+	supportProfile  string
 	paletteOpen     *ui.Signal[bool]
 	paletteQuery    *ui.Signal[string]
 	paletteIndex    *ui.Signal[int]
@@ -160,6 +162,7 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 		detail:         ui.NewSignalFunc[*BattleRecord](nil, nil),
 
 		diagnosticsOpen: ui.NewSignal(false),
+		supportOpen:     ui.NewSignal(false),
 		paletteOpen:     ui.NewSignal(false),
 		paletteQuery:    ui.NewSignal(""),
 		paletteIndex:    ui.NewSignal(0),

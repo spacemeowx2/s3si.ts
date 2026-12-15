@@ -921,11 +921,22 @@ func appVersion() string {
 var shellVersion = "0.0.0"
 
 func postShare(ctx context.Context, endpoint, token string, payload any) (map[string]any, error) {
+	return postShareLimited(ctx, endpoint, token, payload, 256*1024)
+}
+
+// postShareLimited is postShare with a caller-chosen body cap. Support log
+// bundles are the only payload that may be larger than a match report.
+func postShareLimited(
+	ctx context.Context,
+	endpoint, token string,
+	payload any,
+	maxBytes int,
+) (map[string]any, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
-	if len(body) > 256*1024 {
+	if len(body) > maxBytes {
 		return nil, errors.New("反馈内容过大")
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))

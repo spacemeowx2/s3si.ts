@@ -17,7 +17,7 @@ type LogStore struct {
 	observer func(LogEntry)
 }
 
-const logLimit = 600
+const logLimit = 2000
 
 func NewLogStore() *LogStore {
 	return &LogStore{buf: map[string][]LogEntry{}}

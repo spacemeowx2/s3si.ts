@@ -34,7 +34,7 @@ const (
 const (
 	liveDefaultPort = 8765
 	liveDefaultFPS  = 10
-	liveLogLimit    = 600
+	liveLogLimit    = 2000
 )
 
 // Live overlay game-UI languages. The GUI persists the canonical form and

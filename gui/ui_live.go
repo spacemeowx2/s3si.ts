@@ -1277,6 +1277,12 @@ func (a *AppUI) replayCard() {
 					ui.Text(T(a.lang, "live.replay.retry", nil))
 				})
 				ui.Button(T(a.lang, "live.replay.change", nil)).Style(styleToolbarButton).OnClick(a.pickLiveFile)
+				ui.Button(T(a.lang, "support.button", nil)).Style(styleToolbarButton).OnClick(func() {
+					a.openSupport("")
+				}).Children(func() {
+					ui.Icon(iconUpload).Style(icon15)
+					ui.Text(T(a.lang, "support.button", nil))
+				})
 			})
 		})
 	})
@@ -2520,6 +2526,12 @@ func (a *AppUI) liveLogsCard() {
 					}).Style(styleToolbarButton).OnClick(func() { stick.Set(!stick.Peek()) })
 					ui.Button(T(a.lang, "live.logs.open", nil)).Style(styleToolbarButton).OnClick(func() {
 						a.runProfileAction(func() error { return a.svc.OpenLiveLog() }, "")
+					})
+					ui.Button(T(a.lang, "support.button", nil)).Style(styleToolbarButton).OnClick(func() {
+						a.openSupport("")
+					}).Children(func() {
+						ui.Icon(iconUpload).Style(icon15)
+						ui.Text(T(a.lang, "support.button", nil))
 					})
 					ui.Button(T(a.lang, "live.logs.clear", nil)).Style(styleSmallGhost).OnClick(func() {
 						snapshot := a.liveLogs.Peek()

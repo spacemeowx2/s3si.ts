@@ -229,3 +229,95 @@ Deno.test("routing rejects unknown paths and wrong methods", async () => {
   assertEquals(options.status, 204);
   assertEquals(options.headers.get("access-control-allow-origin"), "*");
 });
+
+function supportLogs(
+  extra: Record<string, unknown> = {},
+): Record<string, unknown> {
+  return {
+    report_id: "report-12345678",
+    kind: "logs",
+    created_at: "2026-12-10T12:34:56.000Z",
+    note: "启动时报 Could not find video device with name [obs]",
+    app: { version: "0.10.1", platform: "windows" },
+    runtime: {
+      shell: "0.10.1",
+      deno: "2.5.0",
+      ffmpeg: "n7.1",
+      os: "Windows 11",
+      arch: "amd64",
+    },
+    settings: {
+      source_kind: "live",
+      source: "obs",
+      fps: 30,
+      port: 8765,
+      auto_layout: true,
+      team: true,
+      llm: false,
+      offset_x: 0,
+      offset_y: 0,
+      models_ready: true,
+    },
+    logs: [
+      { at: "2026-12-10T12:34:50Z", stream: "stderr", text: "[dshow] probing" },
+      {
+        at: "2026-12-10T12:34:51Z",
+        stream: "stderr",
+        text:
+          "Could not find video device with name [obs] among source devices of type video.",
+      },
+    ],
+    ...extra,
+  };
+}
+
+Deno.test("logs are stored under a dated report key", async () => {
+  const { env, bucket } = setup();
+  const res = await handleRequest(post("/v1/logs", supportLogs()), env);
+  assertEquals(res.status, 200);
+  assertEquals((await res.json()).status, "stored");
+  const key = "logs/2026-12-10/report-12345678.json";
+  assert(bucket.objects.has(key));
+  const stored = JSON.parse(bucket.objects.get(key)!);
+  assertEquals(stored.logs.length, 2);
+  assertEquals(stored.settings.source, "obs");
+
+  const again = await handleRequest(post("/v1/logs", supportLogs()), env);
+  assertEquals((await again.json()).status, "duplicate");
+  assertEquals(bucket.objects.size, 1);
+});
+
+Deno.test("logs reject unknown fields, foreign ids and oversized lines", async () => {
+  const { env, bucket } = setup();
+  let res = await handleRequest(
+    post("/v1/logs", supportLogs({ token: "secret" })),
+    env,
+  );
+  assertEquals(res.status, 400);
+  assertEquals((await res.json()).error.code, "forbidden_field");
+
+  res = await handleRequest(
+    post("/v1/logs", supportLogs({ report_id: "../x" })),
+    env,
+  );
+  assertEquals((await res.json()).error.code, "invalid_report_id");
+
+  res = await handleRequest(
+    post("/v1/logs", supportLogs({ kind: "accuracy" })),
+    env,
+  );
+  assertEquals((await res.json()).error.code, "invalid_kind");
+
+  res = await handleRequest(
+    post(
+      "/v1/logs",
+      supportLogs({
+        logs: [{ at: "", stream: "stderr", text: "x".repeat(2001) }],
+      }),
+    ),
+    env,
+  );
+  assertEquals(res.status, 400);
+  assertEquals((await res.json()).error.code, "too_long");
+  assertEquals(bucket.objects.size, 0);
+});

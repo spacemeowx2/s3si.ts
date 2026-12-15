@@ -863,5 +863,18 @@
   "live.recent.aligned": "Aligned",
   "live.recent.recognizedMatch": "Recognized match",
   "live.recent.manage": "Settings",
-  "quickSetup.step2NotNeeded": "Local file export only; no API key needed"
+  "quickSetup.step2NotNeeded": "Local file export only; no API key needed",
+  "support.button": "Send logs",
+  "support.title": "Send logs to the developer",
+  "support.subtitle": "Upload the latest run logs so we can see what went wrong.",
+  "support.privacy": "Uploads the app version, OS info, capture settings and recent logs. Account, cookie, nickname and gameplay frames are never uploaded.",
+  "support.note": "Note (optional)",
+  "support.notePlaceholder": "e.g. it says it cannot find the device obs",
+  "support.submit": "Send logs",
+  "support.sending": "Uploading…",
+  "support.sent": "Logs uploaded, thank you!",
+  "support.reportIdLabel": "Report id",
+  "support.copyId": "Copy id",
+  "support.copied": "Id copied",
+  "support.hintAfter": "Send us the id and we can find all {{lines}} log lines from this upload."
 }

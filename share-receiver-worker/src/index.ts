@@ -4,17 +4,24 @@
  * Two write-only endpoints keep the free tier sufficient:
  *   POST /v1/telemetry  anonymous recognition-vs-SplatNet accuracy samples
  *   POST /v1/feedback   user-clicked corrections, optionally with a VOD link
+ *   POST /v1/logs       user-uploaded recent app logs for support
  *
- * Objects are content-addressed by `sample_id` and partitioned by day, so a
- * retry is a cheap `200 duplicate` instead of a second object:
+ * Objects are content-addressed by `sample_id` (or `report_id` for logs) and
+ * partitioned by day, so a retry is a cheap `200 duplicate` instead of a
+ * second object:
  *   telemetry/YYYY-MM-DD/<sample_id>.json
  *   feedback/YYYY-MM-DD/<sample_id>.json
  *   feedback-vod/YYYY-MM-DD/<sample_id>.json
+ *   logs/YYYY-MM-DD/<report_id>.json
  */
 
 import type { Env, R2BucketLike } from "./types.ts";
 import { MAX_BODY_BYTES } from "./types.ts";
-import { validateFeedback, validateTelemetry } from "./validate.ts";
+import {
+  validateFeedback,
+  validateLogs,
+  validateTelemetry,
+} from "./validate.ts";
 
 const SERVICE = "s3si-share-receiver";
 const VERSION = "1.0.0";
@@ -109,7 +116,7 @@ async function readJSON(request: Request): Promise<
       response: errorResponse(
         413,
         "payload_too_large",
-        "Request body exceeds 256 KB",
+        "Request body exceeds 1 MB",
       ),
     };
   }
@@ -120,7 +127,7 @@ async function readJSON(request: Request): Promise<
       response: errorResponse(
         413,
         "payload_too_large",
-        "Request body exceeds 256 KB",
+        "Request body exceeds 1 MB",
       ),
     };
   }
@@ -155,7 +162,11 @@ export async function handleRequest(
     return respond(200, { ok: true, service: SERVICE, version: VERSION });
   }
 
-  if (url.pathname !== "/v1/telemetry" && url.pathname !== "/v1/feedback") {
+  if (
+    url.pathname !== "/v1/telemetry" &&
+    url.pathname !== "/v1/feedback" &&
+    url.pathname !== "/v1/logs"
+  ) {
     return errorResponse(404, "not_found", "Unknown route");
   }
   if (request.method !== "POST") {
@@ -188,6 +199,21 @@ export async function handleRequest(
     const key = `telemetry/${
       dayOf(payload.created_at)
     }/${payload.sample_id}.json`;
+    const result = await writeOnce(env.BUCKET, key, JSON.stringify(payload));
+    return respond(200, {
+      ok: true,
+      status: result.duplicate ? "duplicate" : "stored",
+      key,
+    });
+  }
+
+  if (url.pathname === "/v1/logs") {
+    const checked = validateLogs(parsed.value);
+    if (!checked.ok) {
+      return errorResponse(checked.status, checked.code, checked.message);
+    }
+    const payload = checked.value;
+    const key = `logs/${dayOf(payload.created_at)}/${payload.report_id}.json`;
     const result = await writeOnce(env.BUCKET, key, JSON.stringify(payload));
     return respond(200, {
       ok: true,

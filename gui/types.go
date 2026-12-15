@@ -383,6 +383,20 @@ type MatchFeedbackInput struct {
 	VodTimestamp string   `json:"vodTimestamp"`
 }
 
+// SupportReportInput is the "upload logs" dialog. ProfileID is empty when the
+// report is sent from the Live page, which only has the live log.
+type SupportReportInput struct {
+	Note      string `json:"note"`
+	ProfileID string `json:"profileId"`
+}
+
+// SupportReportResult carries the receipt id so the user can quote it.
+type SupportReportResult struct {
+	ReportID string `json:"reportId"`
+	Status   string `json:"status"`
+	LogLines int    `json:"logLines"`
+}
+
 // MatchFeedbackResult reports where the report went without echoing secrets.
 type MatchFeedbackResult struct {
 	SampleID string `json:"sampleId"`

@@ -12,11 +12,17 @@ import {
   FEEDBACK_REASONS,
   type FeedbackPayload,
   type FeedbackReason,
+  type LogLine,
+  type LogsPayload,
   type MatchEvent,
   type MatchReport,
   MAX_EVENTS,
+  MAX_LOG_LINES,
+  MAX_LOG_TEXT_CHARS,
   MAX_NOTE_CHARS,
+  MAX_SUPPORT_NOTE_CHARS,
   type SettingsReport,
+  type SupportSettingsReport,
   type TelemetryPayload,
 } from "./types.ts";
 
@@ -97,6 +103,32 @@ const SETTINGS_KEYS = new Set(["lang", "resolution"]);
 const APP_KEYS = new Set(["version", "platform"]);
 const COUNT_KEYS = new Set(["kills", "deaths", "assists", "specials"]);
 const EVENT_KEYS = new Set(["t", "kind", "kills", "deaths", "assists"]);
+
+const TOP_LOGS = new Set([
+  "report_id",
+  "kind",
+  "created_at",
+  "note",
+  "app",
+  "runtime",
+  "settings",
+  "logs",
+]);
+
+const RUNTIME_KEYS = new Set(["shell", "deno", "ffmpeg", "os", "arch"]);
+const SUPPORT_SETTINGS_KEYS = new Set([
+  "source_kind",
+  "source",
+  "fps",
+  "port",
+  "auto_layout",
+  "team",
+  "llm",
+  "offset_x",
+  "offset_y",
+  "models_ready",
+]);
+const LOG_KEYS = new Set(["at", "stream", "text"]);
 
 function fail(
   status: number,
@@ -499,6 +531,157 @@ export function validateFeedback(
       app: checkedApp.value,
       match: checkedMatch.value,
       settings: checkedSettings.value,
+    },
+  };
+}
+
+function boolean(value: unknown, where: string): ValidationResult<boolean> {
+  if (value == null) return { ok: true, value: false };
+  if (typeof value !== "boolean") {
+    return fail(400, "invalid_type", `${where} must be a boolean`);
+  }
+  return { ok: true, value };
+}
+
+function runtime(value: unknown): ValidationResult<{
+  shell?: string;
+  deno?: string;
+  ffmpeg?: string;
+  os?: string;
+  arch?: string;
+}> {
+  if (value == null) return { ok: true, value: {} };
+  if (!isRecord(value)) {
+    return fail(400, "invalid_type", "runtime must be an object");
+  }
+  const keys = inspectKeys(value, RUNTIME_KEYS, "runtime");
+  if (!keys.ok) return keys;
+  const out: {
+    shell?: string;
+    deno?: string;
+    ffmpeg?: string;
+    os?: string;
+    arch?: string;
+  } = {};
+  for (const key of ["shell", "deno", "ffmpeg", "os", "arch"] as const) {
+    if (value[key] === undefined) continue;
+    const max = key === "arch" ? 32 : 160;
+    const checked = text(value[key], `runtime.${key}`, max);
+    if (!checked.ok) return checked;
+    out[key] = checked.value;
+  }
+  return { ok: true, value: out };
+}
+
+function supportSettings(
+  value: unknown,
+): ValidationResult<SupportSettingsReport> {
+  if (value == null) return { ok: true, value: {} };
+  if (!isRecord(value)) {
+    return fail(400, "invalid_type", "settings must be an object");
+  }
+  const keys = inspectKeys(value, SUPPORT_SETTINGS_KEYS, "settings");
+  if (!keys.ok) return keys;
+  const out: SupportSettingsReport = {};
+  for (const key of ["source_kind", "source"] as const) {
+    if (value[key] === undefined) continue;
+    const checked = text(value[key], `settings.${key}`, 256);
+    if (!checked.ok) return checked;
+    out[key] = checked.value;
+  }
+  for (const key of ["fps", "port"] as const) {
+    if (value[key] === undefined) continue;
+    const checked = integer(value[key], `settings.${key}`, 0, 65535);
+    if (!checked.ok) return checked;
+    out[key] = checked.value;
+  }
+  if (value.offset_x !== undefined) {
+    const checked = integer(value.offset_x, "settings.offset_x", -500, 500);
+    if (!checked.ok) return checked;
+    out.offset_x = checked.value;
+  }
+  if (value.offset_y !== undefined) {
+    const checked = integer(value.offset_y, "settings.offset_y", -500, 500);
+    if (!checked.ok) return checked;
+    out.offset_y = checked.value;
+  }
+  for (const key of ["auto_layout", "team", "llm", "models_ready"] as const) {
+    if (value[key] === undefined) continue;
+    const checked = boolean(value[key], `settings.${key}`);
+    if (!checked.ok) return checked;
+    out[key] = checked.value;
+  }
+  return { ok: true, value: out };
+}
+
+function logs(value: unknown): ValidationResult<LogLine[]> {
+  if (value == null) return { ok: true, value: [] };
+  if (!Array.isArray(value)) {
+    return fail(400, "invalid_type", "logs must be an array");
+  }
+  if (value.length > MAX_LOG_LINES) {
+    return fail(400, "too_many_logs", `logs exceeds ${MAX_LOG_LINES} lines`);
+  }
+  const out: LogLine[] = [];
+  for (let i = 0; i < value.length; i++) {
+    const entry = value[i];
+    if (!isRecord(entry)) {
+      return fail(400, "invalid_type", `logs[${i}] must be an object`);
+    }
+    const keys = inspectKeys(entry, LOG_KEYS, `logs[${i}]`);
+    if (!keys.ok) return keys;
+    const at = text(entry.at, `logs[${i}].at`, 40);
+    if (!at.ok) return at;
+    const stream = text(entry.stream, `logs[${i}].stream`, 16);
+    if (!stream.ok) return stream;
+    const line = text(entry.text, `logs[${i}].text`, MAX_LOG_TEXT_CHARS);
+    if (!line.ok) return line;
+    out.push({ at: at.value, stream: stream.value, text: line.value });
+  }
+  return { ok: true, value: out };
+}
+
+export function validateLogs(value: unknown): ValidationResult<LogsPayload> {
+  if (!isRecord(value)) {
+    return fail(400, "invalid_body", "body must be a JSON object");
+  }
+  const keys = inspectKeys(value, TOP_LOGS, "body");
+  if (!keys.ok) return keys;
+  const id = text(value.report_id, "report_id", 64, { required: true });
+  if (!id.ok) return id;
+  if (!SAMPLE_ID.test(id.value)) {
+    return fail(
+      400,
+      "invalid_report_id",
+      "report_id must be 8-64 characters of [A-Za-z0-9_-]",
+    );
+  }
+  if (value.kind !== "logs") {
+    return fail(400, "invalid_kind", "kind must be logs");
+  }
+  const created = isoDate(value.created_at, "created_at");
+  if (!created.ok) return created;
+  const checkedApp = app(value.app);
+  if (!checkedApp.ok) return checkedApp;
+  const checkedRuntime = runtime(value.runtime);
+  if (!checkedRuntime.ok) return checkedRuntime;
+  const checkedSettings = supportSettings(value.settings);
+  if (!checkedSettings.ok) return checkedSettings;
+  const note = text(value.note, "note", MAX_SUPPORT_NOTE_CHARS);
+  if (!note.ok) return note;
+  const checkedLogs = logs(value.logs);
+  if (!checkedLogs.ok) return checkedLogs;
+  return {
+    ok: true,
+    value: {
+      report_id: id.value,
+      kind: "logs",
+      created_at: created.value,
+      note: note.value,
+      app: checkedApp.value,
+      runtime: checkedRuntime.value,
+      settings: checkedSettings.value,
+      logs: checkedLogs.value,
     },
   };
 }

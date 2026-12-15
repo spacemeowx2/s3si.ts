@@ -1,5 +1,19 @@
 # s3si GUI
 
+## Unreleased
+
+- Add a “send logs” button to the Live log card, the live error card and the
+  per-profile diagnostics dialog. It uploads the app/runtime versions, the
+  capture settings that matter for capture failures (source name, fps, port,
+  toggles), and the tail of the live + profile logs to the share receiver, then
+  shows a report id the user can quote. Credentials (`iksm_session`, `gtoken`,
+  bearer tokens, the LAN companion token) and the home directory are redacted
+  before upload, the body is capped at 900 KB by dropping the oldest lines (the
+  receiver accepts up to 1 MB), and the in-memory log ring keeps 2000 lines
+  instead of 600 so a long ffmpeg failure is still in the bundle, and nothing is
+  sent unless the user clicks the button. Requires the receiver to be redeployed
+  with `POST /v1/logs`.
+
 ## 0.10.1
 
 - Bundle s3si core 0.6.2, which aligns the stat.ink v3 battle export with the
@@ -26,25 +40,25 @@
   losing frames. Upstream DirectShow drops (the `frame dropped!` lines and their
   `Last message repeated N times` summary) are now counted before the app ever
   sees a frame and reported as `capture_dropped_frames` /
-  `capture_drops_recent`, so a bad capture reads "capture dropping" with
-  reason `capture` instead of claiming the pipeline is healthy. Health also
-  reports measured fps, total frames and last-frame age: a freshly bound server
-  reads "waiting for picture" instead of green, 2 s without a frame reads
-  "analysis stalled", and a measured rate under 70 % of target or a frame older
-  than 1 s reads "falling behind". Capture drops and stalls outrank the warm-up
+  `capture_drops_recent`, so a bad capture reads "capture dropping" with reason
+  `capture` instead of claiming the pipeline is healthy. Health also reports
+  measured fps, total frames and last-frame age: a freshly bound server reads
+  "waiting for picture" instead of green, 2 s without a frame reads "analysis
+  stalled", and a measured rate under 70 % of target or a frame older than 1 s
+  reads "falling behind". Capture drops and stalls outrank the warm-up
   exemption, so a degradation on the first second can no longer hide.
 - Read all four ranked objective HUDs — Splat Zones, Tower Control, Rainmaker
   and Clam Blitz — and show the counters, remaining-score lead and penalties in
   the OBS overlay and the LAN companion's score bar. The rule is latched from
   the pre-battle banner (zh/ja/en), counters refuse implausible increases and
-  hold through the X-map and death-cam gaps, and Turf War, the lobby, the
-  result screen and unreadable frames stay blank instead of guessing.
+  hold through the X-map and death-cam gaps, and Turf War, the lobby, the result
+  screen and unreadable frames stay blank instead of guessing.
 - Draw tactical events on the top of the overlay: a special ready glow is
   confirmed over five frames against that team's quietest tile, casts appear as
-  top-edge diamonds, and wipeouts as a dashed full-height line with a
-  WIPE/WIPED flag. The companion flashes a white halo around the 4v4 alive dot
-  whose special is ready, and each death row now carries the killer and whether
-  that player held a special.
+  top-edge diamonds, and wipeouts as a dashed full-height line with a WIPE/WIPED
+  flag. The companion flashes a white halo around the 4v4 alive dot whose
+  special is ready, and each death row now carries the killer and whether that
+  player held a special.
 - Count kills from physical feed capsules instead of OCR text. Each row is
   tracked by a card-relative name-ink fingerprint (NCC over a 64x8 patch with a
   small translation search), kills appear at the bottom and older rows shift up
@@ -72,33 +86,32 @@
   runs the cheap L1 HUD + enemy-death gate on every frame and the heavier L2
   detector only inside an enemy-death or kill-feed window, exposing
   `l2_frames_evaluated` / `total_frames`.
-- Show what an upload is actually doing: the overview now renders the live
-  phase (sign-in, fetching, checking, exporting, stat.ink battles or Salmon Run
-  jobs), the destination, a determinate progress bar with counters and a
-  short detail line, while the sidebar keeps a compact phase or `n/m` counter.
-  The overview strip links straight to diagnostics.
+- Show what an upload is actually doing: the overview now renders the live phase
+  (sign-in, fetching, checking, exporting, stat.ink battles or Salmon Run jobs),
+  the destination, a determinate progress bar with counters and a short detail
+  line, while the sidebar keeps a compact phase or `n/m` counter. The overview
+  strip links straight to diagnostics.
 - Score the live recognition against SplatNet truth. The Live page lists recent
   matches with recognized vs actual K/A/D, a diff chip and persistent local
   history; a mismatch can be reported with pre-filled reasons, a note and an
   optional Bilibili/YouTube/Twitch link plus timestamp. Match records stay on
   the computer, and the first launch or upgrade asks once before joining the
   experience program: accepting auto-reports only real mismatches, declining
-  keeps single-match reports available, and no nicknames or frames are
-  uploaded.
+  keeps single-match reports available, and no nicknames or frames are uploaded.
 
 ## 0.9.0
 
-- Stop dropping kills when a match changes stage or the game swaps screens.
-  Feed cards are now read from their own region of the frame instead of one
-  stitched OCR pass, so a stage wipe, a menu sweep or a sudden layout change no
-  longer loses the rows that were scrolling at that moment.
+- Stop dropping kills when a match changes stage or the game swaps screens. Feed
+  cards are now read from their own region of the frame instead of one stitched
+  OCR pass, so a stage wipe, a menu sweep or a sudden layout change no longer
+  loses the rows that were scrolling at that moment.
 - Track each feed row as an instance instead of matching text: a kill card that
   survives the transition is counted once, rows that were cut in half by the
   change are merged, and deaths without a visible killer no longer widen the
   dedupe window enough to swallow real kills.
-- Use a phone or tablet as a live companion screen. Turn on the LAN companion
-  in the Live page, pick the private IPv4 the phone can reach, and scan the
-  locally generated QR code: a dark, high-contrast K/D screen with match state,
+- Use a phone or tablet as a live companion screen. Turn on the LAN companion in
+  the Live page, pick the private IPv4 the phone can reach, and scan the locally
+  generated QR code: a dark, high-contrast K/D screen with match state,
   fullscreen and screen-wake-lock follows along on the same Wi-Fi. The token is
   minted locally and only enforced off loopback, and the OBS overlay server
   stays loopback-only — LAN peers get 403 on layout, WebSocket, media and
@@ -108,31 +121,33 @@
   colour switching exactly where the line crosses, so a comeback or a collapse
   reads at a glance.
 - Read Japanese and English footage. Kill feed, death line and victim names now
-  parse for ja and en next to zh-Hans/zh-Hant, with `--ui-lang
-  zh-Hans|zh-Hant|ja|en|auto` (auto locks on the first readable feed verb) and
-  the detected language reported in the run result and `/healthz`.
+  parse for ja and en next to zh-Hans/zh-Hant, with
+  `--ui-lang
+  zh-Hans|zh-Hant|ja|en|auto` (auto locks on the first readable
+  feed verb) and the detected language reported in the run result and
+  `/healthz`.
 - Hold the final panel after a match instead of hiding it with the result
   screen: the last K/D and team panel stay for a configurable 15 seconds by
   default (0–60 s in the live layout card, 0 restores the old behaviour), and a
   new battle clears the hold immediately so stale stats never carry over.
-- Replace the React + Vite web frontend with MyGo's native UI. The main
-  window, profiles workspace, battle history, live overlay controls and every
-  dialog are now Go views drawn by MyGo: no React, no webview for the app
-  shell, no Vite build and no generated `S3SI` TypeScript client. The overlay
-  layout editor keeps a web view only for the real `overlay.html` preview,
-  whose edits go through one small Go bridge.
-- Keep 0.8's player-facing surfaces in the native shell: the status console
-  and overflow profile menu, the Battles tab with localized game data and
-  VS/Salmon Run detail, the diagnostics dialog, the ⌘K palette and shortcut
-  sheet, restored workspace/tab/profile navigation, and the macOS camera
-  permission note.
-- Native UI tests render the profiles, battles and live pages, switch tabs,
-  open every dialog, follow a status update and fuzz the views without
-  opening a window.
-- Port 0.9's player-facing additions to the native shell too: the LAN
-  companion card generates its QR offline from the selected private IPv4, the
-  status console shows the upload phase, counters and progress strip (also in
-  the sidebar), and the layout editor exposes the post-match hold seconds.
+- Replace the React + Vite web frontend with MyGo's native UI. The main window,
+  profiles workspace, battle history, live overlay controls and every dialog are
+  now Go views drawn by MyGo: no React, no webview for the app shell, no Vite
+  build and no generated `S3SI` TypeScript client. The overlay layout editor
+  keeps a web view only for the real `overlay.html` preview, whose edits go
+  through one small Go bridge.
+- Keep 0.8's player-facing surfaces in the native shell: the status console and
+  overflow profile menu, the Battles tab with localized game data and VS/Salmon
+  Run detail, the diagnostics dialog, the ⌘K palette and shortcut sheet,
+  restored workspace/tab/profile navigation, and the macOS camera permission
+  note.
+- Native UI tests render the profiles, battles and live pages, switch tabs, open
+  every dialog, follow a status update and fuzz the views without opening a
+  window.
+- Port 0.9's player-facing additions to the native shell too: the LAN companion
+  card generates its QR offline from the selected private IPv4, the status
+  console shows the upload phase, counters and progress strip (also in the
+  sidebar), and the layout editor exposes the post-match hold seconds.
 
 ## 0.8.0
 
@@ -151,12 +166,13 @@
   specials, paint, weapons and awards; Salmon Run members, waves, eggs, boss,
   hazard level and job score.
 - Localize stages, rules, weapons and bosses from stable SplatNet IDs, so an
-  English export still shows Chinese/Japanese names. A generated game-data
-  table covers 40 stages, 5 rules, 5 bosses and 185 weapons; `npm run
+  English export still shows Chinese/Japanese names. A generated game-data table
+  covers 40 stages, 5 rules, 5 bosses and 185 weapons;
+  `npm run
   generate:game-data` refreshes it.
 - Add a context-aware ⌘K command palette (recent commands, intent search),
-  ⌘N/⌘1–3/⌘L/⌘↵, a `?` shortcut sheet and ↑↓ profile navigation. Pause/resume
-  is optimistic with rollback and an inline Undo; clearing logs is deferred and
+  ⌘N/⌘1–3/⌘L/⌘↵, a `?` shortcut sheet and ↑↓ profile navigation. Pause/resume is
+  optimistic with rollback and an inline Undo; clearing logs is deferred and
   undoable. The shell restores the last workspace, tab, profile and scroll
   position, and shows skeletons instead of empty flashes.
 - Visual cleanup: neutral selected-profile cards, no partial accent strokes on
@@ -164,14 +180,14 @@
 
 ## 0.7.0
 
-- Live capture now works on macOS. AVFoundation lists cameras, capture cards
-  and OBS Virtual Camera, and ffmpeg's desktop pseudo-device is filtered out,
-  so the app asks only for the Camera privacy grant it actually needs. Before
-  Start it checks that grant (the app owns it, not the ffmpeg child), requests
-  it when undecided, and a denied grant shows a one-click
-  System Settings → Privacy & Security → Camera button. The source picker
-  starts empty instead of pointing at an opaque index, and the app declares
-  `NSCameraUsageDescription` plus Continuity Camera enumeration.
+- Live capture now works on macOS. AVFoundation lists cameras, capture cards and
+  OBS Virtual Camera, and ffmpeg's desktop pseudo-device is filtered out, so the
+  app asks only for the Camera privacy grant it actually needs. Before Start it
+  checks that grant (the app owns it, not the ffmpeg child), requests it when
+  undecided, and a denied grant shows a one-click System Settings → Privacy &
+  Security → Camera button. The source picker starts empty instead of pointing
+  at an opaque index, and the app declares `NSCameraUsageDescription` plus
+  Continuity Camera enumeration.
 - A capture that produces no frames for 20 s now fails with an actionable
   message instead of showing a running-but-frozen overlay.
 
@@ -182,9 +198,9 @@
   selected ffmpeg has `x11grab`; macOS lists AVFoundation devices. DirectShow
   behaviour on Windows is unchanged, and recording replay still works on every
   platform.
-- Ship a Nix flake and `s3si-gui` derivation built from the released `.deb`.
-  The release workflow pins the new version and hash and verifies the package
-  with `nix build` before committing it.
+- Ship a Nix flake and `s3si-gui` derivation built from the released `.deb`. The
+  release workflow pins the new version and hash and verifies the package with
+  `nix build` before committing it.
 
 ## 0.5.1
 
@@ -208,9 +224,9 @@
   applied from the "use ..." row.
 - Stop using `OBS Virtual Camera` as the capture-source placeholder; an empty
   field looked like an already selected OBS device.
-- Note Veyra virtual cameras on the Live page: Veyra switches its virtual
-  camera off after playback or a source change, freezing the picture while the
-  session still reports running.
+- Note Veyra virtual cameras on the Live page: Veyra switches its virtual camera
+  off after playback or a source change, freezing the picture while the session
+  still reports running.
 
 ## 0.4.0
 
@@ -223,22 +239,20 @@
 ## 0.3.0
 
 - Upgrade the desktop shell to MyGo 1.0 (`v1.0.0-beta.2`). The framework's
-  native-UI rewrite does not change the GUI's web frontend, its Go bindings
-  or its signed update manifests, so installed apps update in place.
-- Linux now requires GTK 4.14 or later and WebKitGTK 6.0 (Ubuntu 24.04+,
-  Debian 13+, Fedora 40+). MyGo 1.0 replaced the GTK 3 and WebKitGTK 4.1
-  backend; the Debian, RPM and PKGBUILD packages declare the new
-  dependencies.
-- The Linux tray icon now uses D-Bus StatusNotifierItem instead of
-  AppIndicator.
+  native-UI rewrite does not change the GUI's web frontend, its Go bindings or
+  its signed update manifests, so installed apps update in place.
+- Linux now requires GTK 4.14 or later and WebKitGTK 6.0 (Ubuntu 24.04+, Debian
+  13+, Fedora 40+). MyGo 1.0 replaced the GTK 3 and WebKitGTK 4.1 backend; the
+  Debian, RPM and PKGBUILD packages declare the new dependencies.
+- The Linux tray icon now uses D-Bus StatusNotifierItem instead of AppIndicator.
 - `npm run build` checks for the bundled Deno runtime first and names the
   `fetch:deno` command when it is missing.
 
 ## 0.2.2
 
 - Detect OBS processes separately from overlay WebSocket clients and distinguish
-  "OBS running, overlay not attached" from "OBS not detected" with clear
-  refresh guidance.
+  "OBS running, overlay not attached" from "OBS not detected" with clear refresh
+  guidance.
 - Fix switching to recording replay mode while a live session is running, and
   make the replay card an interactive picker/player with progress and error
   states.

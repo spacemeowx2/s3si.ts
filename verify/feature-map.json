@@ -239,6 +239,35 @@
       ]
     },
     {
+      "id": "gui.support-logs",
+      "title": "MyGo Native GUI — Send Logs",
+      "userFacingName": "Send Logs Support Report",
+      "area": "gui",
+      "ownerPaths": [
+        "gui/support.go",
+        "gui/support_test.go",
+        "gui/ui_support.go",
+        "gui/ui_live.go",
+        "gui/ui_diagnostics.go",
+        "gui/live_feedback.go",
+        "gui/i18n/",
+        "share-receiver-worker/src/"
+      ],
+      "description": "One-click support bundle: the app/runtime versions, the live capture settings and the tail of the live and profile logs, uploaded to the share receiver after the user clicks, with the report id shown so it can be quoted in a comment or issue.",
+      "invariants": [
+        "Nothing uploads until the user clicks the send-logs button on the live log card, the live error card or a profile's diagnostics dialog",
+        "The bundle carries app/runtime versions, capture settings and log tails only; credentials (iksm_session, gtoken, bearer tokens, the LAN companion token) and the home directory are redacted before upload",
+        "The client drops the oldest log lines until the body fits in 900 KB, and the receiver rejects any body over 1 MB",
+        "The dialog shows the report id and copies it, so a user can quote it in a comment or issue",
+        "The receiver stores the bundle at logs/YYYY-MM-DD/<report_id>.json and a retry stays a duplicate instead of rewriting it"
+      ],
+      "verifiers": [
+        "static:gui-go-test-race",
+        "guardrail:I18N-PARITY",
+        "runtime:gui-native-views"
+      ]
+    },
+    {
       "id": "gui.live-workspace",
       "title": "MyGo Desktop GUI — Live Overlay Workspace",
       "userFacingName": "Live Overlay Sidebar Entry & Control Page",

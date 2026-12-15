@@ -863,5 +863,18 @@
   "live.recent.aligned": "已对齐",
   "live.recent.recognizedMatch": "识别对局",
   "live.recent.manage": "设置",
-  "quickSetup.step2NotNeeded": "仅导出到本地文件，无需 API Key"
+  "quickSetup.step2NotNeeded": "仅导出到本地文件，无需 API Key",
+  "support.button": "上传日志",
+  "support.title": "把日志发给开发者",
+  "support.subtitle": "遇到问题时上传最近的运行日志，方便我们定位。",
+  "support.privacy": "会上传版本号、系统信息、采集设置和最近的日志；不会上传账号、Cookie、昵称或游戏画面。",
+  "support.note": "说明（选填）",
+  "support.notePlaceholder": "例如：启动时提示找不到设备 obs",
+  "support.submit": "上传日志",
+  "support.sending": "正在上传…",
+  "support.sent": "日志已上传，谢谢！",
+  "support.reportIdLabel": "报告编号",
+  "support.copyId": "复制编号",
+  "support.copied": "编号已复制",
+  "support.hintAfter": "把编号发给我们，我们就能找到这次上传的 {{lines}} 行日志。"
 }
