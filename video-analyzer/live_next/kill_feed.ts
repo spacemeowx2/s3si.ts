@@ -96,6 +96,8 @@ const LABEL_CONFIDENCE_FLOOR = 0.85;
 
 /** Maximum distinct ink views remembered per slot (initial + settled/jitter). */
 const MAX_TRACK_FINGERPRINTS = 3;
+/** Slide-in animation settles within the first second of a toast's lifetime. */
+const CARD_SETTLE_WINDOW_SECONDS = 1.0;
 
 type Label = { raw: string; confidence: number; hits: number };
 type Kind = "unknown" | "kill" | "other";
@@ -264,10 +266,11 @@ export class KillFeedCounter {
     const decoded = dedupeRows(rows);
     if (cards.length === 0 && decoded.length > 0) {
       // The capsule detector missed a frame but OCR still sees a row: pause
-      // absence aging only for confirmed tracks near a decoded OCR row so
-      // stale or unconfirmed singletons are never resurrected as zombies.
+      // absence aging only for recently active tracks near a decoded OCR row
+      // so newly-seen cards (seen=1, e.g. M6 1378 popo) stay continuous while
+      // stale zombies (>0.75 s old) are never resurrected.
       for (const track of this.#tracks) {
-        if (!isConfirmed(track)) continue;
+        if (t - track.lastT > CARD_RELEASE_SECONDS + EPS) continue;
         if (
           decoded.some((row) =>
             row.y !== undefined &&
@@ -501,21 +504,25 @@ export class KillFeedCounter {
       usedTracks.add(best);
       // The old toast is still inside its lifetime: a new kill would shift it
       // up, so a different patch here is slide-in settling or detector jitter.
-      // Never split a young capsule; refresh recency while held, and once two
-      // frames agree on the settled patch, append that view to `fingerprints`
-      // (without discarding earlier views) so it neither times out at 0.75 s
-      // nor false-splits at 3.5 s.
+      // Never split a young capsule; refresh recency while held, and during the
+      // initial slide-in settle window (<= 1.0 s), once two frames agree on the
+      // settled patch, append that view to `fingerprints` (without discarding
+      // earlier views) so slide-in settling neither times out at 0.75 s nor
+      // false-splits at 3.5 s, while late jitter (> 1.0 s) cannot corrupt the
+      // track or pre-arm `pending`.
       if (t - track.firstT < CARD_REPLACE_MIN_AGE_SECONDS) {
-        if (
-          track.pending &&
-          cardSimilarity(card.fingerprint, track.pending) >=
-            CARD_CAPSULE_SIMILARITY
-        ) {
-          assigned.set(i, best);
-          converged.add(best);
-          continue;
+        if (t - track.firstT <= CARD_SETTLE_WINDOW_SECONDS + EPS) {
+          if (
+            track.pending &&
+            cardSimilarity(card.fingerprint, track.pending) >=
+              CARD_CAPSULE_SIMILARITY
+          ) {
+            assigned.set(i, best);
+            converged.add(best);
+            continue;
+          }
+          track.pending = card.fingerprint;
         }
-        track.pending = card.fingerprint;
         held.add(i);
         heldTracks.add(best);
         continue;
