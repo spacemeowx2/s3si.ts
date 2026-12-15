@@ -52,7 +52,9 @@ import {
   type AssistScene,
 } from "./assist_events.ts";
 import { frameSize, secondsBetween, wallSec } from "./domain_types.ts";
+import { BattleClockEstimator, MIN_TIMER_CONFIDENCE } from "./battle_clock.ts";
 import { PlayfieldClock } from "./playfield_clock.ts";
+export { BattleClockEstimator } from "./battle_clock.ts";
 import {
   ModelManifestError,
   NonFiniteModelOutputError,
@@ -401,9 +403,6 @@ const OBJECTIVE_STRIDE = 2;
  * death on re-entry.
  */
 const FEED_DEATH_HOLD_SECONDS = 3.5;
-/** Same acceptance floor as the offline adapter: low-confidence timer reads
- * are loading-screen noise, not battle time. */
-const MIN_TIMER_CONFIDENCE = 0.8;
 
 /**
  * Coarse white-text signature of the kill-feed text column.  The feed is a
@@ -571,10 +570,7 @@ export class LivePipeline {
   #layoutAggregator = new HudOffsetAggregator(15);
   #layoutDone = true;
   /** Game-clock anchor so chart x-axis tracks real battle time (0:00..5:00+). */
-  #clockDuration: number | null = null;
-  #clockPrevTimer: number | null = null;
-  #clockZeroSamples: number[] = [];
-  #clockZeroT: number | null = null;
+  #clock = new BattleClockEstimator();
   /**
    * Infers which ally slot (0..3) belongs to the player by cross-correlating
    * temporal-FSM-confirmed personal deaths against top-HUD slot transitions.  Never
@@ -1374,39 +1370,7 @@ export class LivePipeline {
     t: number,
     timer: { t: number; seconds: number | null; confidence: number },
   ): void {
-    if (
-      !this.#fusion.sessionOpen ||
-      timer.seconds === null ||
-      timer.confidence < MIN_TIMER_CONFIDENCE ||
-      timer.seconds <= 0 ||
-      timer.seconds > 300
-    ) return;
-    if (this.#clockDuration === null) {
-      if (timer.seconds > 180) {
-        this.#clockDuration = 300;
-      } else if (
-        timer.seconds >= 175 &&
-        timer.seconds <= 180 &&
-        this.#sessionStart >= 0 &&
-        t - this.#sessionStart <= 12
-      ) {
-        this.#clockDuration = 180;
-      }
-    }
-    const prev = this.#clockPrevTimer;
-    this.#clockPrevTimer = timer.seconds;
-    if (this.#clockDuration === null) return;
-    if (timer.seconds >= this.#clockDuration) return;
-    const estZero = t - (this.#clockDuration - timer.seconds);
-    if (
-      prev !== null && timer.seconds < prev && this.#clockZeroSamples.length < 5
-    ) {
-      this.#clockZeroSamples.push(estZero);
-      const sorted = [...this.#clockZeroSamples].sort((a, b) => a - b);
-      this.#clockZeroT = sorted[Math.floor(sorted.length / 2)];
-    } else if (this.#clockZeroT === null) {
-      this.#clockZeroT = estZero;
-    }
+    this.#clock.update(t, timer, this.#fusion.sessionOpen, this.#sessionStart);
   }
 
   #battleTime(
@@ -1414,10 +1378,7 @@ export class LivePipeline {
     session: { start: number } | undefined,
     active: boolean,
   ): number {
-    if (!session || !active) return 0;
-    if (this.#clockZeroT !== null) return Math.max(0, t - this.#clockZeroT);
-    if (this.#clockDuration !== null) return 0;
-    return Math.max(0, t - session.start);
+    return this.#clock.battleTime(t, session, active);
   }
 
   #observation(t: number, signals: Signals, active: boolean): Observation {
@@ -1849,10 +1810,7 @@ export class LivePipeline {
         this.#teamState = null;
         this.#names.reset();
         this.#llmQueue = [];
-        this.#clockDuration = null;
-        this.#clockPrevTimer = null;
-        this.#clockZeroSamples = [];
-        this.#clockZeroT = null;
+        this.#clock.reset();
         this.#slotPrevState = ["A", "A", "A", "A"];
         this.#slotLastDeathT = [-Infinity, -Infinity, -Infinity, -Infinity];
         this.#slotDeathVotes = [0, 0, 0, 0];
