@@ -1140,17 +1140,41 @@ func (m *LiveManager) modelManifest() ([]liveModelAsset, error) {
 	return nil, errors.New("缺少 models.json")
 }
 
+// verifiedModelsFile is the digest index `video-analyzer/live_next/models.ts`
+// writes after it hashes a cached asset. Sizes alone cannot identify a model:
+// the run7 context candidate was 6 768 276 B, exactly the shipped v1 length, so
+// trusting the length would call a stale export "ready", skip the downloader in
+// prepareFiles and never upgrade it.
+const verifiedModelsFile = ".models-verified.json"
+
+// readVerifiedModels returns the digests confirmed on disk. A missing, corrupt
+// or read-only index reads as empty, which fails the readiness check once and
+// lets `models.ts` hash the cache and write the index back.
+func (m *LiveManager) readVerifiedModels() map[string]string {
+	index := map[string]string{}
+	data, err := os.ReadFile(filepath.Join(m.runtimeRoot(), "video-analyzer", verifiedModelsFile))
+	if err != nil {
+		return index
+	}
+	if err := json.Unmarshal(data, &index); err != nil {
+		return map[string]string{}
+	}
+	return index
+}
+
 func (m *LiveManager) modelStatus() (bool, int64, int64) {
 	assets, err := m.modelManifest()
 	if err != nil {
 		return false, 0, 0
 	}
+	verified := m.readVerifiedModels()
 	ready := true
 	var done, total int64
 	for _, item := range assets {
 		total += item.Bytes
 		fi, err := os.Stat(filepath.Join(m.runtimeRoot(), "video-analyzer", filepath.FromSlash(item.RelPath)))
-		if err == nil && fi.Size() == item.Bytes {
+		if err == nil && fi.Size() == item.Bytes &&
+			(item.SHA256 == "" || strings.EqualFold(verified[item.RelPath], item.SHA256)) {
 			done += item.Bytes
 			continue
 		}

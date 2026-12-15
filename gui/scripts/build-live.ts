@@ -50,7 +50,9 @@ async function version(): Promise<string> {
       repoDir,
     ))
       .replace(/^(shell-v|s3si-bundle-|live-bundle-)/, "")
-      .replace(/^v/, "");
+      // `git describe` resolves the nearest tag, which can now be a model
+      // release (`video-models-v2`); only strip a `v` that starts a version.
+      .replace(/^v(?=\d)/, "");
   } catch {
     return `0.0.0-dev.${Date.now()}`;
   }

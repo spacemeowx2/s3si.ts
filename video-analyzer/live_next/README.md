@@ -51,10 +51,16 @@ bottom row loses the older kill, so the whole visible stack is decoded. A row is
 read as soon as the text column changes, but counts only after 0.25 s on screen:
 the opening frames of a slide-in can OCR as a truncated name.
 
-No reader closes a state for a fixed time. The only evidence fill is explicit: a
-readable battle timer proves the live HUD is up (the X-map, Finish, result and
+No reader closes a battle for a fixed time. The only evidence fill is explicit:
+a readable battle timer proves the live HUD is up (the X-map, Finish, result and
 menu hide it), and before the first HUD/timer frame the loading map/menu is not
 a battle.
+
+The 8-slot team roster is the physical exception. It closes a death only after
+0.5 s of confidently alive evidence (posterior `P(alive) >= 0.9`), and refuses a
+same-slot re-death inside 2 s; map-counted deaths use the same floor. A 50%
+alive crossing used to close a real death on a junk X-map status frame and the
+next map snapshot re-counted it (BV1jVCSzfENg 131.7 s, two extra team kills).
 
 Victim identity is separate from counting. `names.ts` groups OCR spellings of
 one player with normalized edit distance, weighted by the recognizer score, and

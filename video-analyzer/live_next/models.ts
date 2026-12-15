@@ -1,11 +1,12 @@
 /**
  * Release-backed model downloader for `video-analyzer/live_next/`.
  *
- * The 5 deployed ONNX models (+ dict) live on GitHub Releases instead of git
- * history so non-live users of `s3si.ts` never download ~24 MB of binaries.
+ * The deployed ONNX models (+ dict and the assist model's audit manifest) live
+ * on GitHub Releases instead of git history so non-live users of `s3si.ts`
+ * never download ~34 MB of binaries.
  * Running any live/eval entry point calls `ensureModels()`, which is a fast
- * stat check when the files are already cached on disk and downloads missing
- * assets with SHA-256 verification otherwise.
+ * `stat()` when the cached digest is known, re-hashes once when the manifest
+ * changed, and downloads missing or damaged assets with SHA-256 verification.
  *
  * Override the download base URL with `S3SI_MODELS_BASE_URL` (for example a
  * local mirror or GitHub proxy).
@@ -15,7 +16,7 @@
 
 import { dirname, join } from "node:path";
 
-export const MODEL_RELEASE_TAG = "video-models-v1";
+export const MODEL_RELEASE_TAG = "video-models-v2";
 export const DEFAULT_MODELS_BASE_URL =
   `https://github.com/spacemeowx2/s3si.ts/releases/download/${MODEL_RELEASE_TAG}`;
 
@@ -73,10 +74,70 @@ export const MODEL_MANIFEST: readonly ModelAsset[] = [
     bytes: 213032,
     sha256: "8f3fe16bfaaef9446c212726c9470873766a68f959b70a697918461a9119747e",
   },
+  {
+    relPath: "models_b4/assist-yolo.onnx",
+    asset: "assist-yolo.onnx",
+    bytes: 10722233,
+    sha256: "05450f883c6cb138d8e43bb66e4cddd9c5fcbdfdb43e53fe5e133e21c0b35e1a",
+  },
+  {
+    // `manifestPathForModel()` looks for `<model>.manifest.json` beside the
+    // weights, so the cached name differs from the release asset name.
+    relPath: "models_b4/assist-yolo.manifest.json",
+    asset: "assist-yolo.onnx.manifest.json",
+    bytes: 1073,
+    sha256: "293e90106e814d7a4c2d1d5f5be247bcb08066a6c6599b5ef057da5aa5632e9d",
+  },
 ];
 
 const HERE = import.meta.dirname ?? ".";
 export const DEFAULT_VIDEO_ANALYZER_ROOT = join(HERE, "..");
+
+/**
+ * Restart-fast cache of the digests that were actually hashed on disk.
+ *
+ * Byte length alone cannot tell two exports apart: the run7 context candidate
+ * was 6 768 276 B, exactly the size of the shipped weights, so a size-only
+ * cache check treated a new file as the cached one and kept the stale model
+ * after a manifest bump. Recording the confirmed digest keeps a restart a pure
+ * `stat()` while a manifest bump re-verifies exactly once, and repairs
+ * truncated or corrupted files whose length still happens to match.
+ */
+const VERIFIED_INDEX_FILE = ".models-verified.json";
+
+async function readVerifiedIndex(
+  rootDir: string,
+): Promise<Record<string, string>> {
+  try {
+    const raw = JSON.parse(
+      await Deno.readTextFile(join(rootDir, VERIFIED_INDEX_FILE)),
+    );
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+    const index: Record<string, string> = {};
+    for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof value === "string") index[key] = value;
+    }
+    return index;
+  } catch {
+    // Missing, unreadable or corrupt: re-hash and rebuild it.
+    return {};
+  }
+}
+
+async function writeVerifiedIndex(
+  rootDir: string,
+  index: Record<string, string>,
+): Promise<void> {
+  const dest = join(rootDir, VERIFIED_INDEX_FILE);
+  const tmp = `${dest}.${crypto.randomUUID()}.part`;
+  try {
+    await Deno.writeTextFile(tmp, `${JSON.stringify(index, null, 2)}\n`);
+    await Deno.rename(tmp, dest);
+  } catch {
+    // A read-only install still works: it just re-hashes on every start.
+    await Deno.remove(tmp).catch(() => undefined);
+  }
+}
 
 /** Read an optional env var without requiring --allow-env (file runner). */
 function env(name: string): string | undefined {
@@ -108,7 +169,7 @@ export type ModelProgress = {
 export type EnsureModelsOptions = {
   /** Root `video-analyzer/` directory. Defaults to `..` relative to `live_next/`. */
   rootDir?: string;
-  /** Base URL serving the release assets. Defaults to GitHub Release `video-models-v1`. */
+  /** Base URL serving the release assets. Defaults to the pinned release tag. */
   baseUrl?: string;
   /** Subset or custom manifest (used in tests). */
   manifest?: readonly ModelAsset[];
@@ -152,18 +213,33 @@ export async function ensureModels(
   const totalBytes = manifest.reduce((sum, item) => sum + item.bytes, 0);
   let completedBytes = 0;
   const showProgress = env("S3SI_MODELS_PROGRESS") === "1";
+  const verified = await readVerifiedIndex(rootDir);
+  let indexDirty = false;
 
   for (const [index, item] of manifest.entries()) {
     const dest = join(rootDir, item.relPath);
     if (!opts.force) {
+      let sizeMatches = false;
       try {
         const stat = await Deno.stat(dest);
-        if (stat.isFile && stat.size === item.bytes) {
+        sizeMatches = stat.isFile && stat.size === item.bytes;
+      } catch (error) {
+        if (!(error instanceof Deno.errors.NotFound)) throw error;
+      }
+      if (sizeMatches) {
+        // Size is necessary but not sufficient: two exports of the same
+        // network have identical length.  Trust the digest from a previous
+        // run, otherwise hash once and remember it.
+        if (verified[item.relPath] === item.sha256) {
           completedBytes += item.bytes;
           continue;
         }
-      } catch (error) {
-        if (!(error instanceof Deno.errors.NotFound)) throw error;
+        if (await sha256Hex(await Deno.readFile(dest)) === item.sha256) {
+          verified[item.relPath] = item.sha256;
+          indexDirty = true;
+          completedBytes += item.bytes;
+          continue;
+        }
       }
     }
 
@@ -248,7 +324,11 @@ export async function ensureModels(
     }
     completedBytes += item.bytes;
     downloaded.push(item.relPath);
+    verified[item.relPath] = item.sha256;
+    indexDirty = true;
   }
+
+  if (indexDirty) await writeVerifiedIndex(rootDir, verified);
 
   if (downloaded.length > 0) {
     log(`[models] ready (${downloaded.length} file(s) downloaded)`);

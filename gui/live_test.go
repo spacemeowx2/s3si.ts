@@ -588,3 +588,61 @@ func TestGunzipFile(t *testing.T) {
 		t.Fatalf("gunzip mismatch: got %d bytes", len(got))
 	}
 }
+
+func TestModelStatusNeedsTheVerifiedDigest(t *testing.T) {
+	dir := t.TempDir()
+	m := &LiveManager{core: &Core{dataDir: dir}}
+	liveRoot := filepath.Join(dir, "runtime", "live")
+	const relPath = "detect/models/context.onnx"
+	const digest = "687ba34597d82e38c58153af85b72f45883c4a59248b1aa9fa6a6241b9102428"
+	payload := []byte("same-size-model-export")
+	modelPath := filepath.Join(liveRoot, "video-analyzer", filepath.FromSlash(relPath))
+	if err := os.MkdirAll(filepath.Dir(modelPath), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(modelPath, payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	manifest, err := json.Marshal([]liveModelAsset{{
+		RelPath: relPath,
+		Asset:   "context.onnx",
+		Bytes:   int64(len(payload)),
+		SHA256:  digest,
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(liveRoot, "models.json"), manifest, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeIndex := func(body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(liveRoot, "video-analyzer", verifiedModelsFile), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// (a) The length matches, but nothing has hashed it yet: the old size-only
+	// check called this ready and prepareFiles skipped the downloader.
+	if ready, done, total := m.modelStatus(); ready || done == total {
+		t.Fatalf("no index: ready=%v done=%d total=%d, want not ready", ready, done, total)
+	}
+	// A v1 digest on disk is the exact same-byte-count upgrade that used to be
+	// invisible to the GUI.
+	writeIndex(`{"detect/models/context.onnx":"764cba737fd453ffe132bd6e9fea9b8b0add4a5201f218eda66aa9404070e8ad"}`)
+	if ready, _, _ := m.modelStatus(); ready {
+		t.Fatal("a stale digest must not report ready")
+	}
+	// A truncated index is "not verified", never a cache hit.
+	writeIndex(`{"detect/models/context.onnx":`)
+	if ready, _, _ := m.modelStatus(); ready {
+		t.Fatal("a corrupt index must not report ready")
+	}
+
+	// (b) The digest models.ts wrote back is the only ready state.
+	writeIndex(`{"detect/models/context.onnx":"` + digest + `"}`)
+	ready, done, total := m.modelStatus()
+	if !ready || done != total || total != int64(len(payload)) {
+		t.Fatalf("verified: ready=%v done=%d total=%d", ready, done, total)
+	}
+}

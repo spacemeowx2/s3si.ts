@@ -130,24 +130,26 @@ Deno.test("respawn closes the episode and the next X counts", () => {
   hold(ledger, 0, 0.3, row());
   hold(ledger, 0.3, 0.5, row([D, A, A, A]));
   assertEquals(ledger.state().personalDeaths, 1);
-  hold(ledger, 0.8, 0.5, row());
+  hold(ledger, 0.8, 2.2, row());
   assertEquals(ledger.state().aliveSelf, 4);
-  hold(ledger, 1.3, 0.5, row([D, A, A, A]));
+  hold(ledger, 3.0, 0.5, row([D, A, A, A]));
   assertEquals(ledger.state().personalDeaths, 2);
 });
 
-Deno.test("a quick respawn is not blocked by a minimum time", () => {
+Deno.test("a re-death inside the physical minimum is not counted", () => {
   const ledger = new RosterLedger();
   hold(ledger, 0, 0.3, row());
   hold(ledger, 0.3, 0.2, row([D, A, A, A]));
   assertEquals(ledger.state().personalDeaths, 1);
-  // Tacticooler / Quick Respawn. There is no minimum respawn timer: the death
-  // closes as soon as the calibrated alive evidence outweighs the death so far
-  // (two frames here). The per-frame likelihood bound is what keeps one
-  // saturating frame from flipping a state; it is not a duration.
-  hold(ledger, 0.5, 0.3, row());
+  // A Tacticooler respawn still has to land, get hit and be read again. A
+  // second X 1 s after the first is the same episode (old code counted it).
+  hold(ledger, 0.5, 0.6, row());
+  hold(ledger, 1.1, 0.2, row([D, A, A, A]));
+  assertEquals(ledger.state().personalDeaths, 1);
+  // After a real respawn and the 2 s floor, the next death counts.
+  hold(ledger, 1.5, 0.8, row());
   assertEquals(ledger.state().aliveSelf, 4);
-  hold(ledger, 0.8, 0.2, row([D, A, A, A]));
+  hold(ledger, 3.0, 0.5, row([D, A, A, A]));
   assertEquals(ledger.state().personalDeaths, 2);
 });
 
@@ -224,7 +226,7 @@ Deno.test("an ally respawn waits for the returning HUD row", () => {
   );
   assertEquals(map.state.teamDeaths, 1);
   assertEquals(map.state.aliveSelf, 3);
-  hold(ledger, 0.9, 0.5, row());
+  hold(ledger, 0.9, 0.9, row());
   assertEquals(ledger.state().teamDeaths, 1);
   assertEquals(ledger.state().aliveSelf, 4);
 });
@@ -273,12 +275,12 @@ Deno.test("a stale map snapshot is not re-counted after a respawn", () => {
   assertEquals(ledger.state().personalDeaths, 1);
   // The player respawns while the map stays open; the top HUD sees the alive
   // icon as the map fades.
-  hold(ledger, 0.5, 0.5, row());
+  hold(ledger, 0.5, 0.9, row());
   assertEquals(ledger.state().aliveSelf, 4);
   // The map is a still image and still shows the old X. A slightly different
   // soft read of the same state must not open a second death.
   map.badges![0] = { alive: 0.02, dead: 0.98 };
-  const again = ledger.observeMap(1.0, map);
+  const again = ledger.observeMap(1.4, map);
   assertEquals(again.events.length, 0);
   assertEquals(ledger.state().personalDeaths, 1);
 });
@@ -296,7 +298,7 @@ Deno.test("the map alive self badge does not close a death", () => {
   );
   assertEquals(result.state.personalDeaths, 1);
   assertEquals(result.state.playerDown, true);
-  hold(ledger, 0.8, 0.5, row());
+  hold(ledger, 0.8, 0.9, row());
   assertEquals(ledger.state().aliveSelf, 4);
   assertEquals(ledger.state().personalDeaths, 1);
 });
@@ -365,8 +367,9 @@ Deno.test("playerDown follows the posterior and the HUD", () => {
   const down = ledger.observe(0.4, row([D, A, A, A]));
   assertEquals(down.state.playerDown, true);
   assertEquals(down.state.personalDeaths, 1);
-  const up = ledger.observe(0.5, row());
-  assertEquals(up.state.playerDown, false);
+  assertEquals(ledger.observe(0.5, row()).state.playerDown, true);
+  hold(ledger, 0.6, 0.9, row());
+  assertEquals(ledger.state().playerDown, false);
 });
 
 Deno.test("a battle that starts with a dead slot counts it", () => {
@@ -375,6 +378,18 @@ Deno.test("a battle that starts with a dead slot counts it", () => {
   assertEquals(result.state.personalDeaths, 1);
   assertEquals(result.state.teamDeaths, 2);
   assertEquals(result.state.aliveSelf, 2);
+});
+
+Deno.test("a short confident alive run does not close a death", () => {
+  const ledger = new RosterLedger();
+  hold(ledger, 0, 0.3, row());
+  hold(ledger, 0.3, 0.2, row([D, A, A, A]));
+  assertEquals(ledger.state().personalDeaths, 1);
+  // Four clear alive frames (0.4 s) close the old ledger and let the next X
+  // count a second death. The re-arm clock needs 0.5 s, so this stays one.
+  hold(ledger, 0.5, 0.4, row());
+  hold(ledger, 0.9, 0.2, row([D, A, A, A]));
+  assertEquals(ledger.state().personalDeaths, 1);
 });
 
 Deno.test("the tight view vetoes a closing alive that still sees an X", () => {

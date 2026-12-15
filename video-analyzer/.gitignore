@@ -14,10 +14,13 @@ killfeed/data/
 killfeed/*.pt
 killfeed/__pycache__/
 
-# Deployed ONNX models + OCR dict (downloaded from GitHub Release `video-models-v1`)
+# Deployed ONNX models + OCR dict (downloaded from GitHub Release)
 *.onnx
 *.onnx.data
 *.part
 recognition/models/ppocrv5_dict.txt
+# Assist model audit manifest + the digest index that decides the cache hit.
+models_b4/*.manifest.json
+.models-verified.json
 node_modules/
 deno.lock
