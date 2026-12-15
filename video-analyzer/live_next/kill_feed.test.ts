@@ -71,6 +71,54 @@ Deno.test("young-track hold refreshes lastT and converges settled slide-in capsu
   assertEquals(counter.events[0].t, 716.3);
 });
 
+Deno.test("slide-in settled view remembered past 3.5 s prevents M4 719.9 and M6 1476.7 splits", () => {
+  const counter = new KillFeedCounter();
+
+  // Toast slides in at y=208 (`716.3`), then settles at y=225.5 with a shifted
+  // fingerprint and remains on screen past CARD_REPLACE_MIN_AGE_SECONDS (3.5 s).
+  counter.update(
+    [card(208, "moya-slidein")],
+    [killRow("もや", 208)],
+    [],
+    716.3,
+    1,
+  );
+  counter.update(
+    [card(208, "moya-slidein")],
+    [killRow("もやし", 208)],
+    [],
+    716.4,
+    1,
+  );
+  assertEquals(counter.events.length, 1);
+
+  for (let i = 0; i < 42; i++) {
+    const t = 716.5 + i * 0.1; // through 720.6 (age 4.3 s > 3.5 s)
+    counter.update(
+      [card(225.5, "moya-settled")],
+      [killRow("もやし", 225.5)],
+      [],
+      t,
+      1,
+    );
+  }
+
+  assertEquals(counter.events.length, 1);
+  assertEquals(counter.events[0].t, 716.3);
+
+  // A genuinely new victim after 4.4 s still splits cleanly in-place.
+  for (let i = 0; i < 5; i++) {
+    counter.update(
+      [card(225.5, "next-enemy")],
+      [killRow("次の敵", 225.5)],
+      [],
+      720.8 + i * 0.1,
+      1,
+    );
+  }
+  assertEquals(counter.events.length, 2);
+});
+
 function blendFingerprints(
   a: CardFingerprint,
   b: CardFingerprint,

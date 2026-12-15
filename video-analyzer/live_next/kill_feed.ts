@@ -94,14 +94,18 @@ const EPS = 1e-6;
 /** Once a confident reading exists, prefer the longer stable spelling. */
 const LABEL_CONFIDENCE_FLOOR = 0.85;
 
+/** Maximum distinct ink views remembered per slot (initial + settled/jitter). */
+const MAX_TRACK_FINGERPRINTS = 3;
+
 type Label = { raw: string; confidence: number; hits: number };
 type Kind = "unknown" | "kill" | "other";
 type Track = {
   y: number;
   fingerprint: CardFingerprint;
-  /** Initial capsule ink patch; preserved across same-slot jitter so a brief
-   * detector box shift cannot make the track forget its settled appearance. */
-  anchorFingerprint: CardFingerprint;
+  /** Non-destructive view set for this physical capsule (initial + settled
+   * young-phase views), so slide-in settling and brief vertical jitter never
+   * overwrite the capsule's true appearance. */
+  fingerprints: CardFingerprint[];
   firstT: number;
   lastT: number;
   seen: number;
@@ -176,12 +180,21 @@ function isConfirmed(track: Track): boolean {
 }
 
 function trackSimilarity(card: PhysicalCard, track: Track): number {
-  const latest = cardSimilarity(card.fingerprint, track.fingerprint);
-  if (track.anchorFingerprint === track.fingerprint) return latest;
-  return Math.max(
-    latest,
-    cardSimilarity(card.fingerprint, track.anchorFingerprint),
-  );
+  let best = cardSimilarity(card.fingerprint, track.fingerprint);
+  for (const fp of track.fingerprints) {
+    if (fp === track.fingerprint) continue;
+    const sim = cardSimilarity(card.fingerprint, fp);
+    if (sim > best) best = sim;
+  }
+  return best;
+}
+
+function rememberFingerprint(track: Track, fp: CardFingerprint): void {
+  if (track.fingerprints.length >= MAX_TRACK_FINGERPRINTS) return;
+  for (const existing of track.fingerprints) {
+    if (cardSimilarity(fp, existing) >= CARD_CAPSULE_SIMILARITY) return;
+  }
+  track.fingerprints.push(fp);
 }
 
 /** Collapse duplicate OCR rows for the same physical slot. */
@@ -267,7 +280,10 @@ export class KillFeedCounter {
       this.#applyRows(decoded, t);
       return this.#emitReady(sessionId);
     }
-    const { assigned, splits, held, heldTracks } = this.#assign(cards, t);
+    const { assigned, splits, held, heldTracks, converged } = this.#assign(
+      cards,
+      t,
+    );
     const byTrack = new Map<number, number>();
     for (const [card, track] of assigned) byTrack.set(track, card);
     for (let j = 0; j < this.#tracks.length; j++) {
@@ -286,9 +302,15 @@ export class KillFeedCounter {
         ? card.y
         : track.y + Math.max(-CARD_Y_STEP, Math.min(CARD_Y_STEP, delta));
       const sim = trackSimilarity(card, track);
-      if (sim >= CARD_SIMILARITY_MIN || shifted) {
+      if (shifted) {
         track.fingerprint = card.fingerprint;
-        if (shifted) track.anchorFingerprint = card.fingerprint;
+        track.fingerprints = [card.fingerprint];
+      } else if (converged.has(j)) {
+        // Record the settled/jittered view without discarding earlier views so
+        // a brief box shift (e.g. en1 283.2) can never erase the settled ink.
+        rememberFingerprint(track, card.fingerprint);
+      } else if (sim >= CARD_SIMILARITY_MIN) {
+        track.fingerprint = card.fingerprint;
       }
       track.pending = null;
       track.seen++;
@@ -314,7 +336,7 @@ export class KillFeedCounter {
       this.#tracks.push({
         y: cards[i].y,
         fingerprint: cards[i].fingerprint,
-        anchorFingerprint: cards[i].fingerprint,
+        fingerprints: [cards[i].fingerprint],
         firstT: t,
         lastT: t,
         seen: 1,
@@ -380,6 +402,7 @@ export class KillFeedCounter {
     splits: Set<number>;
     held: Set<number>;
     heldTracks: Set<number>;
+    converged: Set<number>;
   } {
     type Candidate = { card: number; track: number; score: number; dy: number };
     const candidates: Candidate[] = [];
@@ -447,6 +470,7 @@ export class KillFeedCounter {
     const splits = new Set<number>();
     const held = new Set<number>();
     const heldTracks = new Set<number>();
+    const converged = new Set<number>();
     for (let i = 0; i < cards.length; i++) {
       if (usedCards.has(i)) continue;
       const card = cards[i];
@@ -476,11 +500,22 @@ export class KillFeedCounter {
       const track = this.#tracks[best];
       usedTracks.add(best);
       // The old toast is still inside its lifetime: a new kill would shift it
-      // up, so a different patch here is jitter.  Never split a young capsule,
-      // and refresh its recency while held so continuous jitter cannot time it
-      // out after 0.75 s and spawn a duplicate track — without overwriting its
-      // settled fingerprint.
+      // up, so a different patch here is slide-in settling or detector jitter.
+      // Never split a young capsule; refresh recency while held, and once two
+      // frames agree on the settled patch, append that view to `fingerprints`
+      // (without discarding earlier views) so it neither times out at 0.75 s
+      // nor false-splits at 3.5 s.
       if (t - track.firstT < CARD_REPLACE_MIN_AGE_SECONDS) {
+        if (
+          track.pending &&
+          cardSimilarity(card.fingerprint, track.pending) >=
+            CARD_CAPSULE_SIMILARITY
+        ) {
+          assigned.set(i, best);
+          converged.add(best);
+          continue;
+        }
+        track.pending = card.fingerprint;
         held.add(i);
         heldTracks.add(best);
         continue;
@@ -501,7 +536,7 @@ export class KillFeedCounter {
       held.add(i);
       heldTracks.add(best);
     }
-    return { assigned, splits, held, heldTracks };
+    return { assigned, splits, held, heldTracks, converged };
   }
 
   #nearest(y: number | undefined, t: number): Track | null {
