@@ -108,9 +108,10 @@ Deno.test("ensureModels rejects corrupted assets on SHA-256 mismatch", async () 
 });
 
 Deno.test("ensureModels re-downloads a same-size asset when the manifest digest changes", async () => {
-  // `context_mnv3s_512.onnx` is 6 768 276 B in both video-models-v1 and
-  // video-models-v2.  A size-only cache check kept the stale v1 weights and
-  // the X-map misread survived the upgrade, so the digest must decide.
+  // Two exports of the same network can be identical in length: the run7
+  // context candidate was 6 768 276 B, exactly the v1 size. A size-only cache
+  // check kept the stale weights after the manifest changed, so the digest must
+  // decide.
   const v1 = new TextEncoder().encode("context-model-v1-bytes");
   const v2 = new TextEncoder().encode("context-model-v2-bytes");
   assertEquals(v1.byteLength, v2.byteLength);

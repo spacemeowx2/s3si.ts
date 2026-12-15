@@ -1142,9 +1142,9 @@ func (m *LiveManager) modelManifest() ([]liveModelAsset, error) {
 
 // verifiedModelsFile is the digest index `video-analyzer/live_next/models.ts`
 // writes after it hashes a cached asset. Sizes alone cannot identify a model:
-// `context_mnv3s_512.onnx` is 6 768 276 B in both video-models-v1 and
-// video-models-v2, so trusting the length would call a stale export "ready",
-// skip the downloader in prepareFiles and never upgrade it.
+// the run7 context candidate was 6 768 276 B, exactly the shipped v1 length, so
+// trusting the length would call a stale export "ready", skip the downloader in
+// prepareFiles and never upgrade it.
 const verifiedModelsFile = ".models-verified.json"
 
 // readVerifiedModels returns the digests confirmed on disk. A missing, corrupt

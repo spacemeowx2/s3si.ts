@@ -36,7 +36,7 @@ export const MODEL_MANIFEST: readonly ModelAsset[] = [
     relPath: "detect/models/context_mnv3s_512.onnx",
     asset: "context_mnv3s_512.onnx",
     bytes: 6768276,
-    sha256: "687ba34597d82e38c58153af85b72f45883c4a59248b1aa9fa6a6241b9102428",
+    sha256: "764cba737fd453ffe132bd6e9fea9b8b0add4a5201f218eda66aa9404070e8ad",
   },
   {
     relPath: "recognition/models/ch_PP-OCRv5_rec_mobile_infer.onnx",
@@ -96,13 +96,12 @@ export const DEFAULT_VIDEO_ANALYZER_ROOT = join(HERE, "..");
 /**
  * Restart-fast cache of the digests that were actually hashed on disk.
  *
- * Byte length alone cannot tell two exports apart: `context_mnv3s_512.onnx` is
- * 6 768 276 B in both `video-models-v1` and `video-models-v2`, so a size-only
- * cache check silently kept the stale model after the release tag moved
- * (`BV1jVCSzfENg` kept misreading the X-map on machines that had v1 cached).
- * Recording the confirmed digest keeps a restart a pure `stat()` while a
- * manifest bump re-verifies exactly once, and repairs truncated or corrupted
- * files whose length still happens to match.
+ * Byte length alone cannot tell two exports apart: the run7 context candidate
+ * was 6 768 276 B, exactly the size of the shipped weights, so a size-only
+ * cache check treated a new file as the cached one and kept the stale model
+ * after a manifest bump. Recording the confirmed digest keeps a restart a pure
+ * `stat()` while a manifest bump re-verifies exactly once, and repairs
+ * truncated or corrupted files whose length still happens to match.
  */
 const VERIFIED_INDEX_FILE = ".models-verified.json";
 
