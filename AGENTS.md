@@ -110,3 +110,17 @@ and an external wire contract (`src/splatnet3.ts`, `src/exporters/**`, …) need
   marker so it refuses the same PRs the CI gate refuses.
 - Never work around the gate by relabeling a file, splitting an external change
   into an "internal" PR, or publishing a block for a head you did not test.
+
+## Release Policy (ship promptly)
+
+- Do not let merged user-facing fixes or features pile up unreleased on `main`:
+  once a user-facing fix (especially a live performance, recognition, or GUI bug
+  fix) lands on `main`, cut a patch/minor GUI release promptly by default
+  instead of waiting to batch many changes.
+- Follow the documented single-PR release flow in `gui/README.md`: update
+  `gui/CHANGELOG.md`, run `prepare-release.yaml` on the release branch, pin the
+  prepared `.deb` with
+  `npm run prepare:release -- --version <ver> --run-id <id>`, merge the release
+  PR, and push the lightweight `shell-v<ver>` tag.
+- If `share-receiver-worker/` changed, deploy the Worker before tagging the GUI
+  release.
