@@ -1,5 +1,26 @@
 # s3si GUI
 
+## 0.11.1
+
+- Move live `assist-yolo.onnx` preprocessing, ONNX inference and decoding into a
+  dedicated Deno Web Worker (`mode=worker`) with single-flight latest-frame
+  scheduling, cached bilinear lookup tables and single-pass RGB crop extraction.
+  `onnxruntime-node`'s `session.run()` previously blocked the main JS thread
+  synchronously (~200–250 ms on mid-range CPUs) whenever an enemy death opened
+  the L2 assist window, starving ffmpeg pipe draining and triggering DirectShow
+  capture drops. Offline file replay stays synchronous and deterministic,
+  `--no-assist` disables assist inference when needed, and startup logs now
+  report the active assist model and worker mode.
+- Fix tactical markers and chart timeline resets in both the LAN companion
+  (`/companion`) and OBS overlay (`/overlay.html`): `special_used` diamonds and
+  `death_with_special` rings now sit in a dedicated two-lane top gutter (`self`
+  over `enemy`) above the `+max` gridline with deterministic overlap spreading
+  and a compact shape legend instead of piling on top of the `+4` line.
+  Backdated kill/death events no longer trigger mid-battle chart wipes or draw a
+  fake `0:00` diagonal ramp, true clock resets clear tactical and objective
+  markers together, and the x-axis range includes all tactical marker
+  timestamps.
+
 ## 0.11.0
 
 - Add a “send logs” button to the Live log card, the live error card and the

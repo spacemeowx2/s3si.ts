@@ -1,7 +1,7 @@
 {
-  "version": "0.11.0",
-  "tag": "shell-v0.11.0",
-  "runId": 49557054326,
-  "artifact": "s3si-deb-0.11.0",
-  "sha256": "8bbec8654c944d1c09f1ba14e837ff1e825f1aaf68599431563612a4f68ecd50"
+  "version": "0.11.1",
+  "tag": "shell-v0.11.1",
+  "runId": 49591644828,
+  "artifact": "s3si-deb-0.11.1",
+  "sha256": "49e7061c58bc5b68c780c7a85de516423dd27cba2d862cd2dba2c6c9422e88a0"
 }
