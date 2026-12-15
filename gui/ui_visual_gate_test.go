@@ -171,6 +171,10 @@ func TestNativeVisualGate(t *testing.T) {
 					match := gateRecentMatches()[0]
 					c.ui.feedbackMatch.Set(&match)
 				}
+			case "support:dialog":
+				// The send-logs dialog: live page behind it, empty note.
+				c.ui.liveStatus.Set(liveStatus())
+				c.ui.supportOpen.Set(true)
 			case "settings:match-data":
 				c.ui.matchData.Set(MatchDataSettings{
 					ExperienceProgramConsent: "accepted",

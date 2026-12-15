@@ -564,6 +564,19 @@
         "waitFor": "#conn.online"
       },
       {
+        "id": "gui.support-logs-dialog",
+        "title": "Live · send logs dialog",
+        "featureId": "gui.support-logs",
+        "kind": "native",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "support:dialog",
+        "caption": "Support dialog that uploads the recent live and profile logs with an optional note",
+        "baseline": "optional"
+      },
+      {
         "id": "gui.live-recent",
         "title": "Live · Recent Matches",
         "featureId": "gui.match-feedback",
