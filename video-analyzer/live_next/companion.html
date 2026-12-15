@@ -557,7 +557,8 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 8px;
+      flex-wrap: wrap;
+      gap: 4px 8px;
       padding-top: 2px;
       color: var(--ink-3);
       font-size: 9px;
@@ -572,7 +573,8 @@
     .chart-legend {
       display: flex;
       align-items: center;
-      gap: 9px;
+      flex-wrap: wrap;
+      gap: 4px 9px;
       white-space: nowrap;
     }
     .chart-legend span {
@@ -586,6 +588,20 @@
       border-radius: 2px;
       background: currentColor;
     }
+    .chart-legend i.mk-diamond {
+      width: 6px;
+      height: 6px;
+      border-radius: 1px;
+      transform: rotate(45deg);
+      background: currentColor;
+    }
+    .chart-legend i.mk-ring {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: transparent;
+      border: 1.5px solid currentColor;
+    }
     .chart-legend .pos {
       color: var(--pos);
     }
@@ -597,6 +613,9 @@
     }
     .chart-legend .team {
       color: var(--pos-2);
+    }
+    .chart-legend .tactical {
+      color: var(--ink-2);
     }
 
     /* ------------------------------------------------------- compact stats */
@@ -1024,6 +1043,10 @@
           legendD: "死亡",
           legendTk: "队 K",
           legendTd: "队 D",
+          laneSelf: "我",
+          laneEnemy: "敌",
+          legendSpecial: "大招",
+          legendSpecialDrop: "满大",
           wipeoutLabel: "团灭",
           wipedLabel: "我方团灭",
           streak: "连杀",
@@ -1086,6 +1109,10 @@
           legendD: "デス",
           legendTk: "チーム K",
           legendTd: "チーム D",
+          laneSelf: "味",
+          laneEnemy: "敵",
+          legendSpecial: "SP",
+          legendSpecialDrop: "SP落ち",
           wipeoutLabel: "全滅",
           wipedLabel: "味方全滅",
           streak: "連続キル",
@@ -1148,6 +1175,10 @@
           legendD: "D",
           legendTk: "Team K",
           legendTd: "Team D",
+          laneSelf: "US",
+          laneEnemy: "EN",
+          legendSpecial: "SP",
+          legendSpecialDrop: "SP drop",
           wipeoutLabel: "WIPE",
           wipedLabel: "WIPED",
           streak: "streak",
@@ -1237,6 +1268,7 @@
       let lastKills = 0;
       let lastDeaths = 0;
       let hasBaseline = false;
+      let battleId = null;
       let chartMode = "team";
       try {
         const saved = localStorage.getItem("s3si.companion.view");
@@ -1286,14 +1318,33 @@
         return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, "0")}`;
       }
 
-      function addChartPoint(t, k, d, tk, td) {
+      function clearTimeline() {
+        chartPoints = [];
+        lastChartT = 0;
+        tacticalEvents = [];
+        objectivePoints = [];
+        lastObjectiveT = 0;
+      }
+
+      function addChartPoint(t, k, d, tk, td, opts = {}) {
         if (!Number.isFinite(t)) return;
-        if (t < lastChartT - 2) {
-          chartPoints = [];
-          lastChartT = 0;
+        const allowClockReset = opts.allowClockReset !== false;
+        if (allowClockReset && t < lastChartT - 2) {
+          clearTimeline();
         }
+        const prev = chartPoints[chartPoints.length - 1];
+        // A historical/backdated event whose cumulative counters are already
+        // behind the latest point must not draw a backward vertical spike at
+        // `lastChartT`.
+        if (
+          !allowClockReset && prev && t < lastChartT &&
+          (k < prev.k || d < prev.d || tk < prev.tk || td < prev.td)
+        ) return;
         if (t < lastChartT) t = lastChartT;
-        if (chartPoints.length === 0 && t > 0.5) {
+        // Anchor at 0:00 only near match start or while all counts are still
+        // zero; never fabricate a diagonal ramp when joining mid-battle.
+        const allZero = k === 0 && d === 0 && tk === 0 && td === 0;
+        if (chartPoints.length === 0 && t > 0.5 && (allZero || t <= 5)) {
           chartPoints.push({ t: 0, k: 0, d: 0, tk: 0, td: 0 });
         }
         lastChartT = Math.max(lastChartT, t);
@@ -1309,11 +1360,7 @@
       }
 
       function resetChart() {
-        chartPoints = [];
-        lastChartT = 0;
-        tacticalEvents = [];
-        objectivePoints = [];
-        lastObjectiveT = 0;
+        clearTimeline();
         drawChart();
         updateAdvantage();
       }
@@ -1510,6 +1557,12 @@
         ctx.restore();
       }
 
+      function hasTopTacticalMarkers() {
+        return tacticalEvents.some(
+          (ev) => ev.event === "special_used" || ev.event === "death_with_special",
+        );
+      }
+
       function rememberTactical(ev) {
         if (!ev || !Number.isFinite(Number(ev.battle_t))) return;
         if (
@@ -1524,11 +1577,114 @@
         tacticalEvents.sort((a, b) => a.t - b.t);
         if (tacticalEvents.length > 120) tacticalEvents.shift();
         drawChart();
+        updateAdvantage();
       }
 
-      // Wipeout: a full-height dashed line plus a flag at the plot floor.
-      // Special cast: a small diamond tick on the top edge.  Both stay thin
-      // enough that the momentum curve remains the dominant read.
+      // Pure deterministic top-gutter marker layout:
+      // - Separates `self` (upper lane) and `enemy` (lower lane) strictly above
+      //   the `+max` gridline (`padT`).
+      // - Within each lane, uses Pool Adjacent Violators (cluster centering) so
+      //   nearby events never overlap while staying centered on their true time
+      //   and clamped inside `[left + markerR, right - markerR]`.
+      function layoutTacticalMarkers(events, opts) {
+        const {
+          X,
+          left,
+          right,
+          selfY,
+          enemyY,
+          markerR,
+          minGap,
+          overflowStaggerY,
+        } = opts;
+        const minX = left + markerR;
+        const maxX = Math.max(minX, right - markerR);
+        const bySide = { self: [], enemy: [] };
+        events.forEach((ev, idx) => {
+          if (
+            ev.event !== "special_used" && ev.event !== "death_with_special"
+          ) return;
+          const rawX = X(ev.t);
+          if (!Number.isFinite(rawX) || rawX < left - 1 || rawX > right + 1) {
+            return;
+          }
+          const side = ev.side === "enemy" ? "enemy" : "self";
+          bySide[side].push({
+            ev,
+            idx,
+            rawX,
+            targetX: Math.max(minX, Math.min(maxX, rawX)),
+          });
+        });
+
+        const placed = [];
+        for (const side of ["self", "enemy"]) {
+          const lane = bySide[side];
+          if (!lane.length) continue;
+          lane.sort((a, b) => a.rawX - b.rawX || a.idx - b.idx);
+          const laneY = side === "enemy" ? enemyY : selfY;
+          const span = maxX - minX;
+          const gap = lane.length > 1
+            ? Math.min(minGap, span / (lane.length - 1))
+            : minGap;
+
+          const bounds = (cluster) => {
+            const n = cluster.items.length;
+            const width = (n - 1) * gap;
+            let start = cluster.sumX / n - width / 2;
+            if (start < minX) start = minX;
+            if (start + width > maxX) start = Math.max(minX, maxX - width);
+            return { start, end: start + width };
+          };
+
+          const clusters = [];
+          for (const item of lane) {
+            let cur = { items: [item], sumX: item.targetX };
+            let curBounds = bounds(cur);
+            while (clusters.length > 0) {
+              const prev = clusters[clusters.length - 1];
+              const prevBounds = bounds(prev);
+              if (prevBounds.end + gap <= curBounds.start + 1e-6) break;
+              clusters.pop();
+              cur = {
+                items: prev.items.concat(cur.items),
+                sumX: prev.sumX + cur.sumX,
+              };
+              curBounds = bounds(cur);
+            }
+            clusters.push(cur);
+          }
+
+          const compressed = gap < minGap - 0.1;
+          let laneIdx = 0;
+          for (const cluster of clusters) {
+            const n = cluster.items.length;
+            const { start } = bounds(cluster);
+            for (let i = 0; i < n; i++) {
+              const item = cluster.items[i];
+              const x = n === 1 ? item.targetX : start + i * gap;
+              const y = compressed && overflowStaggerY
+                ? laneY +
+                  (laneIdx % 2 === 0 ? -overflowStaggerY : overflowStaggerY)
+                : laneY;
+              placed.push({
+                ev: item.ev,
+                side,
+                rawX: item.rawX,
+                x,
+                y,
+              });
+              laneIdx++;
+            }
+          }
+        }
+        return placed;
+      }
+
+      // Wipeout: a full-height dashed line spanning only the plot `[padT, bottom]`
+      // plus a flag at the plot floor.
+      // Special cast / death with special: two dedicated horizontal lanes
+      // (`self` upper, `enemy` lower) in the top gutter strictly above `+max`.
       function drawTacticalMarkers(
         ctx,
         X,
@@ -1543,57 +1699,111 @@
         const right = padL + plotW;
         const top = padT;
         const bottom = padT + plotH;
+        const r = compact ? 3.2 : 4;
+        const ringR = compact ? 2.7 : 3.3;
+        const ringW = compact ? 1.5 : 1.7;
+        const markerR = Math.max(r, ringR + ringW / 2);
+        const minGap = Math.ceil(markerR * 2 + 2.5);
+        const selfY = compact ? 7.5 : 9;
+        const enemyY = compact ? 18.5 : 22;
+
+        const placedTop = layoutTacticalMarkers(tacticalEvents, {
+          X,
+          left,
+          right,
+          selfY,
+          enemyY,
+          markerR,
+          minGap,
+          overflowStaggerY: compact ? 1.8 : 2.2,
+        });
+
         ctx.save();
+        if (placedTop.length) {
+          // Subtle lane guide rails & side cues so `self` vs `enemy` is clear
+          // at a glance and visually separated from the `+max` gridline below.
+          ctx.lineWidth = 1;
+          ctx.setLineDash([]);
+          ctx.strokeStyle = "rgba(57,216,255,.13)";
+          ctx.beginPath();
+          ctx.moveTo(left, selfY);
+          ctx.lineTo(right, selfY);
+          ctx.stroke();
+
+          ctx.strokeStyle = "rgba(255,95,126,.13)";
+          ctx.beginPath();
+          ctx.moveTo(left, enemyY);
+          ctx.lineTo(right, enemyY);
+          ctx.stroke();
+
+          ctx.font = `700 ${compact ? 7.5 : 8.5}px ${CHART_FONT}`;
+          ctx.textAlign = "left";
+          ctx.textBaseline = "middle";
+          ctx.fillStyle = "rgba(57,216,255,.72)";
+          ctx.fillText(L.laneSelf, 4, selfY);
+          ctx.fillStyle = "rgba(255,95,126,.72)";
+          ctx.fillText(L.laneEnemy, 4, enemyY);
+        }
+
         for (const ev of tacticalEvents) {
+          if (ev.event !== "wipeout") continue;
           const x = X(ev.t);
           if (x < left - 1 || x > right + 1) continue;
-          if (ev.event === "wipeout") {
-            const good = ev.side === "enemy";
-            const color = good ? "#7dff9e" : "#ff5f7e";
-            ctx.globalAlpha = 0.3;
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 1.4;
-            ctx.setLineDash([4, 5]);
-            ctx.beginPath();
-            ctx.moveTo(x, top);
-            ctx.lineTo(x, bottom);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            const label = good ? L.wipeoutLabel : L.wipedLabel;
+          const good = ev.side === "enemy";
+          const color = good ? "#7dff9e" : "#ff5f7e";
+          ctx.globalAlpha = 0.3;
+          ctx.strokeStyle = color;
+          ctx.lineWidth = 1.4;
+          ctx.setLineDash([4, 5]);
+          ctx.beginPath();
+          ctx.moveTo(x, top);
+          ctx.lineTo(x, bottom);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const label = good ? L.wipeoutLabel : L.wipedLabel;
+          ctx.globalAlpha = 0.92;
+          ctx.font = `800 ${compact ? 8 : 9}px ${CHART_FONT}`;
+          const textW = ctx.measureText(label).width;
+          const bw = textW + 10;
+          const bh = compact ? 12 : 14;
+          const bx = Math.max(left, Math.min(right - bw, x - bw / 2));
+          const by = bottom - bh - 3;
+          ctx.fillStyle = color;
+          roundRect(ctx, bx, by, bw, bh, 4);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = "#08131d";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(label, bx + bw / 2, by + bh / 2 + 0.5);
+        }
+
+        for (const item of placedTop) {
+          const color = item.side === "enemy" ? "#ff5f7e" : "#39d8ff";
+          const { x, y, ev } = item;
+          if (ev.event === "special_used") {
             ctx.globalAlpha = 0.92;
-            ctx.font = `800 ${compact ? 8 : 9}px ${CHART_FONT}`;
-            const textW = ctx.measureText(label).width;
-            const bw = textW + 10;
-            const bh = compact ? 12 : 14;
-            const bx = Math.max(left, Math.min(right - bw, x - bw / 2));
-            const by = bottom - bh - 3;
-            ctx.fillStyle = color;
-            roundRect(ctx, bx, by, bw, bh, 4);
-            ctx.fill();
-            ctx.globalAlpha = 1;
-            ctx.fillStyle = "#08131d";
-            ctx.textAlign = "center";
-            ctx.textBaseline = "middle";
-            ctx.fillText(label, bx + bw / 2, by + bh / 2 + 0.5);
-          } else if (ev.event === "special_used") {
-            const color = ev.side === "enemy" ? "#ff5f7e" : "#39d8ff";
-            const r = compact ? 3 : 4;
-            ctx.globalAlpha = 0.85;
             ctx.fillStyle = color;
             ctx.beginPath();
-            ctx.moveTo(x, top + 2);
-            ctx.lineTo(x + r, top + 2 + r);
-            ctx.lineTo(x, top + 2 + r * 2);
-            ctx.lineTo(x - r, top + 2 + r);
+            ctx.moveTo(x, y - r);
+            ctx.lineTo(x + r, y);
+            ctx.lineTo(x, y + r);
+            ctx.lineTo(x - r, y);
             ctx.closePath();
             ctx.fill();
           } else {
-            const color = ev.side === "enemy" ? "#ff5f7e" : "#39d8ff";
-            ctx.globalAlpha = 0.7;
-            ctx.strokeStyle = color;
-            ctx.lineWidth = 1.3;
+            // Hollow ring with dark center fill so the lane rail never cuts
+            // through the interior.
+            ctx.globalAlpha = 0.95;
+            ctx.fillStyle = "#0e1523";
             ctx.beginPath();
-            ctx.arc(x, top + 5, compact ? 2.5 : 3.2, 0, Math.PI * 2);
+            ctx.arc(x, y, ringR, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.globalAlpha = 0.9;
+            ctx.strokeStyle = color;
+            ctx.lineWidth = ringW;
+            ctx.beginPath();
+            ctx.arc(x, y, ringR, 0, Math.PI * 2);
             ctx.stroke();
           }
         }
@@ -1611,7 +1821,9 @@
         const compact = W < 520;
         const padL = compact ? 30 : 38;
         const padR = compact ? 30 : 38;
-        const padT = Math.max(18, compact ? 18 : 20);
+        const padT = chartMode === "objective"
+          ? Math.max(18, compact ? 18 : 20)
+          : (compact ? 32 : 38);
         const padB = Math.max(28, compact ? 28 : 30);
         const plotW = W - padL - padR;
         const plotH = H - padT - padB;
@@ -1630,9 +1842,13 @@
           return;
         }
 
-        const xMax = activeLastT > 180
-          ? Math.ceil((activeLastT + 10) / 60) * 60
-          : Math.max(60, Math.ceil((activeLastT + 10) / 30) * 30);
+        const maxTacticalT = chartMode === "objective"
+          ? 0
+          : tacticalEvents.reduce((m, ev) => Math.max(m, ev.t), 0);
+        const timelineEndT = Math.max(activeLastT, maxTacticalT);
+        const xMax = timelineEndT > 180
+          ? Math.ceil((timelineEndT + 10) / 60) * 60
+          : Math.max(60, Math.ceil((timelineEndT + 10) / 30) * 30);
         const X = (t) => padL + (t / xMax) * plotW;
 
         if (chartMode === "kd") {
@@ -1998,6 +2214,11 @@
           advantageSub.textContent = L.none;
           return;
         }
+        const tacticalLegend = hasTopTacticalMarkers()
+          ? `
+            <span class="tactical"><i class="mk-diamond"></i>${L.legendSpecial}</span>
+            <span class="tactical"><i class="mk-ring"></i>${L.legendSpecialDrop}</span>`
+          : "";
         if (chartMode === "team") {
           const diff = last.tk - last.td;
           advantageTitle.textContent = diff > 0
@@ -2013,7 +2234,7 @@
           }`;
           chartLegend.innerHTML = `
             <span class="pos"><i></i>${L.legendTeam}</span>
-            <span class="aux"><i></i>${L.legendPersonal}</span>`;
+            <span class="aux"><i></i>${L.legendPersonal}</span>${tacticalLegend}`;
         } else if (chartMode === "personal") {
           const diff = last.k - last.d;
           advantageTitle.textContent = diff > 0
@@ -2029,7 +2250,7 @@
           }`;
           chartLegend.innerHTML = `
             <span class="pos"><i></i>${L.legendPersonal}</span>
-            <span class="team"><i></i>${L.legendTeam}</span>`;
+            <span class="team"><i></i>${L.legendTeam}</span>${tacticalLegend}`;
         } else {
           advantageTitle.textContent = `${L.kdSub} · ${last.k}/${last.d}`;
           advantageTitle.classList.add("even");
@@ -2039,7 +2260,7 @@
             <span class="pos"><i></i>${L.legendK}</span>
             <span class="neg"><i></i>${L.legendD}</span>
             <span class="team"><i></i>${L.legendTk}</span>
-            <span class="neg"><i></i>${L.legendTd}</span>`;
+            <span class="neg"><i></i>${L.legendTd}</span>${tacticalLegend}`;
         }
       }
 
@@ -2086,8 +2307,23 @@
         renderAdvantage();
       }
 
-      function applyState(raw) {
+      function syncBattleId(raw, fromEvent = false) {
+        const nextBattleId = num(raw?.battle_id);
+        if (nextBattleId === null) return true;
+        if (battleId !== null && nextBattleId !== battleId) {
+          if (fromEvent && nextBattleId < battleId) return false;
+          battleId = nextBattleId;
+          reset();
+          return true;
+        }
+        battleId = nextBattleId;
+        return true;
+      }
+
+      function applyState(raw, opts = {}) {
         if (!raw || typeof raw !== "object") return;
+        const fromEvent = opts.fromEvent === true;
+        if (!syncBattleId(raw, fromEvent)) return;
         const kills = num(raw.kills_total) ?? num(raw.kills);
         const deaths = num(raw.deaths);
         const nextKills = kills ?? state.kills;
@@ -2120,38 +2356,48 @@
         }
         state.teamKills = num(raw.team_kills) ?? state.teamKills;
         state.teamDeaths = num(raw.team_deaths) ?? state.teamDeaths;
-        state.battleT = num(raw.battle_t) ?? state.battleT;
+        const rawBattleT = num(raw.battle_t);
+        if (rawBattleT !== null) {
+          if (!fromEvent || rawBattleT > state.battleT) {
+            state.battleT = rawBattleT;
+          }
+        }
         if ("timer" in raw) {
           state.timer = num(raw.timer);
         }
         state.active = Boolean(raw.active);
+        const chartT = rawBattleT ?? state.battleT;
         const objective = readObjective(raw);
         if (objective) {
           state.objective = objective;
-          if (state.active) addObjectivePoint(state.battleT, objective);
+          if (state.active) addObjectivePoint(chartT, objective);
         } else if ("objective" in raw) {
           state.objective = null;
         }
         if (state.active) {
           addChartPoint(
-            state.battleT,
+            chartT,
             state.kills,
             state.deaths,
             state.teamKills,
             state.teamDeaths,
+            { allowClockReset: !fromEvent },
           );
         }
         render();
       }
 
       function applyEvent(msg) {
+        if (!syncBattleId(msg, true)) return;
+        const evT = num(msg.battle_t);
+        const chartT = evT ?? state.battleT;
+        if (evT !== null && evT > state.battleT) state.battleT = evT;
         state.kills = num(msg.kills) ?? state.kills;
         state.deaths = num(msg.deaths) ?? state.deaths;
         state.aliveSelf = num(msg.alive_self) ?? state.aliveSelf;
         state.aliveEnemy = num(msg.alive_enemy) ?? state.aliveEnemy;
         state.teamKills = num(msg.team_kills) ?? state.teamKills;
         state.teamDeaths = num(msg.team_deaths) ?? state.teamDeaths;
-        state.battleT = num(msg.battle_t) ?? state.battleT;
         state.active = true;
         if (msg.victim) state.lastVictim = String(msg.victim);
         applyState({
@@ -2162,12 +2408,13 @@
           alive_enemy: state.aliveEnemy,
           team_kills: state.teamKills,
           team_deaths: state.teamDeaths,
-          battle_t: state.battleT,
+          battle_t: chartT,
           active: true,
-        });
+        }, { fromEvent: true });
       }
 
       function applyTactical(msg) {
+        if (!syncBattleId(msg, true)) return;
         // The event carries the counters at its own timestamp; refresh the
         // tactical strip and replay the marker without treating it as a kill.
         state.aliveSelf = num(msg.alive_self) ?? state.aliveSelf;
@@ -2279,6 +2526,8 @@
             return;
           }
           if (msg.type === "hydrate") {
+            const hydratedBattleId = num(msg.battle_id);
+            if (hydratedBattleId !== null) battleId = hydratedBattleId;
             const points = Array.isArray(msg.chartPoints) ? msg.chartPoints : [];
             chartPoints = points
               .filter((p) => p && Number.isFinite(Number(p.t)))
@@ -2302,7 +2551,9 @@
                 event: ev.event,
                 t: Math.max(0, Number(ev.battle_t)),
                 side: ev.side === "enemy" ? "enemy" : "self",
-              }));
+              }))
+              .sort((a, b) => a.t - b.t)
+              .slice(-120);
             const objPoints = Array.isArray(msg.objectivePoints)
               ? msg.objectivePoints
               : [];
