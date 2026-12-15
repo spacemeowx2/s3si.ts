@@ -251,7 +251,13 @@ func toBattlePlayer(raw vsPlayerRaw) BattlePlayer {
 		Paint:    raw.Paint,
 	}
 	if raw.Result != nil {
-		player.Kills = raw.Result.Kill
+		// SplatNet's vsPlayer.result.kill is kill_or_assist (kills + assists);
+		// pure kills matches stat.ink and live kill-feed recognition.
+		kills := raw.Result.Kill - raw.Result.Assist
+		if kills < 0 {
+			kills = 0
+		}
+		player.Kills = kills
 		player.Deaths = raw.Result.Death
 		player.Assists = raw.Result.Assist
 		player.Specials = raw.Result.Special
