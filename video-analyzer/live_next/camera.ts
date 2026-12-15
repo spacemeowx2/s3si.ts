@@ -604,12 +604,24 @@ function region(
   return out;
 }
 
-function bgrToRgb(data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(data.length);
-  for (let i = 0; i < data.length; i += 3) {
-    out[i] = data[i + 2];
-    out[i + 1] = data[i + 1];
-    out[i + 2] = data[i];
+function regionRgb(
+  data: Uint8Array,
+  row: number,
+  width: number,
+  height: number,
+): Uint8Array {
+  const out = new Uint8Array(width * height * 3);
+  const srcStride = FRAME_W * 3;
+  const dstStride = width * 3;
+  for (let y = 0; y < height; y++) {
+    let s = (row + y) * srcStride;
+    let d = y * dstStride;
+    const end = d + dstStride;
+    for (; d < end; s += 3, d += 3) {
+      out[d] = data[s + 2];
+      out[d + 1] = data[s + 1];
+      out[d + 2] = data[s];
+    }
   }
   return out;
 }
@@ -649,14 +661,10 @@ function decodeFrame(
       RULE_W,
       RULE_H,
     ),
-    marker: bgrToRgb(
-      region(data, markerRow, MARKER_W, MARKER_H),
-    ),
+    marker: regionRgb(data, markerRow, MARKER_W, MARKER_H),
   };
   const topHi = includeHi
-    ? bgrToRgb(
-      region(data, rowTopHi(includeTeam), TOP_HI_W, TOP_HI_H),
-    )
+    ? regionRgb(data, rowTopHi(includeTeam), TOP_HI_W, TOP_HI_H)
     : new Uint8Array(0);
   if (!includeTeam) {
     const empty = new Uint8Array(0);
@@ -664,7 +672,7 @@ function decodeFrame(
       ...base,
       // The no-team composite keeps the small top strip: the assist gate
       // needs the four enemy icons even without the full ledger.
-      top: bgrToRgb(region(data, ROW_TOP, TOP_W, TOP_H)),
+      top: regionRgb(data, ROW_TOP, TOP_W, TOP_H),
       topHi,
       map: empty,
       enemies: empty,
@@ -672,10 +680,10 @@ function decodeFrame(
   }
   return {
     ...base,
-    top: bgrToRgb(region(data, ROW_TOP, TOP_W, TOP_H)),
+    top: regionRgb(data, ROW_TOP, TOP_W, TOP_H),
     topHi,
-    map: bgrToRgb(region(data, ROW_MAP, MAP_W, MAP_H)),
-    enemies: bgrToRgb(region(data, ROW_ENEMY, ENEMY_W, ENEMY_H)),
+    map: regionRgb(data, ROW_MAP, MAP_W, MAP_H),
+    enemies: regionRgb(data, ROW_ENEMY, ENEMY_W, ENEMY_H),
   };
 }
 

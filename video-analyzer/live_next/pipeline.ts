@@ -43,13 +43,20 @@ import {
   type YoloDetection,
 } from "./assist_yolo.ts";
 import {
+  AsyncAssistRunner,
+  MAX_ASYNC_ASSIST_LAG_SEC,
+} from "./assist_yolo_async.ts";
+import {
   AssistEventMachine,
   type AssistHit,
   type AssistScene,
 } from "./assist_events.ts";
-import { frameSize, wallSec } from "./domain_types.ts";
+import { frameSize, secondsBetween, wallSec } from "./domain_types.ts";
 import { PlayfieldClock } from "./playfield_clock.ts";
-import { NonFiniteModelOutputError } from "./model_manifest.ts";
+import {
+  ModelManifestError,
+  NonFiniteModelOutputError,
+} from "./model_manifest.ts";
 import { TwoStageGate } from "./two_stage_gate.ts";
 import {
   createObservationRecorder,
@@ -114,6 +121,17 @@ export type PipelineOptions = CameraOptions & {
    * Default true; it only needs the extra crop, no model.
    */
   specialHud?: boolean;
+  /**
+   * Enable assist YOLO detection.  Default true; `--no-assist` sets this to
+   * false so neither the model nor its worker is loaded.
+   */
+  assist?: boolean;
+  /**
+   * Run assist YOLO inside a background Deno Worker so ONNX inference never
+   * blocks live frame ingestion.  Defaults to live capture (`!file`); file mode
+   * stays synchronous for 100% deterministic offline evaluation and replay.
+   */
+  assistAsync?: boolean;
   /**
    * Assist YOLO model.  Defaults to `<models>/assist-yolo.onnx`; when the file
    * is missing the pipeline logs once and runs with assists disabled.
@@ -481,8 +499,12 @@ export class LivePipeline {
   #kills = 0;
   #deaths = 0;
   #assists = 0;
-  /** Assist YOLO detector; null when the model has not been shipped yet. */
+  /** Synchronous assist YOLO detector (offline file mode or worker fallback). */
   #assist: AssistYoloDetector | null = null;
+  /** Off-thread assist YOLO worker coordinator (live capture mode). */
+  #assistAsync: AsyncAssistRunner | null = null;
+  /** One-shot warning when the async worker reports an unexpected error. */
+  #warnedWorkerError = false;
   /**
    * The single playfield clock.  Paused while the playfield is hidden, it is the
    * only producer of `PlayfieldTimeSec`, so the episode tracker and the enemy
@@ -586,6 +608,56 @@ export class LivePipeline {
 
   static async create(opts: PipelineOptions): Promise<LivePipeline> {
     const log = opts.log ?? (() => undefined);
+    const assistEnabled = opts.assist !== false;
+    const assistAsync = opts.assistAsync ?? !opts.file;
+    const assistModelPath = opts.assistModel ??
+      defaultAssistModelPath(opts.models);
+    const loadAssist = async (): Promise<
+      { sync: AssistYoloDetector | null; async: AsyncAssistRunner | null }
+    > => {
+      if (!assistEnabled) {
+        log("[assist] disabled (--no-assist)");
+        return { sync: null, async: null };
+      }
+      if (assistAsync) {
+        try {
+          const runner = await AsyncAssistRunner.create({
+            modelPath: assistModelPath,
+            log,
+          });
+          if (runner) {
+            log(
+              `[assist] loaded ${runner.modelId} (${runner.input.width}x${runner.input.height} ` +
+                `${runner.input.layout} ${runner.input.colorSpace}, ` +
+                `classes=${runner.classes}, conf=${runner.confidence}, ` +
+                `threads=${runner.threads}, mode=worker)`,
+            );
+          }
+          return { sync: null, async: runner };
+        } catch (error) {
+          // Manifest admission failures must remain hard errors.
+          if (error instanceof ModelManifestError) throw error;
+          log(
+            `[assist] worker startup failed (${
+              error instanceof Error ? error.message : String(error)
+            }); falling back to in-process mode`,
+          );
+        }
+      }
+      const detector = await AssistYoloDetector.create({
+        modelPath: assistModelPath,
+        log,
+      });
+      if (detector) {
+        log(
+          `[assist] loaded ${detector.modelId} (${detector.input.width}x${detector.input.height} ` +
+            `${detector.input.layout} ${detector.input.colorSpace}, ` +
+            `classes=${detector.classes}, conf=${detector.confidence}, ` +
+            `threads=${detector.threads}, mode=sync)`,
+        );
+      }
+      return { sync: detector, async: null };
+    };
     const [context, ocr, team, assist, enemyReader] = await Promise.all(
       [
         ContextClassifier.create(opts.contextModel, opts.contextCalibration),
@@ -593,11 +665,7 @@ export class LivePipeline {
         opts.teamModels
           ? TeamLedger.create(opts.teamModels)
           : Promise.resolve(null),
-        AssistYoloDetector.create({
-          modelPath: opts.assistModel ??
-            defaultAssistModelPath(opts.models),
-          log,
-        }),
+        loadAssist(),
         // Full ledger off: still read the four enemy icons from the top HUD
         // so the assist gate has ground truth.  Icon-only is ~400 kB and one
         // 560x60 inference at 5 Hz.
@@ -625,13 +693,15 @@ export class LivePipeline {
     pipeline.#objective = new ObjectiveScoreReader(
       (crop) => ocr.recognizeLine(crop, { pad: 2 }),
     );
-    pipeline.#assist = assist;
+    pipeline.#assist = assist.sync;
+    pipeline.#assistAsync = assist.async;
     pipeline.#enemyReader = enemyReader;
     if (opts.recordObservations) {
       try {
         const header = await buildObservationHeader({
           liveNextDir: import.meta.dirname ?? ".",
-          modelSha256: assist?.modelSha256 ?? null,
+          modelSha256: assist.sync?.modelSha256 ??
+            assist.async?.modelSha256 ?? null,
         }).catch((error) => {
           log(
             `observation header unavailable: ${
@@ -1191,6 +1261,16 @@ export class LivePipeline {
     return this.#mapEvents(this.#fusion.finalize(), this.#lastT);
   }
 
+  /** Release background worker resources when the pipeline is no longer used. */
+  dispose(): void {
+    this.#assistAsync?.dispose();
+    this.#assistAsync = null;
+  }
+
+  get #hasAssist(): boolean {
+    return this.#assist !== null || this.#assistAsync !== null;
+  }
+
   /**
    * OCR the rule name from the lobby/VS/result screen.
    *
@@ -1568,7 +1648,46 @@ export class LivePipeline {
     // expensive L2 inference may spend this frame.
     const l2Open = this.#stageGate.beginFrame(frame.t);
     let detections: YoloDetection[] = [];
-    if (
+    if (this.#assistAsync) {
+      if (scene === "ended") {
+        this.#assistAsync.discardCompleted();
+      } else if (scene === "playfield" && !this.#assistNonFinite) {
+        const completed = this.#assistAsync.takeResult(this.#battleId);
+        if (completed) {
+          if (completed.nonFiniteError) {
+            this.#handleAssistNonFinite(completed.nonFiniteError);
+          } else if (completed.error) {
+            this.#handleAssistWorkerError(completed.error);
+          } else if (
+            secondsBetween(now, completed.playfieldT) <=
+              MAX_ASYNC_ASSIST_LAG_SEC
+          ) {
+            detections = completed.detections;
+            this.#lastDetections = detections;
+            this.#lastAssistEvaluated = true;
+          }
+        }
+        if (
+          l2Open &&
+          !this.#assistNonFinite &&
+          !this.#assistAsync.busy &&
+          frame.t - this.#lastMarkerT >= 0.19
+        ) {
+          const submitted = this.#assistAsync.submit(
+            { data: frame.marker, width: MARKER_W, height: MARKER_H },
+            {
+              generation: this.#battleId,
+              frameT: frame.t,
+              playfieldT: now,
+            },
+          );
+          if (submitted) {
+            this.#lastMarkerT = frame.t;
+            this.#stageGate.noteEvaluated();
+          }
+        }
+      }
+    } else if (
       scene === "playfield" && l2Open && this.#assist &&
       !this.#assistNonFinite &&
       frame.t - this.#lastMarkerT >= 0.19
@@ -1585,16 +1704,7 @@ export class LivePipeline {
         this.#lastDetections = detections;
       } catch (error) {
         if (!(error instanceof NonFiniteModelOutputError)) throw error;
-        // Never translate a broken export into a silent zero-assist frame.
-        this.#assistNonFinite = true;
-        if (!this.#warnedNonFinite) {
-          this.#warnedNonFinite = true;
-          this.#log(
-            `assist model emitted non-finite values (${error.nonFinite}/` +
-              `${error.total}, first index ${error.firstIndex}); ` +
-              `assists are disabled until the export is fixed`,
-          );
-        }
+        this.#handleAssistNonFinite(error);
         // Fall through with an empty list: the tick below still runs.
       }
     }
@@ -1610,7 +1720,9 @@ export class LivePipeline {
     });
     // Deaths opened by this tick feed the L1 -> L2 window (next frames' YOLO).
     this.#stageGate.observeDeaths(frame.t, tick.deaths);
-    if (this.#assist && !this.#assistNonFinite && tick.gateActive === false) {
+    if (
+      this.#hasAssist && !this.#assistNonFinite && tick.gateActive === false
+    ) {
       // The icon ledger needs a HUD frame before it reports; only complain
       // once the battle has been running for a few seconds without data.
       if (this.#noGateSince < 0) this.#noGateSince = frame.t;
@@ -1628,6 +1740,28 @@ export class LivePipeline {
     const out: PipelineEvent[] = [];
     for (const hit of tick.assists) this.#emitAssist(hit, out);
     return out;
+  }
+
+  /** Latch a non-finite model output so a broken export is never re-run. */
+  #handleAssistNonFinite(error: NonFiniteModelOutputError): void {
+    // Never translate a broken export into a silent zero-assist frame.
+    this.#assistNonFinite = true;
+    if (!this.#warnedNonFinite) {
+      this.#warnedNonFinite = true;
+      this.#log(
+        `assist model emitted non-finite values (${error.nonFinite}/` +
+          `${error.total}, first index ${error.firstIndex}); ` +
+          `assists are disabled until the export is fixed`,
+      );
+    }
+  }
+
+  /** Log a worker runtime failure once without crashing live capture. */
+  #handleAssistWorkerError(error: Error): void {
+    if (!this.#warnedWorkerError) {
+      this.#warnedWorkerError = true;
+      this.#log(`[assist] worker inference failed: ${error.message}`);
+    }
   }
 
   /** Put one gated marker on the wire, on the analyzer clock. */
@@ -1704,6 +1838,7 @@ export class LivePipeline {
         this.#assists = 0;
         this.#playfield.reset();
         this.#assistEvents.reset();
+        this.#assistAsync?.reset(this.#battleId);
         this.#stageGate.reset();
         this.#warnedNonFinite = false;
         this.#enemySlots = null;
@@ -1977,7 +2112,7 @@ export class LivePipeline {
       assists: this.#assists,
       kills_total: this.#kills + this.#assists,
       assists_filtered: this.#assistEvents.stats.filtered,
-      ...(this.#assist ? { assist_l2: this.#stageGate.stats() } : {}),
+      ...(this.#hasAssist ? { assist_l2: this.#stageGate.stats() } : {}),
       alive_self: this.#teamState?.aliveSelf ?? 4,
       alive_enemy: this.#teamState?.aliveEnemy ?? 4,
       team_kills: this.#teamState?.teamKills ?? 0,
@@ -2063,6 +2198,7 @@ export class LivePipeline {
     this.#frameRate.reset();
     this.#droppedBase += this.#droppedInRun;
     this.#droppedInRun = 0;
+    this.#assistAsync?.discardCompleted();
     if (!this.#opts.file && this.#liveClockOriginMs === null) {
       this.#liveClockOriginMs = performance.now();
     }

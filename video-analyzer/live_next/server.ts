@@ -57,6 +57,8 @@ type Args = {
   maxBufferSec: number;
   match?: string;
   team: boolean;
+  /** Enable assist YOLO detection (default true; `--no-assist` disables). */
+  assist: boolean;
   /** Override for the assist YOLO model. */
   assistModel?: string;
   /** Write every frame's sensor output as a versioned FrameObservation JSONL. */
@@ -92,6 +94,7 @@ function parseArgs(argv: string[]): Args {
     fps: 10,
     maxBufferSec: 8,
     team: true,
+    assist: true,
     noLlm: false,
     // The game UI may be zh-Hans, zh-Hant, ja or en; the multilingual OCR head
     // reads all of them and the feed grammar is detected from the first rows.
@@ -152,6 +155,9 @@ function parseArgs(argv: string[]): Args {
       case "--no-team":
         args.team = false;
         break;
+      case "--no-assist":
+        args.assist = false;
+        break;
       case "--assist-model":
         args.assistModel = value;
         i++;
@@ -198,7 +204,7 @@ function parseArgs(argv: string[]): Args {
         console.log(
           "deno run -A video-analyzer/live_next/server.ts " +
             '[--source "OBS Virtual Camera"] [--file path --start s --duration s --loop] ' +
-            "[--port 8765] [--match m1129] [--no-team] [--no-llm] " +
+            "[--port 8765] [--match m1129] [--no-team] [--no-assist] [--no-llm] " +
             "[--ui-lang zh-Hans|zh-Hant|ja|en|auto] " +
             "[--offset dx,dy] [--auto-layout] [--max-buffer-sec 8] " +
             "[--layout-file path] [--lan] [--lan-token token] " +
@@ -707,6 +713,7 @@ const pipeline = await LivePipeline.create({
   roster,
   uiLang: args.uiLang,
   teamModels: args.team ? join(HERE, "..", "models_b4") : undefined,
+  assist: args.assist,
   assistModel: args.assistModel,
   recordObservations: args.recordObservations,
   layoutOffset: args.offset,

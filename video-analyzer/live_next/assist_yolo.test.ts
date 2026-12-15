@@ -7,9 +7,11 @@ import {
   decodeYoloOutput,
   DEFAULT_YOLO_INPUT,
   iou,
+  letterboxParams,
   letterboxToNchw,
   nonMaxSuppression,
   preprocessFrame,
+  preprocessFrameInto,
   resolveAssistConfidence,
   YOLO_CONFIDENCE,
   YOLO_INPUT_H,
@@ -442,6 +444,120 @@ Deno.test("yolo preprocess: the legacy 640x384 default is unchanged", () => {
     30,
   );
   assertEquals(tensor[0], 0);
+});
+
+/** Reference unoptimized bilinear letterbox to lock exact numerical parity. */
+function referencePreprocess(
+  src: { data: Uint8Array; width: number; height: number },
+  spec: YoloInputSpec,
+): Float32Array {
+  const params = letterboxParams(src.width, src.height, spec);
+  const plane = spec.width * spec.height;
+  const out = new Float32Array(plane * 3);
+  const channels = spec.colorSpace === "bgr" ? [2, 1, 0] : [0, 1, 2];
+  const { scale, mean, std } = spec.normalize;
+  for (let y = 0; y < params.resizedH; y++) {
+    const sourceY = (y + 0.5) / params.scaleY - 0.5;
+    const y0 = Math.max(0, Math.min(src.height - 1, Math.floor(sourceY)));
+    const y1 = Math.min(src.height - 1, y0 + 1);
+    const fy = Math.max(0, Math.min(1, sourceY - y0));
+    const row = (y + params.padY) * spec.width;
+    for (let x = 0; x < params.resizedW; x++) {
+      const sourceX = (x + 0.5) / params.scaleX - 0.5;
+      const x0 = Math.max(0, Math.min(src.width - 1, Math.floor(sourceX)));
+      const x1 = Math.min(src.width - 1, x0 + 1);
+      const fx = Math.max(0, Math.min(1, sourceX - x0));
+      const i00 = (y0 * src.width + x0) * 3;
+      const i10 = (y0 * src.width + x1) * 3;
+      const i01 = (y1 * src.width + x0) * 3;
+      const i11 = (y1 * src.width + x1) * 3;
+      const w00 = (1 - fx) * (1 - fy);
+      const w10 = fx * (1 - fy);
+      const w01 = (1 - fx) * fy;
+      const w11 = fx * fy;
+      const p = row + x + params.padX;
+      for (let c = 0; c < 3; c++) {
+        const ch = channels[c];
+        const raw = src.data[i00 + ch] * w00 +
+          src.data[i10 + ch] * w10 +
+          src.data[i01 + ch] * w01 +
+          src.data[i11 + ch] * w11;
+        const value = (raw * scale - mean[c]) / std[c];
+        if (spec.layout === "nhwc") out[p * 3 + c] = value;
+        else out[c * plane + p] = value;
+      }
+    }
+  }
+  return out;
+}
+
+Deno.test("yolo preprocess: fast precomputed path matches reference across layouts", () => {
+  const sw = 16;
+  const sh = 9;
+  const data = new Uint8Array(sw * sh * 3);
+  for (let i = 0; i < data.length; i++) data[i] = (i * 53 + 17) & 255;
+  const input = { data, width: sw, height: sh };
+
+  const specs: YoloInputSpec[] = [
+    // Identity scale (padY only)
+    {
+      width: 16,
+      height: 12,
+      layout: "nchw",
+      colorSpace: "rgb",
+      normalize: { scale: 1 / 255, mean: [0, 0, 0], std: [1, 1, 1] },
+    },
+    {
+      width: 16,
+      height: 12,
+      layout: "nhwc",
+      colorSpace: "bgr",
+      normalize: {
+        scale: 1 / 255,
+        mean: [0.485, 0.456, 0.406],
+        std: [0.229, 0.224, 0.225],
+      },
+    },
+    // 1.5x upscale (same aspect ratio as 640x360 -> 960x576)
+    {
+      width: 24,
+      height: 16,
+      layout: "nchw",
+      colorSpace: "rgb",
+      normalize: { scale: 1 / 255, mean: [0, 0, 0], std: [1, 1, 1] },
+    },
+    {
+      width: 24,
+      height: 16,
+      layout: "nhwc",
+      colorSpace: "bgr",
+      normalize: {
+        scale: 1 / 255,
+        mean: [0.1, 0.2, 0.3],
+        std: [0.5, 0.5, 0.5],
+      },
+    },
+  ];
+
+  for (const spec of specs) {
+    const expected = referencePreprocess(input, spec);
+    const actual = preprocessFrame(input, spec);
+    assertEquals(actual.length, expected.length);
+    let maxDiff = 0;
+    for (let i = 0; i < expected.length; i++) {
+      maxDiff = Math.max(maxDiff, Math.abs(actual[i] - expected[i]));
+    }
+    assert(
+      maxDiff <= 1e-6,
+      `spec ${spec.width}x${spec.height} ${spec.layout} ${spec.colorSpace} maxDiff=${maxDiff}`,
+    );
+
+    // Reusing an output buffer keeps letterbox padding zero and matches.
+    const reused = new Float32Array(spec.width * spec.height * 3);
+    preprocessFrameInto(input, spec, reused);
+    preprocessFrameInto(input, spec, reused);
+    assertEquals(reused, actual);
+  }
 });
 
 const SHA_TRAIN = "b".repeat(64);
