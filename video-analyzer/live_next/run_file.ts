@@ -23,7 +23,12 @@ const HERE = new URL(".", import.meta.url).pathname.replace(
 );
 // Boolean flags must not consume the next token; a positional parser would
 // break the moment `--team` appears before `--out <path>`.
-const BOOLEAN_FLAGS = new Set(["--team", "--trace", "--auto-layout"]);
+const BOOLEAN_FLAGS = new Set([
+  "--team",
+  "--trace",
+  "--auto-layout",
+  "--no-assist",
+]);
 const flags = new Map<string, string | true>();
 for (let i = 0; i < Deno.args.length; i++) {
   const key = Deno.args[i];
@@ -97,6 +102,7 @@ const pipeline = await LivePipeline.create({
   hmm: join(HERE, "..", "temporal", "models", "hmm.json"),
   roster,
   uiLang,
+  assist: !flags.has("--no-assist"),
   assistModel,
   teamModels: flags.has("--team") ? join(HERE, "..", "models_b4") : undefined,
   layoutOffset: rawOffset ? parseOffset(rawOffset) : undefined,

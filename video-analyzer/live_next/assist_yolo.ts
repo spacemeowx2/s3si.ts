@@ -138,14 +138,96 @@ export function letterboxParams(
  */
 export type YoloDetection = MarkerDetection;
 
+type ResizeTable = {
+  params: LetterboxParams;
+  identity: boolean;
+  x0Off: Int32Array;
+  x1Off: Int32Array;
+  fx: Float64Array;
+  invFx: Float64Array;
+  y0Row: Int32Array;
+  y1Row: Int32Array;
+  fy: Float64Array;
+  invFy: Float64Array;
+};
+
+const MAX_RESIZE_CACHE = 8;
+const resizeCache = new Map<string, ResizeTable>();
+
+function getResizeTable(
+  frameWidth: number,
+  frameHeight: number,
+  spec: Pick<YoloInputSpec, "width" | "height">,
+): ResizeTable {
+  const key = `${frameWidth}x${frameHeight}->${spec.width}x${spec.height}`;
+  const cached = resizeCache.get(key);
+  if (cached) return cached;
+
+  const params = letterboxParams(frameWidth, frameHeight, spec);
+  const identity = params.resizedW === frameWidth &&
+    params.resizedH === frameHeight;
+  const x0Off = new Int32Array(params.resizedW);
+  const x1Off = new Int32Array(params.resizedW);
+  const fx = new Float64Array(params.resizedW);
+  const invFx = new Float64Array(params.resizedW);
+  const y0Row = new Int32Array(params.resizedH);
+  const y1Row = new Int32Array(params.resizedH);
+  const fy = new Float64Array(params.resizedH);
+  const invFy = new Float64Array(params.resizedH);
+
+  if (!identity) {
+    for (let x = 0; x < params.resizedW; x++) {
+      const sourceX = (x + 0.5) / params.scaleX - 0.5;
+      const x0 = Math.max(0, Math.min(frameWidth - 1, Math.floor(sourceX)));
+      const x1 = Math.min(frameWidth - 1, x0 + 1);
+      const f = Math.max(0, Math.min(1, sourceX - x0));
+      x0Off[x] = x0 * 3;
+      x1Off[x] = x1 * 3;
+      fx[x] = f;
+      invFx[x] = 1 - f;
+    }
+    const rowStride = frameWidth * 3;
+    for (let y = 0; y < params.resizedH; y++) {
+      const sourceY = (y + 0.5) / params.scaleY - 0.5;
+      const y0 = Math.max(0, Math.min(frameHeight - 1, Math.floor(sourceY)));
+      const y1 = Math.min(frameHeight - 1, y0 + 1);
+      const f = Math.max(0, Math.min(1, sourceY - y0));
+      y0Row[y] = y0 * rowStride;
+      y1Row[y] = y1 * rowStride;
+      fy[y] = f;
+      invFy[y] = 1 - f;
+    }
+  }
+
+  const table: ResizeTable = {
+    params,
+    identity,
+    x0Off,
+    x1Off,
+    fx,
+    invFx,
+    y0Row,
+    y1Row,
+    fy,
+    invFy,
+  };
+  if (resizeCache.size >= MAX_RESIZE_CACHE) {
+    const oldest = resizeCache.keys().next().value;
+    if (oldest !== undefined) resizeCache.delete(oldest);
+  }
+  resizeCache.set(key, table);
+  return table;
+}
+
 /**
- * Letterbox + normalise a source RGB24 frame into the tensor layout the
- * manifest declares.  Bilinear sampling keeps scale-1 pixels exact while
- * upscaling a 640x360 crop to the model's 960x576 input.
+ * Letterbox + normalise a source RGB24 frame into a caller-supplied tensor
+ * buffer.  Reusing the output buffer avoids allocating ~6.6 MB per call while
+ * keeping padding bands zeroed when geometry is unchanged.
  */
-export function preprocessFrame(
+export function preprocessFrameInto(
   frame: YoloFrame,
-  spec: YoloInputSpec = DEFAULT_YOLO_INPUT,
+  spec: YoloInputSpec,
+  out: Float32Array,
 ): Float32Array {
   if (frame.data.length < frame.width * frame.height * 3) {
     throw new RangeError(
@@ -157,50 +239,156 @@ export function preprocessFrame(
   if (spec.normalize.mean.length !== 3 || spec.normalize.std.length !== 3) {
     throw new RangeError("3-channel preprocessing needs 3 mean/std values");
   }
-  const params = letterboxParams(frame.width, frame.height, spec);
   const plane = spec.width * spec.height;
-  const out = new Float32Array(plane * 3);
-  const channels = spec.colorSpace === "bgr" ? [2, 1, 0] : [0, 1, 2];
+  if (out.length < plane * 3) {
+    throw new RangeError(
+      `output tensor buffer is ${out.length} floats, expected ${plane * 3}`,
+    );
+  }
+
+  const table = getResizeTable(frame.width, frame.height, spec);
+  const { params, identity, x0Off, x1Off, fx, invFx, y0Row, y1Row, fy, invFy } =
+    table;
+  const src = frame.data;
+  const c0 = spec.colorSpace === "bgr" ? 2 : 0;
+  const c1 = 1;
+  const c2 = spec.colorSpace === "bgr" ? 0 : 2;
   const { scale, mean, std } = spec.normalize;
+  const m0 = scale / std[0];
+  const m1 = scale / std[1];
+  const m2 = scale / std[2];
+  const b0 = -mean[0] / std[0];
+  const b1 = -mean[1] / std[1];
+  const b2 = -mean[2] / std[2];
+  const rw = params.resizedW;
+  const rh = params.resizedH;
+  const sw = spec.width;
+  const padX = params.padX;
+  const padY = params.padY;
+  const plane2 = plane * 2;
 
-  for (let y = 0; y < params.resizedH; y++) {
-    const sourceY = (y + 0.5) / params.scaleY - 0.5;
-    const y0 = Math.max(0, Math.min(frame.height - 1, Math.floor(sourceY)));
-    const y1 = Math.min(frame.height - 1, y0 + 1);
-    const fy = Math.max(0, Math.min(1, sourceY - y0));
-    const row = (y + params.padY) * spec.width;
-    for (let x = 0; x < params.resizedW; x++) {
-      const sourceX = (x + 0.5) / params.scaleX - 0.5;
-      const x0 = Math.max(0, Math.min(frame.width - 1, Math.floor(sourceX)));
-      const x1 = Math.min(frame.width - 1, x0 + 1);
-      const fx = Math.max(0, Math.min(1, sourceX - x0));
-
-      const i00 = (y0 * frame.width + x0) * 3;
-      const i10 = (y0 * frame.width + x1) * 3;
-      const i01 = (y1 * frame.width + x0) * 3;
-      const i11 = (y1 * frame.width + x1) * 3;
-      const w00 = (1 - fx) * (1 - fy);
-      const w10 = fx * (1 - fy);
-      const w01 = (1 - fx) * fy;
-      const w11 = fx * fy;
-
-      const p = row + x + params.padX;
-      for (let c = 0; c < 3; c++) {
-        const channel = channels[c];
-        const raw = frame.data[i00 + channel] * w00 +
-          frame.data[i10 + channel] * w10 +
-          frame.data[i01 + channel] * w01 +
-          frame.data[i11 + channel] * w11;
-        const value = (raw * scale - mean[c]) / std[c];
-        if (spec.layout === "nhwc") {
-          out[p * 3 + c] = value;
-        } else {
-          out[c * plane + p] = value;
+  if (identity) {
+    const srcStride = frame.width * 3;
+    if (spec.layout === "nhwc") {
+      for (let y = 0; y < rh; y++) {
+        let s = y * srcStride;
+        let o = ((y + padY) * sw + padX) * 3;
+        for (let x = 0; x < rw; x++, s += 3, o += 3) {
+          out[o] = src[s + c0] * m0 + b0;
+          out[o + 1] = src[s + c1] * m1 + b1;
+          out[o + 2] = src[s + c2] * m2 + b2;
+        }
+      }
+    } else {
+      for (let y = 0; y < rh; y++) {
+        let s = y * srcStride;
+        let p = (y + padY) * sw + padX;
+        for (let x = 0; x < rw; x++, s += 3, p++) {
+          out[p] = src[s + c0] * m0 + b0;
+          out[plane + p] = src[s + c1] * m1 + b1;
+          out[plane2 + p] = src[s + c2] * m2 + b2;
         }
       }
     }
+    return out;
+  }
+
+  if (spec.layout === "nhwc") {
+    for (let y = 0; y < rh; y++) {
+      const r0 = y0Row[y];
+      const r1 = y1Row[y];
+      const fyv = fy[y];
+      const ifyv = invFy[y];
+      let o = ((y + padY) * sw + padX) * 3;
+      for (let x = 0; x < rw; x++, o += 3) {
+        const x0 = x0Off[x];
+        const x1 = x1Off[x];
+        const fxv = fx[x];
+        const ifxv = invFx[x];
+        const w00 = ifxv * ifyv;
+        const w10 = fxv * ifyv;
+        const w01 = ifxv * fyv;
+        const w11 = fxv * fyv;
+        const i00 = r0 + x0;
+        const i10 = r0 + x1;
+        const i01 = r1 + x0;
+        const i11 = r1 + x1;
+        out[o] = (
+              src[i00 + c0] * w00 +
+              src[i10 + c0] * w10 +
+              src[i01 + c0] * w01 +
+              src[i11 + c0] * w11
+            ) * m0 + b0;
+        out[o + 1] = (
+              src[i00 + c1] * w00 +
+              src[i10 + c1] * w10 +
+              src[i01 + c1] * w01 +
+              src[i11 + c1] * w11
+            ) * m1 + b1;
+        out[o + 2] = (
+              src[i00 + c2] * w00 +
+              src[i10 + c2] * w10 +
+              src[i01 + c2] * w01 +
+              src[i11 + c2] * w11
+            ) * m2 + b2;
+      }
+    }
+    return out;
+  }
+
+  for (let y = 0; y < rh; y++) {
+    const r0 = y0Row[y];
+    const r1 = y1Row[y];
+    const fyv = fy[y];
+    const ifyv = invFy[y];
+    let p = (y + padY) * sw + padX;
+    for (let x = 0; x < rw; x++, p++) {
+      const x0 = x0Off[x];
+      const x1 = x1Off[x];
+      const fxv = fx[x];
+      const ifxv = invFx[x];
+      const w00 = ifxv * ifyv;
+      const w10 = fxv * ifyv;
+      const w01 = ifxv * fyv;
+      const w11 = fxv * fyv;
+      const i00 = r0 + x0;
+      const i10 = r0 + x1;
+      const i01 = r1 + x0;
+      const i11 = r1 + x1;
+      out[p] = (
+            src[i00 + c0] * w00 +
+            src[i10 + c0] * w10 +
+            src[i01 + c0] * w01 +
+            src[i11 + c0] * w11
+          ) * m0 + b0;
+      out[plane + p] = (
+            src[i00 + c1] * w00 +
+            src[i10 + c1] * w10 +
+            src[i01 + c1] * w01 +
+            src[i11 + c1] * w11
+          ) * m1 + b1;
+      out[plane2 + p] = (
+            src[i00 + c2] * w00 +
+            src[i10 + c2] * w10 +
+            src[i01 + c2] * w01 +
+            src[i11 + c2] * w11
+          ) * m2 + b2;
+    }
   }
   return out;
+}
+
+/**
+ * Letterbox + normalise a source RGB24 frame into the tensor layout the
+ * manifest declares.  Bilinear sampling keeps scale-1 pixels exact while
+ * upscaling a 640x360 crop to the model's 960x576 input.
+ */
+export function preprocessFrame(
+  frame: YoloFrame,
+  spec: YoloInputSpec = DEFAULT_YOLO_INPUT,
+): Float32Array {
+  const out = new Float32Array(spec.width * spec.height * 3);
+  return preprocessFrameInto(frame, spec, out);
 }
 
 /**
@@ -418,10 +606,14 @@ export function defaultAssistModelPath(modelsDir: string): string {
   return join(modelsDir, "assist-yolo.onnx");
 }
 
-/** Same env override as the OCR stack, without importing its ONNX module. */
+/**
+ * Resolve ORT intra-op threads for the assist detector.
+ * `S3SI_ASSIST_ORT_THREADS` takes precedence over `S3SI_ORT_THREADS`.
+ */
 function threads(fallback: number): number {
   try {
-    const raw = Deno.env.get("S3SI_ORT_THREADS")?.trim();
+    const raw = Deno.env.get("S3SI_ASSIST_ORT_THREADS")?.trim() ||
+      Deno.env.get("S3SI_ORT_THREADS")?.trim();
     if (raw) {
       const value = Number(raw);
       if (Number.isFinite(value) && value >= 1) return Math.floor(value);
@@ -521,14 +713,18 @@ export class AssistYoloDetector {
   #format: ModelManifest["output"]["format"] | "auto";
   #classes: number;
   #confidence: number;
+  #threads: number;
   #nonFiniteAlerts = 0;
   #manifestSha256: string | null;
+  #inputBuffer: Float32Array | null = null;
+  #inputBufferKey = "";
 
   private constructor(
     ortModule: OrtModule,
     session: ort.InferenceSession,
     inputName: string,
     manifest: ModelManifest | null,
+    intraOpThreads: number,
     confidence?: number,
   ) {
     this.#ort = ortModule;
@@ -541,6 +737,7 @@ export class AssistYoloDetector {
     this.#format = manifest ? manifest.output.format : "auto";
     this.#classes = manifest ? assistOutputClasses(manifest) : YOLO_CLASSES;
     this.#confidence = resolveAssistConfidence(manifest, confidence);
+    this.#threads = intraOpThreads;
     this.#manifestSha256 = manifest?.onnx_sha256 ?? null;
   }
 
@@ -591,8 +788,9 @@ export class AssistYoloDetector {
     // Loaded lazily so the pure decoder / tracker can be unit tested without
     // pulling the native binding into the test process.
     const ort = await import("onnxruntime-node");
+    const intraOpThreads = threads(1);
     const session = await ort.InferenceSession.create(path, {
-      intraOpNumThreads: threads(1),
+      intraOpNumThreads: intraOpThreads,
       interOpNumThreads: 1,
     });
     const inputName = session.inputNames[0];
@@ -605,8 +803,19 @@ export class AssistYoloDetector {
       session,
       inputName,
       manifest,
+      intraOpThreads,
       options.confidence,
     );
+  }
+
+  /** Verified manifest model identifier (or unverified fallback). */
+  get modelId(): string {
+    return this.#modelId;
+  }
+
+  /** Configured ONNX Runtime intra-op thread count. */
+  get threads(): number {
+    return this.#threads;
   }
 
   /** Tensor input contract resolved from the verified manifest. */
@@ -639,12 +848,27 @@ export class AssistYoloDetector {
     return this.#nonFiniteAlerts;
   }
 
+  /** Release the underlying ONNX Runtime session. */
+  async dispose(): Promise<void> {
+    if (typeof this.#session.release === "function") {
+      await this.#session.release();
+    }
+  }
+
   /** Run the model on one source RGB24 frame at the manifest resolution. */
   async detect(frame: YoloFrame): Promise<YoloDetection[]> {
     const params = letterboxParams(frame.width, frame.height, this.#input);
+    const bufferKey =
+      `${frame.width}x${frame.height}:${this.#input.width}x${this.#input.height}`;
+    if (!this.#inputBuffer || this.#inputBufferKey !== bufferKey) {
+      this.#inputBuffer = new Float32Array(
+        this.#input.width * this.#input.height * 3,
+      );
+      this.#inputBufferKey = bufferKey;
+    }
     const tensor = new this.#ort.Tensor(
       "float32",
-      preprocessFrame(frame, this.#input),
+      preprocessFrameInto(frame, this.#input, this.#inputBuffer),
       this.#input.layout === "nhwc"
         ? [1, this.#input.height, this.#input.width, 3]
         : [1, 3, this.#input.height, this.#input.width],
