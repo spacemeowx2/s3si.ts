@@ -1,18 +1,41 @@
 # s3si GUI
 
-## Unreleased
+## 0.11.0
 
 - Add a “send logs” button to the Live log card, the live error card and the
   per-profile diagnostics dialog. It uploads the app/runtime versions, the
   capture settings that matter for capture failures (source name, fps, port,
-  toggles), and the tail of the live + profile logs to the share receiver, then
-  shows a report id the user can quote. Credentials (`iksm_session`, `gtoken`,
-  bearer tokens, the LAN companion token) and the home directory are redacted
-  before upload, the body is capped at 900 KB by dropping the oldest lines (the
-  receiver accepts up to 1 MB), and the in-memory log ring keeps 2000 lines
-  instead of 600 so a long ffmpeg failure is still in the bundle, and nothing is
-  sent unless the user clicks the button. Requires the receiver to be redeployed
-  with `POST /v1/logs`.
+  toggles), and the tail of the live + profile logs to the share receiver
+  (`POST /v1/logs`), then shows a report id the user can quote. Credentials
+  (`iksm_session`, `gtoken`, bearer tokens, the LAN companion token) and the
+  home directory are redacted before upload, the body is capped at 900 KB by
+  dropping the oldest lines (the receiver accepts up to 1 MB), and the
+  in-memory log ring keeps 2000 lines instead of 600 so a long ffmpeg failure is
+  still in the bundle, and nothing is sent unless the user clicks the button.
+- Replace the React + Vite web frontend with MyGo's native UI. The main window,
+  profiles workspace, battle history, live overlay controls and every dialog are
+  now Go views drawn by MyGo: no React, no webview for the app shell, no Vite
+  build and no generated `S3SI` TypeScript client. The overlay layout editor
+  keeps a web view only for the real `overlay.html` preview, whose edits go
+  through one small Go bridge.
+- Keep 0.8's player-facing surfaces in the native shell: the status console and
+  overflow profile menu, the Battles tab with localized game data and VS/Salmon
+  Run detail, the diagnostics dialog, the ⌘K palette and shortcut sheet,
+  restored workspace/tab/profile navigation, and the macOS camera permission
+  note.
+- Native UI tests render the profiles, battles and live pages, switch tabs, open
+  every dialog, follow a status update and fuzz the views without opening a
+  window.
+- Port 0.9's player-facing additions to the native shell too: the LAN companion
+  card generates its QR offline from the selected private IPv4, the status
+  console shows the upload phase, counters and progress strip (also in the
+  sidebar), and the layout editor exposes the post-match hold seconds.
+- Refresh the bundled live overlay: `video-models-v2` adds the single-class
+  YOLO v8 assist-marker detector, enemy deaths now require 0.5 s of confidently
+  alive evidence to close and a slot cannot re-die within 2 s, so an X-map
+  status view no longer double-counts team kills. The model cache verifies the
+  pinned SHA-256 digest instead of byte size, so same-size weight updates are
+  downloaded and “models ready” only reports a verified cache.
 
 ## 0.10.1
 
@@ -130,25 +153,6 @@
   screen: the last K/D and team panel stay for a configurable 15 seconds by
   default (0–60 s in the live layout card, 0 restores the old behaviour), and a
   new battle clears the hold immediately so stale stats never carry over.
-- Replace the React + Vite web frontend with MyGo's native UI. The main window,
-  profiles workspace, battle history, live overlay controls and every dialog are
-  now Go views drawn by MyGo: no React, no webview for the app shell, no Vite
-  build and no generated `S3SI` TypeScript client. The overlay layout editor
-  keeps a web view only for the real `overlay.html` preview, whose edits go
-  through one small Go bridge.
-- Keep 0.8's player-facing surfaces in the native shell: the status console and
-  overflow profile menu, the Battles tab with localized game data and VS/Salmon
-  Run detail, the diagnostics dialog, the ⌘K palette and shortcut sheet,
-  restored workspace/tab/profile navigation, and the macOS camera permission
-  note.
-- Native UI tests render the profiles, battles and live pages, switch tabs, open
-  every dialog, follow a status update and fuzz the views without opening a
-  window.
-- Port 0.9's player-facing additions to the native shell too: the LAN companion
-  card generates its QR offline from the selected private IPv4, the status
-  console shows the upload phase, counters and progress strip (also in the
-  sidebar), and the layout editor exposes the post-match hold seconds.
-
 ## 0.8.0
 
 - Rework the profile workspace around outcomes instead of raw logs: one status
