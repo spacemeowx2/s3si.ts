@@ -89,9 +89,11 @@ pinned by `live_next/fixtures/assist_trace.json` and replayed by
 end-to-end event conservation without a model or a video decode. The kill
 counter itself is unchanged.
 
-Drop the trained weights at `video-analyzer/models_b4/assist-yolo.onnx` (or pass
-`--assist-model <path>`). Without the file the pipeline logs once and runs with
-assists disabled; it never fails to start.
+The trained weights ship with the model release: `ensureModels()` drops
+`assist-yolo.onnx` plus its audit manifest into `video-analyzer/models_b4/`.
+Pass `--assist-model <path>` to run a different export. A present model without
+a valid manifest is a hard error; a missing file logs once and runs with assists
+disabled, so the pipeline never fails to start.
 
 These recordings are regression replays, not a blind held-out set; m1129 is also
 an HMM training match. Event-level leave-one-match-out on the remaining
@@ -126,8 +128,8 @@ video-analyzer/
 deno task --cwd video-analyzer live
 ```
 
-On first run, `live_next/models.ts` automatically downloads the 5 ONNX models
-(~24.1 MB) from the `video-models-v1` GitHub Release with SHA-256 verification
+On first run, `live_next/models.ts` automatically downloads the 6 ONNX models
+(~34.4 MB) from the `video-models-v2` GitHub Release with SHA-256 verification
 and caches them locally (gitignored). You can also pre-fetch them explicitly or
 point at a mirror via `S3SI_MODELS_BASE_URL`:
 
@@ -156,7 +158,7 @@ deno run -A video-analyzer/live_next/server.ts \
 See [live_next/README.md](./live_next/README.md) for the event schema, the OCR
 schedule and the checks.
 
-## Models (5 ONNX, ~24.1 MB on Release `video-models-v1`)
+## Models (6 ONNX, ~34.4 MB on Release `video-models-v2`)
 
 | model                               |     size | input               | job                                                      |
 | ----------------------------------- | -------: | ------------------- | -------------------------------------------------------- |
@@ -165,6 +167,7 @@ schedule and the checks.
 | `timer_digits.onnx` (+`.data`)      |  1.26 MB | `[N,1,32,32]` gray  | battle timer digits                                      |
 | `icon3_v2.onnx`                     |  0.39 MB | `[N,3,50,70]` RGB   | dual-scale 4v4 top-HUD alive / dead / covered classifier |
 | `maprow.onnx`                       |  0.21 MB | `[N,3,42,192]` RGB  | X-map plate / row alive / dead                           |
+| `assist-yolo.onnx` (+`.manifest`)   | 10.22 MB | `[1,3,576,960]` RGB | full-frame assist-marker YOLO v8 (single class)          |
 | `hmm.json`                          |     2 KB | feature grid        | 7-state temporal decode                                  |
 
 Training data and commands are documented in
