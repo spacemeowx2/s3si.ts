@@ -219,15 +219,27 @@ export class KillFeedCounter {
   ): KillInfo[] {
     if (!observed) {
       // HUD/feed can be temporarily unobservable (death cam, menu blip).  That
-      // time is not evidence of card disappearance; pause absence aging.
-      for (const track of this.#tracks) track.lastT = t;
+      // time is not evidence of disappearance, so pause absence aging — only
+      // for tracks that were still active, never resurrecting expired ones.
+      for (const track of this.#tracks) {
+        if (t - track.lastT <= CARD_RELEASE_SECONDS + EPS) track.lastT = t;
+      }
       return [];
     }
     const decoded = dedupeRows(rows);
     if (cards.length === 0 && decoded.length > 0) {
-      // The capsule detector missed a frame but OCR still sees a row: the card
-      // is present, so pause absence aging and keep enriching the track.
-      for (const track of this.#tracks) track.lastT = t;
+      // The capsule detector missed a frame but OCR still sees a row: pause
+      // absence aging only for already-active tracks whose slot matches a
+      // decoded row, so expired upper-row tracks are never resurrected.
+      this.#prune(t);
+      for (const track of this.#tracks) {
+        if (t - track.lastT > CARD_RELEASE_SECONDS + EPS) continue;
+        const matchesRow = decoded.some((row) =>
+          row.y === undefined ||
+          Math.abs(row.y - track.y) <= CARD_SLOT_TOLERANCE
+        );
+        if (matchesRow) track.lastT = t;
+      }
       this.#applyRows(decoded, t);
       return this.#emitReady(sessionId);
     }
@@ -347,11 +359,28 @@ export class KillFeedCounter {
         const topTaken = this.#tracks.some((other, k) =>
           k !== j &&
           Math.abs(other.y - topY) <= CARD_SLOT_TOLERANCE &&
-          t - other.lastT <= CARD_SLOT_CONTINUITY_SECONDS + EPS
+          t - other.lastT <= CARD_SLOT_CONTINUITY_SECONDS + EPS &&
+          !cards.some((c) =>
+            Math.abs(other.y - c.y - FEED_CARD_PITCH) <= CARD_SHIFT_TOLERANCE &&
+            cardSimilarity(c.fingerprint, other.fingerprint) >=
+              CARD_SIMILARITY_MIN
+          )
         );
-        // The same capsule was pushed one row up by a newer kill.
+        // The same capsule was pushed one row up by a newer kill.  Never steal
+        // a card that is already a stronger same-slot re-acquire match for an
+        // existing track in that upper slot (e.g. both cards reappearing after
+        // a death cam).
+        const upperOwned = this.#tracks.some((other, k) =>
+          k !== j &&
+          Math.abs(other.y - card.y) <= CARD_SLOT_TOLERANCE &&
+          t - other.lastT <= CARD_REACQUIRE_SECONDS + EPS &&
+          t - other.firstT <= CARD_MAX_LIFETIME_SECONDS + EPS &&
+          cardSimilarity(card.fingerprint, other.fingerprint) >=
+            Math.max(CARD_CAPSULE_SIMILARITY, sim)
+        );
         if (
           !topTaken &&
+          !upperOwned &&
           Math.abs(track.y - card.y - FEED_CARD_PITCH) <=
             CARD_SHIFT_TOLERANCE &&
           sim >= CARD_SIMILARITY_MIN

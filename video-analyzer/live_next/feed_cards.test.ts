@@ -178,3 +178,88 @@ Deno.test("empty frame has no cards", () => {
   background(frame);
   assertEquals(detect(frame).length, 0);
 });
+
+Deno.test("dark background bleed above a capsule preserves yc and fingerprint", () => {
+  const clean = blank();
+  background(clean);
+  drawCard(clean, 199, 139);
+
+  const bleed = blank();
+  background(bleed);
+  // 18 px of dark gameplay touching the top of the capsule merges with its
+  // border, stretching the raw dark run to y=181..247 (h=67).
+  fill(bleed, 0, 181, 526, 200, 32, 32, 32);
+  drawCard(bleed, 199, 139);
+
+  const a = detect(clean)[0];
+  const b = detect(bleed)[0];
+  assertEquals(Boolean(a && b), true);
+  assertEquals(Math.abs(a.yc - b.yc) <= 1, true);
+  assertEquals(cardSimilarity(a.fingerprint, b.fingerprint) >= 0.95, true);
+});
+
+Deno.test("dark background bleed below a capsule preserves yc and fingerprint", () => {
+  const clean = blank();
+  background(clean);
+  drawCard(clean, 199, 139);
+
+  const bleed = blank();
+  background(bleed);
+  drawCard(bleed, 199, 139);
+  fill(bleed, 12, 250, 529, 265, 32, 32, 32);
+
+  const a = detect(clean)[0];
+  const b = detect(bleed)[0];
+  assertEquals(Boolean(a && b), true);
+  assertEquals(Math.abs(a.yc - b.yc) <= 1, true);
+  assertEquals(cardSimilarity(a.fingerprint, b.fingerprint) >= 0.95, true);
+});
+
+Deno.test("left-edge horizontal slide-in keeps icon window out of the text", () => {
+  const settled = blank();
+  background(settled);
+  drawCard(settled, 199, 200, 420);
+
+  // Same capsule shifted 58 px left during slide-in (x2=471, icon partly
+  // clipped off the left so the dark top run starts at x=28).
+  const sliding = blank();
+  background(sliding);
+  fill(sliding, 28, 199, 472, 252, 36, 36, 36);
+  fill(sliding, 0, 211, 58, 241, 240, 170, 40); // remaining icon ink
+  for (let x = 142; x + 9 <= 362; x += 16) {
+    fill(sliding, x, 213, x + 9, 239, 250, 250, 250);
+  }
+
+  const a = detect(settled)[0];
+  const b = detect(sliding)[0];
+  assertEquals(Boolean(a && b), true);
+  assertEquals(b.iconX2 < 100, true);
+  assertEquals(cardSimilarity(a.fingerprint, b.fingerprint) >= 0.85, true);
+});
+
+Deno.test("bimodal top/bottom glyph strokes keep one stable vertical centre", () => {
+  // Simulate a 27 px tall CJK + Latin text line whose densest row can flip
+  // between the middle stroke (y=224) and bottom bar (y=237) across frames.
+  const make = (bottomBoost: number) => {
+    const frame = blank();
+    background(frame);
+    fill(frame, 18, 199, 530, 252, 36, 36, 36);
+    fill(frame, 30, 211, 80, 241, 245, 245, 245);
+    fill(frame, 84, 211, 128, 241, 240, 170, 40);
+    // Full 27 px glyph band (213..239), with two heavy horizontal strokes.
+    for (let x = 220; x < 390; x += 14) {
+      fill(frame, x, 213, x + 7, 240, 245, 245, 245);
+    }
+    fill(frame, 220, 224, 390, 226, 252, 252, 252);
+    fill(frame, 220, 237, 390, 239, bottomBoost, bottomBoost, bottomBoost);
+    return detect(frame)[0];
+  };
+  const midPeak = make(250);
+  const botPeak = make(255);
+  assertEquals(Boolean(midPeak && botPeak), true);
+  assertEquals(Math.abs(midPeak.yc - botPeak.yc) <= 0.5, true);
+  assertEquals(
+    cardSimilarity(midPeak.fingerprint, botPeak.fingerprint) >= 0.95,
+    true,
+  );
+});

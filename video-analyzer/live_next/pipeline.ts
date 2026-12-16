@@ -576,6 +576,8 @@ export class LivePipeline {
    * temporal-FSM-confirmed personal deaths against top-HUD slot transitions.  Never
    * assumes slot 0 is the player (Splatoon 3 sorts icons by weapon range).
    */
+  /** Latest 8-slot icon state from `#team` or `#enemyReader` (0..3 self, 4..7 enemy). */
+  #allySlots: string[] | null = null;
   #slotPrevState: string[] = ["A", "A", "A", "A"];
   #slotLastDeathT: number[] = [-Infinity, -Infinity, -Infinity, -Infinity];
   #slotDeathVotes: number[] = [0, 0, 0, 0];
@@ -662,9 +664,9 @@ export class LivePipeline {
           ? TeamLedger.create(opts.teamModels)
           : Promise.resolve(null),
         loadAssist(),
-        // Full ledger off: still read the four enemy icons from the top HUD
-        // so the assist gate has ground truth.  Icon-only is ~400 kB and one
-        // 560x60 inference at 5 Hz.
+        // Full ledger off: still read the eight top-HUD icons with the tiny
+        // ~400 kB icon model so both the assist gate (slots 4..7) and personal
+        // buzzer-beater death recovery (slots 0..3) keep 10 Hz responsiveness.
         opts.teamModels
           ? Promise.resolve(null)
           : TeamLedger.create(opts.models, { map: false }),
@@ -796,10 +798,11 @@ export class LivePipeline {
         (signals.hud === true || signals.map_open === true)
       ? this.#team.observe(frame, signals)
       : null;
-    // Without the full ledger the assist gate still needs the four enemy
-    // icons; the icon-only reader is cheap enough for 5 Hz.
+    // Without the full ledger the icon-only reader runs at the same 10 Hz
+    // cadence as the full ledger so the Bayesian slot filter flips within
+    // ~0.4 s instead of lagging >1 s behind fast assists and death-cams.
     const enemyPromise = !this.#team && this.#enemyReader && active &&
-        signals.hud === true && this.#frames % 2 === 0
+        signals.hud === true
       ? this.#enemyReader.observe(frame, signals)
       : null;
 
@@ -962,9 +965,10 @@ export class LivePipeline {
     // still overlapped below); at 10 Hz that is at most ~0.1 s old, and this
     // only schedules a genuine respawn OCR read - it never fabricates a death
     // banner for the FSM.
+    const allySlots = this.#teamState?.slots ?? this.#allySlots;
     const teamDown = this.#detectedPlayerSlot !== null
-      ? this.#teamState?.slots[this.#detectedPlayerSlot] === "D"
-      : (this.#teamState?.slots.slice(0, 4).includes("D") ?? false);
+      ? allySlots?.[this.#detectedPlayerSlot] === "D"
+      : (allySlots?.slice(0, 4).includes("D") ?? false);
     if (
       active && feedVisible &&
       (deadNow || this.#cache.death.visible || teamDown)
@@ -1107,18 +1111,14 @@ export class LivePipeline {
 
     if (teamPromise) {
       this.#teamState = await teamPromise;
-      if (this.#fusion.sessionOpen) {
-        for (let s = 0; s < 4; s++) {
-          const cur = this.#teamState.slots[s] ?? "A";
-          if (cur === "D" && this.#slotPrevState[s] !== "D") {
-            this.#slotLastDeathT[s] = frame.t;
-          }
-          this.#slotPrevState[s] = cur;
-        }
-      }
+      this.#allySlots = this.#teamState.slots;
+      this.#observeAllySlots(this.#teamState.slots, frame.t);
       this.#enemySlots = enemySlotsOf(this.#teamState.slots);
     } else if (enemyPromise) {
-      this.#enemySlots = enemySlotsOf((await enemyPromise).slots);
+      const iconState = await enemyPromise;
+      this.#allySlots = iconState.slots;
+      this.#observeAllySlots(iconState.slots, frame.t);
+      this.#enemySlots = enemySlotsOf(iconState.slots);
     }
     // Ground truth for the assist gate: an enemy icon flipping alive -> dead is
     // consumed by the state machine (see `#stepAssists`), which owns the gate
@@ -1330,6 +1330,17 @@ export class LivePipeline {
     if (this.#opts.trace) this.#log(`  death ${this.#cache.death.kind}`);
   }
 
+  #observeAllySlots(slots: readonly string[], t: number): void {
+    if (!this.#fusion.sessionOpen) return;
+    for (let s = 0; s < 4; s++) {
+      const cur = slots[s] ?? "A";
+      if (cur === "D" && this.#slotPrevState[s] !== "D") {
+        this.#slotLastDeathT[s] = t;
+      }
+      this.#slotPrevState[s] = cur;
+    }
+  }
+
   #deadPosterior(): number {
     const frames = this.#fusion.frames;
     return frames.length ? frames[frames.length - 1].dead_posterior : 0;
@@ -1359,6 +1370,7 @@ export class LivePipeline {
     if (!offset) return;
     this.#layoutOffset = offset;
     this.#team?.setOffset(offset.dx, offset.dy);
+    this.#enemyReader?.setOffset(offset.dx, offset.dy);
     this.#layoutDone = true;
     this.#log(
       `[layout] calibrated hud offset dx=${offset.dx} dy=${offset.dy} ` +
@@ -1807,7 +1819,9 @@ export class LivePipeline {
         this.#noGateSince = -1;
         this.#lastMarkerT = -Infinity;
         this.#team?.reset();
+        this.#enemyReader?.reset();
         this.#teamState = null;
+        this.#allySlots = null;
         this.#names.reset();
         this.#llmQueue = [];
         this.#clock.reset();
@@ -1861,7 +1875,7 @@ export class LivePipeline {
         for (let s = 0; s < 4; s++) {
           if (
             event.t - this.#slotLastDeathT[s] <= 6.0 ||
-            this.#teamState?.slots[s] === "D"
+            this.#allySlots?.[s] === "D"
           ) {
             this.#slotDeathVotes[s]++;
           }

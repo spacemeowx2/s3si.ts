@@ -56,12 +56,14 @@ const DARK_LUMA = 80;
 /** A real icon block spans the white squid and the ink hand (~98 px). */
 const MIN_ICON_RUN = 40;
 /** A kill capsule is ~512 px wide; the map's 开始地点 label is only ~263. */
+const CARD_W = 512;
 const MIN_CARD_RUN = 380;
 /** A full-width dark background run is not a capsule. */
 const MAX_CARD_RUN = 560;
 /** The capsule's left edge sits near the crop edge; allow the rounded corner. */
 const LEFT_EDGE = 120;
 const CARD_H_MIN = 42;
+const CARD_H_NOMINAL_MAX = 55;
 const CARD_H_MAX = 66;
 /** Bottom edge must start within this many px of the top edge's left side. */
 const EDGE_TOLERANCE = 20;
@@ -253,6 +255,85 @@ function inkColumn(
   return count;
 }
 
+/**
+ * Vertical centre of the white text ink line inside a candidate capsule.
+ *
+ * Dark gameplay above or below a capsule merges with its dark border and pulls
+ * the outer dark-run bounds by 10–25 px while the text itself does not move.
+ * Anchoring the fingerprint window and track centre to the text ink band makes
+ * both invariant to border bleed, symmetric with `textLeftEdge` on X.
+ */
+function textInkCenterY(
+  frame: FeedCardFrame,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number | null {
+  const top = Math.max(0, y1);
+  const bot = Math.min(frame.height - 1, y2);
+  if (bot < top || x2 <= x1) return null;
+  const rows = bot - top + 1;
+  const weights = new Float32Array(rows);
+  let peakIdx = -1;
+  let peakWeight = 0;
+  for (let ry = top; ry <= bot; ry++) {
+    let w = 0;
+    for (let x = x1; x < x2; x++) {
+      const ink = lumaAt(frame, x, ry) - TEXT_INK_LUMA;
+      if (ink > 0) w += ink;
+    }
+    const idx = ry - top;
+    weights[idx] = w;
+    if (w > peakWeight) {
+      peakWeight = w;
+      peakIdx = idx;
+    }
+  }
+  if (peakIdx < 0 || peakWeight <= 0) return null;
+  // Expand across the single glyph line (~26–32 px tall; ±30 px reaches the
+  // entire line even when `peakIdx` sits on the top or bottom horizontal
+  // stroke, e.g. Chinese glyphs with heavy bottom bars).  Thresholding at 15%
+  // of peak weight rejects thin border/icon bleed outside the text line and
+  // stops cleanly before any adjacent capsule 65 px away.
+  const maxRadius = 30;
+  const floor = peakWeight * 0.15;
+  let lo = peakIdx;
+  let empty = 0;
+  for (let i = peakIdx - 1; i >= Math.max(0, peakIdx - maxRadius); i--) {
+    if (weights[i] >= floor) {
+      lo = i;
+      empty = 0;
+    } else if (++empty >= 2) {
+      break;
+    }
+  }
+  let hi = peakIdx;
+  empty = 0;
+  for (
+    let i = peakIdx + 1;
+    i <= Math.min(rows - 1, peakIdx + maxRadius);
+    i++
+  ) {
+    if (weights[i] >= floor) {
+      hi = i;
+      empty = 0;
+    } else if (++empty >= 2) {
+      break;
+    }
+  }
+  let sumY = 0;
+  let sumW = 0;
+  for (let i = lo; i <= hi; i++) {
+    const w = weights[i];
+    if (w > 0) {
+      sumY += (top + i) * w;
+      sumW += w;
+    }
+  }
+  return sumW > 0 ? sumY / sumW : null;
+}
+
 /** First column carrying text ink; the name starts here and is left-aligned. */
 function textLeftEdge(
   frame: FeedCardFrame,
@@ -335,22 +416,57 @@ function detectCards(frame: FeedCardFrame): FeedCard[] {
     const cardH = bottom - y + 1;
     if (cardH < CARD_H_MIN) continue;
 
-    // Reject solid blocks and non-kill capsules: a card must carry a bright
-    // text line to the right of the icon.
-    const probeX1 = Math.min(x1 + TEXT_FALLBACK, x2 - 40);
+    // A capsule sliding in from the left has its left edge clipped at x=0 (or
+    // broken by the bright icon), while its right edge stays at cardLeft + 512.
+    // Anchoring the icon/text search to `min(x1, x2 - CARD_W)` prevents the
+    // icon window from sliding into the text during horizontal slide-in.
+    const nominalLeft = Math.min(x1, x2 - CARD_W);
+    const probeX1 = Math.max(0, Math.min(nominalLeft + TEXT_FALLBACK, x2 - 40));
     if (
       brightPixels(frame, probeX1, y + 8, x2 - 4, bottom - 6) < MIN_TEXT_PIXELS
     ) {
       continue;
     }
 
+    // Locate the text line vertically before sampling the icon or fingerprint:
+    // dark background touching the top border can pull `y` up by 15–25 px (and
+    // truncate `bottom` at `y + CARD_H_MAX`), so scan slightly past `bottom`
+    // to keep the full glyph band unclipped.
+    const inkYc = textInkCenterY(
+      frame,
+      probeX1,
+      y + 4,
+      x2 - 4,
+      cardH > CARD_H_NOMINAL_MAX
+        ? Math.min(frame.height - 1, bottom + 6)
+        : Math.max(y + 4, bottom - 4),
+    );
+    const bandY1 = inkYc !== null
+      ? Math.max(
+        0,
+        Math.min(
+          Math.floor(inkYc - PRINT_H / 2 - 1),
+          frame.height - PRINT_H,
+        ),
+      )
+      : Math.max(0, y - 1);
+    const bandY2 = Math.min(frame.height - 1, bandY1 + PRINT_H - 1);
+    // Keep exact border rows on clean capsules; re-centre dark-bleed boxes
+    // (h > CARD_H_NOMINAL_MAX) around the text band so both OCR and the icon
+    // probe stay inside the real capsule.
+    const cardY1 = cardH > CARD_H_NOMINAL_MAX && inkYc !== null ? bandY1 : y;
+    const cardY2 = cardH > CARD_H_NOMINAL_MAX && inkYc !== null
+      ? bandY2
+      : bottom;
+
     // Icon block: the rightmost ink column in the fixed icon window.  The
     // white skull and the team-coloured hand are both "not the dark fill".
     let iconX1 = -1;
     let iconX2 = -1;
-    const iconEnd = Math.min(x1 + ICON_RIGHT, x2 - 40);
-    for (let x = x1 + ICON_LEFT; x <= iconEnd; x++) {
-      if (inkColumn(frame, x, y + 8, bottom - 7) >= 3) {
+    const iconStart = Math.max(0, nominalLeft + ICON_LEFT);
+    const iconEnd = Math.min(nominalLeft + ICON_RIGHT, x2 - 40);
+    for (let x = iconStart; x <= iconEnd; x++) {
+      if (inkColumn(frame, x, cardY1 + 8, cardY2 - 7) >= 3) {
         if (iconX1 < 0) iconX1 = x;
         iconX2 = x;
       }
@@ -359,40 +475,41 @@ function detectCards(frame: FeedCardFrame): FeedCard[] {
     // background band without it is not a notification card.
     if (iconX1 < 0 || iconX2 - iconX1 < MIN_ICON_RUN) continue;
 
-    const textX1 = iconX2 >= x1 + 100
-      ? Math.min(iconX2 + 2, x1 + TEXT_FALLBACK)
-      : x1 + TEXT_FALLBACK;
+    const textFloor = Math.max(0, nominalLeft + TEXT_FALLBACK);
+    const textX1 = iconX2 >= nominalLeft + 100
+      ? Math.min(iconX2 + 2, textFloor)
+      : textFloor;
     const textX2 = Math.min(x2 - TEXT_PAD_RIGHT, frame.width - 1);
     if (textX2 - textX1 < 40) continue;
 
-    const yc = (y + bottom) / 2;
+    const yc = inkYc !== null
+      ? Math.round(inkYc * 2) / 2
+      : (cardY1 + cardY2) / 2;
     // Two detections closer than a card height are the same capsule.
     if (cards.some((card) => Math.abs(card.yc - yc) < CARD_H_MIN)) continue;
 
-    // The identity patch is anchored at the first ink column of the text line.
-    // The victim name is the only part that differs between two kills; the
-    // shared "splatted ...!" suffix would otherwise dominate the correlation.
-    // The icon's right edge is stable, unlike x1/x2/textX1 which jitter with
-    // the rounded corner and overlapping banners.
+    // The identity patch is anchored to the text ink on both axes: left edge
+    // on X (`inkX1`) and text-line vertical centre on Y (`bandY1`).  Neither
+    // depends on the noisy capsule borders or horizontal slide-in position.
     const inkX1 = textLeftEdge(
       frame,
       Math.max(0, iconX2 + 2),
-      y + 8,
+      cardY1 + 8,
       textX2,
-      bottom - 6,
+      cardY2 - 6,
     );
     const printX1 = Math.max(
       0,
       Math.min(inkX1 - 2, frame.width - PRINT_W - 1),
     );
     const printX2 = printX1 + PRINT_W;
-    const printY1 = Math.max(0, y - 1);
+    const printY1 = bandY1;
     const printY2 = Math.min(printY1 + PRINT_H, frame.height - 1);
     cards.push({
       x1,
-      y1: y,
+      y1: cardY1,
       x2,
-      y2: bottom,
+      y2: cardY2,
       iconX1,
       iconX2,
       textX1,

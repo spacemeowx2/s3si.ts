@@ -1181,3 +1181,131 @@ Deno.test("YOLO markers and causal top-death events use the unified tracker", ()
   });
   assertEquals(fusion.kills.length, 3);
 });
+
+Deno.test("OCR-only frame does not resurrect an expired upper-row track", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 4);
+
+  // Kill A starts at bottom (208), then shifts up to 143 when kill B arrives.
+  fusion.step(feedFrame(0.3, [killCard("A", 208, 10)]));
+  fusion.step(feedFrame(0.4, [killCard("A", 208, 10)]));
+  fusion.step(feedFrame(0.6, [killCard("A", 143, 10), killCard("B", 208, 20)]));
+  fusion.step(feedFrame(0.7, [killCard("A", 143, 10), killCard("B", 208, 20)]));
+  assertEquals(fusion.kills.length, 2);
+
+  // Kill A disappears from the upper slot for > 0.75 s while B stays at 208.
+  for (let i = 0; i < 12; i++) {
+    fusion.step(feedFrame(0.9 + i * 0.1, [killCard("B", 208, 20)]));
+  }
+  // A frame where card detection misses but OCR still carries B's row must not
+  // resurrect expired A at y=143 and block B from shifting up when C arrives.
+  fusion.step({
+    ...liveFrame(2.1),
+    feedRows: [{ marker: "kill", victim: "B", confidence: 0.9, y: 208 }],
+    feedCards: [],
+  });
+  fusion.step(feedFrame(2.2, [killCard("B", 143, 20), killCard("C", 208, 30)]));
+  fusion.step(feedFrame(2.3, [killCard("B", 143, 20), killCard("C", 208, 30)]));
+  assertEquals(fusion.kills.length, 3);
+  assertEquals(
+    fusion.kills.map((kill) => kill.victim).sort(),
+    ["A", "B", "C"],
+  );
+});
+
+Deno.test("triple-kill simultaneous multi-row queue push counts three kills", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 4);
+
+  // Kill A at 225 -> pushed to 160 by B -> both A and B pushed up 65 px on the
+  // same frame when C arrives at 225.
+  fusion.step(feedFrame(0.3, [killCard("A", 225, 11)]));
+  fusion.step(feedFrame(0.4, [killCard("A", 225, 11)]));
+  fusion.step(feedFrame(0.6, [killCard("A", 160, 11), killCard("B", 225, 22)]));
+  fusion.step(feedFrame(0.7, [killCard("A", 160, 11), killCard("B", 225, 22)]));
+  const triple = [
+    killCard("A", 95, 11),
+    killCard("B", 160, 22),
+    killCard("C", 225, 33),
+  ];
+  fusion.step(feedFrame(0.8, triple));
+  fusion.step(feedFrame(0.9, triple));
+  fusion.step(feedFrame(1.7, triple));
+  assertEquals(fusion.kills.length, 3);
+  assertEquals(
+    fusion.kills.map((kill) => kill.victim).sort(),
+    ["A", "B", "C"],
+  );
+});
+
+Deno.test("upper-slot re-acquire is not stolen by a similar lower track after a gap", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 4);
+
+  // Build two patches that share ~0.65 similarity (like English "Splatted ...!"
+  // toasts with different victim names): above CARD_SIMILARITY_MIN (0.55) but
+  // well below CARD_CAPSULE_SIMILARITY (0.80).
+  const sharedPrefix = new Float32Array(64 * 8);
+  const patchA = new Float32Array(64 * 8);
+  const patchB = new Float32Array(64 * 8);
+  for (let i = 0; i < sharedPrefix.length; i++) {
+    const col = i % 64;
+    if (col < 38) {
+      const v = ((i * 37) % 13 < 4) ? 25 : 0;
+      patchA[i] = v;
+      patchB[i] = v;
+    } else {
+      patchA[i] = (col % 3 === 0) ? 25 : 0;
+      patchB[i] = (col % 3 === 1) ? 25 : 0;
+    }
+  }
+  const fpA = { patch: patchA };
+  const fpB = { patch: patchB };
+  const frameAt = (
+    t: number,
+    cards: Array<{ y: number; fp: { patch: Float32Array }; victim: string }>,
+  ): Observation => ({
+    ...liveFrame(t),
+    feedCards: cards.map((c) => ({ y: c.y, fingerprint: c.fp })),
+    feedRows: cards.map((c) => ({
+      marker: "kill",
+      victim: c.victim,
+      confidence: 0.9,
+      y: c.y,
+    })),
+  });
+
+  fusion.step(frameAt(0.3, [{ y: 225, fp: fpA, victim: "A" }]));
+  fusion.step(frameAt(0.4, [{ y: 225, fp: fpA, victim: "A" }]));
+  fusion.step(
+    frameAt(0.6, [
+      { y: 160, fp: fpA, victim: "A" },
+      { y: 225, fp: fpB, victim: "B" },
+    ]),
+  );
+  fusion.step(
+    frameAt(0.7, [
+      { y: 160, fp: fpA, victim: "A" },
+      { y: 225, fp: fpB, victim: "B" },
+    ]),
+  );
+  assertEquals(fusion.kills.length, 2);
+
+  // Both cards hidden for 2.2 s (e.g. death cam); upper card A returns first.
+  // Track B must not steal A's upper card via shift-up.
+  fusion.step(frameAt(2.9, [{ y: 160, fp: fpA, victim: "A" }]));
+  // Both cards visible again: B must re-attach to its own lower track.
+  fusion.step(
+    frameAt(3.2, [
+      { y: 160, fp: fpA, victim: "A" },
+      { y: 225, fp: fpB, victim: "B" },
+    ]),
+  );
+  fusion.step(
+    frameAt(3.3, [
+      { y: 160, fp: fpA, victim: "A" },
+      { y: 225, fp: fpB, victim: "B" },
+    ]),
+  );
+  assertEquals(fusion.kills.length, 2);
+});
