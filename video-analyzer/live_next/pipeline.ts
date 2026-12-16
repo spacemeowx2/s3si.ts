@@ -32,7 +32,6 @@ import {
   hasDeathText,
   hasFeedCandidate,
   isCountedFeedRow,
-  isPersonalDeath,
   SplatoonOCR,
   type UiLang,
   type UiLangOption,
@@ -396,13 +395,6 @@ const DEATH_STRIDE = 5;
  * two-read confirmation still lands within ~0.4 s.
  */
 const OBJECTIVE_STRIDE = 2;
-/**
- * Hold a Japanese personal-death feed row as banner evidence for this long.
- * The row itself can be unreadable for a tick or fade before the respawn, and
- * letting the temporal state machine drop out of `dead` re-counts the same
- * death on re-entry.
- */
-const FEED_DEATH_HOLD_SECONDS = 3.5;
 
 /**
  * Coarse white-text signature of the kill-feed text column.  The feed is a
@@ -487,8 +479,6 @@ export class LivePipeline {
   #frames = 0;
   #feedSig = -1;
   #lastFeedOcrT = -Infinity;
-  /** Japanese personal death row seen; banner evidence stays true until then. */
-  #feedDeathUntil = -Infinity;
   /** Bright-text signature of the last checked death banner. */
   #deathSig = -1;
   #names = new NameBook();
@@ -967,7 +957,8 @@ export class LivePipeline {
       : (this.#teamState?.slots.slice(0, 4).includes("D") ?? false);
     if (
       active && feedVisible &&
-      (deadNow || this.#cache.death.visible || teamDown)
+      (deadNow || this.#cache.death.visible || teamDown ||
+        signals.map_open === true)
     ) {
       if (this.#frames % DEATH_STRIDE === 0) {
         const reading = await this.#ocr.respawnCrop(frame.respawn);
@@ -1028,21 +1019,11 @@ export class LivePipeline {
         // tracker aggregates names across the card's lifetime.  A missing name
         // must never discard the kill.
         //
-        // The Japanese death banner (`やられた!`) sits outside the DEATH box,
-        // so its personal feed row is the only death evidence.  English deaths
-        // are inside DEATH (`Splatted by ...!`) and are parsed there; the en
-        // kill feed contains no death rows.  A teammate death row starts with
-        // a subject (`<mate> が ...`) and is not personal evidence.  Chinese
-        // keeps the old banner-only path.
+        // Personal deaths are read from the centre `DEATH` box and bottom-right
+        // `RESPAWN` countdown across all languages; the bottom `KILLFEED` crop
+        // carries only kill/assist toasts (and stray 3D teammate "Ouch!"
+        // callouts such as `× やられた!`, which must never open a death episode).
         const lang = this.#ocr.uiLang;
-        const feedDeathLanguage = lang === "ja";
-        const personalDeath = feedDeathLanguage &&
-          rows.some((item) =>
-            item.marker === "death" && isPersonalDeath(item.text, lang)
-          );
-        if (personalDeath) {
-          this.#feedDeathUntil = frame.t + FEED_DEATH_HOLD_SECONDS;
-        }
         const marked = rows.filter((item) =>
           isCountedFeedRow(item.marker, item.text, lang)
         );
@@ -1081,7 +1062,6 @@ export class LivePipeline {
       this.#cache.feed = null;
       this.#feedSig = -1;
       this.#lastFeedOcrT = -Infinity;
-      this.#feedDeathUntil = -Infinity;
     }
 
     if (
@@ -1434,20 +1414,11 @@ export class LivePipeline {
       timerObs = null;
     }
 
-    const feedDeath = active && result !== true && menu !== true &&
-      (t <= this.#feedDeathUntil ||
-        (feedFresh &&
-          (feed?.rows.some((row) => row.marker === "death") ?? false)));
-
     let deathBanner: boolean | null = null;
     // The death card is also drawn over the X-map (and its frames often
     // classify as `map_open` with `hud === false`), so the map is a valid
     // banner surface: unknown until the banner text is read, not "absent".
-    if (feedDeath) {
-      // A Japanese personal death row sits outside the DEATH box, so its feed
-      // row is the authoritative banner evidence.
-      deathBanner = true;
-    } else if (active && (hud !== false || map === true)) {
+    if (active && (hud !== false || map === true)) {
       if (deathFresh && death.visible) deathBanner = true;
       else if (map === true) deathBanner = null;
       else deathBanner = false;
@@ -1827,7 +1798,6 @@ export class LivePipeline {
         this.#cache.feed = null;
         this.#feedSig = -1;
         this.#lastFeedOcrT = -Infinity;
-        this.#feedDeathUntil = -Infinity;
         this.#cache.death = {
           t: -Infinity,
           visible: false,

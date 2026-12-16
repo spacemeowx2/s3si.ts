@@ -94,15 +94,14 @@ Deno.test("adaptivePad picks the measured pad per text height", () => {
   assertEquals(adaptivePad(60), 3);
 });
 
-Deno.test("a non-personal death feed row cannot open a death episode", () => {
-  // A teammate death row in the Japanese feed is not personal evidence.
+Deno.test("death feed rows never open a death episode in any language", () => {
+  // Personal deaths live in the centre DEATH box and RESPAWN countdown; a
+  // bottom-feed `やられた!` is a teammate's 3D world-space "Ouch!" callout.
   assertEquals(
     isCountedFeedRow("death", "みかた が てき に やられた!", "ja"),
     false,
   );
-  // The personal row is the Japanese death evidence.
-  assertEquals(isCountedFeedRow("death", "やられた!", "ja"), true);
-  // English/Chinese deaths are parsed in the centre DEATH box, not the feed.
+  assertEquals(isCountedFeedRow("death", "やられた!", "ja"), false);
   assertEquals(isCountedFeedRow("death", "Splatted by X!", "en"), false);
   assertEquals(isCountedFeedRow("death", "被击倒", "zh-Hans"), false);
   // Kill/assist rows always count.
@@ -238,11 +237,21 @@ Deno.test("victimFromText extracts English names after Splatted", () => {
   assertEquals(victimFromText("Splatted", null, "en"), null);
 });
 
-Deno.test("parseDeath handles Japanese death banners", () => {
-  const anonymous = parseDeath(["やられた!"], 0.9, "ja");
-  assertEquals(anonymous.kind, "player");
-  assertEquals(anonymous.value, null);
-  assertEquals(anonymous.rejected, false);
+Deno.test("parseDeath handles Japanese death banners and rejects teammate Ouch! callouts", () => {
+  // Real Splatoon 3 Japanese death cards carry `<weapon> で` above `やられた!`.
+  const weapon = parseDeath(
+    ["ホットブラスターカスタム で", "やられた!"],
+    0.9,
+    "ja",
+  );
+  assertEquals(weapon.kind, "player");
+  assertEquals(weapon.value, "ホットブラスターカスタム");
+  assertEquals(weapon.rejected, false);
+  // OCR sometimes drops `で` on the weapon line while keeping the weapon name.
+  const noParticle = parseDeath(["ホットスム", "やられた!"], 0.9, "ja");
+  assertEquals(noParticle.kind, "player");
+  assertEquals(noParticle.value, null);
+  assertEquals(noParticle.rejected, false);
   const named = parseDeath(["くうん に やられた!"], 0.9, "ja");
   assertEquals(named.kind, "player");
   assertEquals(named.value, "くうん");
@@ -250,7 +259,22 @@ Deno.test("parseDeath handles Japanese death banners", () => {
     parseDeath(["くうん に", "やられた!"], 0.9, "ja").value,
     "くうん",
   );
+  // Bare `やられた!` (or 1-char background noise + `やられた!`) in the centre
+  // crop is a teammate's 3D world-space "Ouch!" callout, not a death card.
+  assertEquals(parseDeath(["やられた!"], 0.9, "ja").kind, "unknown");
+  assertEquals(parseDeath(["上", "やられた!"], 0.9, "ja").kind, "unknown");
   assertEquals(parseDeath([], 0.9, "ja").rejected, true);
+});
+
+Deno.test("parseRespawn handles Chinese, Japanese, and English countdowns", () => {
+  assertEquals(parseRespawn("离复活还剩03秒", 0.95).seconds, 3);
+  assertEquals(parseRespawn("距離復活還剩05秒", 0.95).seconds, 5);
+  assertEquals(parseRespawn("復活まであと04秒", 0.95).seconds, 4);
+  assertEquals(parseRespawn("復活まあと03秒", 0.94).seconds, 3);
+  assertEquals(parseRespawn("復活まてあと02秒", 0.9).seconds, 2);
+  assertEquals(parseRespawn("Respawning in 3", 0.92).seconds, 3);
+  assertEquals(parseRespawn("Respawning in 04", 0.92).seconds, 4);
+  assertEquals(parseRespawn("not a timer", 0.9).rejected, true);
 });
 
 Deno.test("parseDeath handles English death banners", () => {
