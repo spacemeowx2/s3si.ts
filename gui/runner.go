@@ -108,6 +108,8 @@ func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 		"DENO_NO_UPDATE_CHECK=1",
 		"NO_COLOR=1",
 		"CLICOLOR=0",
+		"S3SI_CLIENT=gui",
+		"S3SI_AGENT_NAME=s3si-gui",
 	)
 	runEnv = withDefaultEnv(runEnv, "DENO_TLS_CA_STORE", "mozilla,system")
 	cmd.Env = appendSystemProxyEnv(runEnv)

@@ -3,9 +3,7 @@ package main
 import (
 	"errors"
 	"os"
-	"regexp"
 	"runtime"
-	"strings"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/updater"
@@ -15,6 +13,9 @@ import (
 // Service is bound to the frontend as `S3SI`.
 type Service struct {
 	core *Core
+	// beforeStartLive is a test seam used to observe the settings persisted
+	// right before the real StartLive runs.
+	beforeStartLive func()
 }
 
 func (s *Service) AppInfo() AppInfo {
@@ -94,12 +95,6 @@ func (s *Service) ClearLogs(id string) error {
 
 func (s *Service) Runtime() RuntimeView { return s.core.runtime.Info() }
 
-func (s *Service) CheckS3siUpdate() (UpdateInfo, error) { return s.core.CheckS3siUpdate() }
-
-func (s *Service) InstallS3siUpdate() (UpdateInfo, error) { return s.core.InstallS3siUpdate() }
-
-func (s *Service) CheckShellUpdate() (ShellUpdate, error) { return s.core.CheckShellUpdate() }
-
 // CheckGUIUpdate opens MyGo's signed auto-update window.
 func (s *Service) CheckGUIUpdate() { updater.CheckForUpdates() }
 
@@ -132,29 +127,6 @@ func (s *Service) OpenLogFile(id string) error {
 		return errors.New("还没有日志文件")
 	}
 	return mygo.Shell.OpenPath(path)
-}
-
-var repoRe = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-
-func (s *Service) SetUpdateRepo(repo string) error {
-	repo = strings.TrimSpace(repo)
-	if !repoRe.MatchString(repo) {
-		return errors.New("仓库格式应为 owner/name")
-	}
-	s.core.settingsMu.Lock()
-	s.core.settings.S3siRepo = repo
-	s.core.settingsMu.Unlock()
-	s.core.saveSettings()
-	s.core.broadcastRuntime()
-	return nil
-}
-
-func (s *Service) SetAutoCheckUpdate(enabled bool) error {
-	s.core.settingsMu.Lock()
-	s.core.settings.AutoCheckUpdate = enabled
-	s.core.settingsMu.Unlock()
-	s.core.saveSettings()
-	return nil
 }
 
 // SetLoginMode stores the app-wide browser/web-view preference.
@@ -199,7 +171,12 @@ func (s *Service) PrepareFFmpeg(force bool) error { return s.core.live.PrepareFF
 
 func (s *Service) PickFFmpegFile() (string, error) { return s.core.live.PickFFmpegFile() }
 
-func (s *Service) StartLive() error { return s.core.live.Start() }
+func (s *Service) StartLive() error {
+	if s.beforeStartLive != nil {
+		s.beforeStartLive()
+	}
+	return s.core.live.Start()
+}
 
 func (s *Service) StopLive() error { return s.core.live.Stop() }
 

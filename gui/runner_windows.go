@@ -23,6 +23,15 @@ func configureChildProcess(cmd *exec.Cmd) {
 	hideWindow(cmd)
 }
 
+func terminateProcessTree(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	kill := exec.Command("taskkill", "/PID", strconv.Itoa(cmd.Process.Pid), "/T")
+	configureChildProcess(kill)
+	_ = kill.Run()
+}
+
 func killProcessTree(cmd *exec.Cmd) {
 	if cmd == nil || cmd.Process == nil {
 		return

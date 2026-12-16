@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 )
@@ -23,6 +24,11 @@ const (
 	tabOverview = "overview"
 	tabBattles  = "battles"
 	tabSettings = "settings"
+
+	liveTabDashboard = "dashboard"
+	liveTabMatches   = "matches"
+	liveTabLayout    = "layout"
+	liveTabReplay    = "replay"
 )
 
 // AppUI is the native UI of the main window. It owns the window's signals and
@@ -46,15 +52,16 @@ type AppUI struct {
 	selected *ui.Signal[string]
 	upload   *ui.Signal[map[string]UploadProgress]
 
-	matches        *ui.Signal[[]RecentMatch]
-	matchesLoading *ui.Signal[bool]
-	feedbackMatch  *ui.Signal[*RecentMatch]
-	experienceOpen *ui.Signal[bool]
-	matchData      *ui.Signal[MatchDataSettings]
-	runtime        *ui.Signal[RuntimeView]
-	view           *ui.Signal[string]
-	tab            *ui.Signal[string]
-	now            *ui.Signal[int64]
+	matches            *ui.Signal[[]RecentMatch]
+	matchesLoading     *ui.Signal[bool]
+	feedbackMatch      *ui.Signal[*RecentMatch]
+	experienceOpen     *ui.Signal[bool]
+	experiencePrompted bool
+	matchData          *ui.Signal[MatchDataSettings]
+	runtime            *ui.Signal[RuntimeView]
+	view               *ui.Signal[string]
+	tab                *ui.Signal[string]
+	now                *ui.Signal[int64]
 
 	logs       *ui.Signal[[]LogEntry]
 	logProfile string
@@ -70,9 +77,6 @@ type AppUI struct {
 	diagnosticsFor  string
 	supportOpen     *ui.Signal[bool]
 	supportProfile  string
-	paletteOpen     *ui.Signal[bool]
-	paletteQuery    *ui.Signal[string]
-	paletteIndex    *ui.Signal[int]
 	shortcutsOpen   *ui.Signal[bool]
 
 	dismissed      map[string]bool
@@ -90,6 +94,11 @@ type AppUI struct {
 	layout       *ui.Signal[OverlayLayout]
 	overlayHTML  string
 	layoutEdit   *ui.Signal[bool]
+	liveTab      *ui.Signal[string]
+	editLiveConf *ui.Signal[bool]
+	liveAdvOpen  *ui.Signal[bool]
+	liveLogsOpen *ui.Signal[bool]
+	updateReady  *ui.Signal[bool]
 	layoutGen    *ui.Signal[int]
 	layoutTries  int
 	layoutWeb    *mygo.WebView
@@ -117,8 +126,6 @@ type AppUI struct {
 	deleteFor  *ProfileView
 	deleteBusy *ui.Signal[bool]
 	updateOpen *ui.Signal[bool]
-	updateInfo *ui.Signal[*UpdateInfo]
-	updateBusy *ui.Signal[string]
 
 	started  bool
 	stopCh   chan struct{}
@@ -130,7 +137,6 @@ type uiState struct {
 	View                string   `json:"view,omitempty"`
 	Tab                 string   `json:"tab,omitempty"`
 	ProfileID           string   `json:"profileId,omitempty"`
-	RecentCommands      []string `json:"recentCommands,omitempty"`
 }
 
 func NewAppUI(core *Core, svc *Service) *AppUI {
@@ -163,9 +169,6 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 
 		diagnosticsOpen: ui.NewSignal(false),
 		supportOpen:     ui.NewSignal(false),
-		paletteOpen:     ui.NewSignal(false),
-		paletteQuery:    ui.NewSignal(""),
-		paletteIndex:    ui.NewSignal(0),
 		shortcutsOpen:   ui.NewSignal(false),
 
 		dismissed:      map[string]bool{},
@@ -181,6 +184,11 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 		layout:       ui.NewSignal(OverlayLayout{Version: 1}),
 		layoutEdit:   ui.NewSignal(false),
 		layoutGen:    ui.NewSignal(0),
+		liveTab:      ui.NewSignal(liveTabDashboard),
+		editLiveConf: ui.NewSignal(false),
+		liveAdvOpen:  ui.NewSignal(false),
+		liveLogsOpen: ui.NewSignal(false),
+		updateReady:  ui.NewSignal(false),
 		portDraft:    ui.NewSignal("8765"),
 		offsetXDraft: ui.NewSignal("0"),
 		offsetYDraft: ui.NewSignal("0"),
@@ -198,8 +206,6 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 		deleteOpen: ui.NewSignal(false),
 		deleteBusy: ui.NewSignal(false),
 		updateOpen: ui.NewSignal(false),
-		updateInfo: ui.NewSignalFunc[*UpdateInfo](nil, nil),
-		updateBusy: ui.NewSignal(""),
 
 		stopCh: make(chan struct{}),
 	}
@@ -207,6 +213,9 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 	a.loadUIState()
 	settings := svc.LiveSettings()
 	a.liveSettings.Set(&settings)
+	if settings.SourceKind == "file" {
+		a.liveTab.Set(liveTabReplay)
+	}
 	a.portDraft.Set(intString(settings.Port))
 	a.offsetXDraft.Set(intString(settings.OffsetX))
 	a.offsetYDraft.Set(intString(settings.OffsetY))
@@ -242,9 +251,10 @@ func (a *AppUI) Start() {
 	a.started = true
 	status := a.svc.LiveStatus()
 	a.liveStatus.Set(&status)
+	a.refreshLiveSettings()
 	go a.loadLiveState()
 	go a.loadRecentMatches()
-	go a.loadMatchData()
+	go a.loadMatchData(true)
 	go a.tick()
 
 }
@@ -261,7 +271,13 @@ func (a *AppUI) tick() {
 		case <-a.stopCh:
 			return
 		case now := <-t.C:
-			a.post(func() { a.now.Set(now.UnixMilli()) })
+			a.post(func() {
+				a.now.Set(now.UnixMilli())
+				ready := guiUpdateAvailable()
+				if a.updateReady.Peek() != ready {
+					a.updateReady.Set(ready)
+				}
+			})
 		}
 	}
 }
@@ -381,10 +397,6 @@ func (a *AppUI) applyEvent(kind string, payload any) {
 	case "login":
 		if update, ok := payload.(LoginUpdate); ok {
 			a.applyLogin(update)
-		}
-	case "update":
-		if info, ok := payload.(UpdateInfo); ok {
-			a.updateInfo.Set(&info)
 		}
 	}
 }
@@ -966,102 +978,47 @@ func (a *AppUI) titleBar() {
 		})
 		ui.Spacer()
 		ui.Row().Style(styleRow).Children(func() {
-			ui.Button("").Label(T(a.lang, "command.open", nil)).Style(
-				s.Height(26), s.Padding(0, 7, 0, 9), s.Radius(8), s.Gap(7), s.Align(s.Center), s.Justify(s.Center),
-				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.7), s.RGBA(20, 24, 33, 0.7))),
-				s.TextColor(s.Palette.TextMuted), s.FontSize(11.5), s.FontWeight(s.Medium),
-				s.Hover(s.BorderColor(s.Palette.BorderStrong), s.TextColor(s.Palette.Text), s.Background(s.Palette.Surface)),
-			).Tooltip(T(a.lang, "command.open", nil) + " (" + ui.ShortcutText(ui.Cmd, ui.KeyK) + ")").OnClick(a.openPalette).Children(func() {
-				ui.Icon(iconSearch).Style(icon15)
-				ui.Text(T(a.lang, "command.open", nil)).Style(s.FontSize(11.5), s.NoWrap(true))
-				kbd(ui.ShortcutText(ui.Cmd, ui.KeyK))
-			})
-			version := a.appInfo.Version
-			if version == "" {
-				version = a.runtime.Peek().ShellVersion
-			}
-			label := "s3si"
-			if version != "" {
-				label = "v" + shortVersion(version)
-			}
-			ui.Button("").Style(
-				s.Height(26), s.Padding(0, 11), s.Radius(999), s.Gap(7),
-				s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-				s.TextColor(s.Palette.TextMuted), s.FontSize(11.5), s.FontWeight(s.Medium),
-				s.Hover(s.BorderColor(s.Palette.BorderStrong), s.TextColor(s.Palette.Text)),
-			).Tooltip(T(a.lang, "app.runtimeTitle", nil)).OnClick(func() { a.openUpdate() }).Children(func() {
-				statusDotFunc(func() string {
-					if a.runtime.Get().UpdateAvailable {
-						return "warn"
-					}
-					return "ok"
+			ui.Box().Style(s.Width(30), s.Height(30)).Children(func() {
+				iconButton(T(a.lang, "app.settingsTitle", nil), iconSettings, a.openUpdate)
+				ui.Show(func() bool { return a.updateReady.Get() }, func() {
+					ui.Box().Style(
+						s.Position(s.Absolute), s.Top(5), s.Right(5),
+						s.Width(6), s.Height(6), s.Radius(3),
+						s.Background(s.Palette.Accent),
+						s.Shadow(s.BoxShadow{Spread: 2, Color: accentSoft()}),
+					).IgnoreInput(true)
 				})
-				ui.Text(label).Style(s.FontSize(11.5), s.FontWeight(s.Medium))
 			})
-			iconButton(T(a.lang, "app.settingsTitle", nil), iconSettings, a.openUpdate)
 		})
 	})
 }
 
 func (a *AppUI) sidebar() {
 	ui.Column().Style(styleSidebar).Children(func() {
-		// header
+		// live tools section
+		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+			sidebarSectionLabel(T(a.lang, "nav.sectionLive", nil))
+			a.liveNavEntry()
+		})
+
+		// accounts section: count and import, then the profile list
 		ui.Row().Style(
-			s.Width(s.Fill), s.Padding(2, 8, 4, 8),
-			s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween),
+			s.Width(s.Fill), s.MarginTop(10), s.Padding(2, 8), s.Gap(8),
+			s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween),
 		).Children(func() {
-			ui.Column().Style(s.Gap(2)).Children(func() {
-				ui.Text(T(a.lang, "nav.profiles", nil)).Style(
-					s.FontSize(17), s.FontWeight(s.Bold), s.LetterSpacing(-0.2),
-				)
-				ui.Text(func() string {
-					return TP(a.lang, "profiles.accountCount", len(a.profiles.Get()), nil)
-				}).Style(styleSmallMuted)
-			})
+			ui.Text(func() string {
+				label := T(a.lang, "nav.sectionAccounts", nil)
+				if count := len(a.profiles.Get()); count > 0 {
+					return label + " · " + intString(count)
+				}
+				return label
+			}).Style(
+				s.FontSize(11.5), s.FontWeight(s.Semibold), s.LetterSpacing(0.55),
+				s.TextColor(dimText()), s.NoWrap(true),
+			)
 			iconButton(T(a.lang, "nav.importTitle", nil), iconDownload, a.importProfile)
 		})
 
-		// live entry
-		ui.Box().Style(
-			s.Width(s.Fill), s.Padding(9, 10), s.Radius(14), s.Gap(10),
-			s.Direction(s.Horizontal), s.Align(s.Center), s.Cursor(s.CursorPointer),
-			s.Overflow(s.Clip),
-			ui.GradientFill(ui.LinearGradient{From: accentSoft(), To: infoSoft(), Angle: 135}),
-			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-			s.Dynamic(func() s.Attr {
-				if a.view.Get() == viewLive {
-					return s.Of(
-						s.BorderColor(s.LightDark(s.RGBA(255, 92, 141, 0.55), s.RGBA(255, 92, 141, 0.55))),
-						s.Shadow(s.BoxShadow{Spread: 2, Color: accentSoft()}),
-					)
-				}
-				return s.Attr{}
-			}),
-			s.Hover(s.BorderColor(s.LightDark(s.RGBA(255, 92, 141, 0.38), s.RGBA(255, 92, 141, 0.38)))),
-		).OnClick(a.selectLive).Children(func() {
-			ui.Box().Style(
-				s.Width(34), s.Height(34), s.Radius(10), s.Align(s.Center), s.Justify(s.Center),
-				s.Background(s.Palette.Surface), cardShadow,
-			).Children(func() {
-				ui.Icon(iconBroadcast).Style(icon16, s.TextColor(accentInk()))
-			})
-			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
-				ui.Text(T(a.lang, "live.navTitle", nil)).Style(s.FontSize(13), s.FontWeight(s.Semibold))
-				ui.Text(func() string { return a.liveNavSubtitle() }).Style(
-					s.FontSize(11), s.TextColor(dimText()), s.NoWrap(true),
-				)
-			})
-			statusDotFunc(func() string {
-				st := a.liveStatus.Peek()
-				if st == nil {
-					return "idle"
-				}
-				return a.liveTone(st.State)
-			})
-		})
-
-		// profile list
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.Radius(8)).Children(func() {
 			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
 				ui.For(a.profiles, func(p ProfileView) string { return p.ID }, func(p ProfileView) {
@@ -1097,15 +1054,15 @@ func (a *AppUI) sidebar() {
 			s.Width(s.Fill), s.Padding(8, 6, 0, 6), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween),
 			s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border),
 		).Children(func() {
-			ui.Button("").Label(T(a.lang, "nav.dataDir", nil)).Style(styleTextButton, s.FontSize(11.5), s.TextColor(dimText())).OnClick(func() {
-				go func() {
-					if err := a.svc.OpenDataDir(); err != nil {
-						a.post(func() { a.report(err) })
-					}
-				}()
+			ui.Button("").Label(T(a.lang, "support.button", nil)).Style(styleTextButton, s.FontSize(11.5), s.TextColor(dimText())).OnClick(func() {
+				profileID := ""
+				if a.view.Peek() == viewProfiles {
+					profileID = a.selected.Peek()
+				}
+				a.openSupport(profileID)
 			}).Children(func() {
-				ui.Icon(iconFolder).Style(icon14)
-				ui.Text(T(a.lang, "nav.dataDir", nil))
+				ui.Icon(iconUpload).Style(icon14)
+				ui.Text(T(a.lang, "support.button", nil))
 			})
 			if a.appInfo.Version != "" {
 				ui.Text("v"+a.appInfo.Version).Style(s.FontSize(10.5), s.Font("monospace"), s.TextColor(dimText()))
@@ -1114,13 +1071,65 @@ func (a *AppUI) sidebar() {
 	})
 }
 
+func sidebarSectionLabel(label string) ui.Element {
+	return ui.Text(label).Style(
+		s.FontSize(11.5), s.FontWeight(s.Semibold), s.LetterSpacing(0.55),
+		s.TextColor(dimText()), s.Padding(2, 8, 0, 8), s.NoWrap(true),
+	)
+}
+
+func (a *AppUI) liveNavActive() bool {
+	return a.view.Get() == viewLive
+}
+
+func (a *AppUI) profileRowActive(id string) bool {
+	return a.view.Get() == viewProfiles && a.selected.Get() == id
+}
+
+func (a *AppUI) liveNavEntry() {
+	ui.Row().Style(
+		s.Width(s.Fill), s.Padding(9, 10), s.Radius(12), s.Gap(11),
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Cursor(s.CursorPointer),
+		s.Overflow(s.Clip),
+		s.Dynamic(func() s.Attr {
+			if a.liveNavActive() {
+				return s.Of(
+					s.Background(s.Palette.Surface),
+					s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+					cardShadow,
+				)
+			}
+			return s.Of(s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Transparent))
+		}),
+		s.Hover(s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.65), s.RGBA(255, 255, 255, 0.06)))),
+	).OnClick(a.selectLive).Children(func() {
+		ui.Box().Style(
+			s.Width(34), s.Height(34), s.Radius(10), s.Align(s.Center), s.Justify(s.Center),
+			s.NoShrink(true), s.Background(accentSoft()),
+		).Children(func() {
+			ui.Icon(iconBroadcast).Style(icon16, s.TextColor(accentInk()))
+		})
+		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
+			ui.Text(T(a.lang, "live.navTitle", nil)).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.NoWrap(true))
+			ui.Text(func() string { return a.liveNavSubtitle() }).Style(
+				s.FontSize(11), s.TextColor(dimText()), s.NoWrap(true), s.Ellipsis("…"),
+			)
+		})
+		statusDotFunc(func() string {
+			st := a.liveStatus.Peek()
+			if st == nil {
+				return "idle"
+			}
+			return a.liveTone(st.State)
+		})
+	})
+}
 func (a *AppUI) profileRow(p ProfileView) {
-	status := a.profileStatus(p)
 	ui.Row().Style(
 		s.Width(s.Fill), s.Padding(9, 10), s.Radius(12), s.Gap(11),
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Cursor(s.CursorPointer),
 		s.Dynamic(func() s.Attr {
-			if a.selected.Get() == p.ID {
+			if a.profileRowActive(p.ID) {
 				return s.Of(
 					s.Background(s.Palette.Surface),
 					s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
@@ -1135,7 +1144,7 @@ func (a *AppUI) profileRow(p ProfileView) {
 		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Text(p.Name).Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.NoWrap(true), s.Grow(1))
-				statusDot(status.Tone)
+				ui.Dynamic(func() { statusDot(a.profileStatus(p).Tone) })
 			})
 			ui.Text(func() string { return a.profileSubtitle(p) }).Style(
 				s.FontSize(11.5), s.TextColor(dimText()), s.NoWrap(true),
@@ -1243,10 +1252,7 @@ func containsFold(s, sub string) bool {
 }
 
 func (a *AppUI) openUpdate() {
-	r := a.runtime.Peek()
-	_ = r
-	a.updateInfo.Set(nil)
-	a.loadMatchData()
+	a.loadMatchData(false)
 	a.updateOpen.Set(true)
 }
 
@@ -1371,4 +1377,153 @@ func (a *AppUI) setProfileEnabled(id string, enabled bool, undo bool) {
 			})
 		})
 	}()
+}
+
+func (a *AppUI) anyModal() bool {
+	return a.createOpen.Peek() || a.consentOpen.Peek() || a.loginOpen.Peek() ||
+		a.deleteOpen.Peek() || a.updateOpen.Peek() || a.diagnosticsOpen.Peek() ||
+		a.liveAdvOpen.Peek() || a.liveLogsOpen.Peek() ||
+		a.shortcutsOpen.Peek() || a.detail.Peek() != nil
+}
+
+func guiUpdateAvailable() (ready bool) {
+	defer func() {
+		if recover() != nil {
+			ready = false
+		}
+	}()
+	return updater.AvailableVersion() != ""
+}
+
+func kbd(text string) ui.Element {
+	return ui.Row().Style(
+		s.Height(18), s.MinWidth(18), s.Padding(0, 5), s.Radius(5),
+		s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+		s.Background(s.Palette.SurfaceHover), s.TextColor(dimText()),
+		s.AlignSelf(s.Center), s.Align(s.Center), s.Justify(s.Center),
+	).Children(func() {
+		ui.Text(text).Style(
+			s.Font("monospace"), s.FontSize(10.5), s.FontWeight(s.Semibold),
+			s.TextAlign(s.Center),
+		)
+	})
+}
+
+func (a *AppUI) shortcutsDialog() {
+	ui.Dialog(a.shortcutsOpen, func(panel ui.Element) {
+		panel.Label(T(a.lang, "shortcuts.title", nil))
+		panel.Style(s.Width(480), s.Radius(20))
+		panel.FocusRing(false)
+		ui.Column().Style(s.Width(s.Fill), s.Gap(2)).Children(func() {
+			ui.Text(T(a.lang, "shortcuts.title", nil)).Style(styleH2)
+			ui.Text(T(a.lang, "shortcuts.subtitle", nil)).Style(styleSmallMuted, s.MarginBottom(10))
+			shortcutRow(T(a.lang, "shortcuts.newProfile", nil), ui.ShortcutText(ui.Cmd, ui.KeyN))
+			shortcutRow(T(a.lang, "shortcuts.live", nil), ui.ShortcutText(ui.Cmd, ui.KeyL))
+			shortcutRow(T(a.lang, "shortcuts.tabs", nil), ui.ShortcutText(ui.Cmd, ui.Key1)+" / "+ui.ShortcutText(ui.Cmd, ui.Key2)+" / "+ui.ShortcutText(ui.Cmd, ui.Key3))
+			shortcutRow(T(a.lang, "shortcuts.upload", nil), ui.ShortcutText(ui.Cmd, ui.KeyEnter))
+			shortcutRow(T(a.lang, "shortcuts.profileList", nil), "↑ / ↓")
+			shortcutRow(T(a.lang, "shortcuts.help", nil), "?")
+			shortcutRow(T(a.lang, "shortcuts.escape", nil), "esc")
+			ui.Text(T(a.lang, "shortcuts.note", nil)).Style(
+				s.FontSize(11), s.TextColor(dimText()), s.Wrap(true), s.LineHeight(1.6), s.MarginTop(12),
+			)
+		})
+	})
+}
+
+func shortcutRow(label, keys string) ui.Element {
+	return ui.Row().Style(
+		s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center),
+		s.Justify(s.SpaceBetween), s.Gap(16), s.Padding(8, 2),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+	).Children(func() {
+		ui.Text(label).Style(s.FontSize(12.5), s.TextColor(s.Palette.TextMuted))
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(4), s.NoShrink(true)).Children(func() {
+			for _, part := range strings.Split(keys, " / ") {
+				kbd(part)
+			}
+		})
+	})
+}
+
+func (a *AppUI) installShortcuts() {
+	ui.Shortcut(ui.Cmd, ui.KeyN, func() {
+		if a.anyModal() {
+			return
+		}
+		a.newName.Set("")
+		a.createOpen.Set(true)
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyL, func() {
+		if a.anyModal() {
+			return
+		}
+		a.selectLive()
+	})
+	ui.Shortcut(ui.Cmd, ui.Key1, func() {
+		if a.anyModal() || a.selected.Peek() == "" {
+			return
+		}
+		a.selectTab(tabOverview)
+	})
+	ui.Shortcut(ui.Cmd, ui.Key2, func() {
+		if a.anyModal() || a.selected.Peek() == "" {
+			return
+		}
+		a.selectTab(tabBattles)
+	})
+	ui.Shortcut(ui.Cmd, ui.Key3, func() {
+		if a.anyModal() || a.selected.Peek() == "" {
+			return
+		}
+		a.selectTab(tabSettings)
+	})
+	ui.Shortcut(ui.Cmd, ui.KeyEnter, func() {
+		if a.anyModal() || ui.Current().FocusTakesText() {
+			return
+		}
+		p, ok := a.profileLive(a.selected.Peek())
+		if !ok {
+			return
+		}
+		if p.Running {
+			a.runProfileAction(func() error { return a.svc.CancelRun(p.ID) }, T(a.lang, "profile.canceledToast", nil))
+		} else if p.SetupError == "" {
+			a.runProfileAction(func() error { return a.svc.RunNow(p.ID) }, "")
+		}
+	})
+	ui.Shortcut(ui.Shift, ui.KeySlash, func() {
+		if a.anyModal() || ui.Current().FocusTakesText() {
+			return
+		}
+		a.shortcutsOpen.Set(true)
+	})
+	ui.Shortcut(0, ui.KeyDown, func() {
+		if a.anyModal() || ui.Current().FocusTakesText() || a.view.Peek() != viewProfiles {
+			return
+		}
+		a.stepProfile(1)
+	})
+	ui.Shortcut(0, ui.KeyUp, func() {
+		if a.anyModal() || ui.Current().FocusTakesText() || a.view.Peek() != viewProfiles {
+			return
+		}
+		a.stepProfile(-1)
+	})
+}
+
+func (a *AppUI) stepProfile(delta int) {
+	profiles := a.profiles.Peek()
+	if len(profiles) == 0 {
+		return
+	}
+	current := 0
+	for i, p := range profiles {
+		if p.ID == a.selected.Peek() {
+			current = i
+			break
+		}
+	}
+	next := (current + delta + len(profiles)) % len(profiles)
+	a.selectProfile(profiles[next].ID)
 }

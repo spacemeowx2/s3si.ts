@@ -2,11 +2,14 @@
  * `/media` byte-range plumbing for the replay player.
  *
  * The browser `<video>` element seeks by issuing `Range: bytes=...` requests,
- * so a replay of an mp4/webm recording must answer 206 with an exact
- * `Content-Range` and body slice.  This module owns that math and the file
- * stream; `server.ts` decides which files are served natively and which are
- * transmuxed by ffmpeg instead.
+ * so a replay recording must answer 206 with an exact `Content-Range` and
+ * body slice.  Every recording (including `.mkv`) is served as a seekable
+ * faststart MP4 on disk: macOS WKWebView / AVFoundation refuses to play
+ * `<video>` sources without HTTP byte-range support.  `transcodeResponse()`
+ * in `server.ts` remains only as the H.264 fallback stream.
  */
+
+import { join } from "node:path";
 
 /** Parse one `Range: bytes=a-b` header against a known file size. */
 export function parseByteRange(
@@ -177,4 +180,103 @@ export async function fileRangeResponse(
     },
   });
   return new Response(body, { status, headers });
+}
+
+/**
+ * ffmpeg arguments for remuxing a recording into a seekable, `+faststart`
+ * MP4.  The video stream is copied losslessly; audio is encoded to AAC
+ * because Matroska/WebM audio codecs such as Opus/Vorbis are not playable in
+ * every browser's MP4 path.  The temp output path is a real file (not
+ * `pipe:1`) so `+faststart` can relocate the moov atom to the front, which
+ * lets the browser start playing and seeking immediately via byte ranges.
+ */
+export function faststartRemuxArgs(input: string, output: string): string[] {
+  return [
+    "-hide_banner",
+    "-loglevel",
+    "error",
+    "-y",
+    "-i",
+    input,
+    "-map",
+    "0:v:0",
+    "-map",
+    "0:a:0?",
+    "-sn",
+    "-dn",
+    "-c:v",
+    "copy",
+    "-c:a",
+    "aac",
+    "-b:a",
+    "128k",
+    "-movflags",
+    "+faststart",
+    output,
+  ];
+}
+
+/** Runs ffmpeg (or a test double) to remux `input` into `output`. */
+export type RemuxRunner = (input: string, output: string) => Promise<void>;
+
+/**
+ * Deduplicated cache of faststart-remuxed MP4 files keyed by the source's
+ * path, size and mtime.  The browser issues several overlapping probes
+ * (`HEAD`, `Range: bytes=0-`, later range seeks) for one file, so they all
+ * await the same temp MP4 instead of re-running ffmpeg and instead of
+ * piping a non-seekable fragmented stream that WKWebView refuses to play.
+ */
+export class FaststartRemuxCache {
+  private entries = new Map<string, Promise<string>>();
+  private dirs = new Set<string>();
+  private readonly run: RemuxRunner;
+
+  constructor(run: RemuxRunner) {
+    this.run = run;
+  }
+
+  async remux(input: string): Promise<string> {
+    const stat = await Deno.stat(input);
+    const key = `${input}\u0000${stat.size}\u0000${stat.mtime?.getTime() ?? 0}`;
+    const cached = this.entries.get(key);
+    if (cached) return await cached;
+    const promise = (async () => {
+      const dir = await Deno.makeTempDir({ prefix: "s3si-remux-" });
+      this.dirs.add(dir);
+      const output = join(dir, "replay.mp4");
+      try {
+        await this.run(input, output);
+        return output;
+      } catch (error) {
+        this.dirs.delete(dir);
+        await Deno.remove(dir, { recursive: true }).catch(() => undefined);
+        throw error;
+      }
+    })();
+    this.entries.set(key, promise);
+    try {
+      return await promise;
+    } catch (error) {
+      if (this.entries.get(key) === promise) this.entries.delete(key);
+      throw error;
+    }
+  }
+
+  /** Remove every temporary remux folder; safe from process-exit hooks. */
+  cleanupSync(): void {
+    this.entries.clear();
+    for (const dir of this.dirs) {
+      try {
+        Deno.removeSync(dir, { recursive: true });
+      } catch {
+        // Already removed, or another cleanup hook ran first.
+      }
+    }
+    this.dirs.clear();
+  }
+
+  /** Number of temp remux folders currently tracked. */
+  get pendingDirs(): number {
+    return this.dirs.size;
+  }
 }

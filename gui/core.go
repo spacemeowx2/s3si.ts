@@ -59,10 +59,8 @@ func NewCore() *Core {
 		dataDir:  dataDir,
 		profiles: map[string]*Profile{},
 		settings: Settings{
-			S3siRepo:        "spacemeowx2/s3si.ts",
-			AutoCheckUpdate: true,
-			LoginMode:       defaultLoginMode(),
-			Language:        LanguageSystem,
+			LoginMode: defaultLoginMode(),
+			Language:  LanguageSystem,
 		},
 		stopCh:   make(chan struct{}),
 		splatWin: map[string]*mygo.Window{},
@@ -114,12 +112,6 @@ func (c *Core) loadSettings() {
 		return
 	}
 	c.settingsMu.Lock()
-	if s.S3siRepo == "" {
-		s.S3siRepo = c.settings.S3siRepo
-	}
-	if s.S3siRepo == "" {
-		s.S3siRepo = "spacemeowx2/s3si.ts"
-	}
 	if s.LoginMode == "" {
 		s.LoginMode = defaultLoginMode()
 	}
@@ -502,6 +494,9 @@ func (c *Core) SetNxapiConsent(id string) error {
 func (c *Core) Start() {
 	c.loadSettings()
 	c.loadProfiles()
+	// Load live.json before the UI starts its async state reads, otherwise a
+	// zero LiveSettings snapshot can overwrite the saved consent choice.
+	c.live.Init()
 
 	if runtime.GOOS == "darwin" {
 		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{
@@ -523,8 +518,6 @@ func (c *Core) Start() {
 	c.ui.Start()
 	c.createTray()
 	c.startScheduler()
-	c.startUpdateLoop()
-	c.live.Init()
 }
 
 func (c *Core) createWindow() {
@@ -587,7 +580,6 @@ func (c *Core) createTray() {
 			{Label: uiText(lang, "tray.pauseAll"), Click: func(*mygo.MenuItem, *mygo.Window) { go c.SetAllEnabled(false) }},
 			{Label: uiText(lang, "tray.resumeAll"), Click: func(*mygo.MenuItem, *mygo.Window) { go c.SetAllEnabled(true) }},
 			mygo.Separator(),
-			{Label: uiText(lang, "tray.checkUpdate"), Click: func(*mygo.MenuItem, *mygo.Window) { go c.CheckS3siUpdate(); c.ShowMain() }},
 			{Role: mygo.RoleQuit},
 		}),
 	})
@@ -668,27 +660,6 @@ func (c *Core) schedule(now time.Time) {
 			}
 		}()
 	}
-}
-
-func (c *Core) startUpdateLoop() {
-	c.wg.Add(1)
-	go func() {
-		defer c.wg.Done()
-		timer := time.NewTimer(15 * time.Second)
-		defer timer.Stop()
-		for {
-			select {
-			case <-c.stopCh:
-				return
-			case <-timer.C:
-				s := c.Settings()
-				if s.AutoCheckUpdate {
-					_, _ = c.CheckS3siUpdate()
-				}
-				timer.Reset(6 * time.Hour)
-			}
-		}
-	}()
 }
 
 func (c *Core) broadcastRuntime() {

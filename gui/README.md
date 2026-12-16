@@ -217,18 +217,17 @@ gui/
   runner.go          one Deno process per upload, streaming logs
   login.go           Nintendo login web view + JSON-RPC client
   splatnet.go        per-profile SplatNet window and cookies
-  runtime.go         bundled Deno/s3si resolution and update downloads
+  runtime.go         bundled Deno/s3si resolution
   live.go            live overlay process, models, ffmpeg and health polling
   lan.go             private LAN IPv4 discovery, companion token and bind host
   service.go         the app actions the native UI calls
   types.go           payloads shared with TypeScript
   resources/         icon, tray icon, bundled Deno, s3si and live scripts
   scripts/           fetch-deno.ts, build-s3si.ts, build-live.ts
-  ui_app.go          native window shell, sidebar, events and toasts
+  ui_app.go          native window shell, sidebar, events, shortcuts and toasts
   ui_profiles.go     profile header, status console, settings and quick setup
   ui_battles.go      battle history, localization and battle detail dialog
   ui_diagnostics.go  diagnostics dialog and issue filtering
-  ui_palette.go      ⌘K command palette, shortcuts and hotkeys
   ui_live.go         live overlay workspace, layout editor and replay
   game-data.json     localized stages, rules, weapons and bosses
   ui_dialogs.go      create, consent, login, delete and update dialogs

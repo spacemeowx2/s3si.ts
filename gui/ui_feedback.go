@@ -30,13 +30,25 @@ func (a *AppUI) loadRecentMatches() {
 	}()
 }
 
-func (a *AppUI) loadMatchData() {
-	settings := a.svc.MatchDataSettings()
-	a.post(func() {
-		a.matchData.Set(settings)
-		if settings.ExperienceProgramConsent == "unset" {
+// applyMatchData stores the Settings slice and, only on the explicit first-run
+// load, asks once when no choice was saved yet. Opening Settings later must
+// never re-trigger the consent alert.
+func (a *AppUI) applyMatchData(settings MatchDataSettings, prompt bool) {
+	a.matchData.Set(settings)
+	if settings.ExperienceProgramConsent == experienceConsentUnset {
+		if prompt && !a.experiencePrompted {
+			a.experiencePrompted = true
 			a.experienceOpen.Set(true)
 		}
+		return
+	}
+	a.experiencePrompted = true
+}
+
+func (a *AppUI) loadMatchData(prompt bool) {
+	settings := a.svc.MatchDataSettings()
+	a.post(func() {
+		a.applyMatchData(settings, prompt)
 	})
 }
 
@@ -394,6 +406,7 @@ func (a *AppUI) experienceDialog() {
 }
 
 func (a *AppUI) saveExperienceConsent(consent string) {
+	a.experiencePrompted = true
 	go func() {
 		settings, err := a.svc.SetExperienceProgramConsent(consent)
 		a.post(func() {
@@ -401,7 +414,15 @@ func (a *AppUI) saveExperienceConsent(consent string) {
 				a.report(err)
 				return
 			}
-			a.matchData.Set(settings)
+			a.experiencePrompted = true
+			a.applyMatchData(settings, false)
+			// Keep the Live settings snapshot in sync so a later debounced
+			// save cannot write the old "unset" consent back to live.json.
+			if cur := a.liveSettings.Peek(); cur != nil {
+				next := *cur
+				next.ExperienceProgramConsent = settings.ExperienceProgramConsent
+				a.liveSettings.Set(&next)
+			}
 		})
 	}()
 }

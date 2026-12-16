@@ -18,8 +18,9 @@ func (a *AppUI) dialogs() {
 	a.diagnosticsDialog()
 	a.supportDialog()
 	a.battleDetailDialog()
-	a.paletteDialog()
 	a.shortcutsDialog()
+	a.liveAdvancedDialog()
+	a.liveLogsDialog()
 }
 
 func dialogColumn(fn func()) {
@@ -367,9 +368,8 @@ func (a *AppUI) deleteDialog() {
 				appGhost(T(a.lang, "common.cancel", nil)).Disabled(a.deleteBusy).OnClick(func() {
 					a.deleteOpen.Set(false)
 				})
-				ui.Button("").Label(T(a.lang, "common.delete", nil)).Style(
-					s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText),
-				).Disabled(a.deleteBusy).OnClick(func() {
+				ui.Button("").Label(T(a.lang, "common.delete", nil)).Style(styleDangerButton).
+					Disabled(a.deleteBusy).OnClick(func() {
 					if a.deleteBusy.Peek() {
 						return
 					}
@@ -407,13 +407,47 @@ func (a *AppUI) deleteDialog() {
 func (a *AppUI) updateDialog() {
 	ui.Dialog(a.updateOpen, func(panel ui.Element) {
 		panel.Label(T(a.lang, "update.title", nil))
-		panel.Style(s.Width(760), s.MaxWidth(760), s.MaxHeight(680), s.Radius(20))
+		panel.Style(s.Width(680), s.MaxWidth(680), s.MaxHeight(720), s.Radius(20))
 		runtime := a.runtime.Peek()
-		repo := ui.NewSignal(runtime.Repo)
-		auto := ui.NewSignal(runtime.AutoCheckUpdate)
-		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(600)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
-				ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween), s.Gap(10)).Children(func() {
+		settings := a.matchData.Peek()
+		consent := ui.NewSignal(settings.ExperienceProgramConsent)
+		accepted := ui.NewSignal(settings.ExperienceProgramConsent == "accepted")
+		recordingDir := ui.NewSignal(settings.RecordingDir)
+		busy := ui.NewSignal(false)
+		saveMatchData := func() {
+			if busy.Peek() {
+				return
+			}
+			busy.Set(true)
+			input := MatchDataSettings{
+				ExperienceProgramConsent: consent.Peek(),
+				RecordingDir:             strings.TrimSpace(recordingDir.Peek()),
+			}
+			go func() {
+				saved, err := a.svc.SaveMatchDataSettings(input)
+				a.post(func() {
+					busy.Set(false)
+					if err != nil {
+						a.report(err)
+						return
+					}
+					a.matchData.Set(saved)
+					a.toast("success", T(a.lang, "update.settingsSaved", nil), "")
+				})
+			}()
+		}
+		commitRecordingDir := func() {
+			if a.matchData.Peek().RecordingDir == strings.TrimSpace(recordingDir.Peek()) {
+				return
+			}
+			saveMatchData()
+		}
+		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(640)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(18)).Children(func() {
+				ui.Row().Style(
+					s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start),
+					s.Justify(s.SpaceBetween), s.Gap(10),
+				).Children(func() {
 					ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
 						ui.Text(T(a.lang, "update.title", nil)).Style(styleH2)
 						ui.Text(T(a.lang, "update.subtitle", nil)).Style(styleSmallMuted)
@@ -421,205 +455,154 @@ func (a *AppUI) updateDialog() {
 					iconButton(T(a.lang, "common.close", nil), iconX, func() { a.updateOpen.Set(false) })
 				})
 
-				a.matchDataSection()
-
-				card(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween)).Children(func() {
-						ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
-							ui.Text(T(a.lang, "update.runtimeTitle", nil)).Style(styleFieldLabel)
-							ui.Text(func() string {
-								v := a.runtime.Get().S3siVersion
-								if v == "" {
-									return "s3si " + T(a.lang, "update.notInstalled", nil)
-								}
-								return "s3si " + v
-							}).Style(styleH3)
-							ui.Text(func() string {
-								source := a.runtime.Get().S3siSource
-								if source == "" {
-									return T(a.lang, "update.waitingInit", nil)
-								}
-								return TB(a.lang, source)
-							}).Style(styleSmallMuted)
+				// 1. General preferences: language first, then recording folder.
+				ui.Column().Style(s.Gap(14)).Children(func() {
+					sectionHeading(T(a.lang, "update.generalSection", nil), "")
+					ui.Row().Style(
+						s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center),
+						s.Justify(s.SpaceBetween), s.Gap(16), s.Wrap(true),
+					).Children(func() {
+						ui.Column().Style(s.Gap(2), s.Grow(1), s.Basis(220)).Children(func() {
+							ui.Text(T(a.lang, "update.languageSection", nil)).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
+							ui.Text(T(a.lang, "update.languageHint", nil)).Style(styleSmallMuted, s.Wrap(true))
 						})
-						ui.Row().Style(styleBadge, s.Align(s.Center), s.Justify(s.Center)).Children(func() {
-							ui.Text(func() string {
-								if a.runtime.Get().UpdateAvailable {
-									return T(a.lang, "update.hasUpdate", nil)
+						prefs := []string{"system", LanguageZhCN, LanguageJa, LanguageEn}
+						selected := runtime.LanguagePreference
+						if !isLanguagePreference(selected) {
+							selected = "system"
+						}
+						labels := []string{
+							T(a.lang, "update.languageSystem", nil),
+							"简体中文", "日本語", "English",
+						}
+						initial := labels[0]
+						if selected != "system" {
+							initial = languageLabel[selected]
+						}
+						labelSig := ui.NewSignal(initial)
+						ui.Select(labelSig, labels).Label(T(a.lang, "update.languageSection", nil)).OnChange(func() {
+							for i, label := range labels {
+								if label == labelSig.Peek() {
+									a.changeLanguage(prefs[i])
+									return
 								}
-								return T(a.lang, "update.ready", nil)
-							}).Style(s.FontSize(11), s.FontWeight(s.Semibold))
+							}
+						}).Style(s.Width(190))
+					})
+					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+						ui.Column().Style(s.Gap(2)).Children(func() {
+							ui.Text(T(a.lang, "settings.matchData.recordingDir", nil)).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
+							ui.Text(T(a.lang, "settings.matchData.recordingDirHint", nil)).Style(styleSmallMuted, s.Wrap(true))
 						})
-					})
-					kvRow("Deno", func() string { return defaultString(a.runtime.Get().DenoVersion, T(a.lang, "common.unknown", nil)) })
-					kvRow("GUI", func() string { return "v" + defaultString(a.runtime.Get().ShellVersion, "0.0.0") })
-					kvRow(T(a.lang, "update.denoPath", nil), func() string { return defaultString(a.runtime.Get().DenoPath, "—") })
-					kvRow(T(a.lang, "update.s3siPath", nil), func() string { return defaultString(a.runtime.Get().S3siPath, "—") })
-					kvRow(T(a.lang, "update.dataDir", nil), func() string { return defaultString(a.runtime.Get().DataDir, "—") })
-					ui.Button("").Label(T(a.lang, "update.openDataDir", nil)).Style(styleToolbarButton).OnClick(func() {
-						go func() {
-							if err := a.svc.OpenDataDir(); err != nil {
-								a.post(func() { a.report(err) })
-							}
-						}()
-					}).Children(func() {
-						ui.Icon(iconFolder).Style(icon15)
-						ui.Text(T(a.lang, "update.openDataDir", nil))
-					})
-				})
-
-				cardTitled(T(a.lang, "update.loginSection", nil), "", func() {
-					external := T(a.lang, "loginMode.external.label", nil)
-					embedded := T(a.lang, "loginMode.embedded.label", nil)
-					initial := external
-					if runtime.LoginMode == LoginModeEmbedded {
-						initial = embedded
-					}
-					mode := ui.NewSignal(initial)
-					ui.Select(mode, []string{external, embedded}).OnChange(func() {
-						if mode.Peek() == embedded {
-							a.changeLoginMode(LoginModeEmbedded)
-						} else {
-							a.changeLoginMode(LoginModeExternal)
-						}
-					})
-					ui.Text(func() string {
-						if mode.Get() == embedded {
-							return T(a.lang, "loginMode.embedded.hint", nil)
-						}
-						return T(a.lang, "loginMode.external.hint", nil)
-					}).Style(styleSmallMuted)
-					ui.Text(T(a.lang, "update.loginSharedHint", nil)).Style(styleSmallMuted)
-				})
-
-				cardTitled(T(a.lang, "update.languageSection", nil), "", func() {
-					prefs := []string{"system", LanguageZhCN, LanguageJa, LanguageEn}
-					selected := runtime.LanguagePreference
-					if !isLanguagePreference(selected) {
-						selected = "system"
-					}
-					labels := []string{
-						T(a.lang, "update.languageSystem", nil),
-						"简体中文", "日本語", "English",
-					}
-					initial := labels[0]
-					if selected != "system" {
-						initial = languageLabel[selected]
-					}
-					labelSig := ui.NewSignal(initial)
-					ui.Select(labelSig, labels).OnChange(func() {
-						for i, label := range labels {
-							if label == labelSig.Peek() {
-								a.changeLanguage(prefs[i])
-								return
-							}
-						}
-					})
-					ui.Text(T(a.lang, "update.languageHint", nil)).Style(styleSmallMuted)
-				})
-
-				cardTitled(T(a.lang, "update.s3siSection", nil), T(a.lang, "update.s3siHint", nil), func() {
-					ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Justify(s.SpaceBetween), s.Align(s.Center)).Children(func() {
-						ui.Text(func() string {
-							if info := a.updateInfo.Get(); info != nil && info.Available {
-								return T(a.lang, "update.newVersion", map[string]any{"version": info.Latest})
-							}
-							return T(a.lang, "update.s3siCheckHint", nil)
-						}).Style(styleSmallMuted)
-						ui.Button("").Label(T(a.lang, "update.check", nil)).Style(styleToolbarButton).
-							Disabled(func() bool { return a.updateBusy.Get() != "" }).
-							OnClick(a.checkS3si).Children(func() {
-							ui.Dynamic(func() {
-								if a.updateBusy.Get() == "check" {
-									spinner(14)
-								} else {
-									ui.Icon(iconRefresh).Style(icon15)
-								}
-							})
-							ui.Text(T(a.lang, "update.check", nil))
-						})
-					})
-					ui.Dynamic(func() {
-						info := a.updateInfo.Get()
-						if info == nil {
-							return
-						}
-						if info.Available {
-							ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-								ui.Column().Style(s.Gap(3)).Children(func() {
-									ui.Text(T(a.lang, "update.currentVersion", map[string]any{
-										"version": defaultString(info.Current, T(a.lang, "common.unknown", nil)),
-									})).Style(styleSmallMuted)
-								})
-								appPrimary(func() string {
-									if a.updateBusy.Get() == "install" {
-										return T(a.lang, "update.updating", nil)
+						ui.Row().Style(styleInputRow).Children(func() {
+							ui.TextInput(recordingDir).Placeholder("~/Videos/Splatoon").
+								OnSubmit(commitRecordingDir).
+								OnFocus(func(focused bool) {
+									if !focused {
+										commitRecordingDir()
 									}
-									return T(a.lang, "update.updateNow", nil)
-								}).Disabled(func() bool { return a.updateBusy.Get() != "" }).OnClick(a.installS3si)
-							})
-						} else {
-							ui.Row().Style(styleRow).Children(func() {
-								ui.Icon(iconCheck).Style(icon16, s.TextColor(s.Palette.Success))
-								ui.Text(T(a.lang, "update.upToDate", nil)).Style(s.FontSize(13))
-							})
-						}
-						if info.Notes != "" {
-							ui.Text(info.Notes).Style(styleMono, s.MaxHeight(180), s.Wrap(true))
-						}
-					})
-				})
-
-				cardTitled(T(a.lang, "update.shellSection", nil), T(a.lang, "update.shellHint", nil), func() {
-					ui.Button("").Label(T(a.lang, "update.checkShell", nil)).Style(styleToolbarButton).OnClick(func() {
-						a.svc.CheckGUIUpdate()
-						a.updateOpen.Set(false)
-					}).Children(func() {
-						ui.Icon(iconRefresh).Style(icon15)
-						ui.Text(T(a.lang, "update.checkShell", nil))
-					})
-				})
-
-				cardTitled(T(a.lang, "update.sourceSection", nil), "", func() {
-					ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Wrap(true)).Children(func() {
-						formField(T(a.lang, "update.githubRepo", nil), 300, func() {
-							ui.TextInput(repo).Placeholder("owner/repo")
-						})
-						formField(T(a.lang, "update.autoCheck", nil), 240, func() {
-							ui.Switch(auto, T(a.lang, "update.autoCheckLabel", nil))
-							ui.Text(T(a.lang, "update.autoCheckHint", nil)).Style(styleSmallMuted)
-						})
-					})
-					ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Justify(s.End)).Children(func() {
-						appPrimary("").Label(T(a.lang, "common.save", nil)).
-							Disabled(func() bool { return a.updateBusy.Get() != "" }).
-							OnClick(func() {
-								r := strings.TrimSpace(repo.Peek())
-								autoCheck := auto.Peek()
-								a.updateBusy.Set("save")
+								}).
+								Label(T(a.lang, "settings.matchData.recordingDir", nil)).
+								Style(s.Grow(1), s.MinWidth(220))
+							ui.Button("").Label(T(a.lang, "settings.matchData.pickDir", nil)).Style(styleToolbarButton).OnClick(func() {
 								go func() {
-									err := a.svc.SetUpdateRepo(r)
-									if err == nil {
-										err = a.svc.SetAutoCheckUpdate(autoCheck)
-									}
+									dir, err := a.svc.PickRecordingDir()
 									a.post(func() {
-										a.updateBusy.Set("")
 										if err != nil {
-											a.report(err)
+											if !isCancelError(err) {
+												a.report(err)
+											}
 											return
 										}
-										a.toast("success", T(a.lang, "update.settingsSaved", nil), "")
+										if dir != "" {
+											recordingDir.Set(dir)
+											commitRecordingDir()
+										}
 									})
 								}()
 							}).Children(func() {
-							ui.Dynamic(func() {
-								if a.updateBusy.Get() == "save" {
-									spinner(14)
-								} else {
-									ui.Icon(iconCheck).Style(icon15)
-								}
+								ui.Icon(iconFolder).Style(icon15)
+								ui.Text(T(a.lang, "settings.matchData.pickDir", nil))
 							})
-							ui.Text(T(a.lang, "common.save", nil))
+						})
+					})
+				})
+
+				divider()
+
+				// 2. Experience program: one clean toggle, no nested cards.
+				ui.Column().Style(s.Gap(10)).Children(func() {
+					sectionHeading(T(a.lang, "settings.matchData.title", nil), "")
+					ui.Row().Style(
+						s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center),
+						s.Justify(s.SpaceBetween), s.Gap(12), s.Wrap(true),
+					).Children(func() {
+						ui.Column().Style(s.Gap(4), s.Grow(1), s.Basis(260)).Children(func() {
+							ui.Switch(accepted, T(a.lang, "settings.matchData.telemetry", nil)).OnChange(func() {
+								if accepted.Peek() {
+									consent.Set("accepted")
+								} else {
+									consent.Set("declined")
+								}
+								saveMatchData()
+							})
+							ui.Text(func() string {
+								if accepted.Get() {
+									return T(a.lang, "settings.matchData.telemetryOn", nil)
+								}
+								return T(a.lang, "settings.matchData.telemetryOff", nil)
+							}).Style(styleSmallMuted)
+						})
+						ui.Row().Style(styleRow).Children(func() {
+							ui.Show(func() bool { return busy.Get() }, func() { spinner(14) })
+							ui.Text(T(a.lang, "settings.matchData.autoSave", nil)).Style(styleTiny)
+						})
+					})
+					ui.Text(T(a.lang, "settings.matchData.privacy", nil)).Style(styleSmallMuted)
+				})
+
+				divider()
+
+				// 3. About & updates; raw runtime details stay tucked away.
+				ui.Column().Style(s.Gap(12)).Children(func() {
+					sectionHeading(T(a.lang, "update.aboutSection", nil), "")
+					ui.Row().Style(
+						s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start),
+						s.Justify(s.SpaceBetween), s.Gap(12), s.Wrap(true),
+					).Children(func() {
+						ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
+							ui.Text(T(a.lang, "update.guiVersion", nil)).Style(styleFieldLabel)
+							ui.Text("v" + defaultString(runtime.ShellVersion, "0.0.0")).Style(styleH3)
+							ui.Text(T(a.lang, "update.guiVersionHint", nil)).Style(styleSmallMuted)
+						})
+						ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
+							ui.Button("").Label(T(a.lang, "update.checkShell", nil)).Style(styleToolbarButton).OnClick(func() {
+								a.svc.CheckGUIUpdate()
+								a.updateOpen.Set(false)
+							}).Children(func() {
+								ui.Icon(iconRefresh).Style(icon15)
+								ui.Text(T(a.lang, "update.checkShell", nil))
+							})
+							ui.Button("").Label(T(a.lang, "update.openDataDir", nil)).Style(styleToolbarButton).OnClick(func() {
+								go func() {
+									if err := a.svc.OpenDataDir(); err != nil {
+										a.post(func() { a.report(err) })
+									}
+								}()
+							}).Children(func() {
+								ui.Icon(iconFolder).Style(icon15)
+								ui.Text(T(a.lang, "update.openDataDir", nil))
+							})
+						})
+					})
+					ui.Collapsible(T(a.lang, "settings.techDetails", nil), ui.NewSignal(false), func() {
+						ui.Column().Style(s.Gap(4)).Children(func() {
+							kvRow("Deno", func() string {
+								return defaultString(runtime.DenoVersion, T(a.lang, "common.unknown", nil))
+							})
+							kvRow(T(a.lang, "update.dataDir", nil), func() string {
+								return defaultString(runtime.DataDir, "—")
+							})
 						})
 					})
 				})
@@ -633,46 +616,4 @@ func kvRow(label string, value func() string) {
 		ui.Text(label).Style(s.Width(110), styleFieldLabel)
 		ui.Text(value).Style(styleMono, s.TextColor(s.Palette.TextMuted), s.Grow(1))
 	})
-}
-
-func (a *AppUI) checkS3si() {
-	if a.updateBusy.Peek() != "" {
-		return
-	}
-	a.updateBusy.Set("check")
-	go func() {
-		info, err := a.svc.CheckS3siUpdate()
-		a.post(func() {
-			a.updateBusy.Set("")
-			if err != nil {
-				a.report(err)
-				return
-			}
-			a.updateInfo.Set(&info)
-			if info.Available {
-				a.toast("info", T(a.lang, "update.s3siAvailableToast", map[string]any{"version": info.Latest}), "")
-			} else {
-				a.toast("success", T(a.lang, "update.s3siLatestToast", nil), "")
-			}
-		})
-	}()
-}
-
-func (a *AppUI) installS3si() {
-	if a.updateBusy.Peek() != "" {
-		return
-	}
-	a.updateBusy.Set("install")
-	go func() {
-		info, err := a.svc.InstallS3siUpdate()
-		a.post(func() {
-			a.updateBusy.Set("")
-			if err != nil {
-				a.report(err)
-				return
-			}
-			a.updateInfo.Set(&info)
-			a.toast("success", T(a.lang, "update.s3siUpdatedToast", nil), "")
-		})
-	}()
 }

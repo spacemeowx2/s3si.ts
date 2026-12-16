@@ -136,7 +136,7 @@
         "gui/ui_profiles.go",
         "gui/ui_theme.go"
       ],
-      "description": "Native Go desktop shell for multiple Nintendo profiles: a player-facing status console, one primary upload action, an overflow menu, a 3-step quick setup, settings that stay editable during a run, diagnostics, battle history, a ⌘K palette and trilingual i18n.",
+      "description": "Native Go desktop shell for multiple Nintendo profiles: a player-facing status console, one primary upload action, an overflow menu, a 3-step quick setup, settings that stay editable during a run, diagnostics, battle history and trilingual i18n.",
       "invariants": [
         "The main window is native Go UI: no React, JSX, Vite, mygo-runtime or S3SI TypeScript client remains under gui/",
         "The profile home leads with a status console and one primary upload action; raw logs live in the diagnostics dialog",
@@ -185,30 +185,6 @@
         "static:gui-go-test-race",
         "guardrail:I18N-PARITY",
         "guardrail:I18N-BACKEND-COVERAGE",
-        "runtime:gui-native-views"
-      ]
-    },
-    {
-      "id": "gui.commands",
-      "title": "MyGo Native Desktop UI — Command Palette & Shortcuts",
-      "userFacingName": "⌘K Palette & Keyboard Shortcuts",
-      "area": "gui",
-      "ownerPaths": [
-        "gui/ui_palette.go",
-        "gui/ui_app.go",
-        "gui/i18n/",
-        "gui/ui_native_test.go"
-      ],
-      "description": "Context-aware command palette with fuzzy text search, recent commands, keyboard navigation and the profile/app/live action vocabulary; plus a shortcut sheet and global hotkeys.",
-      "invariants": [
-        "⌘K opens the palette, ↑↓ moves, ↵ runs and Escape closes it",
-        "The palette offers upload/toggle/login/SplatNet/folder/diagnostics/delete for the selected profile, navigation for every profile, and live start/stop/copy/open when the live page is visible",
-        "⌘N, ⌘L, ⌘1–3, ⌘↵ and ? work outside text fields and dialogs",
-        "Every command shown in the palette has a real action; disabled commands explain why by their context"
-      ],
-      "verifiers": [
-        "static:gui-go-test-race",
-        "guardrail:I18N-PARITY",
         "runtime:gui-native-views"
       ]
     },

@@ -80,7 +80,6 @@ var uiTexts = map[string]map[string]string{
 		"tray.runAll":               "立即上传全部",
 		"tray.pauseAll":             "暂停全部",
 		"tray.resumeAll":            "恢复全部",
-		"tray.checkUpdate":          "检查 s3si 更新",
 	},
 	LanguageJa: {
 		"dialog.importProfileTitle": "profile.json を選択",
@@ -95,7 +94,6 @@ var uiTexts = map[string]map[string]string{
 		"tray.runAll":               "すべて今すぐアップロード",
 		"tray.pauseAll":             "すべて一時停止",
 		"tray.resumeAll":            "すべて再開",
-		"tray.checkUpdate":          "s3si の更新を確認",
 	},
 	LanguageEn: {
 		"dialog.importProfileTitle": "Choose profile.json",
@@ -110,7 +108,6 @@ var uiTexts = map[string]map[string]string{
 		"tray.runAll":               "Upload all now",
 		"tray.pauseAll":             "Pause all",
 		"tray.resumeAll":            "Resume all",
-		"tray.checkUpdate":          "Check s3si updates",
 	},
 }
 

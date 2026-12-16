@@ -22,6 +22,8 @@ import { ensureModels } from "./models.ts";
 import { parseUiLangOption, type UiLangOption } from "./ocr.ts";
 import { ffmpegCommand } from "./camera.ts";
 import {
+  faststartRemuxArgs,
+  FaststartRemuxCache,
   fileRangeResponse,
   type MediaProbe,
   parseMediaProbe,
@@ -593,6 +595,41 @@ async function probeMedia(path: string): Promise<MediaProbe> {
   return probe;
 }
 
+/**
+ * Seekable remux serving: macOS WKWebView / AVFoundation refuses to play a
+ * `<video>` whose source lacks HTTP byte-range support, so recordings that
+ * need remuxing are materialized once as a temp `+faststart` MP4 and served
+ * with `Accept-Ranges: bytes` / `206 Partial Content` like a native mp4.
+ */
+const remuxCache = new FaststartRemuxCache(async (input, output) => {
+  const result = await new Deno.Command(ffmpegCommand(), {
+    args: faststartRemuxArgs(input, output),
+    stdin: "null",
+    stdout: "null",
+    stderr: "piped",
+  }).output();
+  if (!result.success) {
+    const detail = new TextDecoder().decode(result.stderr).trim();
+    throw new Error(detail || `ffmpeg exited with ${result.code}`);
+  }
+});
+
+function cleanupRemux(): void {
+  remuxCache.cleanupSync();
+}
+
+globalThis.addEventListener("unload", cleanupRemux);
+for (const signal of ["SIGINT", "SIGTERM"] as const) {
+  try {
+    Deno.addSignalListener(signal, () => {
+      cleanupRemux();
+      Deno.exit(signal === "SIGINT" ? 130 : 143);
+    });
+  } catch {
+    // Signal listeners are unsupported on some platforms.
+  }
+}
+
 function transcodeResponse(
   path: string,
   startSec: number,
@@ -911,9 +948,27 @@ async function handler(
     let mode: MediaMode = "copy";
     if (forceH264) {
       mode = "h264";
-    } else if (method === "GET" && requested !== "copy") {
+    } else if (requested !== "copy") {
       const probe = await probeMedia(mediaPath);
       mode = probe.browserPlayable ? "copy" : "h264";
+    }
+    if (mode === "copy") {
+      // Remux the whole recording once to a faststart MP4, then serve it with
+      // byte-range support.  A `--start` offset needs no slice here: the
+      // player seeks the seekable file to `health.start` on loadedmetadata.
+      try {
+        const remuxed = await remuxCache.remux(mediaPath);
+        return await fileRangeResponse(
+          remuxed,
+          "video/mp4",
+          method,
+          request.headers.get("range"),
+        );
+      } catch (error) {
+        console.log(
+          `replay: faststart remux failed, falling back to fragmented stream: ${error}`,
+        );
+      }
     }
     return transcodeResponse(
       mediaPath,
@@ -950,6 +1005,7 @@ async function handler(
     );
     return Response.json({
       mode: args.file ? "file" : "live",
+      realtime: args.realtime,
       clients: clients.size,
       companion_clients: companionClients.size,
       lan_companion: args.lan,

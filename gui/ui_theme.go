@@ -20,8 +20,8 @@ func appLightTheme() *ui.Theme {
 	t.Text = s.Hex("#181c24")      // --text
 	t.TextMuted = s.Hex("#5e6778") // --text-2
 	t.Accent = s.Hex("#ff5c8d")    // --accent
-	t.AccentHover = s.Hex("#ff4c82")
-	t.AccentPressed = s.Hex("#ef3f75")
+	t.AccentHover = s.Hex("#f7487f")
+	t.AccentPressed = s.Hex("#d92e69")
 	t.AccentText = s.Hex("#ffffff")
 	t.Danger = s.Hex("#dd3d43")  // --err
 	t.Warning = s.Hex("#dd8a0b") // --warn
@@ -48,7 +48,7 @@ func appDarkTheme() *ui.Theme {
 	t.TextMuted = s.Hex("#a4adbe")
 	t.Accent = s.Hex("#ff5c8d")
 	t.AccentHover = s.Hex("#ff74a0")
-	t.AccentPressed = s.Hex("#ec477c")
+	t.AccentPressed = s.Hex("#d92e69")
 	t.AccentText = s.Hex("#ffffff")
 	t.Danger = s.Hex("#ff6b70")
 	t.Warning = s.Hex("#f0ad3a")
@@ -71,6 +71,10 @@ func dimText() s.Color {
 
 func accentInk() s.Color {
 	return s.LightDark(s.Hex("#d92e69"), s.Hex("#ff86ab")) // --accent-text
+}
+
+func dangerPressed() s.Color {
+	return s.LightDark(s.Hex("#b92d33"), s.Hex("#d13b41"))
 }
 
 func accentSoft() s.Color {
@@ -187,6 +191,8 @@ var (
 		s.Hover(s.Underline(true)),
 	)
 	// Buttons follow .btn: 34 high, 13 of side padding, 10 corner radius.
+	// Every filled variant declares its own Pressed state, otherwise the
+	// base button's SurfacePressed + white text makes a press unreadable.
 	styleButton = s.Of(
 		s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center),
 		s.Height(34), s.Padding(0, 13), s.Radius(10), s.FontSize(12.5),
@@ -194,32 +200,78 @@ var (
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.TextColor(s.Palette.Text), s.NoWrap(true),
 		s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.BorderStrong)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.BorderColor(s.Palette.BorderStrong), s.TextColor(s.Palette.Text)),
+		s.Disabled(
+			s.Background(s.LightDark(s.Hex("#e9edf3"), s.Hex("#1e2430"))),
+			s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+			s.TextColor(s.Palette.TextMuted), s.Shadow(s.BoxShadow{}),
+		),
 	)
 	stylePrimaryButton = s.Of(
 		styleButton,
 		s.Background(s.Palette.Accent), s.BorderColor(s.Transparent),
 		s.TextColor(s.Palette.AccentText), primaryShadow,
-		s.Hover(s.Background(s.Palette.AccentHover)),
+		s.Hover(s.Background(s.Palette.AccentHover), s.TextColor(s.Palette.AccentText)),
+		s.Pressed(s.Background(s.Palette.AccentPressed), s.TextColor(s.Palette.AccentText)),
+		s.Disabled(
+			s.Background(s.LightDark(s.Hex("#e9edf3"), s.Hex("#1e2430"))),
+			s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+			s.TextColor(s.Palette.TextMuted), s.Shadow(s.BoxShadow{}),
+		),
 	)
 	styleDangerButton = s.Of(
 		styleButton,
 		s.Background(s.Palette.Danger), s.BorderColor(s.Transparent),
 		s.TextColor(s.Palette.AccentText),
-		s.Hover(s.Background(s.Palette.Danger)),
+		s.Hover(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText)),
+		s.Pressed(s.Background(dangerPressed()), s.TextColor(s.Palette.AccentText)),
+		s.Disabled(
+			s.Background(s.LightDark(s.Hex("#e9edf3"), s.Hex("#1e2430"))),
+			s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+			s.TextColor(s.Palette.TextMuted), s.Shadow(s.BoxShadow{}),
+		),
 	)
 	styleToolbarButton = s.Of(
 		styleButton,
 		s.Height(30), s.Padding(0, 10), s.Radius(8), s.FontSize(12),
+		s.Disabled(
+			s.Background(s.LightDark(s.Hex("#e9edf3"), s.Hex("#1e2430"))),
+			s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+			s.TextColor(s.Palette.TextMuted), s.Shadow(s.BoxShadow{}),
+		),
 	)
 	styleGhostButton = s.Of(
 		styleButton,
 		s.Background(s.Transparent), s.BorderColor(s.Transparent),
 		s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
 	)
 	styleSmallGhost = s.Of(
 		styleGhostButton,
 		s.Height(30), s.Padding(0, 10), s.Radius(8), s.FontSize(12),
+	)
+	// Tabs and segmented switches share one flat style: the outer track is a
+	// soft surface, the active item a white pill with a shadow. Inactive
+	// items carry no border, so a tab never draws a box inside a box.
+	styleSegmented = s.Of(
+		s.Direction(s.Horizontal), s.Height(34), s.Padding(3), s.Gap(4),
+		s.Radius(10), s.Background(s.Palette.SurfacePressed),
+		s.Align(s.Center), s.NoShrink(true),
+	)
+	styleSegment = s.Of(
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(5),
+		s.Height(28), s.Padding(0, 12), s.Radius(8),
+		s.Background(s.Transparent), s.BorderWidth(0),
+		s.Cursor(s.CursorPointer), s.FontSize(12), s.FontWeight(s.Medium),
+		s.TextColor(s.Palette.TextMuted), s.NoWrap(true),
+		s.Hover(s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+	)
+	styleSegmentActive = s.Of(
+		s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text),
+		s.FontWeight(s.Semibold), cardShadow,
+		s.Pressed(s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text)),
 	)
 	styleFieldLabel = s.Of(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
 	styleFieldHint  = s.Of(s.FontSize(11), s.TextColor(dimText()), s.Wrap(true))
@@ -254,6 +306,85 @@ func appGhost[V ui.StringValue](label V) ui.Element {
 
 func appDanger[V ui.StringValue](label V) ui.Element {
 	return ui.Button(label).Style(styleDangerButton)
+}
+
+func segmentStyle(active bool) s.Attr {
+	if active {
+		return s.Of(styleSegment, styleSegmentActive)
+	}
+	return styleSegment
+}
+
+func segmentButton(label string, active bool, fn func()) ui.Element {
+	return ui.Button(label).Style(segmentStyle(active)).OnClick(fn)
+}
+
+// pageTabBar is the one page-level tab strip both Profile and Live use: a
+// full-width hairline row with straight underline indicators, never a pill.
+func pageTabBar(fn func()) ui.Element {
+	return ui.Row().Style(
+		s.Width(s.Fill), s.Padding(0, 28), s.Gap(24),
+		s.Direction(s.Horizontal), s.Align(s.End),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+	).Children(fn)
+}
+
+// pageTab is a borderless tab whose active marker is a pure square-cornered
+// underline bar flush against the tab strip's hairline.
+func pageTab(label string, active func() bool, count func() int, fn func()) ui.Element {
+	return ui.Button("").Label(label).Style(
+		s.Direction(s.Vertical), s.Align(s.Start), s.Justify(s.End),
+		s.Padding(10, 2, 0, 2), s.Gap(8),
+		s.Background(s.Transparent), s.BorderWidth(0), s.Radius(0),
+		s.Cursor(s.CursorPointer), s.NoShrink(true),
+		s.Hover(s.Background(s.Transparent)),
+		s.Pressed(s.Background(s.Transparent)),
+	).OnClick(fn).Children(func() {
+		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(7)).Children(func() {
+			ui.Text(label).Style(
+				s.FontSize(13.5),
+				s.Dynamic(func() s.Attr {
+					if active() {
+						return s.Of(s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+					}
+					return s.Of(s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted), s.Hover(s.TextColor(s.Palette.Text)))
+				}),
+			)
+			if count != nil {
+				ui.Show(func() bool { return count() > 0 }, func() {
+					ui.Row().Style(
+						s.Height(18), s.Padding(0, 6), s.Radius(999),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Dynamic(func() s.Attr {
+							if active() {
+								return s.Background(accentSoft())
+							}
+							return s.Background(s.Palette.SurfacePressed)
+						}),
+					).Children(func() {
+						ui.Text(func() string { return intString(count()) }).Style(
+							s.FontSize(10.5), s.FontWeight(s.Semibold), s.NoWrap(true),
+							s.Dynamic(func() s.Attr {
+								if active() {
+									return s.TextColor(accentInk())
+								}
+								return s.TextColor(dimText())
+							}),
+						)
+					})
+				})
+			}
+		})
+		ui.Box().Style(
+			s.Height(2.5), s.Width(s.Fill), s.Radius(0),
+			s.Dynamic(func() s.Attr {
+				if active() {
+					return s.Background(s.Palette.Accent)
+				}
+				return s.Background(s.Transparent)
+			}),
+		)
+	})
 }
 
 // ---------------------------------------------------------------- pieces

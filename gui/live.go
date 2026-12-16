@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -115,6 +116,10 @@ func normalizeLiveSettings(in LiveSettings) LiveSettings {
 		in.Source = d.Source
 	}
 	in.File = strings.TrimSpace(in.File)
+	// Replay playback is always native 1x speed. Older builds could persist
+	// realtime=false in live.json; normalize it so legacy settings keep
+	// working and the GUI server never emits --no-realtime.
+	in.Realtime = true
 	if in.Port < 1024 || in.Port > 65535 {
 		in.Port = d.Port
 	}
@@ -1373,8 +1378,8 @@ func (m *LiveManager) preflightStart(s LiveSettings, requestCamera bool) error {
 			return err
 		}
 	}
-	if !livePortAvailableOn(bindHostFor(s), s.Port) {
-		return fmt.Errorf("端口 %d 已被占用，请换一个端口", s.Port)
+	if _, err := effectiveLivePort(s); err != nil {
+		return err
 	}
 	if _, _, err := m.resolveFFmpeg(); err != nil {
 		return err
@@ -1390,12 +1395,65 @@ func (m *LiveManager) preflightStart(s LiveSettings, requestCamera bool) error {
 	return nil
 }
 
+// pickFreeLivePort asks the OS for an unused loopback port. File replay plays
+// inside the app's own WebView, so it does not need the user's fixed OBS port
+// and can fall back to a free one when that port is busy.
+func pickFreeLivePort(host string) (int, error) {
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok || addr.Port <= 0 {
+		return 0, errors.New("没有可用的本地端口")
+	}
+	return addr.Port, nil
+}
+
+func livePortBusyError(port int) error {
+	return fmt.Errorf("端口 %d 已被占用，请在右上角「··· → 高级设置」中更换端口", port)
+}
+
+// effectiveLivePort returns the port a run should bind without mutating the
+// saved settings. Live capture must keep the configured OBS port because the
+// user's OBS browser source points at it; file replay can use an ephemeral
+// port and never yanks the saved OBS setting away.
+func effectiveLivePort(s LiveSettings) (int, error) {
+	host := bindHostFor(s)
+	if livePortAvailableOn(host, s.Port) {
+		return s.Port, nil
+	}
+	if s.SourceKind == "file" {
+		port, err := pickFreeLivePort(host)
+		if err != nil {
+			return 0, fmt.Errorf("没有可用的本地端口: %w", err)
+		}
+		return port, nil
+	}
+	return 0, livePortBusyError(s.Port)
+}
+
+func (m *LiveManager) startSettings() (LiveSettings, error) {
+	s := m.Settings()
+	port, err := effectiveLivePort(s)
+	if err != nil {
+		return s, err
+	}
+	s.Port = port
+	return s, nil
+}
+
 func (m *LiveManager) Start() error {
 	return m.start(false)
 }
 
 func (m *LiveManager) start(auto bool) error {
-	if err := m.preflightStart(m.Settings(), !auto); err != nil {
+	s, err := m.startSettings()
+	if err != nil {
+		return err
+	}
+	if err := m.preflightStart(s, !auto); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -1457,7 +1515,7 @@ func (m *LiveManager) start(auto bool) error {
 		m.message = "正在启动实时识别"
 		m.mu.Unlock()
 		m.broadcast()
-		if err := m.startProcess(m.Settings(), gen); err != nil {
+		if err := m.startProcess(s, gen); err != nil {
 			if errors.Is(err, errLiveCanceled) || !m.prepareGenAt(gen) {
 				return
 			}
@@ -1486,8 +1544,16 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 			return err
 		}
 	}
-	if !livePortAvailableOn(bindHostFor(s), s.Port) {
-		return fmt.Errorf("端口 %d 已被占用，请换一个端口", s.Port)
+	if s.SourceKind == "file" {
+		// The port chosen at preflight may have been taken while models were
+		// preparing; pick a fresh free loopback port for the session.
+		port, err := effectiveLivePort(s)
+		if err != nil {
+			return err
+		}
+		s.Port = port
+	} else if !livePortAvailableOn(bindHostFor(s), s.Port) {
+		return livePortBusyError(s.Port)
 	}
 	ff, _, err := m.resolveFFmpeg()
 	if err != nil {
@@ -1618,16 +1684,28 @@ func (m *LiveManager) Stop() error {
 	m.mu.Unlock()
 
 	if sess != nil {
-		if sess.cancel != nil {
-			sess.cancel()
-		}
-		killProcessTree(sess.cmd)
-		// Let monitor() reap the process and close its pipes. Without this a
-		// fast Stop -> Start sees the old session and the old port still held.
+		// Ask the live server to exit cleanly first: its SIGTERM handler
+		// removes temp replay remux files.  Fall back to the hard kill when it
+		// does not exit promptly.
+		terminateProcessTree(sess.cmd)
 		select {
 		case <-sess.done:
-		case <-time.After(3 * time.Second):
-			m.appendLog("err", "[live] 停止超时，仍将清理会话状态")
+		case <-time.After(1500 * time.Millisecond):
+			if sess.cancel != nil {
+				sess.cancel()
+			}
+			killProcessTree(sess.cmd)
+			// Let monitor() reap the process and close its pipes. Without this
+			// a fast Stop -> Start sees the old session and the old port still
+			// held.
+			select {
+			case <-sess.done:
+			case <-time.After(3 * time.Second):
+				m.appendLog("err", "[live] 停止超时，仍将清理会话状态")
+			}
+		}
+		if sess.cancel != nil {
+			sess.cancel()
 		}
 	}
 	m.mu.Lock()
@@ -1781,9 +1859,8 @@ func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
 		if s.Loop {
 			args = append(args, "--loop")
 		}
-		if !s.Realtime {
-			args = append(args, "--no-realtime")
-		}
+		// Replay is always native 1x speed; never pass --no-realtime even if an
+		// older live.json still carries realtime:false.
 	} else {
 		args = append(args, "--source", s.Source)
 	}

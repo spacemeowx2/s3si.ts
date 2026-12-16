@@ -59,6 +59,10 @@
       border: 0;
       pointer-events: none;
       background: transparent;
+      /* The page opts into `color-scheme: dark` for the video controls, but a
+         dark-scheme iframe paints an opaque canvas over the video.  Giving the
+         frame its own normal scheme keeps the live overlay transparent. */
+      color-scheme: normal;
       transform-origin: top left;
     }
 
@@ -298,6 +302,7 @@
       // transmuxed stream that restarts at the offset.
       let fileMode = location.pathname === "/player" ||
         location.pathname === "/replay";
+      let realtime = true;
       let startOffset = 0;
       let mediaOffset = 0;
       let streamStart = 0;
@@ -391,6 +396,7 @@
 
       fetch("/healthz").then((res) => res.json()).then((health) => {
         fileMode = health.mode === "file";
+        realtime = health.realtime !== false;
         startOffset = Number(health.start ?? 0) || 0;
         const info = health.media;
         if (info) {
@@ -413,17 +419,115 @@
       }).catch(() => undefined);
 
       let analyzer = null;
+      let analyzerAnchorT = NaN;
+      let analyzerAnchorAt = 0;
       let seekingUntil = 0;
-      video.addEventListener("seeking", () => {
-        seekingUntil = performance.now() + 1500;
+      let startupAligned = false;
+      let playStartedAt = null;
+      let playbackMs = 0;
+      let lastFrameAt = 0;
+      const frameDeltasMs = [];
+      const metrics = {
+        seekingCount: 0,
+        steadySeekingCount: 0,
+        hardSyncCount: 0,
+        rateAdjustCount: 0,
+      };
+
+      const playbackElapsedMs = () =>
+        playbackMs +
+        (playStartedAt === null ? 0 : performance.now() - playStartedAt);
+
+      const setPlaybackRate = (rate) => {
+        if (
+          Math.abs(video.playbackRate - rate) < 0.001 &&
+          Math.abs((video.defaultPlaybackRate ?? 1) - rate) < 0.001
+        ) return;
+        // Micro-updates while the video is playing make WKWebView's media
+        // pipeline hitch; quantize to meaningful 2% steps and always allow the
+        // return to 1.0x. WKWebView also applies a programmatic rate reliably
+        // only when defaultPlaybackRate matches.
+        if (rate !== 1 && Math.abs(video.playbackRate - rate) < 0.02) return;
+        video.defaultPlaybackRate = rate;
+        video.playbackRate = rate;
+        metrics.rateAdjustCount++;
+      };
+
+      const finishPlayClock = () => {
+        if (playStartedAt === null) return;
+        playbackMs += performance.now() - playStartedAt;
+        playStartedAt = null;
+      };
+
+      video.addEventListener("playing", () => {
+        if (fileMode && playStartedAt === null) {
+          playStartedAt = performance.now();
+        }
       });
+      video.addEventListener("seeking", () => {
+        metrics.seekingCount++;
+        if (playbackElapsedMs() >= 2000) metrics.steadySeekingCount++;
+        seekingUntil = Math.max(seekingUntil, performance.now() + 1500);
+        startupAligned = true;
+        setPlaybackRate(1);
+      });
+      video.addEventListener("pause", () => {
+        finishPlayClock();
+        setPlaybackRate(1);
+      });
+      video.addEventListener("ended", () => {
+        finishPlayClock();
+        setPlaybackRate(1);
+      });
+
+      if (typeof video.requestVideoFrameCallback === "function") {
+        const onFrame = () => {
+          const now = performance.now();
+          if (lastFrameAt > 0 && !video.paused) {
+            const delta = now - lastFrameAt;
+            if (delta > 0 && delta < 5000) {
+              frameDeltasMs.push(delta);
+              if (frameDeltasMs.length > 2400) frameDeltasMs.shift();
+            }
+          }
+          lastFrameAt = now;
+          video.requestVideoFrameCallback(onFrame);
+        };
+        video.requestVideoFrameCallback(onFrame);
+      }
+
+      const percentile = (values, p) => {
+        if (!values.length) return 0;
+        const sorted = [...values].sort((a, b) => a - b);
+        const index = Math.min(
+          sorted.length - 1,
+          Math.floor((sorted.length - 1) * p),
+        );
+        return sorted[index];
+      };
+
+      // Extrapolate the analyzer clock between its 1 Hz state messages. Both
+      // sides advance at 1x wall time on the realtime path, so the relative
+      // drift stays constant between messages and small errors are absorbed
+      // by the rate controller below.
+      const MAX_EXTRAPOLATION_SEC = 2;
+      const analyzerNow = (now = performance.now()) => {
+        if (!analyzer || !Number.isFinite(analyzer.t)) return NaN;
+        if (!realtime) return analyzer.t;
+        const elapsed = Math.min(
+          MAX_EXTRAPOLATION_SEC,
+          Math.max(0, (now - analyzerAnchorAt) / 1000),
+        );
+        return analyzerAnchorT + elapsed;
+      };
 
       const clock = (value) =>
         Number.isFinite(value) ? `${value.toFixed(1)}s` : "–";
 
       const drift = () => {
-        if (!analyzer || !Number.isFinite(analyzer.t)) return 0;
-        return video.currentTime + mediaOffset - analyzer.t;
+        const t = analyzerNow();
+        if (!Number.isFinite(t)) return 0;
+        return video.currentTime + mediaOffset - t;
       };
 
       const render = () => {
@@ -436,7 +540,7 @@
         const deaths = Number(analyzer.deaths ?? 0);
         syncBadge.textContent = fileMode
           ? `视频 ${clock(video.currentTime + mediaOffset)} · 分析 ${
-            clock(analyzer.t)
+            clock(analyzerNow())
           } · K/D ${kills}/${deaths}`
           : `实时 · K/D ${kills}/${deaths}`;
         if (!fileMode) {
@@ -447,21 +551,84 @@
         syncBadge.className = gap <= 1 ? "good" : gap <= 3 ? "" : "warn";
       };
 
+      // A/V sync policy for file replay:
+      //   |delta| <= 0.35 s  -> hold native 1.0x (deadband, no rate thrash)
+      //   |delta| <= 4.0 s   -> gentle playbackRate glide, never seek
+      //   |delta| >  4.0 s   -> hard seek for true jumps (startup / loop wrap)
+      const planSync = (delta) => {
+        const abs = Math.abs(delta);
+        if (abs <= 0.35) return { mode: "hold", rate: 1 };
+        if (abs <= 4.0) {
+          return {
+            mode: "glide",
+            rate: 1 + Math.max(-0.08, Math.min(0.08, delta * 0.04)),
+          };
+        }
+        return { mode: "seek", rate: 1 };
+      };
+      window.__replaySyncPlan = planSync;
+
       const sync = (t) => {
         if (!fileMode || !Number.isFinite(t)) return;
-        const target = t - mediaOffset;
-        if (target < 0) return;
-        // Never fight the user: a paused, buffering, seeking or non-seekable
-        // (transcoded) stream is left alone.
+        // Never fight the user: paused/buffering video is left alone.
         if (video.paused || video.readyState < 2) return;
-        if (performance.now() < seekingUntil) return;
-        if (!video.seekable.length) return;
-        if (Number.isFinite(video.duration) && target > video.duration - 0.2) {
+        const now = performance.now();
+        if (now < seekingUntil) return;
+        // CLI `--no-realtime` runs analysis faster than 1x. The player must
+        // stay at native 1.0x and never chase (or seek toward) the analyzer.
+        if (!realtime) {
+          setPlaybackRate(1);
           return;
         }
-        if (Math.abs(video.currentTime - target) > 1.0) {
-          video.currentTime = target;
+        const target = t - mediaOffset;
+        if (target < 0) return;
+        const duration = video.duration;
+        if (Number.isFinite(duration) && target > duration - 0.2) {
+          setPlaybackRate(1);
+          return;
         }
+        const delta = target - video.currentTime;
+        // Browser/remux startup can leave the video seconds behind the
+        // analyzer before the first frame is playable. Align once up front
+        // (inside the first 2 s, never during steady playback), then let the
+        // controller hold/glide from there.
+        if (!startupAligned) {
+          if (Math.abs(delta) <= 0.35) {
+            startupAligned = true;
+            setPlaybackRate(1);
+            return;
+          }
+          // Wait until the browser exposes a seekable range; marking the
+          // alignment done before that skips the initial offset forever.
+          if (video.seekable.length > 0) {
+            startupAligned = true;
+            video.currentTime = target;
+            setPlaybackRate(1);
+            seekingUntil = performance.now() + 2500;
+            metrics.hardSyncCount++;
+          }
+          return;
+        }
+        const plan = planSync(delta);
+        if (plan.mode === "hold") {
+          setPlaybackRate(1);
+          return;
+        }
+        if (plan.mode === "glide") {
+          setPlaybackRate(plan.rate);
+          return;
+        }
+        const canSeek = video.seekable.length > 0;
+        if (!canSeek) {
+          // Transcode fallback streams are not seekable; glide at the limit
+          // rather than fighting with a seek that would restart the stream.
+          setPlaybackRate(delta > 0 ? 1.08 : 0.92);
+          return;
+        }
+        video.currentTime = target;
+        setPlaybackRate(1);
+        seekingUntil = performance.now() + 2500;
+        metrics.hardSyncCount++;
       };
 
       const connect = () => {
@@ -475,14 +642,53 @@
             return;
           }
           if (message.type !== "state") return;
+          const now = performance.now();
           analyzer = message;
+          if (Number.isFinite(message.t)) {
+            analyzerAnchorT = message.t;
+            analyzerAnchorAt = now;
+          } else {
+            analyzerAnchorT = NaN;
+          }
           render();
-          sync(message.t);
+          sync(analyzerNow(now));
         });
         socket.addEventListener("close", () => setTimeout(connect, 1500));
       };
       connect();
       video.addEventListener("timeupdate", render);
+      // Update the rate controller continuously so a glide rate decays
+      // smoothly as the drift closes instead of waiting for the next state.
+      setInterval(() => {
+        if (!analyzer) return;
+        sync(analyzerNow());
+        render();
+      }, 250);
+
+      window.__replayMetrics = {
+        snapshot: () => {
+          const now = performance.now();
+          const analyzerT = analyzerNow(now);
+          const currentTime = video.currentTime + mediaOffset;
+          const quality = typeof video.getVideoPlaybackQuality === "function"
+            ? video.getVideoPlaybackQuality()
+            : null;
+          return {
+            seekingCount: metrics.seekingCount,
+            steadySeekingCount: metrics.steadySeekingCount,
+            hardSyncCount: metrics.hardSyncCount,
+            rateAdjustCount: metrics.rateAdjustCount,
+            playbackRate: video.playbackRate,
+            currentTime,
+            analyzerT,
+            drift: Number.isFinite(analyzerT) ? currentTime - analyzerT : 0,
+            droppedVideoFrames: quality?.droppedVideoFrames ?? 0,
+            totalVideoFrames: quality?.totalVideoFrames ?? 0,
+            p95FrameDeltaMs: percentile(frameDeltasMs, 0.95),
+            maxFrameDeltaMs: frameDeltasMs.length ? Math.max(...frameDeltasMs) : 0,
+          };
+        },
+      };
     })();
     </script>
   </body>

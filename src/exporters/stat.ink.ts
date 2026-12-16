@@ -1,5 +1,6 @@
 import {
   AGENT_NAME,
+  S3SI_LINK,
   S3SI_VERSION,
   SPLATNET3_STATINK_MAP,
   USERAGENT,
@@ -50,6 +51,50 @@ const COOP_POINT_MAP: Record<number, number | undefined> = {
   3: 20,
 };
 
+export type StatInkIdentity = {
+  agent: string;
+  agentVersion: string;
+  userAgent: string;
+};
+
+// stat.ink stores `agent` as a short identifier. Keep the same character set
+// as the existing CLI value (ASCII letters/digits/._-) and stay well inside
+// the field's 32-character limit.
+const GUI_AGENT_NAME = "s3si-gui";
+const agentNameRe = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+
+export function resolveStatInkIdentity(
+  getEnv: (key: string) => string | undefined = (key) => {
+    try {
+      return Deno.env.get(key);
+    } catch {
+      return undefined;
+    }
+  },
+): StatInkIdentity {
+  const envValue = (key: string) => {
+    try {
+      return (getEnv(key) ?? "").trim();
+    } catch {
+      return "";
+    }
+  };
+  const explicit = envValue("S3SI_AGENT_NAME");
+  const guiClient = envValue("S3SI_CLIENT").toLowerCase() === "gui";
+  const agent = agentNameRe.test(explicit)
+    ? explicit
+    : guiClient
+    ? GUI_AGENT_NAME
+    : AGENT_NAME;
+  // The GUI bundles the same s3si.ts version/commit it runs; keep the version
+  // identical to CLI because stat.ink expects agent + agent_version together.
+  const agentVersion = S3SI_VERSION;
+  const userAgent = agent === AGENT_NAME
+    ? USERAGENT
+    : `${agent}/${agentVersion} (${S3SI_LINK})`;
+  return { agent, agentVersion, userAgent };
+}
+
 async function checkResponse(resp: Response) {
   // 200~299
   if (Math.floor(resp.status / 100) !== 2) {
@@ -67,7 +112,11 @@ class StatInkAPI {
   FETCH_LOCK = new Mutex();
   cache: Record<string, unknown> = {};
 
-  constructor(private statInkApiKey: string, private env: Env) {
+  constructor(
+    private statInkApiKey: string,
+    private env: Env,
+    private identity: StatInkIdentity = resolveStatInkIdentity(),
+  ) {
     if (statInkApiKey.length !== 43) {
       throw new Error("Invalid stat.ink API key");
     }
@@ -75,7 +124,7 @@ class StatInkAPI {
 
   requestHeaders() {
     return {
-      "User-Agent": USERAGENT,
+      "User-Agent": this.identity.userAgent,
       "Authorization": `Bearer ${this.statInkApiKey}`,
     };
   }
@@ -249,15 +298,18 @@ export class StatInkExporter implements GameExporter {
   name = "stat.ink";
   private api: StatInkAPI;
   private uploadMode: string;
+  private identity: StatInkIdentity;
 
   constructor(
-    { statInkApiKey, uploadMode, env }: {
+    { statInkApiKey, uploadMode, env, identity }: {
       statInkApiKey: string;
       uploadMode: string;
       env: Env;
+      identity?: StatInkIdentity;
     },
   ) {
-    this.api = new StatInkAPI(statInkApiKey, env);
+    this.identity = identity ?? resolveStatInkIdentity();
+    this.api = new StatInkAPI(statInkApiKey, env, this.identity);
     this.uploadMode = uploadMode;
   }
   isTriColor({ vsMode }: VsHistoryDetail): boolean {
@@ -482,8 +534,8 @@ export class StatInkExporter implements GameExporter {
         ),
       ),
 
-      agent: AGENT_NAME,
-      agent_version: S3SI_VERSION,
+      agent: this.identity.agent,
+      agent_version: this.identity.agentVersion,
       agent_variables: {
         "Upload Mode": this.uploadMode,
       },
@@ -914,8 +966,8 @@ export class StatInkExporter implements GameExporter {
         ...memberResults.map((p) => this.mapCoopPlayer(false, p)),
       ]),
       bosses,
-      agent: AGENT_NAME,
-      agent_version: S3SI_VERSION,
+      agent: this.identity.agent,
+      agent_version: this.identity.agentVersion,
       agent_variables: {
         "Upload Mode": this.uploadMode,
       },
