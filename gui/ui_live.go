@@ -2074,7 +2074,7 @@ func (a *AppUI) liveReplayFormCard() {
 			ui.Show(func() bool { return !a.liveRunning() }, func() {
 				appPrimary("").Label(T(a.lang, "live.replay.start", nil)).
 					Disabled(func() bool {
-						return a.liveBusy.Get() != "" || strings.TrimSpace(file.Get()) == ""
+						return a.liveBusy.Get() != "" || strings.TrimSpace(file.Get()) == "" || len(a.envMissing()) > 0
 					}).Tooltip(func() string {
 					if missing := a.envMissing(); len(missing) > 0 {
 						return T(a.lang, "live.guide.envMissing", map[string]any{
@@ -2175,7 +2175,7 @@ func (a *AppUI) replayCard() {
 					ui.Text(T(a.lang, "live.replay.retry", nil))
 				})
 				ui.Button(T(a.lang, "live.replay.change", nil)).Style(styleToolbarButton).OnClick(a.pickLiveFile)
-				ui.Button(T(a.lang, "support.button", nil)).Style(styleToolbarButton).OnClick(func() {
+				ui.Button("").Label(T(a.lang, "support.button", nil)).Style(styleToolbarButton).OnClick(func() {
 					a.openSupport("")
 				}).Children(func() {
 					ui.Icon(iconUpload).Style(icon15)
@@ -2611,7 +2611,7 @@ func (a *AppUI) liveLayoutCard() {
 				ui.Text(T(a.lang, "live.layout.chartStyleHint", nil)).Style(styleTiny)
 			})
 			ui.Box().Style(
-				s.Width(s.Fill), s.AspectRatio(16.0/9.0), s.MarginTop(14), s.Radius(12),
+				s.Width(s.Fill), s.MaxWidth(580), s.AlignSelf(s.Center), s.AspectRatio(16.0/9.0), s.MarginTop(12), s.Radius(12),
 				s.Overflow(s.Clip), s.Background(s.Hex("#0b0d12")),
 				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			).Children(func() {
@@ -3408,7 +3408,7 @@ func (a *AppUI) liveLogsDialog() {
 				ui.Button(T(a.lang, "live.logs.open", nil)).Style(styleToolbarButton).OnClick(func() {
 					a.runProfileAction(func() error { return a.svc.OpenLiveLog() }, "")
 				})
-				ui.Button(T(a.lang, "support.button", nil)).Style(styleToolbarButton).OnClick(func() {
+				ui.Button("").Label(T(a.lang, "support.button", nil)).Style(styleToolbarButton).OnClick(func() {
 					a.openSupport("")
 				}).Children(func() {
 					ui.Icon(iconUpload).Style(icon15)
