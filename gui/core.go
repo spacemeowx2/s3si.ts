@@ -53,6 +53,12 @@ type Core struct {
 	// repairFn is a test seam for the elevated directory repair. Production
 	// uses repairDataDirElevated.
 	repairFn func(context.Context, string) (RepairResult, error)
+
+	// Test seams. resourcesDir overrides mygo.PathResources so tests never
+	// read build artifacts from a local gui/resources directory; runtimeOverride
+	// supplies a fixed RuntimeView without probing PATH or installing bundles.
+	resourcesDir    string
+	runtimeOverride func() RuntimeView
 }
 
 func NewCore() *Core {
@@ -101,6 +107,15 @@ func (c *Core) emit(kind string, payload any) {
 }
 
 func (c *Core) DataDir() string { return c.dataDir }
+
+// resourceRoot resolves the directory bundled resources are read from. Tests
+// can pin it to an empty temp directory to stay independent of local builds.
+func (c *Core) resourceRoot() (string, error) {
+	if c != nil && c.resourcesDir != "" {
+		return c.resourcesDir, nil
+	}
+	return mygo.App.Path(mygo.PathResources)
+}
 
 func (c *Core) ProfilesDir() string { return filepath.Join(c.dataDir, "profiles") }
 

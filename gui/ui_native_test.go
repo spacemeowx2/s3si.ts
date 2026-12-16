@@ -15,19 +15,34 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+type testCoreOptions struct {
+	resourcesDir string
+	runtimeView  *RuntimeView
+}
+
 // testCore builds the smallest Core the native view needs: temp folders, one
 // profile, and the managers, without the app loop or a real runtime.
 func testCore(t *testing.T) *Core {
 	t.Helper()
+	return newTestCoreFromOptions(t, testCoreOptions{})
+}
+
+func newTestCoreFromOptions(t *testing.T, opts testCoreOptions) *Core {
+	t.Helper()
 	dir := t.TempDir()
 	c := &Core{
-		dataDir:  dir,
-		profiles: map[string]*Profile{},
+		dataDir:      dir,
+		resourcesDir: opts.resourcesDir,
+		profiles:     map[string]*Profile{},
 		settings: Settings{
 			LoginMode: LoginModeExternal,
 			Language:  LanguageZhCN,
 		},
 		stopCh: make(chan struct{}),
+	}
+	if opts.runtimeView != nil {
+		view := *opts.runtimeView
+		c.runtimeOverride = func() RuntimeView { return view }
 	}
 	c.logs = NewLogStore()
 	c.runtime = NewRuntimeManager(c)

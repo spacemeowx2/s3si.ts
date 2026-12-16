@@ -453,7 +453,7 @@ func (m *LiveManager) OverlayHTML() (string, error) {
 	candidates := []string{
 		filepath.Join(m.liveWorkingDir(), "live_next", "overlay.html"),
 	}
-	if res, err := mygo.App.Path(mygo.PathResources); err == nil {
+	if res, err := m.core.resourceRoot(); err == nil {
 		candidates = append(
 			candidates,
 			filepath.Join(res, "live", "video-analyzer", "live_next", "overlay.html"),
@@ -754,7 +754,7 @@ func (m *LiveManager) Info() LiveInfo {
 
 	// The overlay only needs Deno itself, not the uploader bundle. Resolve the
 	// runtime directly so a missing s3si bundle cannot block the live page.
-	if deno, version, err := resolveDeno(); err != nil {
+	if deno, version, err := resolveDenoFor(m.core); err != nil {
 		info.DenoError = err.Error()
 	} else {
 		info.DenoPath = deno
@@ -1077,7 +1077,7 @@ func cameraPermissionError(status string) error {
 // ---------------------------------------------------------------- scripts/models
 
 func (m *LiveManager) ensureScripts(copyFiles bool) (string, error) {
-	res, err := mygo.App.Path(mygo.PathResources)
+	res, err := m.core.resourceRoot()
 	if err != nil {
 		return "", err
 	}
@@ -1137,7 +1137,7 @@ func (m *LiveManager) modelManifest() ([]liveModelAsset, error) {
 	candidates := []string{
 		filepath.Join(m.runtimeRoot(), "models.json"),
 	}
-	if res, err := mygo.App.Path(mygo.PathResources); err == nil {
+	if res, err := m.core.resourceRoot(); err == nil {
 		candidates = append(candidates, filepath.Join(res, "live", "models.json"))
 	}
 	for _, path := range candidates {
@@ -1284,7 +1284,7 @@ func liveModelsArgs(script string, force bool) []string {
 }
 
 func (m *LiveManager) runModels(ctx context.Context, force bool) error {
-	deno, _, err := resolveDeno()
+	deno, _, err := resolveDenoFor(m.core)
 	if err != nil {
 		return err
 	}
@@ -1384,7 +1384,7 @@ func (m *LiveManager) preflightStart(s LiveSettings, requestCamera bool) error {
 	if _, _, err := m.resolveFFmpeg(); err != nil {
 		return err
 	}
-	if _, _, err := resolveDeno(); err != nil {
+	if _, _, err := resolveDenoFor(m.core); err != nil {
 		return err
 	}
 	if s.SourceKind == "live" {
@@ -1559,7 +1559,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 	if err != nil {
 		return err
 	}
-	deno, _, err := resolveDeno()
+	deno, _, err := resolveDenoFor(m.core)
 	if err != nil {
 		return err
 	}
