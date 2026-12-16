@@ -104,7 +104,6 @@
   "loginMode.embedded.hint": "アプリ内で Nintendo のログインページを開きます",
   "nav.profiles": "プロフィール",
   "nav.importTitle": "profile.json をインポート",
-  "nav.dataDir": "データフォルダー",
   "nav.loading": "アカウントを読み込み中…",
   "nav.newProfile": "新規プロフィール",
   "nav.created": "プロフィールを作成しました。先にエクスポート設定を入力してログインしてください",

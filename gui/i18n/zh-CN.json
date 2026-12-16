@@ -210,7 +210,6 @@
   "modal.newProfileSubtitle": "每个 profile 对应一个 Nintendo 账号。",
   "modal.newProfileTitle": "新建 Profile",
   "nav.created": "已创建 profile，先填写导出设置并登录",
-  "nav.dataDir": "数据目录",
   "nav.deletedToast": "已删除 profile",
   "nav.emptyHint": "每个 profile 对应一个 Nintendo 账号，可以同时登录多个账号，分别设置上传间隔与导出目标。",
   "nav.emptyShortcut": "按 {{key}} 可搜索并执行任何操作",

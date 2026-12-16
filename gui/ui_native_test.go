@@ -1497,6 +1497,51 @@ func TestNativeSidebarAndProfileTabsClickThrough(t *testing.T) {
 	assertNoSignalWarnings(t, tt)
 }
 
+func TestNativeSidebarFooterSupportOpensDialog(t *testing.T) {
+	c := testCore(t)
+	profile, err := c.CreateProfile("Ada")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ui.selected.Set(profile.ID)
+	c.ui.view.Set(viewProfiles)
+
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 760)
+	if _, ok := tt.AccessByRole(ui.RoleButton, "数据目录"); ok {
+		t.Fatalf("sidebar footer still shows 数据目录 button: %q", tt.Texts())
+	}
+	if err := tt.Click("上传日志"); err != nil {
+		t.Fatal(err)
+	}
+	if !c.ui.supportOpen.Peek() {
+		t.Fatal("support dialog did not open from sidebar footer")
+	}
+	if c.ui.supportProfile != profile.ID {
+		t.Fatalf("supportProfile from profile view = %q, want %q", c.ui.supportProfile, profile.ID)
+	}
+	if !tt.HasText("把日志发给开发者") {
+		t.Fatalf("support dialog title missing: %q", tt.Texts())
+	}
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatal(err)
+	}
+	if c.ui.supportOpen.Peek() {
+		t.Fatal("support dialog did not close")
+	}
+
+	c.ui.view.Set(viewLive)
+	if err := tt.Click("上传日志"); err != nil {
+		t.Fatal(err)
+	}
+	if !c.ui.supportOpen.Peek() {
+		t.Fatal("support dialog did not open from live view")
+	}
+	if c.ui.supportProfile != "" {
+		t.Fatalf("supportProfile from live view = %q, want empty", c.ui.supportProfile)
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
 func tabCode(label string) string {
 	switch label {
 	case "战绩":

@@ -104,7 +104,6 @@
   "loginMode.embedded.hint": "Open Nintendo's sign-in page inside the app",
   "nav.profiles": "Profiles",
   "nav.importTitle": "Import profile.json",
-  "nav.dataDir": "Data folder",
   "nav.loading": "Loading profiles…",
   "nav.newProfile": "New Profile",
   "nav.created": "Profile created. Set the export settings and sign in first.",

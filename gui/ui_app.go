@@ -1054,15 +1054,15 @@ func (a *AppUI) sidebar() {
 			s.Width(s.Fill), s.Padding(8, 6, 0, 6), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween),
 			s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border),
 		).Children(func() {
-			ui.Button("").Label(T(a.lang, "nav.dataDir", nil)).Style(styleTextButton, s.FontSize(11.5), s.TextColor(dimText())).OnClick(func() {
-				go func() {
-					if err := a.svc.OpenDataDir(); err != nil {
-						a.post(func() { a.report(err) })
-					}
-				}()
+			ui.Button("").Label(T(a.lang, "support.button", nil)).Style(styleTextButton, s.FontSize(11.5), s.TextColor(dimText())).OnClick(func() {
+				profileID := ""
+				if a.view.Peek() == viewProfiles {
+					profileID = a.selected.Peek()
+				}
+				a.openSupport(profileID)
 			}).Children(func() {
-				ui.Icon(iconFolder).Style(icon14)
-				ui.Text(T(a.lang, "nav.dataDir", nil))
+				ui.Icon(iconUpload).Style(icon14)
+				ui.Text(T(a.lang, "support.button", nil))
 			})
 			if a.appInfo.Version != "" {
 				ui.Text("v"+a.appInfo.Version).Style(s.FontSize(10.5), s.Font("monospace"), s.TextColor(dimText()))
