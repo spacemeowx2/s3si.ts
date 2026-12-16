@@ -170,9 +170,34 @@ func executeWindowsRepair(ctx context.Context, dataDir, userSID string, callerPI
 	// 1. Stop leftover deno/ffmpeg helpers holding locks under dataDir.
 	res.StoppedProcesses = stopRepairHelperProcesses(ctx, dir, callerPID)
 
-	// 2. Clear read-only / system / hidden attributes. This uses attrib.exe
-	// fixed English flags (/S /D are locale-independent switches, unlike
-	// takeown /D Y which changes meaning on zh-CN Windows).
+	// 2. Restore ownership and NTFS ACLs for the exact *SID BEFORE touching
+	// file attributes or removing temp files. Taking ownership as BUILTIN\Administrators
+	// (*S-1-5-32-544) and granting Administrators Full Control first guarantees
+	// icacls/attrib/WalkDir can descend into subdirectories whose ACLs were
+	// previously stripped, then hands ownership and Full Control back to *userSID.
+	// icacls *SID syntax is 100% locale-independent (unlike takeown /D Y).
+	const builtinAdminsSID = "*S-1-5-32-544"
+	targetSID := "*" + userSID
+	if out, err := runRepairHelper(ctx, "icacls", dir, "/setowner", builtinAdminsSID, "/T", "/C", "/Q"); err != nil {
+		return res, repairCommandError("接管数据目录所有者失败", err, out)
+	}
+	if out, err := runRepairHelper(ctx, "icacls", dir, "/grant:r", builtinAdminsSID+":(OI)(CI)F", "/T", "/C", "/Q"); err != nil {
+		return res, repairCommandError("授予管理员修复权限失败", err, out)
+	}
+	if out, err := runRepairHelper(ctx, "icacls", dir, "/inheritance:e", "/T", "/C", "/Q"); err != nil {
+		return res, repairCommandError("启用数据目录权限继承失败", err, out)
+	}
+	if out, err := runRepairHelper(ctx, "icacls", dir, "/remove:d", targetSID, "/T", "/C", "/Q"); err != nil {
+		return res, repairCommandError("移除数据目录拒绝权限失败", err, out)
+	}
+	if out, err := runRepairHelper(ctx, "icacls", dir, "/grant:r", targetSID+":(OI)(CI)F", "/T", "/C", "/Q"); err != nil {
+		return res, repairCommandError("授予数据目录完整控制权限失败", err, out)
+	}
+	if out, err := runRepairHelper(ctx, "icacls", dir, "/setowner", targetSID, "/T", "/C", "/Q"); err != nil {
+		return res, repairCommandError("归还数据目录所有者失败", err, out)
+	}
+
+	// 3. Clear read-only / system / hidden attributes now that ACLs allow it.
 	entries, readErr := os.ReadDir(dir)
 	if readErr != nil || len(entries) > 0 {
 		out, err := runRepairHelper(ctx, "attrib", "-R", "-S", "-H", dir+`\*`, "/S", "/D")
@@ -182,21 +207,6 @@ func executeWindowsRepair(ctx context.Context, dataDir, userSID string, callerPI
 	}
 	if out, err := runRepairHelper(ctx, "attrib", "-R", dir); err != nil && !isBenignAttribError(out) {
 		return res, repairCommandError("清除数据目录只读属性失败", err, out)
-	}
-
-	// 3. Restore ownership and NTFS ACLs for the exact *SID. icacls accepts
-	// *SID syntax independently of the Windows display language.
-	if out, err := runRepairHelper(ctx, "icacls", dir, "/setowner", "*"+userSID, "/T", "/C", "/Q"); err != nil {
-		return res, repairCommandError("设置数据目录所有者失败", err, out)
-	}
-	if out, err := runRepairHelper(ctx, "icacls", dir, "/inheritance:e", "/T", "/C", "/Q"); err != nil {
-		return res, repairCommandError("启用数据目录权限继承失败", err, out)
-	}
-	if out, err := runRepairHelper(ctx, "icacls", dir, "/remove:d", "*"+userSID, "/T", "/C", "/Q"); err != nil {
-		return res, repairCommandError("移除数据目录拒绝权限失败", err, out)
-	}
-	if out, err := runRepairHelper(ctx, "icacls", dir, "/grant:r", "*"+userSID+":(OI)(CI)F", "/T", "/C", "/Q"); err != nil {
-		return res, repairCommandError("授予数据目录完整控制权限失败", err, out)
 	}
 
 	// 4. Remove stale atomic-write temp files and partial downloads.

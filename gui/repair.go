@@ -257,15 +257,24 @@ func isStaleTempFileName(name string) bool {
 }
 
 // withRepairPermissionHint keeps permission failures actionable instead of
-// leaving the user with a bare "Access is denied".
+// leaving the user with a bare "Access is denied". Matches both wrapped
+// os.ErrPermission errors and child-process stderr summaries (e.g. Deno
+// PermissionDenied / Access is denied).
 func withRepairPermissionHint(err error) error {
 	if err == nil {
 		return nil
 	}
-	if !errors.Is(err, os.ErrPermission) {
+	msg := err.Error()
+	lower := strings.ToLower(msg)
+	isPerm := errors.Is(err, os.ErrPermission) ||
+		strings.Contains(lower, "access is denied") ||
+		strings.Contains(lower, "permission denied") ||
+		strings.Contains(lower, "permissiondenied") ||
+		strings.Contains(msg, "拒绝访问")
+	if !isPerm {
 		return err
 	}
-	if strings.Contains(err.Error(), "设置 → 修复权限") {
+	if strings.Contains(msg, "设置 → 修复权限") {
 		return err
 	}
 	return fmt.Errorf("权限不足: %w（可在 设置 → 修复权限 中修复）", err)
