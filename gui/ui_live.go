@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -258,7 +259,8 @@ func (a *AppUI) ensureLayoutWeb() *mygo.WebView {
 }
 
 func (a *AppUI) pushLayout() {
-	if a.layoutWeb == nil || a.layoutWeb.IsDestroyed() {
+	web := a.layoutWeb
+	if web == nil || web.IsDestroyed() {
 		return
 	}
 	layout := normalizeLayout(a.layout.Peek())
@@ -266,7 +268,17 @@ func (a *AppUI) pushLayout() {
 	if err != nil {
 		return
 	}
-	_, _ = a.layoutWeb.Page().Eval("window.postMessage({type:'s3si-layout-set', layout: " + string(data) + "}, '*')")
+	code := "window.postMessage({type:'s3si-layout-set', layout: " + string(data) + "}, '*')"
+	// Page.Eval waits on a channel fulfilled by WebView's UI-thread callback.
+	// Running it synchronously inside a UI handler deadlocks Windows WebView2.
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if web.IsDestroyed() {
+			return
+		}
+		_, _ = web.Page().EvalContext(ctx, code)
+	}()
 }
 
 // ------------------------------------------------------------------ page
