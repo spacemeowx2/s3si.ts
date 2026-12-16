@@ -188,6 +188,7 @@ type LiveManager struct {
 	settings   LiveSettings
 
 	mu              sync.Mutex
+	layoutMu        sync.Mutex
 	state           string
 	message         string
 	lastError       string
@@ -383,6 +384,8 @@ func overlayModuleRefs(layout *OverlayLayout) map[string]*OverlayModuleLayout {
 // Layout reads the overlay layout from disk, falling back to defaults when the
 // file is missing or unreadable.
 func (m *LiveManager) Layout() OverlayLayout {
+	m.layoutMu.Lock()
+	defer m.layoutMu.Unlock()
 	return readOverlayLayout(m.layoutPath())
 }
 
@@ -431,6 +434,8 @@ func readOverlayLayout(path string) OverlayLayout {
 // never leaves a half-written document for the overlay to read.
 func (m *LiveManager) SaveLayout(in OverlayLayout) (OverlayLayout, error) {
 	out := normalizeOverlayLayout(in)
+	m.layoutMu.Lock()
+	defer m.layoutMu.Unlock()
 	if err := writeJSONAtomic(m.layoutPath(), out, 0o600); err != nil {
 		return out, err
 	}
@@ -470,6 +475,9 @@ func (m *LiveManager) liveScript() string {
 func (m *LiveManager) Init() {
 	m.loadSettings()
 	m.matches.load(m.matchesPath())
+	// Refresh bundled live scripts and models.json on shell upgrade so
+	// modelStatus() sees the newly shipped model manifest immediately.
+	_, _ = m.ensureScripts(true)
 	m.refreshModels()
 	m.broadcast()
 	if m.Settings().StartOnLaunch {
@@ -1257,17 +1265,51 @@ func (m *LiveManager) prepareFiles(ctx context.Context, force bool) error {
 	return nil
 }
 
+// liveModelsArgs builds the Deno command for models.ts.
+// Passing --no-config and --no-npm is critical: video-analyzer/deno.json
+// declares `"nodeModulesDir": "auto"` with `npm:onnxruntime-node` (~110 MB),
+// and without these flags Deno eagerly downloads onnxruntime-node from npm
+// before executing a single line of models.ts (which only imports node:path).
+func liveModelsArgs(script string, force bool) []string {
+	args := []string{"run", "--no-config", "--no-npm", "-A", script}
+	if force {
+		args = append(args, "--force")
+	}
+	return args
+}
+
 func (m *LiveManager) runModels(ctx context.Context, force bool) error {
 	deno, _, err := resolveDeno()
 	if err != nil {
 		return err
 	}
 	script := filepath.Join(m.runtimeRoot(), "video-analyzer", "live_next", "models.ts")
-	args := []string{"run", "-A", script}
-	if force {
-		args = append(args, "--force")
+	args := liveModelsArgs(script, force)
+	backoffs := []time.Duration{2 * time.Second, 4 * time.Second}
+	var lastErr error
+	for attempt := 0; attempt <= len(backoffs); attempt++ {
+		if attempt == 0 {
+			m.appendLog("run", "[models] 开始下载/校验识别模型")
+		} else {
+			delay := backoffs[attempt-1]
+			m.appendLog("run", fmt.Sprintf("[models] 下载中断，%s 后重试 (%d/%d)", delay, attempt+1, len(backoffs)+1))
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+		lastErr = m.runModelsOnce(ctx, deno, args)
+		if lastErr == nil || ctx.Err() != nil {
+			return lastErr
+		}
 	}
-	m.appendLog("run", "[models] 开始下载/校验识别模型")
+	return lastErr
+}
+
+func (m *LiveManager) runModelsOnce(ctx context.Context, deno string, args []string) error {
 	cmd := exec.CommandContext(ctx, deno, args...)
 	cmd.Dir = m.liveWorkingDir()
 	cmd.Env = m.childEnv("", true)
@@ -1284,17 +1326,30 @@ func (m *LiveManager) runModels(ctx context.Context, force bool) error {
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("无法启动模型下载: %w", err)
 	}
+	var linesMu sync.Mutex
+	var lines []string
+	record := func(line string) {
+		linesMu.Lock()
+		lines = append(lines, line)
+		if len(lines) > 40 {
+			lines = lines[len(lines)-40:]
+		}
+		linesMu.Unlock()
+	}
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go m.scanPipe(stdout, "out", &wg)
-	go m.scanPipe(stderr, "err", &wg)
+	go m.scanPipeWithHook(stdout, "out", &wg, record)
+	go m.scanPipeWithHook(stderr, "err", &wg, record)
 	err = cmd.Wait()
 	wg.Wait()
 	if err != nil {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		return fmt.Errorf("模型下载失败: %w", err)
+		linesMu.Lock()
+		summary := errorSummary(err, lines)
+		linesMu.Unlock()
+		return fmt.Errorf("模型下载失败: %s", summary)
 	}
 	return nil
 }
@@ -1688,6 +1743,10 @@ func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool) []string {
 		"NO_COLOR=1",
 		"CLICOLOR=0",
 	)
+	// Trust both Mozilla's bundled roots and the OS certificate store so
+	// Windows proxies/accelerators with a system-installed CA work just
+	// like Go's http.Client does.
+	env = withDefaultEnv(env, "DENO_TLS_CA_STORE", "mozilla,system")
 	s := m.Settings()
 	if base := strings.TrimSpace(s.ModelsBaseURL); base != "" {
 		env = append(env, "S3SI_MODELS_BASE_URL="+base)
@@ -1948,11 +2007,19 @@ func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
 // ------------------------------------------------------------------ logs
 
 func (m *LiveManager) scanPipe(r interface{ Read([]byte) (int, error) }, stream string, wg *sync.WaitGroup) {
+	m.scanPipeWithHook(r, stream, wg, nil)
+}
+
+func (m *LiveManager) scanPipeWithHook(r interface{ Read([]byte) (int, error) }, stream string, wg *sync.WaitGroup, onLine func(string)) {
 	defer wg.Done()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 	for sc.Scan() {
-		m.appendLog(stream, sc.Text())
+		text := sc.Text()
+		if onLine != nil {
+			onLine(text)
+		}
+		m.appendLog(stream, text)
 	}
 }
 
@@ -2033,7 +2100,7 @@ func (m *LiveManager) handleProgress(line string) {
 		m.broadcast()
 		return
 	}
-	if strings.Contains(line, "Download https://") {
+	if strings.Contains(line, "Download https://") || strings.HasPrefix(strings.TrimSpace(line), "Download ") {
 		m.mu.Lock()
 		if m.progress == nil {
 			m.progress = &LiveProgress{Label: "运行时组件"}

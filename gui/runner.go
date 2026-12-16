@@ -103,12 +103,14 @@ func (r *Runner) Run(id, trigger string, loginOnly bool) error {
 
 	cmd := exec.CommandContext(ctx, deno, args...)
 	cmd.Dir = p.Dir
-	cmd.Env = appendSystemProxyEnv(append(os.Environ(),
+	runEnv := append(os.Environ(),
 		"DENO_DIR="+filepath.Join(r.core.DataDir(), "deno-cache"),
 		"DENO_NO_UPDATE_CHECK=1",
 		"NO_COLOR=1",
 		"CLICOLOR=0",
-	))
+	)
+	runEnv = withDefaultEnv(runEnv, "DENO_TLS_CA_STORE", "mozilla,system")
+	cmd.Env = appendSystemProxyEnv(runEnv)
 	configureChildProcess(cmd)
 
 	stdout, err := cmd.StdoutPipe()
