@@ -16,7 +16,7 @@
 
 import { dirname, join } from "node:path";
 
-export const MODEL_RELEASE_TAG = "video-models-v2";
+export const MODEL_RELEASE_TAG = "video-models-v3";
 export const DEFAULT_MODELS_BASE_URL =
   `https://github.com/spacemeowx2/s3si.ts/releases/download/${MODEL_RELEASE_TAG}`;
 
@@ -35,8 +35,8 @@ export const MODEL_MANIFEST: readonly ModelAsset[] = [
   {
     relPath: "detect/models/context_mnv3s_512.onnx",
     asset: "context_mnv3s_512.onnx",
-    bytes: 6768276,
-    sha256: "764cba737fd453ffe132bd6e9fea9b8b0add4a5201f218eda66aa9404070e8ad",
+    bytes: 7170643,
+    sha256: "198fb372493c58d79c3a24b04084950dacd3c3910412525732ecafb218c8c713",
   },
   {
     relPath: "recognition/models/ch_PP-OCRv5_rec_mobile_infer.onnx",

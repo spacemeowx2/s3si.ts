@@ -129,7 +129,7 @@ deno task --cwd video-analyzer live
 ```
 
 On first run, `live_next/models.ts` automatically downloads the 6 ONNX models
-(~34.4 MB) from the `video-models-v2` GitHub Release with SHA-256 verification
+(~34.8 MB) from the `video-models-v3` GitHub Release with SHA-256 verification
 and caches them locally (gitignored). You can also pre-fetch them explicitly or
 point at a mirror via `S3SI_MODELS_BASE_URL`:
 
@@ -158,11 +158,11 @@ deno run -A video-analyzer/live_next/server.ts \
 See [live_next/README.md](./live_next/README.md) for the event schema, the OCR
 schedule and the checks.
 
-## Models (6 ONNX, ~34.4 MB on Release `video-models-v2`)
+## Models (6 ONNX, ~34.8 MB on Release `video-models-v3`)
 
 | model                               |     size | input               | job                                                      |
 | ----------------------------------- | -------: | ------------------- | -------------------------------------------------------- |
-| `context_mnv3s_512.onnx`            |  6.77 MB | `[N,3,288,512]` RGB | hud / map / finish / result / menu + top-HUD `(dx, dy)`  |
+| `context_mnv3s_512.onnx`            |  7.17 MB | `[N,3,288,512]` RGB | hud / map / finish / result / menu + top-HUD `(dx, dy)`  |
 | `ch_PP-OCRv5_rec_mobile_infer.onnx` | 16.63 MB | `[N,3,48,W]` RGB    | multilingual zh/ja/en OCR (respawn, death, kill feed)    |
 | `timer_digits.onnx` (+`.data`)      |  1.26 MB | `[N,1,32,32]` gray  | battle timer digits                                      |
 | `icon3_v2.onnx`                     |  0.39 MB | `[N,3,50,70]` RGB   | dual-scale 4v4 top-HUD alive / dead / covered classifier |
