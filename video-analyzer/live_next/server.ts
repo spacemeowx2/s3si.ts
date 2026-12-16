@@ -15,9 +15,9 @@ import type { LayoutOffset } from "./layout.ts";
 import {
   defaultOverlayLayout,
   type OverlayLayout,
-  parseOverlayLayout,
   sanitizeOverlayLayout,
 } from "./overlay-layout.ts";
+import { LayoutFileCache } from "./layout_cache.ts";
 import { ensureModels } from "./models.ts";
 import { parseUiLangOption, type UiLangOption } from "./ocr.ts";
 import { ffmpegCommand } from "./camera.ts";
@@ -261,13 +261,10 @@ let overlayLayout: OverlayLayout = defaultOverlayLayout();
 // on-disk copy on the next GET.
 let layoutVolatile = false;
 
+const layoutCache = layoutFile ? new LayoutFileCache(layoutFile) : null;
+
 async function readLayoutFile(): Promise<OverlayLayout | null> {
-  if (!layoutFile) return null;
-  try {
-    return parseOverlayLayout(await Deno.readTextFile(layoutFile));
-  } catch {
-    return null;
-  }
+  return layoutCache ? await layoutCache.read() : null;
 }
 
 async function writeLayoutFile(layout: OverlayLayout): Promise<boolean> {
@@ -281,6 +278,7 @@ async function writeLayoutFile(layout: OverlayLayout): Promise<boolean> {
     } finally {
       await Deno.remove(tmp).catch(() => undefined);
     }
+    await layoutCache?.refresh(layout);
     return true;
   } catch (error) {
     console.error(`layout write failed: ${error}`);

@@ -129,8 +129,10 @@ export type PipelineOptions = CameraOptions & {
   assist?: boolean;
   /**
    * Run assist YOLO inside a background Deno Worker so ONNX inference never
-   * blocks live frame ingestion.  Defaults to live capture (`!file`); file mode
-   * stays synchronous for 100% deterministic offline evaluation and replay.
+   * blocks live frame ingestion or interactive realtime file replay.  Defaults
+   * to `!file || realtime === true`; offline file evaluation (`--no-realtime`,
+   * `eval_lomo.ts`, `run_file.ts`) stays synchronous for 100% deterministic
+   * replay.
    */
   assistAsync?: boolean;
   /**
@@ -174,6 +176,22 @@ export type PipelineOptions = CameraOptions & {
     },
   ) => void;
 };
+
+/**
+ * Decides whether assist YOLO runs in a background Deno Worker or synchronously
+ * on the main thread.
+ *
+ * Live capture (`!file`) and interactive realtime file replay (`file` with
+ * `realtime === true`) default to worker mode so synchronous ONNX inference
+ * never blocks Deno's event loop (`/media` streaming, WebSocket broadcasts).
+ * Offline file evaluation (`eval_lomo.ts`, `run_file.ts`, `--no-realtime`)
+ * stays synchronous for deterministic results.
+ */
+export function resolveAssistAsync(
+  opts: Pick<PipelineOptions, "assistAsync" | "file" | "realtime">,
+): boolean {
+  return opts.assistAsync ?? (!opts.file || opts.realtime === true);
+}
 
 /** Enemy slots are indices 4..7 of the eight-slot top-HUD ledger. */
 function enemySlotsOf(slots: readonly string[]): boolean[] {
@@ -595,7 +613,7 @@ export class LivePipeline {
   static async create(opts: PipelineOptions): Promise<LivePipeline> {
     const log = opts.log ?? (() => undefined);
     const assistEnabled = opts.assist !== false;
-    const assistAsync = opts.assistAsync ?? !opts.file;
+    const assistAsync = resolveAssistAsync(opts);
     const assistModelPath = opts.assistModel ??
       defaultAssistModelPath(opts.models);
     const loadAssist = async (): Promise<

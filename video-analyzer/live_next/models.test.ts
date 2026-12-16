@@ -1,6 +1,24 @@
-import { assertEquals } from "../../dev_deps.ts";
+import { assert, assertEquals, fail } from "../../dev_deps.ts";
 import { join } from "node:path";
-import { ensureModels, MODEL_MANIFEST, type ModelAsset } from "./models.ts";
+import {
+  ensureModels,
+  MODEL_MANIFEST,
+  type ModelAsset,
+  renameWithRetry,
+} from "./models.ts";
+
+async function expectRejects(
+  fn: () => Promise<unknown>,
+  check: (error: unknown) => void,
+): Promise<void> {
+  try {
+    await fn();
+  } catch (error) {
+    check(error);
+    return;
+  }
+  fail("expected promise to reject");
+}
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const copy = new Uint8Array(bytes.byteLength);
@@ -210,6 +228,257 @@ Deno.test("ensureModels repairs a same-size corrupted cache", async () => {
     assertEquals(await Deno.readFile(dest), payload);
   } finally {
     await server.shutdown();
+    await Deno.remove(tmpDir, { recursive: true });
+  }
+});
+
+Deno.test("ensureModels retries transient network errors and HTTP 503 with exponential backoff", async () => {
+  const payload = new TextEncoder().encode("resilient-model-bytes");
+  const digest = await sha256Hex(payload);
+  const manifest: ModelAsset[] = [
+    {
+      relPath: "models_b4/retry.onnx",
+      asset: "retry.onnx",
+      bytes: payload.byteLength,
+      sha256: digest,
+    },
+  ];
+  let attempts = 0;
+  const sleeps: number[] = [];
+  const fakeFetch: typeof fetch = () => {
+    attempts++;
+    if (attempts === 1) {
+      return Promise.reject(new TypeError("connection reset by peer"));
+    }
+    if (attempts === 2) {
+      return Promise.resolve(
+        new Response("service unavailable", { status: 503 }),
+      );
+    }
+    return Promise.resolve(new Response(payload));
+  };
+
+  const tmpDir = await Deno.makeTempDir();
+  try {
+    const downloaded = await ensureModels({
+      rootDir: tmpDir,
+      baseUrl: "http://127.0.0.1:1",
+      manifest,
+      fetch: fakeFetch,
+      retryBaseDelayMs: 1000,
+      sleep: (ms) => {
+        sleeps.push(ms);
+        return Promise.resolve();
+      },
+      log: () => undefined,
+    });
+    assertEquals(downloaded, ["models_b4/retry.onnx"]);
+    assertEquals(attempts, 3);
+    assertEquals(sleeps, [1000, 2000]);
+    assertEquals(
+      await Deno.readFile(join(tmpDir, "models_b4/retry.onnx")),
+      payload,
+    );
+  } finally {
+    await Deno.remove(tmpDir, { recursive: true });
+  }
+});
+
+Deno.test("ensureModels retries HTTP 429 and aborts/retries stalled body reads", async () => {
+  const payload = new TextEncoder().encode("recovered-after-stall");
+  const digest = await sha256Hex(payload);
+  const manifest: ModelAsset[] = [
+    {
+      relPath: "models_b4/stall.onnx",
+      asset: "stall.onnx",
+      bytes: payload.byteLength,
+      sha256: digest,
+    },
+  ];
+  let attempts = 0;
+  const fakeFetch: typeof fetch = () => {
+    attempts++;
+    if (attempts === 1) {
+      return Promise.resolve(new Response("rate limited", { status: 429 }));
+    }
+    if (attempts === 2) {
+      // Emit partial bytes then stall forever until idle timeout aborts.
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(payload.subarray(0, 5));
+        },
+      });
+      return Promise.resolve(new Response(stream));
+    }
+    return Promise.resolve(new Response(payload));
+  };
+
+  const tmpDir = await Deno.makeTempDir();
+  try {
+    const downloaded = await ensureModels({
+      rootDir: tmpDir,
+      baseUrl: "http://127.0.0.1:1",
+      manifest,
+      fetch: fakeFetch,
+      idleTimeoutMs: 30,
+      retryBaseDelayMs: 0,
+      sleep: () => Promise.resolve(),
+      log: () => undefined,
+    });
+    assertEquals(downloaded, ["models_b4/stall.onnx"]);
+    assertEquals(attempts, 3);
+    assertEquals(
+      await Deno.readFile(join(tmpDir, "models_b4/stall.onnx")),
+      payload,
+    );
+  } finally {
+    await Deno.remove(tmpDir, { recursive: true });
+  }
+});
+
+Deno.test("ensureModels does not retry permanent HTTP 404 errors", async () => {
+  const payload = new TextEncoder().encode("missing-asset");
+  const manifest: ModelAsset[] = [
+    {
+      relPath: "models_b4/missing.onnx",
+      asset: "missing.onnx",
+      bytes: payload.byteLength,
+      sha256: await sha256Hex(payload),
+    },
+  ];
+  let attempts = 0;
+  const tmpDir = await Deno.makeTempDir();
+  try {
+    await expectRejects(
+      () =>
+        ensureModels({
+          rootDir: tmpDir,
+          baseUrl: "http://127.0.0.1:1",
+          manifest,
+          fetch: () => {
+            attempts++;
+            return Promise.resolve(new Response("not found", { status: 404 }));
+          },
+          retryBaseDelayMs: 0,
+          sleep: () => Promise.resolve(),
+          log: () => undefined,
+        }),
+      (error) => {
+        assert(error instanceof Error);
+        assert(error.message.includes("HTTP 404"));
+      },
+    );
+    assertEquals(attempts, 1);
+  } finally {
+    await Deno.remove(tmpDir, { recursive: true });
+  }
+});
+
+Deno.test("renameWithRetry retries PermissionDenied/EBUSY with 20-200ms backoff and succeeds", async () => {
+  let calls = 0;
+  const sleeps: number[] = [];
+  await renameWithRetry("a.part", "a.onnx", {
+    rename: () => {
+      calls++;
+      if (calls === 1) {
+        return Promise.reject(
+          new Deno.errors.PermissionDenied("Access is denied"),
+        );
+      }
+      if (calls === 2) {
+        const err = new Error("file busy") as Error & { code?: string };
+        err.code = "EBUSY";
+        return Promise.reject(err);
+      }
+      if (calls === 3) {
+        const err = new Error("access denied") as Error & { code?: string };
+        err.code = "EACCES";
+        return Promise.reject(err);
+      }
+      return Promise.resolve();
+    },
+    sleep: (ms) => {
+      sleeps.push(ms);
+      return Promise.resolve();
+    },
+  });
+  assertEquals(calls, 4);
+  assertEquals(sleeps, [20, 40, 80]);
+});
+
+Deno.test("renameWithRetry exhausts 5 attempts on persistent PermissionDenied and stops immediately on NotFound", async () => {
+  let permCalls = 0;
+  const sleeps: number[] = [];
+  await expectRejects(
+    () =>
+      renameWithRetry("a.part", "a.onnx", {
+        rename: () => {
+          permCalls++;
+          return Promise.reject(
+            new Deno.errors.PermissionDenied("Access is denied"),
+          );
+        },
+        sleep: (ms) => {
+          sleeps.push(ms);
+          return Promise.resolve();
+        },
+      }),
+    (error) => assert(error instanceof Deno.errors.PermissionDenied),
+  );
+  assertEquals(permCalls, 5);
+  assertEquals(sleeps, [20, 40, 80, 160]);
+
+  let notFoundCalls = 0;
+  await expectRejects(
+    () =>
+      renameWithRetry("missing.part", "a.onnx", {
+        rename: () => {
+          notFoundCalls++;
+          return Promise.reject(new Deno.errors.NotFound("no such file"));
+        },
+        sleep: () => Promise.resolve(),
+      }),
+    (error) => assert(error instanceof Deno.errors.NotFound),
+  );
+  assertEquals(notFoundCalls, 1);
+});
+
+Deno.test("ensureModels survives transient PermissionDenied during atomic rename", async () => {
+  const payload = new TextEncoder().encode("windows-defender-scan-test");
+  const digest = await sha256Hex(payload);
+  const manifest: ModelAsset[] = [
+    {
+      relPath: "models_b4/win.onnx",
+      asset: "win.onnx",
+      bytes: payload.byteLength,
+      sha256: digest,
+    },
+  ];
+  let modelRenameCalls = 0;
+  const tmpDir = await Deno.makeTempDir();
+  try {
+    const dest = join(tmpDir, "models_b4/win.onnx");
+    const downloaded = await ensureModels({
+      rootDir: tmpDir,
+      baseUrl: "http://127.0.0.1:1",
+      manifest,
+      fetch: () => Promise.resolve(new Response(payload)),
+      rename: async (oldPath, newPath) => {
+        if (newPath === dest) {
+          modelRenameCalls++;
+          if (modelRenameCalls < 3) {
+            throw new Deno.errors.PermissionDenied("Access is denied");
+          }
+        }
+        await Deno.rename(oldPath, newPath);
+      },
+      sleep: () => Promise.resolve(),
+      log: () => undefined,
+    });
+    assertEquals(downloaded, ["models_b4/win.onnx"]);
+    assertEquals(modelRenameCalls, 3);
+    assertEquals(await Deno.readFile(dest), payload);
+  } finally {
     await Deno.remove(tmpDir, { recursive: true });
   }
 });
