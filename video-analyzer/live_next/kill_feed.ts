@@ -94,20 +94,11 @@ const EPS = 1e-6;
 /** Once a confident reading exists, prefer the longer stable spelling. */
 const LABEL_CONFIDENCE_FLOOR = 0.85;
 
-/** Maximum distinct ink views remembered per slot (initial + settled/jitter). */
-const MAX_TRACK_FINGERPRINTS = 3;
-/** Slide-in animation settles within the first second of a toast's lifetime. */
-const CARD_SETTLE_WINDOW_SECONDS = 1.0;
-
 type Label = { raw: string; confidence: number; hits: number };
 type Kind = "unknown" | "kill" | "other";
 type Track = {
   y: number;
   fingerprint: CardFingerprint;
-  /** Non-destructive view set for this physical capsule (initial + settled
-   * young-phase views), so slide-in settling and brief vertical jitter never
-   * overwrite the capsule's true appearance. */
-  fingerprints: CardFingerprint[];
   firstT: number;
   lastT: number;
   seen: number;
@@ -177,28 +168,6 @@ function bestLabel(labels: Map<string, Label>): Label | null {
   return best;
 }
 
-function isConfirmed(track: Track): boolean {
-  return track.seen >= CARD_MIN_FRAMES || track.event !== null;
-}
-
-function trackSimilarity(card: PhysicalCard, track: Track): number {
-  let best = cardSimilarity(card.fingerprint, track.fingerprint);
-  for (const fp of track.fingerprints) {
-    if (fp === track.fingerprint) continue;
-    const sim = cardSimilarity(card.fingerprint, fp);
-    if (sim > best) best = sim;
-  }
-  return best;
-}
-
-function rememberFingerprint(track: Track, fp: CardFingerprint): void {
-  if (track.fingerprints.length >= MAX_TRACK_FINGERPRINTS) return;
-  for (const existing of track.fingerprints) {
-    if (cardSimilarity(fp, existing) >= CARD_CAPSULE_SIMILARITY) return;
-  }
-  track.fingerprints.push(fp);
-}
-
 /** Collapse duplicate OCR rows for the same physical slot. */
 function dedupeRows(rows: FeedObservation[]): FeedObservation[] {
   const out: FeedObservation[] = [];
@@ -250,69 +219,35 @@ export class KillFeedCounter {
   ): KillInfo[] {
     if (!observed) {
       // HUD/feed can be temporarily unobservable (death cam, menu blip).  That
-      // time is not evidence of card disappearance; pause absence aging only
-      // for confirmed tracks that were still active right before the gap.
-      for (const track of this.#tracks) {
-        if (
-          isConfirmed(track) &&
-          t - track.lastT <= CARD_RELEASE_SECONDS + EPS
-        ) {
-          track.lastT = t;
-        }
-      }
+      // time is not evidence of card disappearance; pause absence aging.
+      for (const track of this.#tracks) track.lastT = t;
       return [];
     }
-    this.#prune(t);
     const decoded = dedupeRows(rows);
     if (cards.length === 0 && decoded.length > 0) {
-      // The capsule detector missed a frame but OCR still sees a row: pause
-      // absence aging only for recently active tracks near a decoded OCR row
-      // so newly-seen cards (seen=1, e.g. M6 1378 popo) stay continuous while
-      // stale zombies (>0.75 s old) are never resurrected.
-      for (const track of this.#tracks) {
-        if (t - track.lastT > CARD_RELEASE_SECONDS + EPS) continue;
-        if (
-          decoded.some((row) =>
-            row.y !== undefined &&
-            Math.abs(track.y - row.y) <= CARD_SLOT_TOLERANCE
-          )
-        ) {
-          track.lastT = t;
-        }
-      }
+      // The capsule detector missed a frame but OCR still sees a row: the card
+      // is present, so pause absence aging and keep enriching the track.
+      for (const track of this.#tracks) track.lastT = t;
       this.#applyRows(decoded, t);
       return this.#emitReady(sessionId);
     }
-    const { assigned, splits, held, heldTracks, converged } = this.#assign(
-      cards,
-      t,
-    );
+    this.#prune(t);
+    const { assigned, splits, held } = this.#assign(cards, t);
     const byTrack = new Map<number, number>();
     for (const [card, track] of assigned) byTrack.set(track, card);
     for (let j = 0; j < this.#tracks.length; j++) {
       const cardIndex = byTrack.get(j);
-      if (cardIndex === undefined) {
-        if (heldTracks.has(j)) this.#tracks[j].lastT = t;
-        continue;
-      }
+      if (cardIndex === undefined) continue;
       const card = cards[cardIndex];
       const track = this.#tracks[j];
       const delta = card.y - track.y;
       track.lastT = t;
       // Same-slot jitter is smoothed; a real queue shift snaps to the new row.
-      const shifted = Math.abs(delta) > CARD_SLOT_TOLERANCE;
-      track.y = shifted
-        ? card.y
-        : track.y + Math.max(-CARD_Y_STEP, Math.min(CARD_Y_STEP, delta));
-      const sim = trackSimilarity(card, track);
-      if (shifted) {
-        track.fingerprint = card.fingerprint;
-        track.fingerprints = [card.fingerprint];
-      } else if (converged.has(j)) {
-        // Record the settled/jittered view without discarding earlier views so
-        // a brief box shift (e.g. en1 283.2) can never erase the settled ink.
-        rememberFingerprint(track, card.fingerprint);
-      } else if (sim >= CARD_SIMILARITY_MIN) {
+      track.y = Math.abs(delta) <= CARD_SLOT_TOLERANCE
+        ? track.y + Math.max(-CARD_Y_STEP, Math.min(CARD_Y_STEP, delta))
+        : card.y;
+      const sim = cardSimilarity(card.fingerprint, track.fingerprint);
+      if (sim >= CARD_SIMILARITY_MIN || Math.abs(delta) > CARD_SLOT_TOLERANCE) {
         track.fingerprint = card.fingerprint;
       }
       track.pending = null;
@@ -328,7 +263,6 @@ export class KillFeedCounter {
       const topY = track.y - FEED_CARD_PITCH;
       const topTaken = this.#tracks.some((other, k) =>
         k !== index &&
-        isConfirmed(other) &&
         Math.abs(other.y - topY) <= CARD_SLOT_TOLERANCE &&
         t - other.lastT <= CARD_RELEASE_SECONDS + EPS
       );
@@ -339,7 +273,6 @@ export class KillFeedCounter {
       this.#tracks.push({
         y: cards[i].y,
         fingerprint: cards[i].fingerprint,
-        fingerprints: [cards[i].fingerprint],
         firstT: t,
         lastT: t,
         seen: 1,
@@ -400,13 +333,7 @@ export class KillFeedCounter {
   #assign(
     cards: PhysicalCard[],
     t: number,
-  ): {
-    assigned: Map<number, number>;
-    splits: Set<number>;
-    held: Set<number>;
-    heldTracks: Set<number>;
-    converged: Set<number>;
-  } {
+  ): { assigned: Map<number, number>; splits: Set<number>; held: Set<number> } {
     type Candidate = { card: number; track: number; score: number; dy: number };
     const candidates: Candidate[] = [];
     for (let i = 0; i < cards.length; i++) {
@@ -414,17 +341,13 @@ export class KillFeedCounter {
         const card = cards[i];
         const track = this.#tracks[j];
         const dy = Math.abs(card.y - track.y);
-        const sim = trackSimilarity(card, track);
+        const sim = cardSimilarity(card.fingerprint, track.fingerprint);
         const gap = t - track.lastT;
         const topY = track.y - FEED_CARD_PITCH;
-        const trackConfirmed = isConfirmed(track);
         const topTaken = this.#tracks.some((other, k) =>
           k !== j &&
           Math.abs(other.y - topY) <= CARD_SLOT_TOLERANCE &&
-          t - other.lastT <= CARD_SLOT_CONTINUITY_SECONDS + EPS &&
-          (isConfirmed(other) ||
-            (!trackConfirmed &&
-              trackSimilarity(card, other) >= CARD_CAPSULE_SIMILARITY))
+          t - other.lastT <= CARD_SLOT_CONTINUITY_SECONDS + EPS
         );
         // The same capsule was pushed one row up by a newer kill.
         if (
@@ -444,9 +367,7 @@ export class KillFeedCounter {
             gap <= CARD_REACQUIRE_SECONDS + EPS &&
             t - track.firstT <= CARD_MAX_LIFETIME_SECONDS + EPS
           ) {
-            // The capsule stayed alive but the detector lost it (death cam or
-            // brief occlusion).  Strong ink similarity proves it is the same
-            // physical card even if it was seen only once before the gap.
+            // The capsule stayed alive but the detector lost it (death cam).
             candidates.push({ card: i, track: j, score: 2 + sim, dy });
           }
         }
@@ -472,13 +393,10 @@ export class KillFeedCounter {
     // is held and creates no track.
     const splits = new Set<number>();
     const held = new Set<number>();
-    const heldTracks = new Set<number>();
-    const converged = new Set<number>();
     for (let i = 0; i < cards.length; i++) {
       if (usedCards.has(i)) continue;
       const card = cards[i];
       let best = -1;
-      let bestConfirmed = false;
       let bestDy = Infinity;
       for (let j = 0; j < this.#tracks.length; j++) {
         if (usedTracks.has(j)) continue;
@@ -487,48 +405,18 @@ export class KillFeedCounter {
         // card after a real gap is a new capsule on its own.
         if (t - track.lastT > CARD_SLOT_CONTINUITY_SECONDS + EPS) continue;
         const dy = Math.abs(card.y - track.y);
-        if (dy > CARD_SLOT_TOLERANCE) continue;
-        const confirmed = isConfirmed(track);
-        if (
-          best < 0 ||
-          (confirmed && !bestConfirmed) ||
-          (confirmed === bestConfirmed && dy < bestDy)
-        ) {
-          best = j;
-          bestConfirmed = confirmed;
-          bestDy = dy;
-        }
+        if (dy > CARD_SLOT_TOLERANCE || dy >= bestDy) continue;
+        best = j;
+        bestDy = dy;
       }
       if (best < 0) continue;
       const track = this.#tracks[best];
-      usedTracks.add(best);
       // The old toast is still inside its lifetime: a new kill would shift it
-      // up, so a different patch here is slide-in settling or detector jitter.
-      // Never split a young capsule; refresh recency while held, and during the
-      // initial slide-in settle window (<= 1.0 s), once two frames agree on the
-      // settled patch, append that view to `fingerprints` (without discarding
-      // earlier views) so slide-in settling neither times out at 0.75 s nor
-      // false-splits at 3.5 s, while late jitter (> 1.0 s) cannot corrupt the
-      // track or pre-arm `pending`.
+      // up, so a different patch here is jitter.  Never split a young capsule.
       if (t - track.firstT < CARD_REPLACE_MIN_AGE_SECONDS) {
-        if (t - track.firstT <= CARD_SETTLE_WINDOW_SECONDS + EPS) {
-          if (
-            track.pending &&
-            cardSimilarity(card.fingerprint, track.pending) >=
-              CARD_CAPSULE_SIMILARITY
-          ) {
-            assigned.set(i, best);
-            converged.add(best);
-            continue;
-          }
-          track.pending = card.fingerprint;
-        }
         held.add(i);
-        heldTracks.add(best);
         continue;
       }
-      // An unconfirmed singleton track can never trigger an in-place split.
-      if (!isConfirmed(track)) continue;
       // The ink changed.  A second frame with the same new ink confirms that
       // this is a replacement capsule, not a garbled read of the old one.
       if (
@@ -541,32 +429,28 @@ export class KillFeedCounter {
       }
       track.pending = card.fingerprint;
       held.add(i);
-      heldTracks.add(best);
     }
-    return { assigned, splits, held, heldTracks, converged };
+    return { assigned, splits, held };
   }
 
   #nearest(y: number | undefined, t: number): Track | null {
     if (y === undefined) return null;
     let best: Track | null = null;
     let bestCurrent = false;
-    let bestConfirmed = false;
     let bestDy = Infinity;
     for (const track of this.#tracks) {
       if (t - track.lastT > CARD_REACQUIRE_SECONDS + EPS) continue;
       const dy = Math.abs(track.y - y);
       if (dy > CARD_SLOT_TOLERANCE) continue;
       const current = track.lastT === t;
-      const confirmed = isConfirmed(track);
-      if (
-        !best ||
-        (current && !bestCurrent) ||
-        (current === bestCurrent && confirmed && !bestConfirmed) ||
-        (current === bestCurrent && confirmed === bestConfirmed && dy < bestDy)
-      ) {
+      if (current && !bestCurrent) {
         best = track;
-        bestCurrent = current;
-        bestConfirmed = confirmed;
+        bestCurrent = true;
+        bestDy = dy;
+        continue;
+      }
+      if (current === bestCurrent && dy < bestDy) {
+        best = track;
         bestDy = dy;
       }
     }
@@ -632,11 +516,10 @@ export class KillFeedCounter {
   }
 
   #prune(t: number): void {
-    // A physical track is released only by a real disappearance.  Keeping
-    // CARD_REACQUIRE_SECONDS lets a capsule seen once before a brief occlusion
-    // re-acquire when the same ink returns (e.g. jp3 48.8 -> 51.1), while
-    // unconfirmed singletons are separately barred from blocking topTaken,
-    // triggering in-place splits, or being kept alive by rows-only frames.
+    // A physical track is released only by a real disappearance.  A toast that
+    // stays on screen longer than the nominal lifetime must not be deleted and
+    // re-created (that re-counts the same capsule), so there is no firstT cap
+    // here; the re-acquire window keeps a briefly hidden capsule alive.
     this.#tracks = this.#tracks.filter((track) =>
       t - track.lastT <= CARD_REACQUIRE_SECONDS + EPS
     );
