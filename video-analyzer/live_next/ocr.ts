@@ -787,6 +787,10 @@ export const RESPAWN_CANDIDATES = Array.from(
   { length: 31 },
   (_, value) => `离复活还剩${String(value).padStart(2, "0")}秒`,
 );
+export const RESPAWN_CANDIDATES_JA = Array.from(
+  { length: 31 },
+  (_, value) => `復活まであと${String(value).padStart(2, "0")}秒`,
+);
 
 /**
  * Left edge of one kill-feed text row.
@@ -905,11 +909,28 @@ export function parseTimer(text: string, confidence: number): TimerReading {
 }
 
 export function parseRespawn(text: string, confidence: number): RespawnReading {
+  // Match English before `normalizeDigits`, since `DIGIT_MAP` maps `g` -> `9`.
+  const enMatch = text.normalize("NFKC").match(
+    /respawn(?:ing)?\s*in\s*([0-9OoIl|!SBZGqD]{1,2})\b/i,
+  );
+  if (enMatch) {
+    const digits = normalizeDigits(enMatch[1]);
+    if (/^\d{1,2}$/.test(digits)) {
+      const seconds = Number(digits);
+      if (seconds <= 30) {
+        return { seconds, text, confidence, rejected: false };
+      }
+    }
+  }
   const compact = normalizeDigits(text).replace(/\s+/g, "");
   if (!compact.includes("秒")) {
     return { seconds: null, text, confidence, rejected: true };
   }
-  const match = compact.match(/复活.*?剩.*?(\d{1,2})\s*秒|剩.*?(\d{1,2})\s*秒/);
+  // Simplified/Traditional Chinese (`离复活还剩03秒` / `距離復活還剩03秒`) and
+  // Japanese (`復活まであと03秒`, tolerating OCR dropping `で` or reading `て`).
+  const match = compact.match(
+    /(?:复活|復活).*?(?:剩|あと|まで|まて).*?(\d{1,2})\s*秒|(?:剩|まであと)\s*(\d{1,2})\s*秒/,
+  );
   if (!match) return { seconds: null, text, confidence, rejected: true };
   const seconds = Number(match[1] ?? match[2]);
   if (seconds > 30) return { seconds: null, text, confidence, rejected: true };
@@ -981,18 +1002,20 @@ export function isPersonalDeath(text: string, lang: UiLang): boolean {
 }
 
 /**
- * A feed row that can carry a live kill/assist or a Japanese personal-death
- * evidence row.  Teammate death rows and non-ja death rows must not open a
- * death episode; English deaths are parsed in the centre DEATH box.
+ * A feed row that can carry a live kill/assist event.
+ *
+ * Personal deaths in Splatoon 3 are drawn in the centre `DEATH` box and the
+ * bottom-right `RESPAWN` countdown across every language (zh-Hans, zh-Hant,
+ * ja, en).  A bare `やられた!` seen inside the bottom `KILLFEED` crop is a
+ * teammate's 3D world-space "Ouch!" callout drifting through the lower camera
+ * view and must never open a death episode.
  */
 export function isCountedFeedRow(
   rowMarker: string | null | undefined,
-  text: string,
-  lang: UiLang,
+  _text: string,
+  _lang: UiLang,
 ): boolean {
-  if (rowMarker === "kill" || rowMarker === "assist") return true;
-  return lang === "ja" && rowMarker === "death" &&
-    isPersonalDeath(text, lang);
+  return rowMarker === "kill" || rowMarker === "assist";
 }
 
 /**
@@ -1098,25 +1121,38 @@ function parseDeathJapanese(
   if (!compact) {
     return { kind: null, value: null, text, confidence, rejected: true };
   }
-  const match = compact.match(/(.+?)にやられた/);
-  if (match) {
-    return {
-      kind: "player",
-      value: cleanVictim(match[1]),
-      text,
-      confidence,
-      rejected: false,
-    };
+  // Splatoon 3 Japanese death cards draw `<weapon> で` above `やられた!`
+  // (or `<name> に やられた!` in classic phrasing).  OCR occasionally drops
+  // the `で` particle (`ホットブラスターカスタム やられた!`) or misreads it
+  // as `て`, while a teammate's 3D world-space "Ouch!" callout drifting
+  // across the centre of the screen reads bare `やられた!` (or 1-char noise
+  // like `上 やられた!` / `× やられた!`).  Require a real cause/weapon prefix
+  // before the verb so teammate callouts never fabricate deaths.
+  const particleMatch = compact.match(/(.+?)[にで]やられた/);
+  if (particleMatch) {
+    const cause = cleanVictim(particleMatch[1]);
+    if (cause && [...cause].length >= 2) {
+      return {
+        kind: "player",
+        value: cause,
+        text,
+        confidence,
+        rejected: false,
+      };
+    }
   }
-  if (/やられた|やられました|倒された/.test(compact)) {
-    // `やられた!` is still a personal death, just without a killer name.
-    return {
-      kind: "player",
-      value: null,
-      text,
-      confidence,
-      rejected: false,
-    };
+  const verbMatch = compact.match(/(.+?)(?:やられた|やられました|倒された)/);
+  if (verbMatch) {
+    const prefix = cleanVictim(verbMatch[1]);
+    if (prefix && [...prefix].length >= 2) {
+      return {
+        kind: "player",
+        value: null,
+        text,
+        confidence,
+        rejected: false,
+      };
+    }
   }
   return { kind: "unknown", value: compact, text, confidence, rejected: false };
 }
@@ -1408,26 +1444,35 @@ export class SplatoonOCR {
       const direct = parseRespawn(rec.text, rec.confidence);
       if (!best || rec.confidence > best.confidence) best = direct;
       const normalized = normalizeDigits(rec.text).replace(/\s+/g, "");
-      if (
-        normalized.includes("秒") && normalized.includes("复活") &&
-        decoded.probs
-      ) {
-        // The countdown phrase is present, so run the grammar-constrained CTC
-        // decoder: the open-vocabulary head can read the digit as a letter even
-        // when it sees the rest of the phrase.  Reuse the probabilities from
-        // the read above instead of running the same crop through ONNX twice.
-        const ranked = this.#rec.scoreTextsFromProbs(
-          decoded.probs,
-          RESPAWN_CANDIDATES,
-        );
-        const top = ranked[0];
-        if (top && Number.isFinite(top[1])) {
-          return {
-            seconds: Number(top[0].slice(5, 7)),
-            text: top[0],
-            confidence: 0.95,
-            rejected: false,
-          };
+      if (normalized.includes("秒") && decoded.probs) {
+        const candidates = normalized.includes("复活")
+          ? RESPAWN_CANDIDATES
+          : normalized.includes("復活") &&
+              (normalized.includes("あと") || normalized.includes("ま"))
+          ? RESPAWN_CANDIDATES_JA
+          : null;
+        if (candidates) {
+          // The countdown phrase is present, so run the grammar-constrained CTC
+          // decoder: the open-vocabulary head can read the digit as a letter
+          // even when it sees the rest of the phrase.  Reuse the probabilities
+          // from the read above instead of running the same crop through ONNX
+          // twice.
+          const ranked = this.#rec.scoreTextsFromProbs(
+            decoded.probs,
+            candidates,
+          );
+          const top = ranked[0];
+          const digits = top && Number.isFinite(top[1])
+            ? top[0].match(/(\d{2})秒/)
+            : null;
+          if (top && digits) {
+            return {
+              seconds: Number(digits[1]),
+              text: top[0],
+              confidence: 0.95,
+              rejected: false,
+            };
+          }
         }
       }
       if (!direct.rejected) return direct;
