@@ -102,8 +102,10 @@ func (a *AppUI) liveKind() string {
 	if st := a.liveStatus.Get(); st != nil && st.Running && st.SourceKind != "" {
 		return st.SourceKind
 	}
-	if s := a.liveSettings.Get(); s != nil && s.SourceKind != "" {
-		return s.SourceKind
+	// While idle the visible live tab owns the mode. A persisted SourceKind
+	// from the last session must not make 直播面板 behave like 录像回放.
+	if a.liveTab.Get() == liveTabReplay {
+		return "file"
 	}
 	return "live"
 }
@@ -408,14 +410,22 @@ func (a *AppUI) liveStartButton() ui.Element {
 				return true
 			}
 			info := a.liveInfo.Get()
-			if a.liveKind() == "live" && info != nil && !info.Supported {
+			if info != nil && !info.Supported {
 				return true
 			}
-			return a.liveKind() == "live" && a.liveNeedsSetup()
+			return a.liveNeedsSetup()
 		}).Tooltip(func() string {
 		info := a.liveInfo.Get()
-		if a.liveKind() == "live" && info != nil && !info.Supported {
+		if info != nil && !info.Supported {
 			return T(a.lang, "live.config.unsupported", nil)
+		}
+		if missing := a.envMissing(); len(missing) > 0 {
+			return T(a.lang, "live.guide.envMissing", map[string]any{
+				"items": strings.Join(missing, T(a.lang, "live.guide.listSeparator", nil)),
+			})
+		}
+		if strings.TrimSpace(a.liveSourceValue()) == "" {
+			return T(a.lang, "live.start.tooltipSource", nil)
 		}
 		return ""
 	}).OnClick(a.startLive).Children(func() {
@@ -978,7 +988,7 @@ func (a *AppUI) liveStoppedCard() {
 			ui.Icon(iconBroadcast).Style(icon18, s.TextColor(dimText()), s.NoShrink(true))
 			ui.Text(func() string { return a.liveURL() }).Style(
 				styleMono, s.Grow(1), s.NoWrap(true), s.Ellipsis("…"), s.TextColor(s.Palette.TextMuted),
-			).Tooltip(a.liveURL())
+			).Tooltip(func() string { return a.liveURL() })
 			ui.Button("").Label(T(a.lang, "live.ready.copy", nil)).Style(styleToolbarButton).OnClick(a.copyLiveURL).Children(func() {
 				ui.Icon(iconCopy).Style(icon15)
 				ui.Text(T(a.lang, "live.ready.copy", nil))
@@ -1927,8 +1937,56 @@ func (a *AppUI) liveFileGuide() {
 func (a *AppUI) liveReplayTab() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 		ui.Column().Style(s.Padding(20, 28, 32, 28), s.Gap(16)).Children(func() {
+			a.liveReplayEnvNotice()
 			a.liveReplayFormCard()
 			a.replayCard()
+		})
+	})
+}
+
+func (a *AppUI) liveReplayEnvNotice() {
+	ui.DynamicOn(func() string {
+		if a.liveRunning() {
+			return ""
+		}
+		return strings.Join(a.envMissing(), "|")
+	}, func(key string) {
+		if key == "" {
+			return
+		}
+		missing := ui.Untrack(func() []string { return a.envMissing() })
+		ui.Row().Style(
+			styleCardStyle,
+			s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(12), s.Wrap(true),
+			s.Background(s.LightDark(s.Hex("#fff7e6"), s.Hex("#261f0d"))),
+			s.BorderColor(s.LightDark(s.Hex("#f0d9a8"), s.Hex("#4a3b17"))),
+		).Children(func() {
+			ui.Icon(iconAlert).Style(icon18, s.TextColor(s.Palette.Warning), s.NoShrink(true))
+			ui.Column().Style(s.Gap(4), s.Grow(1), s.Basis(260)).Children(func() {
+				ui.Text(T(a.lang, "live.replay.envMissingTitle", nil)).Style(styleBold)
+				ui.Text(T(a.lang, "live.guide.envMissing", map[string]any{
+					"items": strings.Join(missing, T(a.lang, "live.guide.listSeparator", nil)),
+				})).Style(styleSmallMuted, s.Wrap(true))
+			})
+			ui.Button("").Label(T(a.lang, "live.guide.prepare", nil)).Style(stylePrimaryButton).
+				Disabled(func() bool { return a.liveBusy.Get() != "" || a.liveRunning() }).
+				OnClick(func() {
+					info := a.liveInfo.Peek()
+					if info != nil && info.FFmpegPath == "" && info.FFmpegDownloadable {
+						a.downloadFFmpeg(false)
+						return
+					}
+					a.prepareLive(false)
+				}).Children(func() {
+				ui.Dynamic(func() {
+					if a.liveBusy.Get() == "ffmpeg" || a.liveBusy.Get() == "prepare" {
+						spinner(14)
+					} else {
+						ui.Icon(iconDownload).Style(icon15)
+					}
+				})
+				ui.Text(T(a.lang, "live.guide.prepare", nil))
+			})
 		})
 	})
 }
@@ -2017,7 +2075,14 @@ func (a *AppUI) liveReplayFormCard() {
 				appPrimary("").Label(T(a.lang, "live.replay.start", nil)).
 					Disabled(func() bool {
 						return a.liveBusy.Get() != "" || strings.TrimSpace(file.Get()) == ""
-					}).OnClick(a.startLive).Children(func() {
+					}).Tooltip(func() string {
+					if missing := a.envMissing(); len(missing) > 0 {
+						return T(a.lang, "live.guide.envMissing", map[string]any{
+							"items": strings.Join(missing, T(a.lang, "live.guide.listSeparator", nil)),
+						})
+					}
+					return ""
+				}).OnClick(a.startLive).Children(func() {
 					ui.Dynamic(func() {
 						if a.liveBusy.Get() == "start" || a.liveStatusValue().State == livePreparing || a.liveStatusValue().State == liveStarting {
 							spinner(14)
@@ -2189,8 +2254,20 @@ func (a *AppUI) liveLanCard() {
 		}
 		enabled := settings.LanCompanion
 		needsRestart := running && enabled != active
-		selected := a.lanSelectedIP()
-		url := a.lanCompanionURL()
+		selected := settings.LanIP
+		if info := a.liveInfo.Peek(); info != nil {
+			if ip := lanIPFor(info.LanIPs, settings.LanIP); ip != "" {
+				selected = ip
+			}
+		}
+		port := settings.Port
+		if status := a.liveStatus.Peek(); status != nil && status.Port > 0 {
+			port = status.Port
+		}
+		url := ""
+		if settings.LanCompanion {
+			url = companionURL(selected, port, settings.LanToken)
+		}
 		scannable := url != "" && settings.LanToken != ""
 		tone := "idle"
 		if enabled {
@@ -2827,7 +2904,8 @@ func (a *AppUI) metric(label string, value func() string) ui.Element {
 		s.Background(s.Palette.Background), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 	).Children(func() {
 		ui.Text(label).Style(styleTiny)
-		ui.Text(value).Style(s.FontSize(13), s.FontWeight(s.Medium), s.NoWrap(true)).Tooltip(value())
+		ui.Text(value).Style(s.FontSize(13), s.FontWeight(s.Medium), s.NoWrap(true)).
+			Tooltip(func() string { return value() })
 	})
 }
 
@@ -2844,7 +2922,8 @@ func (a *AppUI) checkCard(label string, ok func() bool, value func() string) ui.
 		})
 		ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
 			ui.Text(label).Style(styleTiny)
-			ui.Text(value).Style(s.FontSize(12), s.NoWrap(true)).Tooltip(value())
+			ui.Text(value).Style(s.FontSize(12), s.NoWrap(true)).
+				Tooltip(func() string { return value() })
 		})
 	})
 }
@@ -3141,28 +3220,40 @@ func (a *AppUI) startLive() {
 	if settings == nil {
 		return
 	}
-	if settings.SourceKind == "live" && strings.TrimSpace(settings.Source) == "" {
+	kind := "live"
+	if a.liveTab.Peek() == liveTabReplay {
+		kind = "file"
+	}
+	next := *settings
+	next.SourceKind = kind
+	if kind == "live" && strings.TrimSpace(next.Source) == "" {
 		a.toast("error", T(a.lang, "live.config.sourceRequired", nil), "")
 		return
 	}
-	if settings.SourceKind == "file" && strings.TrimSpace(settings.File) == "" {
+	if kind == "file" && strings.TrimSpace(next.File) == "" {
 		a.toast("error", T(a.lang, "live.config.fileRequired", nil), "")
 		return
 	}
+	// Cancel any pending debounced save and persist the kind immediately
+	// before StartLive reads the manager settings. A 350ms timer must never
+	// race the live process startup with a stale SourceKind.
 	a.saveGen++
+	a.liveSettings.Set(&next)
 	a.liveBusy.Set("start")
 	go func() {
-		saved, err := a.svc.SaveLiveSettings(*settings)
+		saved, err := a.svc.SaveLiveSettings(next)
 		if err == nil {
 			err = a.svc.StartLive()
 		}
 		a.post(func() {
 			a.liveBusy.Set("")
+			if saved.SourceKind != "" {
+				a.liveSettings.Set(&saved)
+			}
 			if err != nil {
 				a.report(err)
 				return
 			}
-			a.liveSettings.Set(&saved)
 			a.refreshLiveInfo()
 		})
 	}()

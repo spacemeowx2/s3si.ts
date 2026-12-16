@@ -1078,13 +1078,21 @@ func sidebarSectionLabel(label string) ui.Element {
 	)
 }
 
+func (a *AppUI) liveNavActive() bool {
+	return a.view.Get() == viewLive
+}
+
+func (a *AppUI) profileRowActive(id string) bool {
+	return a.view.Get() == viewProfiles && a.selected.Get() == id
+}
+
 func (a *AppUI) liveNavEntry() {
 	ui.Row().Style(
 		s.Width(s.Fill), s.Padding(9, 10), s.Radius(12), s.Gap(11),
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Cursor(s.CursorPointer),
 		s.Overflow(s.Clip),
 		s.Dynamic(func() s.Attr {
-			if a.view.Get() == viewLive {
+			if a.liveNavActive() {
 				return s.Of(
 					s.Background(s.Palette.Surface),
 					s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
@@ -1117,12 +1125,11 @@ func (a *AppUI) liveNavEntry() {
 	})
 }
 func (a *AppUI) profileRow(p ProfileView) {
-	status := a.profileStatus(p)
 	ui.Row().Style(
 		s.Width(s.Fill), s.Padding(9, 10), s.Radius(12), s.Gap(11),
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Cursor(s.CursorPointer),
 		s.Dynamic(func() s.Attr {
-			if a.view.Get() == viewProfiles && a.selected.Get() == p.ID {
+			if a.profileRowActive(p.ID) {
 				return s.Of(
 					s.Background(s.Palette.Surface),
 					s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
@@ -1137,7 +1144,7 @@ func (a *AppUI) profileRow(p ProfileView) {
 		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(6)).Children(func() {
 				ui.Text(p.Name).Style(s.FontSize(13.5), s.FontWeight(s.Semibold), s.NoWrap(true), s.Grow(1))
-				statusDot(status.Tone)
+				ui.Dynamic(func() { statusDot(a.profileStatus(p).Tone) })
 			})
 			ui.Text(func() string { return a.profileSubtitle(p) }).Style(
 				s.FontSize(11.5), s.TextColor(dimText()), s.NoWrap(true),

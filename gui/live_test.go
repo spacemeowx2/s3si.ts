@@ -5,6 +5,8 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/egoist/mygo"
 )
 
 func TestLiveServerArgsLive(t *testing.T) {
@@ -686,5 +690,151 @@ func TestSaveLayoutConcurrentSerialized(t *testing.T) {
 		if err := <-errCh; err != nil {
 			t.Fatalf("concurrent SaveLayout failed: %v", err)
 		}
+	}
+}
+
+func writeTestExecutable(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestFileReplayUsesFallbackPortWhenConfiguredPortBusy(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX shell stubs for deno and ffmpeg")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := ln.Addr().(*net.TCPAddr).Port
+	t.Cleanup(func() { _ = ln.Close() })
+
+	dir := t.TempDir()
+	res := t.TempDir()
+	writeTestExecutable(t, filepath.Join(res, "bin", "deno"), "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then\n  echo \"deno 2.9.8\"\n  exit 0\nfi\nexec sleep 30\n")
+	fakeFFmpeg := filepath.Join(dir, "ffmpeg")
+	writeTestExecutable(t, fakeFFmpeg, "#!/bin/sh\necho \"ffmpeg version test\"\n")
+	if err := os.MkdirAll(filepath.Join(res, "live"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(res, "live", "manifest.json"), []byte(`{"version":"test","files":{}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(res, "live", "models.json"), []byte(`[]`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	oldRes, _ := mygo.App.Path(mygo.PathResources)
+	mygo.App.SetPath(mygo.PathResources, res)
+	t.Cleanup(func() {
+		if oldRes != "" {
+			mygo.App.SetPath(mygo.PathResources, oldRes)
+		}
+	})
+
+	clip := filepath.Join(dir, "battle.mkv")
+	if err := os.WriteFile(clip, []byte("fake video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Core{
+		dataDir:  dir,
+		profiles: map[string]*Profile{},
+		logs:     NewLogStore(),
+		stopCh:   make(chan struct{}),
+	}
+	m := NewLiveManager(c)
+	script := filepath.Join(m.runtimeRoot(), "video-analyzer", "live_next", "server.ts")
+	if err := os.MkdirAll(filepath.Dir(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(script, []byte("// test stub\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	settings := defaultLiveSettings()
+	settings.SourceKind = "file"
+	settings.File = clip
+	settings.Port = busy
+	settings.FFmpegPath = fakeFFmpeg
+	if _, err := m.SaveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := m.Start(); err != nil {
+		t.Fatalf("file replay Start failed with busy configured port %d: %v", busy, err)
+	}
+	t.Cleanup(func() { _ = m.Stop() })
+
+	var st LiveStatus
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		st = m.Status()
+		if st.Running && st.Port != 0 && st.Port != busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("file replay did not publish its fallback port: %+v", st)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st.Port == busy {
+		t.Fatalf("file replay reused busy configured port %d", busy)
+	}
+	wantURL := fmt.Sprintf("http://127.0.0.1:%d/player", st.Port)
+	if st.ReplayURL != wantURL {
+		t.Fatalf("ReplayURL = %q, want %q", st.ReplayURL, wantURL)
+	}
+	if got := m.Settings().Port; got != busy {
+		t.Fatalf("saved OBS port mutated to %d, want %d", got, busy)
+	}
+	var disk LiveSettings
+	data, err := os.ReadFile(filepath.Join(dir, "live.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &disk); err != nil {
+		t.Fatal(err)
+	}
+	if disk.Port != busy {
+		t.Fatalf("live.json port mutated to %d, want %d", disk.Port, busy)
+	}
+}
+
+func TestLiveCaptureBusyPortErrorPointsToAdvancedSettings(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := ln.Addr().(*net.TCPAddr).Port
+	t.Cleanup(func() { _ = ln.Close() })
+
+	c := &Core{
+		dataDir:  t.TempDir(),
+		profiles: map[string]*Profile{},
+		logs:     NewLogStore(),
+		stopCh:   make(chan struct{}),
+	}
+	m := NewLiveManager(c)
+	s := defaultLiveSettings()
+	s.SourceKind = "live"
+	s.Source = "OBS Virtual Camera"
+	s.Port = busy
+	err = m.preflightStart(s, false)
+	if err == nil {
+		t.Fatalf("live capture accepted busy port %d", busy)
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, fmt.Sprint(busy)) || !strings.Contains(msg, "高级设置") {
+		t.Fatalf("busy live port error does not explain where to change it: %q", msg)
+	}
+	if got := TB("en", msg); !strings.Contains(got, "Advanced settings") {
+		t.Fatalf("busy live port error is not translated: %q", got)
 	}
 }

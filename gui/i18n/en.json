@@ -561,7 +561,9 @@
   "backend.liveNoFile": "Choose a recording",
   "backend.liveFfmpegMissing": "ffmpeg was not found. Download it on the live page or choose a path manually.",
   "backend.liveFfmpegInvalid": "The configured ffmpeg does not exist: {{path}}",
-  "backend.livePortBusy": "Port {{port}} is in use; choose another port",
+  "backend.livePortBusy": "Port {{port}} is in use; change it in ⋯ → Advanced settings at the top right",
+  "backend.liveNoFreePort": "No free local port is available",
+  "backend.liveNoFreePortDetail": "No free local port is available: {{error}}",
   "backend.liveFileMissing": "The recording does not exist: {{path}}",
   "backend.liveUnsupported": "Live capture is unavailable on this platform; use recording replay instead",
   "backend.liveScriptsMissing": "The installer is missing the live scripts ({{path}}); run npm run bundle:live and rebuild",
@@ -856,5 +858,7 @@
   "nav.sectionLive": "Live Tools",
   "settings.matchData.autoSave": "Changes are saved automatically",
   "update.aboutSection": "About & Updates",
-  "update.generalSection": "General"
+  "update.generalSection": "General",
+  "live.start.tooltipSource": "Choose a capture source first",
+  "live.replay.envMissingTitle": "Environment setup is incomplete"
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"image"
 	"image/png"
 	"math/rand"
@@ -828,5 +829,618 @@ func TestExperienceConsentPersistsAndNeverReprompts(t *testing.T) {
 		if fresh.experienceOpen.Peek() {
 			t.Fatalf("%s consent prompted again", consent)
 		}
+	}
+}
+
+func assertNoSignalWarnings(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	if got := tt.Untracked(); len(got) != 0 {
+		t.Fatalf("mygo: reads a signal outside any binding: %v", got)
+	}
+}
+
+func readyLiveInfo() LiveInfo {
+	return LiveInfo{
+		Platform: "darwin", Supported: true, FFmpegPath: "/usr/local/bin/ffmpeg",
+		FFmpegVersion: "ffmpeg 6.0", DenoPath: "/usr/local/bin/deno",
+		DenoVersion: "deno 2.9.8", ModelsReady: true, ModelsBytes: 24 << 20,
+		ModelsTotal: 24 << 20, RuntimeRoot: "/tmp/runtime", ScriptVersion: "live-1",
+		Port: 8765, PortAvailable: true,
+	}
+}
+
+func TestNativeLiveDashboardHandlesPersistedFileKindWithMissingModels(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	settings := defaultLiveSettings()
+	settings.SourceKind = "file"
+	settings.Source = "OBS Virtual Camera"
+	settings.File = "/tmp/old-session-clip.mkv"
+	c.ui.liveSettings.Set(&settings)
+	info := readyLiveInfo()
+	info.ModelsReady = false
+	info.ModelsBytes = 0
+	c.ui.liveInfo.Set(&info)
+	c.ui.liveStatus.Set(&LiveStatus{State: liveStopped})
+	c.ui.liveTab.Set(liveTabDashboard)
+	c.ui.view.Set(viewLive)
+
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if !tt.HasText("3 步接入向导") {
+		t.Fatalf("dashboard wizard missing: %q", tt.Texts())
+	}
+	if !tt.HasText("还需要准备：识别模型") {
+		t.Fatalf("missing-env pill missing: %q", tt.Texts())
+	}
+	if !tt.HasText("未启动 · 选择画面源后即可开始") {
+		t.Fatalf("dashboard used stale replay subtitle: %q", tt.Texts())
+	}
+	if tt.HasText("未启动 · 选择录像后即可开始") {
+		t.Fatalf("dashboard leaked replay subtitle: %q", tt.Texts())
+	}
+	if tt.HasText("请选择录像文件") {
+		t.Fatalf("dashboard showed replay file-required text: %q", tt.Texts())
+	}
+	btn, ok := tt.AccessByRole(ui.RoleButton, "启动直播")
+	if !ok {
+		t.Fatalf("header start button missing: %q", tt.Texts())
+	}
+	if !btn.Disabled {
+		t.Fatal("启动直播 must be disabled while models are missing")
+	}
+	if !strings.Contains(btn.Description, "还需要准备：识别模型") {
+		t.Fatalf("启动直播 tooltip = %q, want missing-env hint", btn.Description)
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
+func TestNativeLiveTabsClickThroughWithoutStaleModeBleed(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	settings := defaultLiveSettings()
+	settings.SourceKind = "live"
+	settings.Source = "OBS Virtual Camera"
+	settings.File = "/tmp/clip.mkv"
+	settings.Port = 8765
+	c.ui.liveSettings.Set(&settings)
+	info := readyLiveInfo()
+	c.ui.liveInfo.Set(&info)
+	c.ui.liveStatus.Set(&LiveStatus{State: liveStopped})
+	c.ui.liveTab.Set(liveTabDashboard)
+	c.ui.view.Set(viewLive)
+
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if err := tt.Click("对局记录"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ui.liveTab.Peek(); got != liveTabMatches {
+		t.Fatalf("tab = %q, want matches", got)
+	}
+	if !tt.HasText("最近对局") || !tt.HasText("未启动 · 选择画面源后即可开始") {
+		t.Fatalf("matches tab content/header wrong: %q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "启动直播"); !ok {
+		t.Fatalf("start CTA missing on matches tab: %q", tt.Texts())
+	}
+
+	if err := tt.Click("悬浮层布局"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ui.liveTab.Peek(); got != liveTabLayout {
+		t.Fatalf("tab = %q, want layout", got)
+	}
+	if !tt.HasText("自由调整各模块的位置与大小") || !tt.HasText("未启动 · 选择画面源后即可开始") {
+		t.Fatalf("layout tab content/header wrong: %q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "启动直播"); !ok {
+		t.Fatalf("start CTA missing on layout tab: %q", tt.Texts())
+	}
+
+	if err := tt.Click("录像回放"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ui.liveTab.Peek(); got != liveTabReplay {
+		t.Fatalf("tab = %q, want replay", got)
+	}
+	if !tt.HasText("开始分析并播放") || !tt.HasText("未启动 · 选择录像后即可开始") {
+		t.Fatalf("replay tab content/header wrong: %q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "启动直播"); ok || tt.HasText("启动直播") {
+		t.Fatalf("replay tab must hide header start CTA: %q", tt.Texts())
+	}
+
+	if err := tt.Click("直播面板"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ui.liveTab.Peek(); got != liveTabDashboard {
+		t.Fatalf("tab = %q, want dashboard", got)
+	}
+	if !tt.HasText("环境与画面源已就绪") || !tt.HasText("未启动 · 选择画面源后即可开始") {
+		t.Fatalf("dashboard content/header wrong after returning: %q", tt.Texts())
+	}
+	if tt.HasText("开始分析并播放") || tt.HasText("未启动 · 选择录像后即可开始") {
+		t.Fatalf("dashboard kept replay content after returning: %q", tt.Texts())
+	}
+	btn, ok := tt.AccessByRole(ui.RoleButton, "启动直播")
+	if !ok {
+		t.Fatalf("start CTA missing after returning to dashboard: %q", tt.Texts())
+	}
+	if btn.Disabled {
+		t.Fatalf("start CTA should be enabled with ready env and a source; tooltip=%q", btn.Description)
+	}
+	if got := c.ui.liveSettings.Peek().SourceKind; got != "live" {
+		t.Fatalf("SourceKind after returning to dashboard = %q, want live", got)
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
+func TestNativeLiveStartPersistsLiveKindBeforeStartLive(t *testing.T) {
+	c := testCore(t)
+	c.ui.started = true // no window: drop async event broadcasts instead of racing UI signals
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	settings := defaultLiveSettings()
+	settings.SourceKind = "file"
+	settings.Source = "OBS Virtual Camera"
+	settings.Port = 8765
+	settings.FFmpegPath = filepath.Join(dir, "missing-ffmpeg")
+	c.ui.liveSettings.Set(&settings)
+	info := readyLiveInfo()
+	c.ui.liveInfo.Set(&info)
+	c.ui.liveStatus.Set(&LiveStatus{State: liveStopped})
+	c.ui.liveTab.Set(liveTabDashboard)
+	c.ui.view.Set(viewLive)
+
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	btn, ok := tt.AccessByRole(ui.RoleButton, "启动直播")
+	if !ok || btn.Disabled {
+		t.Fatalf("启动直播 should be enabled with ready env and source: ok=%v disabled=%v tip=%q", ok, btn.Disabled, btn.Description)
+	}
+	observed := make(chan error, 1)
+	c.ui.svc.beforeStartLive = func() {
+		var disk LiveSettings
+		data, err := os.ReadFile(filepath.Join(c.DataDir(), "live.json"))
+		if err != nil {
+			observed <- err
+			return
+		}
+		if err := json.Unmarshal(data, &disk); err != nil {
+			observed <- err
+			return
+		}
+		if disk.SourceKind != "live" {
+			observed <- &startObserveError{msg: "live.json before StartLive = sourceKind=" + disk.SourceKind + ", want live"}
+			return
+		}
+		if mgr := c.live.Settings(); mgr.SourceKind != "live" {
+			observed <- &startObserveError{msg: "manager settings before StartLive = sourceKind=" + mgr.SourceKind}
+			return
+		}
+		observed <- nil
+	}
+	if err := tt.Click("启动直播"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ui.liveSettings.Peek().SourceKind; got != "live" {
+		t.Fatalf("startLive did not set visible settings kind to live synchronously: %q", got)
+	}
+	select {
+	case err := <-observed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("StartLive was not called")
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
+func TestNativeReplayStartPersistsFileKindBeforeStartLive(t *testing.T) {
+	c := testCore(t)
+	c.ui.started = true // no window: drop async event broadcasts instead of racing UI signals
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	clip := filepath.Join(dir, "battle.mkv")
+	if err := os.WriteFile(clip, []byte("fake video"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	settings := defaultLiveSettings()
+	settings.SourceKind = "live"
+	settings.Source = "OBS Virtual Camera"
+	settings.Port = 8765
+	settings.FFmpegPath = filepath.Join(dir, "missing-ffmpeg")
+	c.ui.liveSettings.Set(&settings)
+	info := readyLiveInfo()
+	c.ui.liveInfo.Set(&info)
+	c.ui.liveStatus.Set(&LiveStatus{State: liveStopped})
+	c.ui.view.Set(viewLive)
+
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if err := tt.Click("录像回放"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Focus("录像文件"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Type(clip)
+	if got := c.ui.liveSettings.Peek().File; got != clip {
+		t.Fatalf("file input did not update settings: %q", got)
+	}
+	// Simulate a stale persisted kind while the visible tab is 录像回放.
+	stale := *c.ui.liveSettings.Peek()
+	stale.SourceKind = "live"
+	c.ui.liveSettings.Set(&stale)
+
+	observed := make(chan error, 1)
+	c.ui.svc.beforeStartLive = func() {
+		var disk LiveSettings
+		data, err := os.ReadFile(filepath.Join(c.DataDir(), "live.json"))
+		if err != nil {
+			observed <- err
+			return
+		}
+		if err := json.Unmarshal(data, &disk); err != nil {
+			observed <- err
+			return
+		}
+		if disk.SourceKind != "file" || disk.File != clip {
+			observed <- &startObserveError{msg: "live.json before StartLive = sourceKind=" + disk.SourceKind + " file=" + disk.File}
+			return
+		}
+		mgr := c.live.Settings()
+		if mgr.SourceKind != "file" || mgr.File != clip {
+			observed <- &startObserveError{msg: "manager settings before StartLive = sourceKind=" + mgr.SourceKind + " file=" + mgr.File}
+			return
+		}
+		observed <- nil
+	}
+	if err := tt.Click("开始分析并播放"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ui.liveSettings.Peek().SourceKind; got != "file" {
+		t.Fatalf("startLive did not set visible settings kind to file synchronously: %q", got)
+	}
+	select {
+	case err := <-observed:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("StartLive was not called")
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
+type startObserveError struct{ msg string }
+
+func (e *startObserveError) Error() string { return e.msg }
+
+func TestNativeReplayShowsMissingEnvironmentNotice(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	settings := defaultLiveSettings()
+	settings.SourceKind = "file"
+	settings.File = "/tmp/clip.mkv"
+	c.ui.liveSettings.Set(&settings)
+	info := readyLiveInfo()
+	info.FFmpegPath = ""
+	info.FFmpegVersion = ""
+	info.ModelsReady = false
+	info.ModelsBytes = 0
+	c.ui.liveInfo.Set(&info)
+	c.ui.liveStatus.Set(&LiveStatus{State: liveStopped})
+	c.ui.liveTab.Set(liveTabReplay)
+	c.ui.view.Set(viewLive)
+
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if !tt.HasText("还缺少运行环境") {
+		t.Fatalf("replay missing-env notice missing: %q", tt.Texts())
+	}
+	if !tt.HasText("还需要准备：ffmpeg、识别模型") {
+		t.Fatalf("replay missing-env list wrong: %q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "一键准备"); !ok {
+		t.Fatalf("one-click prepare button missing: %q", tt.Texts())
+	}
+	btn, ok := tt.AccessByRole(ui.RoleButton, "开始分析并播放")
+	if !ok {
+		t.Fatalf("replay start button missing: %q", tt.Texts())
+	}
+	if !strings.Contains(btn.Description, "还需要准备：ffmpeg、识别模型") {
+		t.Fatalf("replay start tooltip = %q", btn.Description)
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
+func TestNativeLiveMoreMenuModalsOpenAndClose(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	settings := defaultLiveSettings()
+	settings.SourceKind = "live"
+	settings.Source = "OBS Virtual Camera"
+	c.ui.liveSettings.Set(&settings)
+	info := readyLiveInfo()
+	c.ui.liveInfo.Set(&info)
+	c.ui.liveStatus.Set(&LiveStatus{State: liveStopped})
+	c.ui.liveLogs.Set([]LogEntry{})
+	c.ui.view.Set(viewLive)
+
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	menu := tt.Menu()
+	hasAdvanced, hasLogs := false, false
+	for _, item := range menu {
+		if item == "高级设置" {
+			hasAdvanced = true
+		}
+		if item == "实时日志" {
+			hasLogs = true
+		}
+	}
+	if !hasAdvanced || !hasLogs {
+		t.Fatalf("live more menu missing items: %v", menu)
+	}
+	if err := tt.ChooseMenuItem("高级设置"); err != nil {
+		t.Fatal(err)
+	}
+	if !c.ui.liveAdvOpen.Peek() {
+		t.Fatal("高级设置 dialog did not open")
+	}
+	if !tt.HasText("高级设置与技术诊断") || !tt.HasText("准备检查") {
+		t.Fatalf("高级设置 dialog content missing: %q", tt.Texts())
+	}
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatal(err)
+	}
+	if c.ui.liveAdvOpen.Peek() {
+		t.Fatal("高级设置 dialog did not close")
+	}
+
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("实时日志"); err != nil {
+		t.Fatal(err)
+	}
+	if !c.ui.liveLogsOpen.Peek() {
+		t.Fatal("实时日志 dialog did not open")
+	}
+	if !tt.HasText("模型下载、ffmpeg 与识别进程的输出。") || !tt.HasText("还没有日志。") {
+		t.Fatalf("实时日志 dialog content missing: %q", tt.Texts())
+	}
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatal(err)
+	}
+	if c.ui.liveLogsOpen.Peek() {
+		t.Fatal("实时日志 dialog did not close")
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
+func TestNativeUpdateDialogControlsAndNoReprompt(t *testing.T) {
+	c := testCore(t)
+	c.ui.started = true // no window: drop async event broadcasts instead of racing UI signals
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	c.ui.runtime.Set(RuntimeView{
+		ShellVersion: "0.11.3", DenoVersion: "deno 2.9.8",
+		Language: LanguageZhCN, LanguagePreference: LanguageSystem,
+		DataDir: c.DataDir(),
+	})
+	c.ui.matchData.Set(MatchDataSettings{
+		ExperienceProgramConsent: experienceConsentAccepted,
+		RecordingDir:             "",
+	})
+	c.ui.view.Set(viewProfiles)
+
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if err := tt.Click("设置与更新"); err != nil {
+		t.Fatal(err)
+	}
+	if !c.ui.updateOpen.Peek() {
+		t.Fatal("设置与更新 dialog did not open")
+	}
+	for _, want := range []string{
+		"界面语言", "本机录像目录（选填）", "参与体验改进计划",
+		"技术详情（运行环境）", "关于与更新",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("settings dialog missing %q: %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText(c.DataDir()) || tt.HasText("deno 2.9.8") {
+		t.Fatalf("技术详情 should start collapsed: %q", tt.Texts())
+	}
+	if !tt.Checked("参与体验改进计划") {
+		t.Fatal("experience toggle should reflect accepted consent")
+	}
+
+	// Language selector opens and closes cleanly.
+	if _, ok := tt.AccessByRole(ui.RolePopUpButton, "界面语言"); !ok {
+		t.Fatalf("language selector missing from accessibility tree: %+v", tt.AccessAll())
+	}
+	if err := tt.Click("跟随系统"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("English") || !tt.HasText("日本語") {
+		t.Fatalf("language options did not show: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	if tt.HasText("日本語") {
+		t.Fatalf("language options stayed after Escape: %q", tt.Texts())
+	}
+
+	// Recording directory input accepts typing and submits.
+	field, ok := tt.AccessByRole(ui.RoleTextField, "本机录像目录（选填）")
+	if !ok {
+		t.Fatalf("recording dir input missing from accessibility tree: %+v", tt.AccessAll())
+	}
+	tt.ClickAt(ui.Point{X: field.Bounds.Center().X, Y: field.Bounds.Center().Y})
+	tt.Type("/tmp/s3si-recordings")
+	tt.Key(0, ui.KeyEnter)
+	if got, ok := tt.AccessByRole(ui.RoleTextField, "本机录像目录（选填）"); !ok || got.Value != "/tmp/s3si-recordings" {
+		t.Fatalf("recording dir input value = %q, ok=%v", got.Value, ok)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if got := c.live.MatchDataSettings().RecordingDir; got == "/tmp/s3si-recordings" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("recording dir was not saved: %+v", c.live.MatchDataSettings())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// Collapsed technical details open and close.
+	if err := tt.Click("技术详情（运行环境）"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("数据目录") || !tt.HasText(c.DataDir()) || !tt.HasText("deno 2.9.8") {
+		t.Fatalf("technical details did not expand: %q", tt.Texts())
+	}
+	if err := tt.Click("技术详情（运行环境）"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasText(c.DataDir()) || tt.HasText("deno 2.9.8") {
+		t.Fatalf("technical details did not collapse: %q", tt.Texts())
+	}
+
+	// Opening settings must never re-prompt for an undecided consent.
+	c.ui.applyMatchData(MatchDataSettings{ExperienceProgramConsent: experienceConsentUnset}, false)
+	if c.ui.experienceOpen.Peek() {
+		t.Fatal("settings re-prompted the experience consent dialog")
+	}
+
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatal(err)
+	}
+	if c.ui.updateOpen.Peek() {
+		t.Fatal("设置与更新 dialog did not close")
+	}
+	assertNoSignalWarnings(t, tt)
+
+	// Reopen with the saved state to exercise the experience toggle without
+	// the test harness's missing-window post holding busy true.
+	c.ui.matchData.Set(c.live.MatchDataSettings())
+	if err := tt.Click("设置与更新"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.Checked("参与体验改进计划") {
+		t.Fatal("reopened settings lost the accepted experience toggle")
+	}
+	if err := tt.Click("参与体验改进计划"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.Checked("参与体验改进计划") {
+		t.Fatal("experience toggle did not turn off")
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		if got := c.live.MatchDataSettings().ExperienceProgramConsent; got == experienceConsentDeclined {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("experience consent not saved: %+v", c.live.MatchDataSettings())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if err := tt.Click("关闭"); err != nil {
+		t.Fatal(err)
+	}
+	if c.ui.updateOpen.Peek() {
+		t.Fatal("设置与更新 dialog did not close after toggle")
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
+func TestNativeSidebarAndProfileTabsClickThrough(t *testing.T) {
+	c := testCore(t)
+	profile, err := c.CreateProfile("Main Inkling")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ui.dismissQuickSetup(profile.ID)
+	c.ui.history.Set(syntheticHistory())
+	c.ui.historyLoading.Set(false)
+	settings := defaultLiveSettings()
+	settings.SourceKind = "live"
+	settings.Source = "OBS Virtual Camera"
+	c.ui.liveSettings.Set(&settings)
+	info := readyLiveInfo()
+	c.ui.liveInfo.Set(&info)
+	c.ui.liveStatus.Set(&LiveStatus{State: liveStopped})
+	c.ui.view.Set(viewProfiles)
+
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if c.ui.liveNavActive() || !c.ui.profileRowActive(profile.ID) {
+		t.Fatalf("initial sidebar active state: live=%v profile=%v",
+			c.ui.liveNavActive(), c.ui.profileRowActive(profile.ID))
+	}
+	if err := tt.Click("实时识别"); err != nil {
+		t.Fatal(err)
+	}
+	if c.ui.view.Peek() != viewLive || !c.ui.liveNavActive() || c.ui.profileRowActive(profile.ID) {
+		t.Fatalf("after opening 实时识别: view=%q live=%v profile=%v",
+			c.ui.view.Peek(), c.ui.liveNavActive(), c.ui.profileRowActive(profile.ID))
+	}
+	if !tt.HasText("直播面板") {
+		t.Fatalf("live page missing tabs: %q", tt.Texts())
+	}
+
+	if err := tt.Click("Main Inkling"); err != nil {
+		t.Fatal(err)
+	}
+	if c.ui.view.Peek() != viewProfiles || c.ui.liveNavActive() || !c.ui.profileRowActive(profile.ID) {
+		t.Fatalf("after opening profile: view=%q live=%v profile=%v",
+			c.ui.view.Peek(), c.ui.liveNavActive(), c.ui.profileRowActive(profile.ID))
+	}
+	for _, tc := range []struct {
+		tab, want string
+	}{
+		{"概览", "快速开始（3 步）"},
+		{"战绩", "来自本机导出的对战文件"},
+		{"设置", "上传间隔"},
+	} {
+		if err := tt.Click(tc.tab); err != nil {
+			t.Fatal(err)
+		}
+		if c.ui.tab.Peek() != tabCode(tc.tab) {
+			t.Fatalf("tab after clicking %q = %q", tc.tab, c.ui.tab.Peek())
+		}
+		if c.ui.liveNavActive() || !c.ui.profileRowActive(profile.ID) {
+			t.Fatalf("sidebar highlight after %q: live=%v profile=%v",
+				tc.tab, c.ui.liveNavActive(), c.ui.profileRowActive(profile.ID))
+		}
+		if tc.tab != "概览" && !tt.HasText(tc.want) {
+			t.Fatalf("%s tab content missing %q: %q", tc.tab, tc.want, tt.Texts())
+		}
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
+func tabCode(label string) string {
+	switch label {
+	case "战绩":
+		return tabBattles
+	case "设置":
+		return tabSettings
+	default:
+		return tabOverview
 	}
 }

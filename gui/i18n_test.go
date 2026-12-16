@@ -131,11 +131,11 @@ func TestNativeUIKeysExist(t *testing.T) {
 }
 
 func TestBackendTranslationMatchesChineseTemplates(t *testing.T) {
-	got := TB("en", "端口 8765 已被占用，请换一个端口")
-	if got == "端口 8765 已被占用，请换一个端口" {
+	got := TB("en", "端口 8765 已被占用，请在右上角「··· → 高级设置」中更换端口")
+	if got == "端口 8765 已被占用，请在右上角「··· → 高级设置」中更换端口" {
 		t.Fatal("backend message was not translated")
 	}
-	if !strings.Contains(got, "8765") || !strings.Contains(got, "Port") {
+	if !strings.Contains(got, "8765") || !strings.Contains(got, "Advanced settings") {
 		t.Fatalf("unexpected English translation: %q", got)
 	}
 	if got := TB("en", "这个 profile 正在上传"); got != "This profile is uploading" {

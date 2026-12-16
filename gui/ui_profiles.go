@@ -144,12 +144,14 @@ func (a *AppUI) profileHead(id string) {
 					a.runProfileAction(func() error { return a.svc.RunNow(id) }, "")
 				}
 			}).Children(func() {
-				p, _ := a.profileLive(id)
-				ic := iconUpload
-				if p.Running {
-					ic = iconX
-				}
-				ui.Icon(ic).Style(icon15)
+				ui.Dynamic(func() {
+					p, _ := a.profileLive(id)
+					ic := iconUpload
+					if p.Running {
+						ic = iconX
+					}
+					ui.Icon(ic).Style(icon15)
+				})
 				ui.Text(func() string {
 					p, _ := a.profileLive(id)
 					if p.Running {
@@ -331,12 +333,14 @@ func (a *AppUI) statusConsole(id string) {
 				}).Style(styleGhostButton).OnClick(func() {
 					a.toggleProfileEnabled(id)
 				}).Children(func() {
-					p, _ := a.profileLive(id)
-					if p.Enabled {
-						ui.Icon(iconPause).Style(icon15)
-					} else {
-						ui.Icon(iconPlay).Style(icon15)
-					}
+					ui.Dynamic(func() {
+						p, _ := a.profileLive(id)
+						if p.Enabled {
+							ui.Icon(iconPause).Style(icon15)
+						} else {
+							ui.Icon(iconPlay).Style(icon15)
+						}
+					})
 					ui.Text(func() string {
 						p, _ := a.profileLive(id)
 						if p.Enabled {
@@ -580,7 +584,7 @@ func infoRow(label string, fn func()) {
 			s.Width(104), s.NoShrink(true), s.PaddingTop(2),
 			s.FontSize(12), s.TextColor(dimText()), s.Wrap(true),
 		)
-		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(6), s.Wrap(true), s.Align(s.Center), s.Grow(1)).Children(fn)
+		ui.Dynamic(fn)
 	})
 }
 
@@ -712,7 +716,7 @@ func (a *AppUI) quickSetupCard(id string) {
 				p, _ := a.profileLive(id)
 				return p.HasGToken
 			}, "1", T(a.lang, "quickSetup.step1", nil), func() {
-				p, _ := a.profileLive(id)
+				p, _ := a.profilePeek(id)
 				if p.HasGToken {
 					ui.Text(T(a.lang, "quickSetup.step1Done", nil)).Style(styleSmallMuted)
 					return
@@ -732,7 +736,7 @@ func (a *AppUI) quickSetupCard(id string) {
 				done, _ := quickSetupKeyState(p)
 				return done
 			}, "2", T(a.lang, "quickSetup.step2", nil), func() {
-				p, _ := a.profileLive(id)
+				p, _ := a.profilePeek(id)
 				done, needsKey := quickSetupKeyState(p)
 				if done {
 					key := "quickSetup.step2Done"
@@ -779,7 +783,7 @@ func (a *AppUI) quickSetupCard(id string) {
 				p, _ := a.profileLive(id)
 				return p.HasGToken && p.SetupError == ""
 			}, "3", T(a.lang, "quickSetup.step3", nil), func() {
-				p, _ := a.profileLive(id)
+				p, _ := a.profilePeek(id)
 				ready := p.HasGToken && p.SetupError == ""
 				switch {
 				case p.Running:
@@ -844,15 +848,17 @@ func quickStep(done func() bool, index, title string, body func()) {
 				return s.Background(s.Palette.SurfacePressed)
 			}),
 		).Children(func() {
-			if done() {
-				ui.Icon(iconCheck).Style(icon14, s.TextColor(s.Palette.AccentText))
-			} else {
-				ui.Text(index).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
-			}
+			ui.Dynamic(func() {
+				if done() {
+					ui.Icon(iconCheck).Style(icon14, s.TextColor(s.Palette.AccentText))
+				} else {
+					ui.Text(index).Style(s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(s.Palette.TextMuted))
+				}
+			})
 		})
 		ui.Column().Style(s.Gap(4), s.Grow(1)).Children(func() {
 			ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
-			body()
+			ui.Dynamic(body)
 		})
 	})
 }

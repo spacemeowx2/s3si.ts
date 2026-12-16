@@ -480,7 +480,7 @@ func (a *AppUI) updateDialog() {
 							initial = languageLabel[selected]
 						}
 						labelSig := ui.NewSignal(initial)
-						ui.Select(labelSig, labels).OnChange(func() {
+						ui.Select(labelSig, labels).Label(T(a.lang, "update.languageSection", nil)).OnChange(func() {
 							for i, label := range labels {
 								if label == labelSig.Peek() {
 									a.changeLanguage(prefs[i])
@@ -502,6 +502,7 @@ func (a *AppUI) updateDialog() {
 										commitRecordingDir()
 									}
 								}).
+								Label(T(a.lang, "settings.matchData.recordingDir", nil)).
 								Style(s.Grow(1), s.MinWidth(220))
 							ui.Button("").Label(T(a.lang, "settings.matchData.pickDir", nil)).Style(styleToolbarButton).OnClick(func() {
 								go func() {

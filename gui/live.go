@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -1373,8 +1374,8 @@ func (m *LiveManager) preflightStart(s LiveSettings, requestCamera bool) error {
 			return err
 		}
 	}
-	if !livePortAvailableOn(bindHostFor(s), s.Port) {
-		return fmt.Errorf("端口 %d 已被占用，请换一个端口", s.Port)
+	if _, err := effectiveLivePort(s); err != nil {
+		return err
 	}
 	if _, _, err := m.resolveFFmpeg(); err != nil {
 		return err
@@ -1390,12 +1391,65 @@ func (m *LiveManager) preflightStart(s LiveSettings, requestCamera bool) error {
 	return nil
 }
 
+// pickFreeLivePort asks the OS for an unused loopback port. File replay plays
+// inside the app's own WebView, so it does not need the user's fixed OBS port
+// and can fall back to a free one when that port is busy.
+func pickFreeLivePort(host string) (int, error) {
+	ln, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+	if err != nil {
+		return 0, err
+	}
+	defer ln.Close()
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	if !ok || addr.Port <= 0 {
+		return 0, errors.New("没有可用的本地端口")
+	}
+	return addr.Port, nil
+}
+
+func livePortBusyError(port int) error {
+	return fmt.Errorf("端口 %d 已被占用，请在右上角「··· → 高级设置」中更换端口", port)
+}
+
+// effectiveLivePort returns the port a run should bind without mutating the
+// saved settings. Live capture must keep the configured OBS port because the
+// user's OBS browser source points at it; file replay can use an ephemeral
+// port and never yanks the saved OBS setting away.
+func effectiveLivePort(s LiveSettings) (int, error) {
+	host := bindHostFor(s)
+	if livePortAvailableOn(host, s.Port) {
+		return s.Port, nil
+	}
+	if s.SourceKind == "file" {
+		port, err := pickFreeLivePort(host)
+		if err != nil {
+			return 0, fmt.Errorf("没有可用的本地端口: %w", err)
+		}
+		return port, nil
+	}
+	return 0, livePortBusyError(s.Port)
+}
+
+func (m *LiveManager) startSettings() (LiveSettings, error) {
+	s := m.Settings()
+	port, err := effectiveLivePort(s)
+	if err != nil {
+		return s, err
+	}
+	s.Port = port
+	return s, nil
+}
+
 func (m *LiveManager) Start() error {
 	return m.start(false)
 }
 
 func (m *LiveManager) start(auto bool) error {
-	if err := m.preflightStart(m.Settings(), !auto); err != nil {
+	s, err := m.startSettings()
+	if err != nil {
+		return err
+	}
+	if err := m.preflightStart(s, !auto); err != nil {
 		return err
 	}
 	m.mu.Lock()
@@ -1457,7 +1511,7 @@ func (m *LiveManager) start(auto bool) error {
 		m.message = "正在启动实时识别"
 		m.mu.Unlock()
 		m.broadcast()
-		if err := m.startProcess(m.Settings(), gen); err != nil {
+		if err := m.startProcess(s, gen); err != nil {
 			if errors.Is(err, errLiveCanceled) || !m.prepareGenAt(gen) {
 				return
 			}
@@ -1486,8 +1540,16 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 			return err
 		}
 	}
-	if !livePortAvailableOn(bindHostFor(s), s.Port) {
-		return fmt.Errorf("端口 %d 已被占用，请换一个端口", s.Port)
+	if s.SourceKind == "file" {
+		// The port chosen at preflight may have been taken while models were
+		// preparing; pick a fresh free loopback port for the session.
+		port, err := effectiveLivePort(s)
+		if err != nil {
+			return err
+		}
+		s.Port = port
+	} else if !livePortAvailableOn(bindHostFor(s), s.Port) {
+		return livePortBusyError(s.Port)
 	}
 	ff, _, err := m.resolveFFmpeg()
 	if err != nil {

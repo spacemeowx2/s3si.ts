@@ -13,6 +13,9 @@ import (
 // Service is bound to the frontend as `S3SI`.
 type Service struct {
 	core *Core
+	// beforeStartLive is a test seam used to observe the settings persisted
+	// right before the real StartLive runs.
+	beforeStartLive func()
 }
 
 func (s *Service) AppInfo() AppInfo {
@@ -168,7 +171,12 @@ func (s *Service) PrepareFFmpeg(force bool) error { return s.core.live.PrepareFF
 
 func (s *Service) PickFFmpegFile() (string, error) { return s.core.live.PickFFmpegFile() }
 
-func (s *Service) StartLive() error { return s.core.live.Start() }
+func (s *Service) StartLive() error {
+	if s.beforeStartLive != nil {
+		s.beforeStartLive()
+	}
+	return s.core.live.Start()
+}
 
 func (s *Service) StopLive() error { return s.core.live.Stop() }
 

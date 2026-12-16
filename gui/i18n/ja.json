@@ -561,7 +561,9 @@
   "backend.liveNoFile": "録画ファイルを選択してください",
   "backend.liveFfmpegMissing": "ffmpeg が見つかりません。リアルタイム認識ページでダウンロードするか、パスを手動で指定してください。",
   "backend.liveFfmpegInvalid": "指定した ffmpeg が存在しません: {{path}}",
-  "backend.livePortBusy": "ポート {{port}} は使用中です。別のポートを指定してください",
+  "backend.livePortBusy": "ポート {{port}} は使用中です。右上の「··· → 詳細設定」で変更してください",
+  "backend.liveNoFreePort": "利用可能なローカルポートがありません",
+  "backend.liveNoFreePortDetail": "利用可能なローカルポートがありません: {{error}}",
   "backend.liveFileMissing": "録画ファイルが存在しません: {{path}}",
   "backend.liveUnsupported": "このプラットフォームではリアルタイムキャプチャを利用できません。録画再生を使ってください",
   "backend.liveScriptsMissing": "インストーラーにリアルタイム認識スクリプトがありません（{{path}}）。npm run bundle:live を実行して再ビルドしてください",
@@ -856,5 +858,7 @@
   "nav.sectionLive": "ライブツール",
   "settings.matchData.autoSave": "変更は自動保存されます",
   "update.aboutSection": "このアプリと更新",
-  "update.generalSection": "一般設定"
+  "update.generalSection": "一般設定",
+  "live.start.tooltipSource": "先にキャプチャ元を選択してください",
+  "live.replay.envMissingTitle": "実行環境がまだ不足しています"
 }

@@ -564,7 +564,9 @@
   "backend.liveNoFile": "请选择录像文件",
   "backend.liveFfmpegMissing": "未找到 ffmpeg，请在实时识别页一键下载或手动指定路径",
   "backend.liveFfmpegInvalid": "指定的 ffmpeg 不存在: {{path}}",
-  "backend.livePortBusy": "端口 {{port}} 已被占用，请换一个端口",
+  "backend.livePortBusy": "端口 {{port}} 已被占用，请在右上角「··· → 高级设置」中更换端口",
+  "backend.liveNoFreePort": "没有可用的本地端口",
+  "backend.liveNoFreePortDetail": "没有可用的本地端口: {{error}}",
   "backend.liveFileMissing": "录像文件不存在: {{path}}",
   "backend.liveUnsupported": "当前平台不支持实时采集；请改用录像回放",
   "backend.liveScriptsMissing": "安装包缺少实时识别脚本（{{path}}），请运行 npm run bundle:live 后重新构建",
@@ -856,5 +858,7 @@
   "nav.sectionLive": "实时工具",
   "settings.matchData.autoSave": "更改会自动保存",
   "update.aboutSection": "关于与更新",
-  "update.generalSection": "通用偏好"
+  "update.generalSection": "通用偏好",
+  "live.start.tooltipSource": "请先选择画面源",
+  "live.replay.envMissingTitle": "还缺少运行环境"
 }
