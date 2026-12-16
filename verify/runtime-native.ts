@@ -19,7 +19,7 @@ function collect(dir: string): string[] {
 /**
  * The main window is native UI, so the runtime check runs its Go view tests
  * instead of driving a web page in Chromium. The tests render the profiles, battles and live
- * pages, switch tabs, open the palette, diagnostics and every dialog, update
+ * pages, switch tabs, open diagnostics, shortcuts and every dialog, update
  * profile state, and write PNGs when S3SI_NATIVE_SHOT names a folder.
  */
 export async function runNativeUIRuntime(
@@ -42,8 +42,7 @@ export async function runNativeUIRuntime(
   const shots = collect(screenshotsDir);
   const scenario: RuntimeScenarioResult = {
     id: "gui-native-views",
-    name:
-      "Native UI views (profiles, battles, palette, diagnostics, live, dialogs)",
+    name: "Native UI views (profiles, battles, diagnostics, live, dialogs)",
     featureId: "gui.profiles",
     status: res.ok ? "pass" : "fail",
     durationMs,

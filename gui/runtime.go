@@ -7,25 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/egoist/mygo"
-)
-
-const (
-	defaultRepo    = "spacemeowx2/s3si.ts"
-	s3siTagPrefix  = "s3si-bundle-"
-	shellTagPrefix = "shell-v"
 )
 
 type BundleFile struct {
@@ -62,7 +52,6 @@ type RuntimeManager struct {
 	denoPath    string
 	denoVersion string
 	bundle      *Bundle
-	lastCheck   UpdateInfo
 }
 
 func NewRuntimeManager(c *Core) *RuntimeManager {
@@ -142,28 +131,15 @@ func (r *RuntimeManager) Info() RuntimeView {
 	_ = r.Ensure()
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	v := RuntimeView{
+	return RuntimeView{
 		ShellVersion:       mygo.App.Version(),
 		DenoVersion:        r.denoVersion,
 		DenoPath:           r.denoPath,
-		Repo:               r.core.Settings().S3siRepo,
-		AutoCheckUpdate:    r.core.Settings().AutoCheckUpdate,
 		LoginMode:          r.core.LoginMode(),
 		Language:           r.core.Language(),
 		LanguagePreference: r.core.LanguagePreference(),
 		DataDir:            r.core.DataDir(),
 	}
-	if r.bundle != nil {
-		v.S3siVersion = r.bundle.Version
-		v.S3siPath = r.bundle.S3si
-		v.S3siSource = r.bundle.Source
-		v.S3siCommit = r.bundle.Commit
-	}
-	if r.lastCheck.Available {
-		v.UpdateAvailable = true
-		v.LatestVersion = r.lastCheck.Latest
-	}
-	return v
 }
 
 func (r *RuntimeManager) readCurrent() (currentBundle, error) {
@@ -425,312 +401,4 @@ func resolveDeno() (string, string, error) {
 		return c, line, nil
 	}
 	return "", "", fmt.Errorf("找不到 Deno 运行时（已查找 %s 和 PATH）。请运行 npm run fetch:deno，或重新安装 s3si", strings.Join(candidates, "、"))
-}
-
-// ---------------------------------------------------------------- updates
-
-type ghAsset struct {
-	Name               string `json:"name"`
-	BrowserDownloadURL string `json:"browser_download_url"`
-	Size               int64  `json:"size"`
-	Digest             string `json:"digest"`
-}
-
-type ghRelease struct {
-	TagName     string    `json:"tag_name"`
-	Name        string    `json:"name"`
-	Body        string    `json:"body"`
-	HTMLURL     string    `json:"html_url"`
-	Draft       bool      `json:"draft"`
-	Prerelease  bool      `json:"prerelease"`
-	PublishedAt time.Time `json:"published_at"`
-	Assets      []ghAsset `json:"assets"`
-}
-
-var httpClient = &http.Client{Timeout: 120 * time.Second}
-
-func fetchReleases(repo string) ([]ghRelease, error) {
-	if repo == "" {
-		repo = defaultRepo
-	}
-	url := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=30", repo)
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "s3si-gui")
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return nil, fmt.Errorf("GitHub API %s: %s", resp.Status, strings.TrimSpace(string(body)))
-	}
-	var releases []ghRelease
-	if err := json.NewDecoder(resp.Body).Decode(&releases); err != nil {
-		return nil, err
-	}
-	return releases, nil
-}
-
-func findRelease(releases []ghRelease, prefix string) *ghRelease {
-	for i := range releases {
-		r := &releases[i]
-		if r.Draft || r.Prerelease || !strings.HasPrefix(r.TagName, prefix) {
-			continue
-		}
-		return r
-	}
-	return nil
-}
-
-func assetOf(r *ghRelease, name string) (ghAsset, bool) {
-	for _, a := range r.Assets {
-		if a.Name == name {
-			return a, true
-		}
-	}
-	return ghAsset{}, false
-}
-
-func (c *Core) CheckS3siUpdate() (UpdateInfo, error) {
-	current := c.runtime.Info().S3siVersion
-	info := UpdateInfo{Current: current}
-	releases, err := fetchReleases(c.Settings().S3siRepo)
-	if err != nil {
-		return info, fmt.Errorf("检查更新失败: %w", err)
-	}
-	rel := findRelease(releases, s3siTagPrefix)
-	now := time.Now()
-	c.settingsMu.Lock()
-	c.settings.LastUpdateCheck = &now
-	c.settingsMu.Unlock()
-	c.saveSettings()
-	if rel == nil {
-		c.emit("update", info)
-		return info, nil
-	}
-	latest := strings.TrimPrefix(rel.TagName, s3siTagPrefix)
-	info.Latest = latest
-	info.Notes = rel.Body
-	info.URL = rel.HTMLURL
-	info.PublishedAt = rel.PublishedAt.UTC().Format(time.RFC3339)
-	info.Available = latest != "" && latest != current
-	c.runtime.mu.Lock()
-	c.runtime.lastCheck = info
-	c.runtime.mu.Unlock()
-	c.emit("update", info)
-	c.broadcastRuntime()
-	return info, nil
-}
-
-func (c *Core) InstallS3siUpdate() (UpdateInfo, error) {
-	info, err := c.CheckS3siUpdate()
-	if err != nil {
-		return info, err
-	}
-	if !info.Available {
-		return info, nil
-	}
-	releases, err := fetchReleases(c.Settings().S3siRepo)
-	if err != nil {
-		return info, err
-	}
-	rel := findRelease(releases, s3siTagPrefix)
-	if rel == nil {
-		return info, errors.New("没有找到 s3si bundle 发布")
-	}
-	manifestAsset, ok := assetOf(rel, "manifest.json")
-	if !ok {
-		return info, errors.New("发布中缺少 manifest.json")
-	}
-	var manifest BundleManifest
-	if err := downloadJSON(manifestAsset.BrowserDownloadURL, &manifest, 1<<20); err != nil {
-		return info, err
-	}
-	if manifest.Version == "" {
-		return info, errors.New("manifest.json 缺少 version")
-	}
-	for _, required := range []string{"s3si.js", "login-daemon.js"} {
-		if _, ok := manifest.Files[required]; !ok {
-			return info, fmt.Errorf("manifest.json 缺少 %s", required)
-		}
-	}
-
-	dest := filepath.Join(c.runtime.runtimeDir(), manifest.Version)
-	if !bundleUsable(&Bundle{S3si: filepath.Join(dest, "s3si.js"), Daemon: filepath.Join(dest, "login-daemon.js")}) {
-		tmp := filepath.Join(c.runtime.runtimeDir(), ".tmp-"+randomID(5))
-		if err := os.MkdirAll(tmp, 0o700); err != nil {
-			return info, err
-		}
-		cleanup := true
-		defer func() {
-			if cleanup {
-				_ = os.RemoveAll(tmp)
-			}
-		}()
-		nameRe := regexp.MustCompile(`^[A-Za-z0-9._-]+$`)
-		for name, f := range manifest.Files {
-			if !nameRe.MatchString(name) || strings.Contains(name, "..") {
-				return info, fmt.Errorf("manifest.json 包含非法文件名 %q", name)
-			}
-			asset, ok := assetOf(rel, name)
-			if !ok {
-				return info, fmt.Errorf("发布中缺少资源 %s", name)
-			}
-			if err := downloadFile(asset.BrowserDownloadURL, filepath.Join(tmp, name), f.SHA256, 50<<20); err != nil {
-				return info, fmt.Errorf("下载 %s 失败: %w", name, err)
-			}
-		}
-		if err := writeJSONAtomic(filepath.Join(tmp, "manifest.json"), manifest, 0o600); err != nil {
-			return info, err
-		}
-		if err := os.Rename(tmp, dest); err != nil {
-			if _, statErr := os.Stat(dest); statErr != nil {
-				return info, err
-			}
-		}
-		cleanup = false
-	}
-	if err := writeJSONAtomic(c.runtime.currentPath(), currentBundle{Version: manifest.Version, Dir: dest, Source: "更新"}, 0o600); err != nil {
-		return info, err
-	}
-	b, err := loadBundle(dest, manifest.Version, "更新")
-	if err != nil {
-		return info, err
-	}
-	c.runtime.mu.Lock()
-	c.runtime.bundle = b
-	c.runtime.lastCheck = UpdateInfo{Current: b.Version}
-	c.runtime.mu.Unlock()
-	c.settingsMu.Lock()
-	c.settings.S3siVersion = b.Version
-	now := time.Now()
-	c.settings.LastUpdateCheck = &now
-	c.settingsMu.Unlock()
-	c.saveSettings()
-	c.broadcastRuntime()
-	c.notify("success", "s3si 已更新到 "+b.Version)
-	return UpdateInfo{Current: b.Version, Latest: b.Version}, nil
-}
-
-func downloadJSON(url string, v any, limit int64) error {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", "s3si-gui")
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s: %s", url, resp.Status)
-	}
-	return json.NewDecoder(io.LimitReader(resp.Body, limit)).Decode(v)
-}
-
-func downloadFile(url, dest, wantSHA string, limit int64) error {
-	req, err := http.NewRequest(http.MethodGet, url, nil)
-	if err != nil {
-		return err
-	}
-	req.Header.Set("User-Agent", "s3si-gui")
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s", resp.Status)
-	}
-	f, err := os.Create(dest)
-	if err != nil {
-		return err
-	}
-	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, limit+1))
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if n > limit {
-		return errors.New("文件过大")
-	}
-	got := hex.EncodeToString(h.Sum(nil))
-	if wantSHA == "" {
-		return nil
-	}
-	if !strings.EqualFold(got, strings.TrimPrefix(wantSHA, "sha256:")) {
-		_ = os.Remove(dest)
-		return fmt.Errorf("SHA-256 不匹配")
-	}
-	return nil
-}
-
-func (c *Core) CheckShellUpdate() (ShellUpdate, error) {
-	current := mygo.App.Version()
-	out := ShellUpdate{Current: current}
-	releases, err := fetchReleases(c.Settings().S3siRepo)
-	if err != nil {
-		return out, fmt.Errorf("检查 GUI 更新失败: %w", err)
-	}
-	rel := findRelease(releases, shellTagPrefix)
-	if rel == nil {
-		return out, nil
-	}
-	latest := strings.TrimPrefix(rel.TagName, shellTagPrefix)
-	latest = strings.TrimPrefix(latest, "v")
-	out.Latest = latest
-	out.URL = rel.HTMLURL
-	out.Notes = rel.Body
-	out.Available = versionGreater(latest, current)
-	return out, nil
-}
-
-func versionGreater(a, b string) bool {
-	pa, oka := parseVersion(a)
-	pb, okb := parseVersion(b)
-	if !oka || !okb {
-		return a != b
-	}
-	for i := 0; i < 3; i++ {
-		if pa[i] != pb[i] {
-			return pa[i] > pb[i]
-		}
-	}
-	return false
-}
-
-func parseVersion(v string) ([3]int, bool) {
-	var out [3]int
-	v = strings.TrimPrefix(v, "v")
-	if i := strings.IndexAny(v, "+-"); i >= 0 {
-		v = v[:i]
-	}
-	parts := strings.Split(v, ".")
-	if len(parts) < 2 {
-		return out, false
-	}
-	for i := 0; i < 3 && i < len(parts); i++ {
-		n, err := strconv.Atoi(parts[i])
-		if err != nil {
-			return out, false
-		}
-		out[i] = n
-	}
-	return out, true
-}
-
-func logUpdateError(err error) {
-	if err != nil {
-		log.Printf("更新检查失败: %v", err)
-	}
 }

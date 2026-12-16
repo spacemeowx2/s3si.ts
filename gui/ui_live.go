@@ -325,12 +325,9 @@ func (a *AppUI) liveHero() {
 				}
 				return "live"
 			}, func(mode string) {
-				ui.Row().Style(
-					s.Direction(s.Horizontal), s.Height(34), s.Padding(3), s.Radius(10), s.Gap(4),
-					s.Background(s.Palette.SurfacePressed), s.AlignSelf(s.Start), s.MarginBottom(12),
-				).Children(func() {
-					segment(T(a.lang, "live.mode.live", nil), mode == "live", func() { a.switchLiveKind("live") })
-					segment(T(a.lang, "live.mode.file", nil), mode == "file", func() { a.switchLiveKind("file") })
+				ui.Row().Style(styleSegmented, s.AlignSelf(s.Start), s.MarginBottom(12)).Children(func() {
+					segmentButton(T(a.lang, "live.mode.live", nil), mode == "live", func() { a.switchLiveKind("live") })
+					segmentButton(T(a.lang, "live.mode.file", nil), mode == "file", func() { a.switchLiveKind("file") })
 				})
 			})
 			ui.Row().Style(styleRow).Children(func() {
@@ -366,7 +363,7 @@ func (a *AppUI) liveHero() {
 						return T(a.lang, "live.stopping", nil)
 					}
 					return T(a.lang, "live.stop", nil)
-				}).Style(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText)).
+				}).Style(styleDangerButton).
 					Disabled(func() bool { return a.liveBusy.Get() != "" }).
 					OnClick(a.stopLive).Children(func() {
 					ui.Dynamic(func() {
@@ -433,18 +430,6 @@ func (a *AppUI) liveHero() {
 			})
 		})
 	})
-}
-
-func segment(label string, active bool, fn func()) ui.Element {
-	style := s.Of(
-		s.Padding(0, 8), s.Radius(8), s.Background(s.Transparent),
-		s.Cursor(s.CursorPointer), s.FontSize(12), s.FontWeight(s.Medium),
-		s.TextColor(s.Palette.TextMuted), s.NoWrap(true),
-	)
-	if active {
-		style = s.Of(style, s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text), s.FontWeight(s.Semibold), cardShadow)
-	}
-	return ui.Button(label).Style(style).OnClick(fn)
 }
 
 func (a *AppUI) liveHeadline() string {
@@ -1087,42 +1072,35 @@ func (a *AppUI) liveGuide() {
 
 func stepHeader(done func() bool, index, title string, status func() ui.Element, body func()) ui.Element {
 	isDone := func() bool { return done != nil && done() }
-	return ui.Row().Style(
-		s.Direction(s.Horizontal), s.Gap(12), s.Align(s.Start), s.Padding(14, 16),
-		s.Radius(12), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-		s.Background(func() s.Color {
-			if isDone() {
-				return s.LightDark(s.RGBA(22, 167, 101, 0.04), s.RGBA(57, 201, 138, 0.06))
-			}
-			return s.Palette.SurfaceHover
-		}),
-		s.When(func() bool { return isDone() },
-			s.BorderColor(s.LightDark(s.RGBA(22, 167, 101, 0.28), s.RGBA(57, 201, 138, 0.28))),
-		),
+	return ui.Column().Style(
+		s.Width(s.Fill), s.Padding(14, 0), s.Gap(10),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border),
 	).Children(func() {
-		ui.Box().Style(
-			s.Width(24), s.Height(24), s.Radius(12), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
-			s.Background(func() s.Color {
-				if isDone() {
-					return s.Palette.Success
-				}
-				return accentSoft()
-			}),
-		).Children(func() {
-			ui.Text(index).Style(
-				s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(accentInk()),
-			).Hidden(func() bool { return isDone() })
-			ui.Icon(iconCheck).Style(icon14, s.TextColor(s.Palette.AccentText)).
-				Hidden(func() bool { return !isDone() })
-		})
-		ui.Column().Style(s.Gap(8), s.Grow(1)).Children(func() {
-			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(10), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
-				ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
-				if status != nil {
-					ui.Dynamic(func() { status() })
-				}
+		ui.Row().Style(s.Direction(s.Horizontal), s.Gap(12), s.Align(s.Start)).Children(func() {
+			ui.Box().Style(
+				s.Width(24), s.Height(24), s.Radius(12), s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+				s.Background(func() s.Color {
+					if isDone() {
+						return okSoft()
+					}
+					return accentSoft()
+				}),
+			).Children(func() {
+				ui.Text(index).Style(
+					s.FontSize(12), s.FontWeight(s.Bold), s.TextColor(accentInk()),
+				).Hidden(func() bool { return isDone() })
+				ui.Icon(iconCheck).Style(icon14, s.TextColor(s.Palette.Success)).
+					Hidden(func() bool { return !isDone() })
 			})
-			body()
+			ui.Column().Style(s.Gap(8), s.Grow(1)).Children(func() {
+				ui.Row().Style(s.Direction(s.Horizontal), s.Gap(10), s.Wrap(true), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
+					ui.Text(title).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
+					if status != nil {
+						ui.Dynamic(func() { status() })
+					}
+				})
+				body()
+			})
 		})
 	})
 }
@@ -1184,11 +1162,12 @@ func (a *AppUI) liveFileGuide() {
 	file := ui.NewSignal(settings.File)
 	loop := ui.NewSignal(settings.Loop)
 	realtime := ui.NewSignal(settings.Realtime)
-	ui.Column().Style(s.Gap(12)).Children(func() {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
 		stepHeader(func() bool { return strings.TrimSpace(settings.File) != "" }, "1", T(a.lang, "live.config.file", nil), nil, func() {
 			ui.Row().Style(styleInputRow).Children(func() {
 				ui.TextInput(file).Placeholder(`C:\recordings\battle.mkv`).
 					Label(T(a.lang, "live.config.file", nil)).
+					Style(s.Grow(1), s.MinWidth(200)).
 					OnChange(func() {
 						value := file.Peek()
 						a.updateLiveSetting(func(s *LiveSettings) { s.File = value })
@@ -1201,19 +1180,13 @@ func (a *AppUI) liveFileGuide() {
 			a.liveUILangField()
 		})
 		ui.Row().Style(s.Width(s.Fill), s.Gap(16), s.Wrap(true)).Children(func() {
-			ui.Row().Style(styleRow).Children(func() {
-				ui.Switch(loop, T(a.lang, "live.config.loop", nil)).OnChange(func() {
-					value := loop.Peek()
-					a.updateLiveSetting(func(s *LiveSettings) { s.Loop = value })
-				})
-				ui.Text(T(a.lang, "live.config.loop", nil)).Style(styleSmallMuted)
+			ui.Switch(loop, T(a.lang, "live.config.loop", nil)).OnChange(func() {
+				value := loop.Peek()
+				a.updateLiveSetting(func(s *LiveSettings) { s.Loop = value })
 			})
-			ui.Row().Style(styleRow).Children(func() {
-				ui.Switch(realtime, T(a.lang, "live.config.realtime", nil)).OnChange(func() {
-					value := realtime.Peek()
-					a.updateLiveSetting(func(s *LiveSettings) { s.Realtime = value })
-				})
-				ui.Text(T(a.lang, "live.config.realtime", nil)).Style(styleSmallMuted)
+			ui.Switch(realtime, T(a.lang, "live.config.realtime", nil)).OnChange(func() {
+				value := realtime.Peek()
+				a.updateLiveSetting(func(s *LiveSettings) { s.Realtime = value })
 			})
 		})
 		a.replayCard()
@@ -1221,11 +1194,17 @@ func (a *AppUI) liveFileGuide() {
 }
 
 func (a *AppUI) replayCard() {
+	replaySection := func(fn func()) ui.Element {
+		return ui.Column().Style(
+			s.Width(s.Fill), s.Padding(14, 0, 2, 0), s.Gap(10),
+			s.BorderWidth(1, 0, 0, 0), s.BorderColor(s.Palette.Border),
+		).Children(fn)
+	}
 	ui.Show(func() bool {
 		st := a.liveStatus.Get()
 		return st != nil && (st.State == livePreparing || st.State == liveStarting)
 	}, func() {
-		card(func() {
+		replaySection(func() {
 			ui.Row().Style(styleRow).Children(func() {
 				spinner(22)
 				ui.Column().Style(s.Gap(2)).Children(func() {
@@ -1255,7 +1234,7 @@ func (a *AppUI) replayCard() {
 			return
 		}
 		a.syncReplayWeb()
-		ui.Column().Style(styleCardStyle).Children(func() {
+		replaySection(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween)).Children(func() {
 				ui.Column().Style(s.Gap(2)).Children(func() {
 					ui.Text(T(a.lang, "live.replay.title", nil)).Style(styleBold)
@@ -1286,7 +1265,7 @@ func (a *AppUI) replayCard() {
 		if st == nil {
 			return
 		}
-		card(func() {
+		replaySection(func() {
 			ui.Row().Style(styleRow).Children(func() {
 				ui.Icon(iconAlert).Style(icon18, s.TextColor(s.Palette.Danger))
 				ui.Text(T(a.lang, "live.replay.errorTitle", nil)).Style(styleBold)
@@ -1323,7 +1302,7 @@ func (a *AppUI) replayCard() {
 			return
 		}
 		hasFile := strings.TrimSpace(settings.File) != ""
-		card(func() {
+		replaySection(func() {
 			ui.Row().Style(s.Direction(s.Horizontal), s.Gap(12), s.Align(s.Center)).Children(func() {
 				ui.Box().Style(
 					s.Width(48), s.Height(48), s.Radius(24), s.Align(s.Center), s.Justify(s.Center),
@@ -1678,7 +1657,11 @@ func (a *AppUI) liveLayoutCard() {
 					if a.layoutEdit.Get() {
 						return styleToolbarButton
 					}
-					return s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+					return s.Of(
+						s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText),
+						s.Hover(s.Background(s.Palette.AccentHover), s.TextColor(s.Palette.AccentText)),
+						s.Pressed(s.Background(s.Palette.AccentPressed), s.TextColor(s.Palette.AccentText)),
+					)
 				})).Disabled(func() bool { return a.overlayHTML == "" }).OnClick(func() {
 					a.layoutEdit.Set(!a.layoutEdit.Get())
 					a.layoutTries = 0

@@ -1,6 +1,7 @@
 import { assert, assertEquals } from "../../dev_deps.ts";
 import { VsInfo } from "../types.ts";
-import { StatInkExporter } from "./stat.ink.ts";
+import { resolveStatInkIdentity, StatInkExporter } from "./stat.ink.ts";
+import { S3SI_VERSION, USERAGENT } from "../constant.ts";
 import { DEFAULT_ENV } from "../env.ts";
 import bankaraChallenge from "./fixtures/bankara-challenge.json" with {
   type: "json",
@@ -262,4 +263,80 @@ Deno.test("mapBattle maps knockout for every ranked rule", async () => {
       assertEquals(body.knockout, expected, `${rule}/${knockout}`);
     }
   }
+});
+
+Deno.test("stat.ink identity keeps CLI defaults unchanged", async () => {
+  const id = resolveStatInkIdentity(() => undefined);
+  assertEquals(id.agent, "s3si.ts");
+  assertEquals(id.agentVersion, S3SI_VERSION);
+  assertEquals(id.userAgent, USERAGENT);
+  assert(/^[A-Za-z0-9._-]+$/.test(id.agent) && id.agent.length <= 32);
+  assert(
+    /^[A-Za-z0-9._-]+$/.test(id.agentVersion) &&
+      id.agentVersion.length <= 32,
+  );
+  const result = await exporter.mapBattle(fixture(bankaraOpen));
+  assertEquals(result.agent, "s3si.ts");
+  assertEquals(result.agent_version, S3SI_VERSION);
+});
+
+Deno.test("stat.ink identity switches to the GUI client", () => {
+  const values: Record<string, string> = { S3SI_CLIENT: "gui" };
+  const id = resolveStatInkIdentity((key) => values[key]);
+  assertEquals(id.agent, "s3si-gui");
+  assertEquals(id.agentVersion, S3SI_VERSION);
+  assertEquals(
+    id.userAgent,
+    `s3si-gui/${S3SI_VERSION} (https://github.com/spacemeowx2/s3si.ts)`,
+  );
+  assert(/^[A-Za-z0-9._-]+$/.test(id.agent) && id.agent.length <= 32);
+});
+
+Deno.test("stat.ink identity accepts a valid explicit agent override", () => {
+  const values: Record<string, string> = {
+    S3SI_CLIENT: "gui",
+    S3SI_AGENT_NAME: "s3si.ts-gui",
+  };
+  const id = resolveStatInkIdentity((key) => values[key]);
+  assertEquals(id.agent, "s3si.ts-gui");
+  assertEquals(id.agentVersion, S3SI_VERSION);
+  assertEquals(
+    id.userAgent,
+    `s3si.ts-gui/${S3SI_VERSION} (https://github.com/spacemeowx2/s3si.ts)`,
+  );
+});
+
+Deno.test("stat.ink identity rejects malformed agent overrides", () => {
+  for (
+    const bad of [
+      "",
+      "has space",
+      "-leading-dash",
+      "x".repeat(33),
+      "agent/../../evil",
+    ]
+  ) {
+    const id = resolveStatInkIdentity((key) =>
+      key === "S3SI_AGENT_NAME"
+        ? bad
+        : key === "S3SI_CLIENT"
+        ? "gui"
+        : undefined
+    );
+    assertEquals(id.agent, "s3si-gui", bad);
+  }
+});
+
+Deno.test("mapBattle reports the GUI agent in the uploaded payload", async () => {
+  const guiExporter = new FixtureExporter({
+    statInkApiKey: "x".repeat(43),
+    uploadMode: "Manual",
+    env: DEFAULT_ENV,
+    identity: resolveStatInkIdentity((key) =>
+      key === "S3SI_CLIENT" ? "gui" : undefined
+    ),
+  });
+  const body = await guiExporter.mapBattle(fixture(bankaraOpen));
+  assertEquals(body.agent, "s3si-gui");
+  assertEquals(body.agent_version, S3SI_VERSION);
 });

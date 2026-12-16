@@ -20,8 +20,8 @@ func appLightTheme() *ui.Theme {
 	t.Text = s.Hex("#181c24")      // --text
 	t.TextMuted = s.Hex("#5e6778") // --text-2
 	t.Accent = s.Hex("#ff5c8d")    // --accent
-	t.AccentHover = s.Hex("#ff4c82")
-	t.AccentPressed = s.Hex("#ef3f75")
+	t.AccentHover = s.Hex("#f7487f")
+	t.AccentPressed = s.Hex("#d92e69")
 	t.AccentText = s.Hex("#ffffff")
 	t.Danger = s.Hex("#dd3d43")  // --err
 	t.Warning = s.Hex("#dd8a0b") // --warn
@@ -48,7 +48,7 @@ func appDarkTheme() *ui.Theme {
 	t.TextMuted = s.Hex("#a4adbe")
 	t.Accent = s.Hex("#ff5c8d")
 	t.AccentHover = s.Hex("#ff74a0")
-	t.AccentPressed = s.Hex("#ec477c")
+	t.AccentPressed = s.Hex("#d92e69")
 	t.AccentText = s.Hex("#ffffff")
 	t.Danger = s.Hex("#ff6b70")
 	t.Warning = s.Hex("#f0ad3a")
@@ -71,6 +71,10 @@ func dimText() s.Color {
 
 func accentInk() s.Color {
 	return s.LightDark(s.Hex("#d92e69"), s.Hex("#ff86ab")) // --accent-text
+}
+
+func dangerPressed() s.Color {
+	return s.LightDark(s.Hex("#b92d33"), s.Hex("#d13b41"))
 }
 
 func accentSoft() s.Color {
@@ -187,6 +191,8 @@ var (
 		s.Hover(s.Underline(true)),
 	)
 	// Buttons follow .btn: 34 high, 13 of side padding, 10 corner radius.
+	// Every filled variant declares its own Pressed state, otherwise the
+	// base button's SurfacePressed + white text makes a press unreadable.
 	styleButton = s.Of(
 		s.AlignSelf(s.Start), s.Align(s.Center), s.Justify(s.Center),
 		s.Height(34), s.Padding(0, 13), s.Radius(10), s.FontSize(12.5),
@@ -194,18 +200,21 @@ var (
 		s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 		s.TextColor(s.Palette.Text), s.NoWrap(true),
 		s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.BorderStrong)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.BorderColor(s.Palette.BorderStrong), s.TextColor(s.Palette.Text)),
 	)
 	stylePrimaryButton = s.Of(
 		styleButton,
 		s.Background(s.Palette.Accent), s.BorderColor(s.Transparent),
 		s.TextColor(s.Palette.AccentText), primaryShadow,
-		s.Hover(s.Background(s.Palette.AccentHover)),
+		s.Hover(s.Background(s.Palette.AccentHover), s.TextColor(s.Palette.AccentText)),
+		s.Pressed(s.Background(s.Palette.AccentPressed), s.TextColor(s.Palette.AccentText)),
 	)
 	styleDangerButton = s.Of(
 		styleButton,
 		s.Background(s.Palette.Danger), s.BorderColor(s.Transparent),
 		s.TextColor(s.Palette.AccentText),
-		s.Hover(s.Background(s.Palette.Danger)),
+		s.Hover(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText)),
+		s.Pressed(s.Background(dangerPressed()), s.TextColor(s.Palette.AccentText)),
 	)
 	styleToolbarButton = s.Of(
 		styleButton,
@@ -216,10 +225,33 @@ var (
 		s.Background(s.Transparent), s.BorderColor(s.Transparent),
 		s.TextColor(s.Palette.TextMuted),
 		s.Hover(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfacePressed), s.TextColor(s.Palette.Text)),
 	)
 	styleSmallGhost = s.Of(
 		styleGhostButton,
 		s.Height(30), s.Padding(0, 10), s.Radius(8), s.FontSize(12),
+	)
+	// Tabs and segmented switches share one flat style: the outer track is a
+	// soft surface, the active item a white pill with a shadow. Inactive
+	// items carry no border, so a tab never draws a box inside a box.
+	styleSegmented = s.Of(
+		s.Direction(s.Horizontal), s.Height(34), s.Padding(3), s.Gap(4),
+		s.Radius(10), s.Background(s.Palette.SurfacePressed),
+		s.Align(s.Center), s.NoShrink(true),
+	)
+	styleSegment = s.Of(
+		s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.Center), s.Gap(5),
+		s.Height(28), s.Padding(0, 12), s.Radius(8),
+		s.Background(s.Transparent), s.BorderWidth(0),
+		s.Cursor(s.CursorPointer), s.FontSize(12), s.FontWeight(s.Medium),
+		s.TextColor(s.Palette.TextMuted), s.NoWrap(true),
+		s.Hover(s.TextColor(s.Palette.Text)),
+		s.Pressed(s.Background(s.Palette.SurfaceHover), s.TextColor(s.Palette.Text)),
+	)
+	styleSegmentActive = s.Of(
+		s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text),
+		s.FontWeight(s.Semibold), cardShadow,
+		s.Pressed(s.Background(s.Palette.Surface), s.TextColor(s.Palette.Text)),
 	)
 	styleFieldLabel = s.Of(s.FontSize(12), s.FontWeight(s.Semibold), s.TextColor(s.Palette.TextMuted))
 	styleFieldHint  = s.Of(s.FontSize(11), s.TextColor(dimText()), s.Wrap(true))
@@ -254,6 +286,17 @@ func appGhost[V ui.StringValue](label V) ui.Element {
 
 func appDanger[V ui.StringValue](label V) ui.Element {
 	return ui.Button(label).Style(styleDangerButton)
+}
+
+func segmentStyle(active bool) s.Attr {
+	if active {
+		return s.Of(styleSegment, styleSegmentActive)
+	}
+	return styleSegment
+}
+
+func segmentButton(label string, active bool, fn func()) ui.Element {
+	return ui.Button(label).Style(segmentStyle(active)).OnClick(fn)
 }
 
 // ---------------------------------------------------------------- pieces

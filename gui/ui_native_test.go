@@ -22,10 +22,8 @@ func testCore(t *testing.T) *Core {
 		dataDir:  dir,
 		profiles: map[string]*Profile{},
 		settings: Settings{
-			S3siRepo:        "example/s3si.ts",
-			AutoCheckUpdate: false,
-			LoginMode:       LoginModeExternal,
-			Language:        LanguageZhCN,
+			LoginMode: LoginModeExternal,
+			Language:  LanguageZhCN,
 		},
 		stopCh: make(chan struct{}),
 	}
@@ -242,12 +240,6 @@ func TestNativeRenderScreenshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.ui.diagnosticsOpen.Set(false)
-	c.ui.paletteOpen.Set(true)
-	tt3.Frame()
-	if err := writePNG(filepath.Join(dir, "palette.png"), tt3.Image()); err != nil {
-		t.Fatal(err)
-	}
-	c.ui.paletteOpen.Set(false)
 	c.ui.shortcutsOpen.Set(true)
 	tt3.Frame()
 	if err := writePNG(filepath.Join(dir, "shortcuts.png"), tt3.Image()); err != nil {
@@ -395,11 +387,16 @@ func TestNativeUpdateDialog(t *testing.T) {
 	if err := tt.Click("设置与更新"); err != nil {
 		t.Fatal(err)
 	}
-	if !tt.HasText("运行时与更新") {
+	if !tt.HasText("设置与更新") {
 		t.Fatalf("update dialog did not open: %q", tt.Texts())
 	}
-	if !tt.HasText("检查更新") && !tt.HasText("检查") {
+	if !tt.HasText("GUI 版本") || !tt.HasText("检查 GUI 更新") {
 		t.Fatalf("update controls missing: %q", tt.Texts())
+	}
+	for _, gone := range []string{"s3si.ts 更新", "有更新", "立即更新"} {
+		if tt.HasText(gone) {
+			t.Fatalf("kernel self-update UI leaked %q: %q", gone, tt.Texts())
+		}
 	}
 }
 
@@ -479,32 +476,22 @@ func TestNativeQuickSetupDismissPersists(t *testing.T) {
 	}
 }
 
-func TestNativePaletteAndShortcuts(t *testing.T) {
+func TestNativeShortcutsWithoutPalette(t *testing.T) {
 	c := testCore(t)
 	if _, err := c.CreateProfile("Ada"); err != nil {
 		t.Fatal(err)
 	}
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 760)
-	if err := tt.Click("命令"); err != nil {
-		t.Fatal(err)
-	}
-	if !tt.HasText("前往战绩") || !tt.HasText("新建 Profile") {
-		t.Fatalf("palette commands missing: %q", tt.Texts())
-	}
-	tt.Type("直播")
-	tt.Frame()
-	if !tt.HasText("打开直播工作台") || tt.HasText("删除 profile") {
-		t.Fatalf("palette filtering failed: %q", tt.Texts())
-	}
-	tt.Key(0, ui.KeyEscape)
-	tt.Frame()
-	if tt.HasText("前往战绩") {
-		t.Fatal("palette did not close on escape")
+	if tt.HasText("命令") {
+		t.Fatalf("command palette button should be removed: %q", tt.Texts())
 	}
 	tt.Key(ui.Shift, ui.KeySlash)
 	tt.Frame()
 	if !tt.HasText("键盘快捷键") {
 		t.Fatalf("shortcut sheet missing: %q", tt.Texts())
+	}
+	if tt.HasText("打开命令面板") {
+		t.Fatalf("palette shortcut row should be removed: %q", tt.Texts())
 	}
 }
 
@@ -678,5 +665,77 @@ func TestNativeRestoresLiveViewWhenProfileListArrives(t *testing.T) {
 	}
 	if !strings.Contains(string(data), `"view": "live"`) {
 		t.Fatalf("ui-state lost the live view: %s", data)
+	}
+}
+
+func TestNativeFileReplayHasNoNestedLabelsOrCards(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	settings := defaultLiveSettings()
+	settings.SourceKind = "file"
+	c.ui.liveSettings.Set(&settings)
+	info := LiveInfo{
+		Platform: "darwin", Supported: true, FFmpegPath: "/usr/local/bin/ffmpeg",
+		DenoPath: "/usr/local/bin/deno", ScriptVersion: "live-1", PortAvailable: true,
+	}
+	c.ui.liveInfo.Set(&info)
+	c.ui.view.Set(viewLive)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 1100)
+	texts := tt.Texts()
+	count := func(label string) int {
+		n := 0
+		for _, text := range texts {
+			if text == label {
+				n++
+			}
+		}
+		return n
+	}
+	if count("循环播放") != 1 {
+		t.Fatalf("loop label repeated: %q", texts)
+	}
+	if count("按原速播放") != 1 {
+		t.Fatalf("realtime label repeated: %q", texts)
+	}
+}
+
+func TestExperienceConsentPersistsAndNeverReprompts(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.live.SetExperienceProgramConsent("accepted"); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := NewLiveManager(c)
+	reloaded.loadSettings()
+	if got := reloaded.MatchDataSettings().ExperienceProgramConsent; got != experienceConsentAccepted {
+		t.Fatalf("accepted consent did not persist: %q", got)
+	}
+	if _, err := reloaded.SetExperienceProgramConsent("declined"); err != nil {
+		t.Fatal(err)
+	}
+	again := NewLiveManager(c)
+	again.loadSettings()
+	if got := again.MatchDataSettings().ExperienceProgramConsent; got != experienceConsentDeclined {
+		t.Fatalf("declined consent did not persist: %q", got)
+	}
+
+	uiState := NewAppUI(c, &Service{core: c})
+	uiState.applyMatchData(MatchDataSettings{ExperienceProgramConsent: experienceConsentUnset}, true)
+	if !uiState.experienceOpen.Peek() {
+		t.Fatal("first-run consent did not prompt")
+	}
+	uiState.experienceOpen.Set(false)
+	// Opening Settings only refreshes data; it must not re-open the alert.
+	uiState.applyMatchData(MatchDataSettings{ExperienceProgramConsent: experienceConsentUnset}, false)
+	if uiState.experienceOpen.Peek() {
+		t.Fatal("unset consent re-prompted after dismissal")
+	}
+	for _, consent := range []string{experienceConsentAccepted, experienceConsentDeclined} {
+		fresh := NewAppUI(c, &Service{core: c})
+		fresh.applyMatchData(MatchDataSettings{ExperienceProgramConsent: consent}, true)
+		if fresh.experienceOpen.Peek() {
+			t.Fatalf("%s consent prompted again", consent)
+		}
 	}
 }

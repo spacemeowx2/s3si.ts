@@ -125,9 +125,17 @@ func (a *AppUI) profileHead(id string) {
 			}).Style(s.Dynamic(func() s.Attr {
 				p, _ := a.profileLive(id)
 				if p.Running {
-					return s.Of(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText))
+					return s.Of(
+						s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText),
+						s.Hover(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText)),
+						s.Pressed(s.Background(dangerPressed()), s.TextColor(s.Palette.AccentText)),
+					)
 				}
-				return s.Of(s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText))
+				return s.Of(
+					s.Background(s.Palette.Accent), s.TextColor(s.Palette.AccentText),
+					s.Hover(s.Background(s.Palette.AccentHover), s.TextColor(s.Palette.AccentText)),
+					s.Pressed(s.Background(s.Palette.AccentPressed), s.TextColor(s.Palette.AccentText)),
+				)
 			})).OnClick(func() {
 				p, _ := a.profileLive(id)
 				if p.Running {
@@ -164,7 +172,7 @@ func (a *AppUI) profileHead(id string) {
 				m.Item(T(a.lang, "profile.splatnet", nil)).Disabled(!p.HasGToken).OnClick(func() {
 					a.runProfileAction(func() error { return a.svc.OpenSplatnet(id) }, "")
 				})
-				m.Item(T(a.lang, "command.openFolder", nil)).OnClick(func() {
+				m.Item(T(a.lang, "profile.openFolder", nil)).OnClick(func() {
 					a.runProfileAction(func() error { return a.svc.OpenProfileDir(id) }, "")
 				})
 				m.Separator()
@@ -228,32 +236,31 @@ func (a *AppUI) statusBadge(id string) ui.Element {
 
 func (a *AppUI) profileTabs(id string) {
 	ui.Row().Style(
-		s.Width(s.Fill), s.Padding(0, 28), s.Direction(s.Horizontal), s.Gap(2),
+		s.Width(s.Fill), s.Padding(10, 28, 12, 28), s.Direction(s.Horizontal), s.Align(s.Center),
 		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
 	).Children(func() {
-		a.tabButton(id, tabOverview, T(a.lang, "tabs.overview", nil), nil)
-		a.tabButton(id, tabBattles, T(a.lang, "tabs.battles", nil), func() int {
-			if view := a.history.Get(); view != nil {
-				return view.Total
-			}
-			return 0
+		ui.Row().Style(styleSegmented).Children(func() {
+			a.tabButton(id, tabOverview, T(a.lang, "tabs.overview", nil), nil)
+			a.tabButton(id, tabBattles, T(a.lang, "tabs.battles", nil), func() int {
+				if view := a.history.Get(); view != nil {
+					return view.Total
+				}
+				return 0
+			})
+			a.tabButton(id, tabSettings, T(a.lang, "tabs.settings", nil), nil)
 		})
-		a.tabButton(id, tabSettings, T(a.lang, "tabs.settings", nil), nil)
 	})
 }
 
 func (a *AppUI) tabButton(id, tab, label string, count func() int) {
 	ui.Button("").Style(
-		s.Padding(10, 12, 11, 12), s.Background(s.Transparent), s.Cursor(s.CursorPointer),
-		s.BorderWidth(0, 0, 2, 0), s.BorderColor(s.Transparent),
-		s.FontSize(13), s.FontWeight(s.Semibold), s.Align(s.Center), s.Justify(s.Center),
+		styleSegment, s.FontSize(13),
 		s.Dynamic(func() s.Attr {
 			if a.tab.Get() == tab {
-				return s.Of(s.BorderColor(s.Palette.Accent), s.TextColor(s.Palette.Text))
+				return styleSegmentActive
 			}
-			return s.Of(s.TextColor(s.Palette.TextMuted))
+			return s.Attr{}
 		}),
-		s.Hover(s.TextColor(s.Palette.Text)),
 	).OnClick(func() {
 		a.selectTab(tab)
 	}).Children(func() {

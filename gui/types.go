@@ -172,42 +172,15 @@ type HistoryView struct {
 	ExportPath string         `json:"exportPath"`
 }
 
-// RuntimeView describes the bundled Deno and s3si runtime.
+// RuntimeView describes the bundled Deno runtime and the shell's versions.
 type RuntimeView struct {
 	ShellVersion       string `json:"shellVersion"`
 	DenoVersion        string `json:"denoVersion"`
 	DenoPath           string `json:"denoPath"`
-	S3siVersion        string `json:"s3siVersion"`
-	S3siPath           string `json:"s3siPath"`
-	S3siSource         string `json:"s3siSource"`
-	S3siCommit         string `json:"s3siCommit"`
-	Repo               string `json:"repo"`
-	AutoCheckUpdate    bool   `json:"autoCheckUpdate"`
 	LoginMode          string `json:"loginMode"`
 	Language           string `json:"language"`
 	LanguagePreference string `json:"languagePreference"`
-	UpdateAvailable    bool   `json:"updateAvailable"`
-	LatestVersion      string `json:"latestVersion"`
 	DataDir            string `json:"dataDir"`
-}
-
-// UpdateInfo reports an available s3si bundle.
-type UpdateInfo struct {
-	Current     string `json:"current"`
-	Latest      string `json:"latest"`
-	Available   bool   `json:"available"`
-	Notes       string `json:"notes"`
-	URL         string `json:"url"`
-	PublishedAt string `json:"publishedAt"`
-}
-
-// ShellUpdate reports an available GUI release.
-type ShellUpdate struct {
-	Current   string `json:"current"`
-	Latest    string `json:"latest"`
-	Available bool   `json:"available"`
-	URL       string `json:"url"`
-	Notes     string `json:"notes"`
 }
 
 // LoginUpdate is pushed while a Nintendo login runs.
@@ -234,12 +207,8 @@ type AppInfo struct {
 
 // Settings are the GUI's own preferences.
 type Settings struct {
-	S3siRepo        string     `json:"s3siRepo"`
-	AutoCheckUpdate bool       `json:"autoCheckUpdate"`
-	LoginMode       string     `json:"loginMode"`
-	Language        string     `json:"language"`
-	LastUpdateCheck *time.Time `json:"lastUpdateCheck,omitempty"`
-	S3siVersion     string     `json:"s3siVersion,omitempty"`
+	LoginMode string `json:"loginMode"`
+	Language  string `json:"language"`
 }
 
 // LiveSettings are the GUI-side preferences of the live overlay server.
