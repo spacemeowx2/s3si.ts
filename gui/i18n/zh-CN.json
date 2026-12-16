@@ -501,7 +501,6 @@
   "live.config.pickFile": "选择文件",
   "live.file.picked": "已选择录像：{{name}}",
   "live.config.loop": "循环播放",
-  "live.config.realtime": "按原速播放",
   "live.config.port": "端口",
   "live.config.fps": "识别帧率",
   "live.config.autoLayout": "自动布局",

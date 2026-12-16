@@ -766,8 +766,8 @@ func TestNativeFileReplayHasNoNestedLabelsOrCards(t *testing.T) {
 	if count("循环播放") != 1 {
 		t.Fatalf("loop label repeated: %q", texts)
 	}
-	if count("按原速播放") != 1 {
-		t.Fatalf("realtime label repeated: %q", texts)
+	if count("按原速播放") != 0 {
+		t.Fatalf("realtime toggle must be absent from replay card: %q", texts)
 	}
 }
 

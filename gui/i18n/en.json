@@ -498,7 +498,6 @@
   "live.config.pickFile": "Choose file",
   "live.file.picked": "Recording selected: {{name}}",
   "live.config.loop": "Loop",
-  "live.config.realtime": "Play at native speed",
   "live.config.port": "Port",
   "live.config.fps": "Recognition FPS",
   "live.config.autoLayout": "Auto layout",

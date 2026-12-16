@@ -138,7 +138,6 @@ func TestNativeVisualGate(t *testing.T) {
 				settings.SourceKind = "file"
 				settings.File = "/Users/demo/Videos/battle_2026-01-10.mp4"
 				settings.Loop = true
-				settings.Realtime = true
 				c.ui.liveSettings.Set(&settings)
 				c.ui.liveTab.Set(liveTabReplay)
 				c.ui.liveStatus.Set(&LiveStatus{State: liveStopped, SourceKind: "file"})
@@ -146,7 +145,6 @@ func TestNativeVisualGate(t *testing.T) {
 				settings.SourceKind = "file"
 				settings.File = "/Users/demo/Videos/battle_2026-01-10.mp4"
 				settings.Loop = true
-				settings.Realtime = true
 				c.ui.liveSettings.Set(&settings)
 				c.ui.liveTab.Set(liveTabReplay)
 				status := liveStatus()

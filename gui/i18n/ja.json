@@ -498,7 +498,6 @@
   "live.config.pickFile": "ファイルを選択",
   "live.file.picked": "録画を選択しました: {{name}}",
   "live.config.loop": "ループ再生",
-  "live.config.realtime": "等速で再生",
   "live.config.port": "ポート",
   "live.config.fps": "認識 FPS",
   "live.config.autoLayout": "自動レイアウト",

@@ -116,6 +116,10 @@ func normalizeLiveSettings(in LiveSettings) LiveSettings {
 		in.Source = d.Source
 	}
 	in.File = strings.TrimSpace(in.File)
+	// Replay playback is always native 1x speed. Older builds could persist
+	// realtime=false in live.json; normalize it so legacy settings keep
+	// working and the GUI server never emits --no-realtime.
+	in.Realtime = true
 	if in.Port < 1024 || in.Port > 65535 {
 		in.Port = d.Port
 	}
@@ -1855,9 +1859,8 @@ func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
 		if s.Loop {
 			args = append(args, "--loop")
 		}
-		if !s.Realtime {
-			args = append(args, "--no-realtime")
-		}
+		// Replay is always native 1x speed; never pass --no-realtime even if an
+		// older live.json still carries realtime:false.
 	} else {
 		args = append(args, "--source", s.Source)
 	}

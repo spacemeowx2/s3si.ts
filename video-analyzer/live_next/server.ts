@@ -1005,6 +1005,7 @@ async function handler(
     );
     return Response.json({
       mode: args.file ? "file" : "live",
+      realtime: args.realtime,
       clients: clients.size,
       companion_clients: companionClients.size,
       lan_companion: args.lan,

@@ -1902,7 +1902,6 @@ func (a *AppUI) liveFileGuide() {
 	}
 	file := ui.NewSignal(settings.File)
 	loop := ui.NewSignal(settings.Loop)
-	realtime := ui.NewSignal(settings.Realtime)
 	ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
 		stepHeader(func() bool { return strings.TrimSpace(settings.File) != "" }, "1", T(a.lang, "live.config.file", nil), nil, func() {
 			ui.Row().Style(styleInputRow).Children(func() {
@@ -1924,10 +1923,6 @@ func (a *AppUI) liveFileGuide() {
 			ui.Switch(loop, T(a.lang, "live.config.loop", nil)).OnChange(func() {
 				value := loop.Peek()
 				a.updateLiveSetting(func(s *LiveSettings) { s.Loop = value })
-			})
-			ui.Switch(realtime, T(a.lang, "live.config.realtime", nil)).OnChange(func() {
-				value := realtime.Peek()
-				a.updateLiveSetting(func(s *LiveSettings) { s.Realtime = value })
 			})
 		})
 		a.replayCard()
@@ -1998,7 +1993,6 @@ func (a *AppUI) liveReplayFormCard() {
 	}
 	file := ui.NewSignal(settings.File)
 	loop := ui.NewSignal(settings.Loop)
-	realtime := ui.NewSignal(settings.Realtime)
 	ui.Watch(func() *LiveSettings { return a.liveSettings.Get() }, func(next, _ *LiveSettings) {
 		if next == nil {
 			return
@@ -2008,9 +2002,6 @@ func (a *AppUI) liveReplayFormCard() {
 		}
 		if loop.Peek() != next.Loop {
 			loop.Set(next.Loop)
-		}
-		if realtime.Peek() != next.Realtime {
-			realtime.Set(next.Realtime)
 		}
 	})
 	card(func() {
@@ -2049,10 +2040,6 @@ func (a *AppUI) liveReplayFormCard() {
 			ui.Switch(loop, T(a.lang, "live.config.loop", nil)).OnChange(func() {
 				value := loop.Peek()
 				a.updateLiveSetting(func(s *LiveSettings) { s.Loop = value })
-			})
-			ui.Switch(realtime, T(a.lang, "live.config.realtime", nil)).OnChange(func() {
-				value := realtime.Peek()
-				a.updateLiveSetting(func(s *LiveSettings) { s.Realtime = value })
 			})
 		})
 		ui.Text(T(a.lang, "live.replay.remuxHint", nil)).Style(styleTiny)

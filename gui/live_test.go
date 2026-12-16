@@ -60,7 +60,7 @@ func TestLiveServerArgsFile(t *testing.T) {
 
 	args := liveServerArgs(s, "server.ts", "/data/overlay-layout.json")
 	for _, want := range []string{
-		"--file", `C:\clips\battle.mkv`, "--loop", "--no-realtime",
+		"--file", `C:\clips\battle.mkv`, "--loop",
 		"--offset", "4,-3", "--no-team", "--ui-lang", "auto", "--no-llm",
 	} {
 		if !slices.Contains(args, want) {
@@ -70,15 +70,21 @@ func TestLiveServerArgsFile(t *testing.T) {
 	if slices.Contains(args, "--auto-layout") {
 		t.Fatalf("auto-layout should be off: %q", args)
 	}
+	if slices.Contains(args, "--no-realtime") {
+		t.Fatalf("replay must never pass --no-realtime: %q", args)
+	}
 }
 
 func TestNormalizeLiveSettings(t *testing.T) {
-	s := normalizeLiveSettings(LiveSettings{Port: 1, FPS: 999, OffsetX: -999})
+	s := normalizeLiveSettings(LiveSettings{Port: 1, FPS: 999, OffsetX: -999, Realtime: false})
 	if s.Port != liveDefaultPort || s.FPS != liveDefaultFPS || s.OffsetX != -400 {
 		t.Fatalf("unexpected normalization: %+v", s)
 	}
 	if s.SourceKind != "live" || s.Source != defaultLiveSource() || s.LLM {
 		t.Fatalf("defaults not applied: %+v", s)
+	}
+	if !s.Realtime {
+		t.Fatalf("legacy realtime=false must normalize to true: %+v", s)
 	}
 }
 
