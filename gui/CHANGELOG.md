@@ -1,5 +1,26 @@
 # s3si GUI
 
+## 0.11.2
+
+- Upgrade the bundled live scene classifier (`context_mnv3s_512.onnx`) to the
+  Spatial-ROI MobileNetV3-Small model on `video-models-v3` (`7.17 MB`, SHA-256
+  verified). Adding a stride-16 4-ROI spatial branch alongside global average
+  pooling and rebuilding the training set without dirty bridged `map_open`
+  labels fixes overlay-covered X-map recognition (`27/27` on the previously
+  failing streamer holdout window, `0` bad full-VOD windows) while maintaining
+  100% zero regression on the 13-clip multilingual golden A/B (`94K/30A/83D`,
+  `13/13` single-session matches) and latency parity.
+- Fix battle history and live-match truth alignment to use pure kills
+  (`raw.result.kill - raw.result.assist`) instead of SplatNet's combined
+  `kill_or_assist` counter, matching `stat.ink` and live kill-feed recognition.
+  Previously aligned entries in `live-matches.json` self-heal automatically on
+  first launch after upgrading so matches with assists no longer show false
+  `K -A` discrepancies.
+- Reject implausible intro timer OCR outliers in the live battle-clock estimator
+  (`BattleClockEstimator`) by validating countdown decrements against elapsed
+  wall time (`dt`) and guarding the initial fallback anchor, preventing a single
+  pre-match OCR misread from offsetting `battle_t` for an entire match.
+
 ## 0.11.1
 
 - Move live `assist-yolo.onnx` preprocessing, ONNX inference and decoding into a

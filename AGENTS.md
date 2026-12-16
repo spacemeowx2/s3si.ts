@@ -110,6 +110,13 @@ and an external wire contract (`src/splatnet3.ts`, `src/exporters/**`, …) need
   marker so it refuses the same PRs the CI gate refuses.
 - Never work around the gate by relabeling a file, splitting an external change
   into an "internal" PR, or publishing a block for a head you did not test.
+- **Golden & validation video A/B host**: always run golden / validation video
+  replays and `ab-eval` on **Mac mini** (using
+  `/Volumes/SSD/s3si-golden-media/`, which holds both the 13-clip
+  `golden_clips.json` suite and new validation sets such as
+  `val_2026-12-15.json`). **Never** run golden video testing or heavy offline
+  evaluation on `SpaceI5-950` (that machine is the user's live gaming/streaming
+  host).
 
 ## Release Policy (ship promptly)
 
