@@ -59,6 +59,10 @@
       border: 0;
       pointer-events: none;
       background: transparent;
+      /* The page opts into `color-scheme: dark` for the video controls, but a
+         dark-scheme iframe paints an opaque canvas over the video.  Giving the
+         frame its own normal scheme keeps the live overlay transparent. */
+      color-scheme: normal;
       transform-origin: top left;
     }
 

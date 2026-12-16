@@ -1,6 +1,8 @@
 import { assertEquals } from "../../dev_deps.ts";
 import {
   browserCanPlayVideoCodec,
+  faststartRemuxArgs,
+  FaststartRemuxCache,
   fileRangeResponse,
   parseByteRange,
   parseMediaProbe,
@@ -103,6 +105,96 @@ Deno.test("fileRangeResponse answers 206 with the exact body slice", async () =>
     assertEquals(bad.status, 416);
     assertEquals(bad.headers.get("content-range"), "bytes */256");
   } finally {
+    await Deno.remove(dir, { recursive: true }).catch(() => undefined);
+  }
+});
+
+Deno.test("faststartRemuxArgs builds a seekable copy-video MP4 remux", () => {
+  const args = faststartRemuxArgs("/clips/battle.mkv", "/tmp/replay.mp4");
+  const value = (flag: string) => args[args.indexOf(flag) + 1];
+  assertEquals(args.includes("/clips/battle.mkv"), true);
+  assertEquals(args.at(-1), "/tmp/replay.mp4");
+  assertEquals(value("-c:v"), "copy");
+  assertEquals(value("-c:a"), "aac");
+  assertEquals(value("-movflags"), "+faststart");
+  assertEquals(value("-map"), "0:v:0");
+  assertEquals(args.includes("0:a:0?"), true);
+});
+
+Deno.test("FaststartRemuxCache deduplicates concurrent remuxes and cleans up", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "s3si-remux-test-" });
+  const input = `${dir}/clip.mkv`;
+  await Deno.writeTextFile(input, "fake-mkv");
+  let calls = 0;
+  const cache = new FaststartRemuxCache(async (src, output) => {
+    calls++;
+    // Yield so concurrent callers overlap while the first remux is running.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    await Deno.writeTextFile(output, `remux:${src}`);
+  });
+  try {
+    const [a, b, c] = await Promise.all([
+      cache.remux(input),
+      cache.remux(input),
+      cache.remux(input),
+    ]);
+    assertEquals(calls, 1);
+    assertEquals(a, b);
+    assertEquals(b, c);
+    assertEquals(await Deno.readTextFile(a), `remux:${input}`);
+    assertEquals(cache.pendingDirs, 1);
+
+    const partial = await fileRangeResponse(
+      a,
+      "video/mp4",
+      "GET",
+      "bytes=0-4",
+    );
+    assertEquals(partial.status, 206);
+    assertEquals(partial.headers.get("accept-ranges"), "bytes");
+    assertEquals(await partial.text(), "remux");
+
+    cache.cleanupSync();
+    assertEquals(cache.pendingDirs, 0);
+    let exists = true;
+    try {
+      await Deno.stat(a);
+    } catch {
+      exists = false;
+    }
+    assertEquals(exists, false);
+  } finally {
+    cache.cleanupSync();
+    await Deno.remove(dir, { recursive: true }).catch(() => undefined);
+  }
+});
+
+Deno.test("FaststartRemuxCache drops a failed remux and retries on the next request", async () => {
+  const dir = await Deno.makeTempDir({ prefix: "s3si-remux-test-" });
+  const input = `${dir}/clip.mkv`;
+  await Deno.writeTextFile(input, "fake-mkv");
+  let calls = 0;
+  const cache = new FaststartRemuxCache(async (_src, output) => {
+    calls++;
+    if (calls === 1) throw new Error("ffmpeg failed");
+    await Deno.writeTextFile(output, "ok");
+  });
+  try {
+    let failed = false;
+    try {
+      await cache.remux(input);
+    } catch {
+      failed = true;
+    }
+    assertEquals(failed, true);
+    assertEquals(cache.pendingDirs, 0);
+
+    const output = await cache.remux(input);
+    assertEquals(calls, 2);
+    assertEquals(await Deno.readTextFile(output), "ok");
+    assertEquals(cache.pendingDirs, 1);
+  } finally {
+    cache.cleanupSync();
     await Deno.remove(dir, { recursive: true }).catch(() => undefined);
   }
 });

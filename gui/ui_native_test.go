@@ -612,6 +612,69 @@ func TestNativeLayoutLingerControlAndDefaults(t *testing.T) {
 	}
 }
 
+func TestNativeProfileSettingsProgressiveDisclosure(t *testing.T) {
+	c := testCore(t)
+	p := gateProfile()
+	p.Exporters = []string{"file"}
+	p.StatInkApiKey = ""
+	p.SplashcatApiKey = ""
+	c.ui.profiles.Set([]ProfileView{p})
+	c.ui.selectProfileInitial(p.ID)
+	c.ui.selected.Set(p.ID)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if err := tt.Click("设置"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("导出目标") || !tt.HasText("本地文件") {
+		t.Fatalf("export targets missing: %q", tt.Texts())
+	}
+	if tt.Checked("stat.ink") || tt.Checked("Splashcat") || !tt.Checked("本地文件") {
+		t.Fatalf("initial switches: stat.ink=%v splashcat=%v file=%v",
+			tt.Checked("stat.ink"), tt.Checked("Splashcat"), tt.Checked("本地文件"))
+	}
+	// A file-only profile has no key clutter: neither API key row is built
+	// until its target is switched on.
+	if tt.HasText("API Key") || tt.HasText("获取 API Key ↗") || tt.HasText("显示") {
+		t.Fatalf("key fields shown before enabling a target: %q", tt.Texts())
+	}
+
+	if err := tt.Click("stat.ink"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("API Key") || !tt.HasText("获取 API Key ↗") {
+		t.Fatalf("stat.ink key row did not reveal: %q", tt.Texts())
+	}
+	if tt.HasText("Splashcat 仅支持英文数据，已自动锁定为 English") {
+		t.Fatalf("splashcat note shown while splashcat is off: %q", tt.Texts())
+	}
+	if err := tt.Click("显示"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("隐藏") {
+		t.Fatalf("key visibility toggle did not switch to hide: %q", tt.Texts())
+	}
+	if err := tt.Click("stat.ink"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasText("API Key") || tt.HasText("隐藏") {
+		t.Fatalf("stat.ink key row did not collapse after toggling off: %q", tt.Texts())
+	}
+
+	if err := tt.Click("Splashcat"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("Splashcat 仅支持英文数据，已自动锁定为 English") {
+		t.Fatalf("splashcat language note missing while enabled: %q", tt.Texts())
+	}
+	if err := tt.Click("Splashcat"); err != nil {
+		t.Fatal(err)
+	}
+	if tt.HasText("Splashcat 仅支持英文数据，已自动锁定为 English") {
+		t.Fatalf("splashcat language note stayed after toggling off: %q", tt.Texts())
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
 func TestQuickSetupFileOnlyDoesNotClaimAPIKey(t *testing.T) {
 	c := testCore(t)
 	p := gateProfile()

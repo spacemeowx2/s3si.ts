@@ -924,7 +924,8 @@ func (a *AppUI) profileSettings(p ProfileView) {
 	fileExport := ui.NewSignal(containsString(p.Exporters, "file"))
 	statKey := ui.NewSignal(p.StatInkApiKey)
 	splashKey := ui.NewSignal(p.SplashcatApiKey)
-	showKeys := ui.NewSignal(false)
+	showStatKey := ui.NewSignal(false)
+	showSplashKey := ui.NewSignal(false)
 	tokenFile := ui.NewSignal(p.TokenFile)
 	filePath := ui.NewSignal(p.FileExportPath)
 	cacheDir := ui.NewSignal(p.CacheDir)
@@ -951,91 +952,116 @@ func (a *AppUI) profileSettings(p ProfileView) {
 			})
 
 			cardTitled(T(a.lang, "settings.basic", nil), "", func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(14), s.Wrap(true)).Children(func() {
-					formField(T(a.lang, "settings.name", nil), 0, func() {
+				// Two balanced rows keep every field at a readable width instead
+				// of wrapping four mismatched inputs together.
+				ui.Row().Style(
+					s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(16), s.Align(s.Start),
+				).Children(func() {
+					formFieldFill(T(a.lang, "settings.name", nil), func() {
 						ui.TextInput(name).Placeholder(T(a.lang, "settings.namePlaceholder", nil)).MaxLength(60)
 					})
-					formField(T(a.lang, "settings.uploadInterval", nil), 0, func() {
-						ui.Row().Style(styleInputRow).Children(func() {
-							ui.TextInput(interval).Style(s.Width(120))
-							ui.Text(T(a.lang, "settings.minutesUnit", nil)).Style(styleSmallMuted, s.NoWrap(true))
-						})
-					})
-					formField(T(a.lang, "settings.autoUpload", nil), 0, func() {
-						ui.Switch(enabled, "").Label(T(a.lang, "settings.autoUpload", nil))
-						ui.Text(func() string {
-							if enabled.Get() {
-								return T(a.lang, "settings.autoUploadOn", nil)
-							}
-							return T(a.lang, "settings.autoUploadOff", nil)
-						}).Style(styleSmallMuted)
-					})
-					formField(T(a.lang, "settings.splatnetLanguage", nil), 0, func() {
+					formFieldFill(T(a.lang, "settings.splatnetLanguage", nil), func() {
 						labels := make([]string, len(dataLanguages))
 						for i, l := range dataLanguages {
 							labels[i] = l.label
 						}
 						ui.Select(langLabel, labels).Disabled(func() bool { return splashcat.Get() })
-						if splashcat.Peek() {
-							ui.Text(T(a.lang, "settings.splashcatLanguageNote", nil)).Style(styleSmallMuted)
-						}
+						ui.Show(splashcat, func() {
+							ui.Text(T(a.lang, "settings.splashcatLanguageNote", nil)).Style(
+								styleSmallMuted, s.Wrap(true), s.LineHeight(1.45),
+							)
+						})
+					})
+				})
+				ui.Row().Style(
+					s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(16), s.Align(s.Start),
+				).Children(func() {
+					formFieldFill(T(a.lang, "settings.autoUpload", nil), func() {
+						ui.Row().Style(
+							s.Direction(s.Horizontal), s.Gap(8), s.Align(s.Center), s.Height(34),
+						).Children(func() {
+							ui.Switch(enabled, "")
+							ui.Text(func() string {
+								if enabled.Get() {
+									return T(a.lang, "settings.autoUploadOn", nil)
+								}
+								return T(a.lang, "settings.autoUploadOff", nil)
+							}).Style(
+								s.FontSize(12), s.TextColor(dimText()), s.Wrap(true),
+								s.LineHeight(1.4), s.Grow(1),
+							)
+						})
+					})
+					formFieldFill(T(a.lang, "settings.uploadInterval", nil), func() {
+						ui.Row().Style(styleInputRow).Children(func() {
+							ui.TextInput(interval).Style(s.Width(120))
+							ui.Text(T(a.lang, "settings.minutesUnit", nil)).Style(styleSmallMuted, s.NoWrap(true))
+						})
 					})
 				})
 			})
 
 			cardTitled(T(a.lang, "settings.exportTargets", nil), T(a.lang, "settings.exportTargetsHint", nil), func() {
-				ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Wrap(true)).Children(func() {
-					a.exporterCard(statInk, "stat.ink", func() {})
-					a.exporterCard(splashcat, "splashcat", func() {
-						if splashcat.Peek() {
-							langLabel.Set("English")
-						}
-					})
-					a.exporterCard(fileExport, "file", func() {})
-				})
-				ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Wrap(true)).Children(func() {
-					formField(T(a.lang, "exporter.statInk.label", nil)+" API Key", 0, func() {
-						ui.Row().Style(styleInputRow).Children(func() {
-							ui.TextInput(statKey).Password(func() bool { return !showKeys.Get() }).Placeholder(T(a.lang, "settings.statInkKeyPlaceholder", nil)).Style(s.Grow(1))
-							textButton(T(a.lang, "settings.getKey", nil), func() {
-								go func() {
-									if err := a.svc.OpenURL("https://stat.ink/profile"); err != nil {
-										a.post(func() { a.report(err) })
-									}
-								}()
-							})
-						})
-					})
-					formField(T(a.lang, "exporter.splashcat.label", nil)+" API Key", 0, func() {
-						ui.Row().Style(styleInputRow).Children(func() {
-							ui.TextInput(splashKey).Password(func() bool { return !showKeys.Get() }).Placeholder(T(a.lang, "settings.splashcatKeyPlaceholder", nil)).Style(s.Grow(1))
-							textButton(T(a.lang, "settings.getKey", nil), func() {
-								go func() {
-									if err := a.svc.OpenURL("https://splashcat.ink/users/settings/"); err != nil {
-										a.post(func() { a.report(err) })
-									}
-								}()
-							})
-						})
+				// One clean vertical list inside the card: no nested bordered
+				// cards and no API key clutter until a target is switched on.
+				a.exportTargetRow(statInk, T(a.lang, "exporter.statInk.label", nil), "exporter.statInk.hint", nil, func() {
+					textButton(T(a.lang, "settings.getApiKey", nil), func() {
+						go func() {
+							if err := a.svc.OpenURL("https://stat.ink/profile"); err != nil {
+								a.post(func() { a.report(err) })
+							}
+						}()
+					}).Tooltip(T(a.lang, "settings.statInkKeyTitle", nil))
+				}, func() {
+					ui.Column().Style(s.Width(s.Fill), s.PaddingLeft(46)).Children(func() {
+						a.apiKeyInput("API Key", T(a.lang, "settings.statInkKeyPlaceholder", nil), statKey, showStatKey)
 					})
 				})
-				ui.Checkbox(showKeys, T(a.lang, "settings.showKeys", nil))
+				divider()
+				a.exportTargetRow(splashcat, T(a.lang, "exporter.splashcat.label", nil), "exporter.splashcat.hint", func() {
+					if splashcat.Peek() {
+						langLabel.Set("English")
+					}
+				}, func() {
+					textButton(T(a.lang, "settings.getApiKey", nil), func() {
+						go func() {
+							if err := a.svc.OpenURL("https://splashcat.ink/users/settings/"); err != nil {
+								a.post(func() { a.report(err) })
+							}
+						}()
+					}).Tooltip(T(a.lang, "settings.splashcatKeyTitle", nil))
+				}, func() {
+					ui.Column().Style(s.Width(s.Fill), s.PaddingLeft(46), s.Gap(6)).Children(func() {
+						a.apiKeyInput("API Key", T(a.lang, "settings.splashcatKeyPlaceholder", nil), splashKey, showSplashKey)
+						ui.Text(T(a.lang, "settings.splashcatLanguageNote", nil)).Style(
+							styleSmallMuted, s.Wrap(true), s.LineHeight(1.45),
+						)
+					})
+				})
+				divider()
+				a.exportTargetRow(fileExport, T(a.lang, "exporter.file.label", nil), "exporter.file.hint", nil, nil, nil)
 			})
 
 			ui.Collapsible(T(a.lang, "settings.advanced", nil), advanced, func() {
 				ui.Column().Style(styleCardStyle).Children(func() {
-					ui.Row().Style(s.Width(s.Fill), s.Gap(12), s.Wrap(true)).Children(func() {
-						formField(T(a.lang, "settings.tokenFile", nil), 260, func() {
+					ui.Row().Style(
+						s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(16), s.Align(s.Start),
+					).Children(func() {
+						formFieldFill(T(a.lang, "settings.tokenFile", nil), func() {
 							ui.TextInput(tokenFile).Placeholder(T(a.lang, "settings.tokenFilePlaceholder", nil))
 							ui.Text(T(a.lang, "settings.tokenFileHint", nil)).Style(styleSmallMuted)
 						})
-						formField(T(a.lang, "settings.fileExportPath", nil), 0, func() {
+						formFieldFill(T(a.lang, "settings.fileExportPath", nil), func() {
 							ui.TextInput(filePath).Placeholder("./export")
 						})
-						formField(T(a.lang, "settings.cacheDir", nil), 0, func() {
+					})
+					ui.Row().Style(
+						s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(16), s.Align(s.Start),
+					).Children(func() {
+						formFieldFill(T(a.lang, "settings.cacheDir", nil), func() {
 							ui.TextInput(cacheDir).Placeholder("./cache")
 						})
-						formField(T(a.lang, "settings.nxapiClientId", nil), 0, func() {
+						formFieldFill(T(a.lang, "settings.nxapiClientId", nil), func() {
 							ui.TextInput(nxapiClient).Placeholder(T(a.lang, "settings.nxapiPlaceholder", nil))
 							ui.Text(T(a.lang, "settings.nxapiHint", nil)).Style(styleSmallMuted)
 						})
@@ -1152,53 +1178,80 @@ func formField(label string, width float32, fn func()) {
 	})
 }
 
-func (a *AppUI) exporterCard(active *ui.Signal[bool], name string, onChange func()) ui.Element {
-	meta := exporterMetas[name]
-	label := name
-	hint := ""
-	if meta.labelKey != "" {
-		label = T(a.lang, meta.labelKey, nil)
-		hint = T(a.lang, meta.hintKey, nil)
-	}
-	return ui.Row().Style(
-		s.Direction(s.Horizontal), s.Gap(9), s.Align(s.Start),
-		s.Padding(12), s.Radius(11), s.Cursor(s.CursorPointer),
-		s.Grow(1), s.Basis(160),
-		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-		s.Background(s.Palette.SurfaceHover),
-		s.Hover(s.BorderColor(s.Palette.BorderStrong)),
-		s.Dynamic(func() s.Attr {
-			if active.Get() {
-				return s.Of(
-					s.Background(accentSoft()),
-					s.BorderColor(s.LightDark(s.RGBA(255, 92, 141, 0.5), s.RGBA(255, 92, 141, 0.5))),
-				)
-			}
-			return s.Attr{}
-		}),
-	).OnClick(func() {
-		active.Set(!active.Peek())
-		onChange()
-	}).Children(func() {
-		ui.Box().Style(
-			s.Width(18), s.Height(18), s.Radius(6), s.NoShrink(true),
-			s.Align(s.Center), s.Justify(s.Center),
-			s.BorderWidth(1.5), s.BorderColor(s.Palette.BorderStrong),
-			s.Dynamic(func() s.Attr {
-				if active.Get() {
-					return s.Of(s.Background(s.Palette.Accent), s.BorderColor(s.Transparent))
-				}
-				return s.Attr{}
-			}),
+// formFieldFill is a flexible half-width column: two of them in a Row split
+// the card evenly (Gap(16)) without wrapping on the settings page.
+func formFieldFill(label string, fn func()) {
+	ui.Column().Style(s.Gap(6), s.Grow(1), s.Basis(0), s.MinWidth(0)).Children(func() {
+		fieldLabel(label)
+		fn()
+	})
+}
+
+// exportTargetRow is one full-width export target inside the single card:
+// a switch + title + hint on the left, an optional subtle action on the
+// right, and a progressively disclosed key field when the target is on.
+func (a *AppUI) exportTargetRow(
+	active *ui.Signal[bool],
+	title, hintKey string,
+	onChange func(),
+	action func(),
+	reveal func(),
+) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(10)).Children(func() {
+		ui.Row().Style(
+			s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center),
+			s.Justify(s.SpaceBetween), s.Gap(12),
 		).Children(func() {
-			ui.Icon(iconCheck).Style(icon14, s.TextColor(s.Palette.AccentText)).
-				Hidden(func() bool { return !active.Get() })
-		})
-		ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
-			ui.Text(label).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
-			if hint != "" {
-				ui.Text(hint).Style(s.FontSize(10.5), s.TextColor(dimText()), s.Wrap(true), s.LineHeight(1.45))
+			ui.Row().Style(
+				s.Direction(s.Horizontal), s.Gap(10), s.Align(s.Center),
+				s.Grow(1), s.Basis(0), s.MinWidth(0),
+			).Children(func() {
+				control := ui.Switch(active, "").Label(title)
+				if onChange != nil {
+					control.OnChange(onChange)
+				}
+				ui.Column().Style(s.Gap(2), s.Grow(1), s.Basis(0)).Children(func() {
+					ui.Text(title).Style(s.FontSize(13), s.FontWeight(s.Semibold))
+					ui.Text(T(a.lang, hintKey, nil)).Style(
+						s.FontSize(11.5), s.TextColor(dimText()), s.Wrap(true), s.LineHeight(1.45),
+					)
+				})
+			})
+			if action != nil {
+				ui.Show(active, action)
 			}
+		})
+		if reveal != nil {
+			ui.Show(active, reveal)
+		}
+	})
+}
+
+// apiKeyInput is a full-width password field with an inline show/hide
+// toggle, revealed only after the owning export target is switched on.
+func (a *AppUI) apiKeyInput(
+	label, placeholder string,
+	value *ui.Signal[string],
+	visible *ui.Signal[bool],
+) {
+	ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
+		fieldLabel(label)
+		ui.Row().Style(styleInputRow).Children(func() {
+			ui.TextInput(value).
+				Password(func() bool { return !visible.Get() }).
+				Placeholder(placeholder).
+				Label(label).
+				Style(s.Grow(1), s.MinWidth(0))
+			ui.Button("").Style(styleSmallGhost, s.NoShrink(true)).OnClick(func() {
+				visible.Set(!visible.Peek())
+			}).Children(func() {
+				ui.Text(func() string {
+					if visible.Get() {
+						return T(a.lang, "settings.hideKey", nil)
+					}
+					return T(a.lang, "settings.showKey", nil)
+				})
+			})
 		})
 	})
 }

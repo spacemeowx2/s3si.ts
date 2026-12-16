@@ -1680,16 +1680,28 @@ func (m *LiveManager) Stop() error {
 	m.mu.Unlock()
 
 	if sess != nil {
-		if sess.cancel != nil {
-			sess.cancel()
-		}
-		killProcessTree(sess.cmd)
-		// Let monitor() reap the process and close its pipes. Without this a
-		// fast Stop -> Start sees the old session and the old port still held.
+		// Ask the live server to exit cleanly first: its SIGTERM handler
+		// removes temp replay remux files.  Fall back to the hard kill when it
+		// does not exit promptly.
+		terminateProcessTree(sess.cmd)
 		select {
 		case <-sess.done:
-		case <-time.After(3 * time.Second):
-			m.appendLog("err", "[live] 停止超时，仍将清理会话状态")
+		case <-time.After(1500 * time.Millisecond):
+			if sess.cancel != nil {
+				sess.cancel()
+			}
+			killProcessTree(sess.cmd)
+			// Let monitor() reap the process and close its pipes. Without this
+			// a fast Stop -> Start sees the old session and the old port still
+			// held.
+			select {
+			case <-sess.done:
+			case <-time.After(3 * time.Second):
+				m.appendLog("err", "[live] 停止超时，仍将清理会话状态")
+			}
+		}
+		if sess.cancel != nil {
+			sess.cancel()
 		}
 	}
 	m.mu.Lock()
