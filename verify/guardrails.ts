@@ -1435,6 +1435,7 @@ export async function runStaticGuardrails(
     ...(await checkLiveNextGuardrails(root)),
     ...(await checkLivePixelAnchors(root)),
     ...(await checkVerifiedModelLoading(root)),
+    ...(await checkGuiChangelogUserFacing(root)),
   ];
 
   const hasCmdFail = commands.some((c) => c.status === "fail");
@@ -1756,5 +1757,160 @@ export async function checkProofGateWiring(
       "Sync a `requires-external-evidence` label from `.risk.proof.boundary` so the lock is visible on the PR.",
     );
   }
+  return findings;
+}
+
+const CHANGELOG_MIN_ENFORCED_VERSION: readonly [number, number, number] = [
+  0,
+  11,
+  3,
+];
+const CHANGELOG_MAX_BULLET_CHARS = 220;
+
+const CHANGELOG_TECH_PATTERNS: ReadonlyArray<{ label: string; re: RegExp }> = [
+  {
+    label: "source or asset filename",
+    re:
+      /\b[\w.-]+\.(?:go|ts|tsx|js|mjs|py|onnx|json|html|yaml|yml|nix|deb|md)\b/i,
+  },
+  {
+    label: "internal CLI flag",
+    re: /(?:^|[\s(`])--[a-z][a-z0-9-]+/i,
+  },
+  {
+    label: "internal code symbol (snake_case or property path)",
+    re:
+      /`(?:[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[a-z][a-z0-9]*\.[a-z][a-z0-9.]*(?:\(\))?)`/i,
+  },
+  {
+    label: "internal class/symbol identifier",
+    re: /\b[A-Z][a-z]+[A-Z][A-Za-z0-9]+\b/,
+  },
+  {
+    label: "internal ML/pipeline/runtime jargon",
+    re:
+      /\b(?:ONNX|onnxruntime|YOLO|Spatial-ROI|stride-\d+|Web Worker|DirectShow|SHA-256|golden A\/B|holdout|VOD|OCR|FSM|HMM|L[12]\b|video-models-v\d+|ffmpeg|Deno|MyGo|Vite|React|bilinear|pooling|kill_or_assist|map_open|battle_t|ms_per_frame|PR\s*#\d+)\b/i,
+  },
+];
+
+function parseSemverTuple(raw: string): [number, number, number] | null {
+  const m = raw.trim().match(/^v?(\d+)\.(\d+)\.(\d+)/);
+  if (!m) return null;
+  return [Number(m[1]), Number(m[2]), Number(m[3])];
+}
+
+function semverGte(
+  a: readonly [number, number, number],
+  b: readonly [number, number, number],
+): boolean {
+  for (let i = 0; i < 3; i++) {
+    if (a[i] !== b[i]) return a[i] > b[i];
+  }
+  return true;
+}
+
+/**
+ * Keep `gui/CHANGELOG.md` readable for players.
+ *
+ * MyGo displays the release section verbatim in the in-app update dialog and on
+ * GitHub Releases. Versions `<= 0.11.2` accumulated dense engineering notes
+ * (`context_mnv3s_512.onnx`, `Spatial-ROI`, `BattleClockEstimator`, `SHA-256`,
+ * `DirectShow`, `raw.result.kill - raw.result.assist`) that ordinary Splatoon 3
+ * players cannot parse. From `0.11.3` onward, block developer jargon and
+ * wall-of-text bullets deterministically in `verify:static`.
+ */
+export async function checkGuiChangelogUserFacing(
+  targetDir: string,
+): Promise<Finding[]> {
+  const root = resolve(targetDir);
+  const rel = "gui/CHANGELOG.md";
+  let text: string;
+  try {
+    text = await Deno.readTextFile(join(root, rel));
+  } catch {
+    return [];
+  }
+
+  const findings: Finding[] = [];
+  const lines = text.split("\n");
+  let activeVersion: string | null = null;
+  let enforce = false;
+
+  type Bullet = { line: number; text: string };
+  const bullets: Array<Bullet & { version: string }> = [];
+  let current: (Bullet & { version: string }) | null = null;
+
+  const flush = () => {
+    if (current) {
+      bullets.push(current);
+      current = null;
+    }
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const heading = line.match(/^##\s+(.+?)\s*$/);
+    if (heading) {
+      flush();
+      const ver = parseSemverTuple(heading[1]);
+      activeVersion = heading[1].trim();
+      enforce = ver !== null && semverGte(ver, CHANGELOG_MIN_ENFORCED_VERSION);
+      continue;
+    }
+    if (!enforce || !activeVersion) continue;
+    const bulletStart = line.match(/^\s*[-*]\s+(.*)$/);
+    if (bulletStart) {
+      flush();
+      current = {
+        version: activeVersion,
+        line: i + 1,
+        text: bulletStart[1].trim(),
+      };
+    } else if (current && line.trim() !== "") {
+      current.text += " " + line.trim();
+    } else if (line.trim() === "") {
+      flush();
+    }
+  }
+  flush();
+
+  for (const bullet of bullets) {
+    const normalized = bullet.text.replace(/\s+/g, " ").trim();
+    for (const rule of CHANGELOG_TECH_PATTERNS) {
+      const m = normalized.match(rule.re);
+      if (m) {
+        findings.push({
+          ruleId: "CHANGELOG-USER-FACING",
+          severity: "error",
+          file: rel,
+          line: bullet.line,
+          message:
+            `Release ${bullet.version} changelog bullet contains technical jargon (${rule.label}: "${
+              m[0]
+            }").`,
+          why:
+            "gui/CHANGELOG.md is shown verbatim to Splatoon 3 players in the in-app update popup; internal filenames, model/ML terms, code symbols and benchmark numbers are unreadable to users.",
+          fix:
+            "Rewrite this bullet from a player's point of view (1–2 short plain sentences describing what got smoother, more accurate, or easier to use). See the Bad/Good examples in gui/README.md.",
+        });
+        break;
+      }
+    }
+    if (normalized.length > CHANGELOG_MAX_BULLET_CHARS) {
+      findings.push({
+        ruleId: "CHANGELOG-USER-FACING",
+        severity: "error",
+        file: rel,
+        line: bullet.line,
+        message:
+          `Release ${bullet.version} changelog bullet is too long (${normalized.length} chars > ${CHANGELOG_MAX_BULLET_CHARS}).`,
+        why:
+          "Long multi-sentence engineering paragraphs clutter the in-app update popup and bury the user-visible change.",
+        fix:
+          "Keep each changelog bullet to 1–2 concise player-facing sentences (<= 220 chars). See gui/README.md for examples.",
+      });
+    }
+  }
+
   return findings;
 }
