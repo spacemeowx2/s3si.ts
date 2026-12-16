@@ -129,5 +129,8 @@ and an external wire contract (`src/splatnet3.ts`, `src/exporters/**`, …) need
   prepared `.deb` with
   `npm run prepare:release -- --version <ver> --run-id <id>`, merge the release
   PR, and push the lightweight `shell-v<ver>` tag.
+- Write `gui/CHANGELOG.md` strictly for players (it is shown verbatim in the
+  in-app update popup), following the Bad/Good examples in `gui/README.md` —
+  enforced deterministically by `CHANGELOG-USER-FACING` in `verify:static`.
 - If `share-receiver-worker/` changed, deploy the Worker before tagging the GUI
   release.

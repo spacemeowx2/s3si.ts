@@ -169,6 +169,44 @@ Releases are built by `.github/workflows/gui.yaml`:
   one GitHub release.
 - Push an `s3si-bundle-*` tag to bundle and publish the uploader only.
 
+### Writing user-facing `gui/CHANGELOG.md` entries
+
+`gui/CHANGELOG.md` is shown **verbatim to Splatoon 3 players** in the in-app
+update popup (and on GitHub Releases). Write every bullet from the player's
+point of view, **never** like an engineering commit message or PR description.
+
+Rules (enforced automatically by `CHANGELOG-USER-FACING` in `deno task verify:static`
+from `0.11.3` onward):
+
+1. **Describe the visible player benefit**, not how it was coded: what became
+   smoother, more accurate, easier to read, or newly supported.
+2. **Keep each bullet short** (1–2 plain sentences, `<= 220` characters).
+3. **Never mention internal implementation details**: no source/model filenames
+   (`*.ts`, `*.go`, `*.onnx`, `*.json`), no class/function/field names
+   (`BattleClockEstimator`, `raw.result.kill`, `map_open`), no CLI flags
+   (`--no-team`), and no ML/runtime/benchmark jargon (`ONNX`, `YOLO`, `OCR`,
+   `Web Worker`, `DirectShow`, `Spatial-ROI`, `SHA-256`, `golden A/B`, `PR #180`).
+4. **Use natural, plain language** (concise Simplified Chinese is preferred for
+   the desktop app's primary player audience, or equally plain English).
+
+Concrete examples:
+
+- **Scene recognition fix**
+  - ❌ Bad: *Upgrade `context_mnv3s_512.onnx` to Spatial-ROI MobileNetV3-Small on `video-models-v3` (7.17 MB, SHA-256 verified), fixing `map_open` (`27/27` holdout) with zero golden A/B regression.*
+  - ✅ Good: *修复直播画面有悬浮层遮挡时，打开地图偶尔误判对局状态的问题，实时识别更稳。*
+- **Live performance / stutter fix**
+  - ❌ Bad: *Move live `assist-yolo.onnx` preprocessing and `session.run()` into a Deno Web Worker to avoid blocking ffmpeg pipe draining and DirectShow capture drops.*
+  - ✅ Good: *优化实时识别流畅度，降低激烈对战时的画面卡顿与采集丢帧。*
+- **Kill count alignment fix**
+  - ❌ Bad: *Fix battle history truth alignment to use `raw.result.kill - raw.result.assist` instead of `kill_or_assist` and self-heal `live-matches.json`.*
+  - ✅ Good: *修复对局记录中击杀数把助攻算在一起的问题，并自动修正之前保存的历史记录。*
+- **Timeline / chart fix**
+  - ❌ Bad: *Reject implausible intro timer OCR outliers in `BattleClockEstimator` by validating countdown decrements against `dt`.*
+  - ✅ Good: *修复开局倒计时偶尔识别异常导致整局曲线时间轴错位的问题。*
+- **Duplicate kill / buzzer-beater death fix**
+  - ❌ Bad: *Anchor `feed_cards.ts` vertical fingerprint to `textInkCenterY` and run `#enemyReader` at 10 Hz for `#detectedPlayerSlot` recovery.*
+  - ✅ Good: *修复连杀或画面偏暗时击杀播报偶尔重复计数的问题，并补全对局最后一秒阵亡时的死亡统计。*
+
 ## Project layout
 
 ```

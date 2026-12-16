@@ -10,6 +10,7 @@ import {
   checkCiCjkFonts,
   checkCiMacosPrIsolation,
   checkFixedPartTempFiles,
+  checkGuiChangelogUserFacing,
   checkNativeUIArchitecture,
   isSafeLivePath,
 } from "./guardrails.ts";
@@ -306,6 +307,65 @@ jobs:
 `,
     );
     assertEquals(await checkCiMacosPrIsolation(root), []);
+  } finally {
+    await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("CHANGELOG-USER-FACING blocks technical jargon in >= 0.11.3 and accepts player-facing notes", async () => {
+  const root = await Deno.makeTempDir({ prefix: "s3si-changelog-test-" });
+  const guiDir = join(root, "gui");
+  await Deno.mkdir(guiDir, { recursive: true });
+  try {
+    // Historical <= 0.11.2 entries are grandfathered; clean >= 0.11.3 passes.
+    await Deno.writeTextFile(
+      join(guiDir, "CHANGELOG.md"),
+      `# s3si GUI
+
+## 0.11.3
+
+- 修复对局中击杀播报偶尔重复计数的问题，战绩统计更准确。
+- 优化实时识别流畅度，降低激烈对战时的画面卡顿与丢帧。
+- 修复对局结束最后一秒阵亡时偶发漏记死亡数的问题。
+
+## 0.11.2
+
+- Upgrade context_mnv3s_512.onnx Spatial-ROI with BattleClockEstimator and SHA-256.
+`,
+    );
+    assertEquals(await checkGuiChangelogUserFacing(root), []);
+
+    // Plain English player-facing bullets also pass.
+    await Deno.writeTextFile(
+      join(guiDir, "CHANGELOG.md"),
+      `# s3si GUI
+
+## 0.11.3
+
+- Fixed duplicate kill counts when multiple splats appear in quick succession.
+- Improved live match stability when overlays cover part of the map.
+`,
+    );
+    assertEquals(await checkGuiChangelogUserFacing(root), []);
+
+    // Technical jargon (filenames, symbols, ML terms, CLI flags, long essay) fails.
+    await Deno.writeTextFile(
+      join(guiDir, "CHANGELOG.md"),
+      `# s3si GUI
+
+## 0.11.3
+
+- Upgrade \`context_mnv3s_512.onnx\` to Spatial-ROI with \`--no-team\` support.
+- Fix \`raw.result.kill\` inside BattleClockEstimator for 13-clip golden A/B.
+- ${"这是一段写给开发者看的超长实现细节说明".repeat(16)}
+`,
+    );
+    const findings = await checkGuiChangelogUserFacing(root);
+    assertEquals(findings.length >= 3, true);
+    assertEquals(
+      findings.every((f) => f.ruleId === "CHANGELOG-USER-FACING"),
+      true,
+    );
   } finally {
     await Deno.remove(root, { recursive: true });
   }
