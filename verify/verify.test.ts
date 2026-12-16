@@ -9,6 +9,7 @@ import {
   buildBackendTranslator,
   checkCiCjkFonts,
   checkCiMacosPrIsolation,
+  checkDetectGoldenGuard,
   checkFixedPartTempFiles,
   checkGuiChangelogUserFacing,
   checkNativeUIArchitecture,
@@ -309,6 +310,97 @@ jobs:
     assertEquals(await checkCiMacosPrIsolation(root), []);
   } finally {
     await Deno.remove(root, { recursive: true });
+  }
+});
+
+Deno.test("DETECT-GOLDEN-GUARD fails unguarded scripts and bypasses; allows eval scripts", async () => {
+  const root = await Deno.makeTempDir({ prefix: "s3si-golden-guard-test-" });
+  const detect = join(root, "video-analyzer", "detect");
+  const evalDir = join(root, "video-analyzer", "eval");
+  await Deno.mkdir(join(detect, "s3hud"), { recursive: true });
+  await Deno.mkdir(evalDir, { recursive: true });
+  try {
+    await Deno.writeTextFile(
+      join(evalDir, "golden_clips.json"),
+      JSON.stringify({
+        clips: [{
+          id: "m1",
+          media: {
+            local: ["recordings/clip.mkv"],
+            lan: ["host/recordings/clip.mkv"],
+          },
+        }],
+      }),
+    );
+    const writeValidSupport = async () => {
+      await Deno.writeTextFile(
+        join(detect, "golden_eval_blocklist.json"),
+        JSON.stringify({
+          clips: Array.from({ length: 13 }, (_, i) => ({
+            id: i === 0 ? "m1" : `clip-${i}`,
+            basenames: ["clip.mkv"],
+            stems: ["clip"],
+            paths: ["recordings/clip.mkv", "host/recordings/clip.mkv"],
+            head_1mb_sha256: null,
+          })),
+        }),
+      );
+      await Deno.writeTextFile(
+        join(detect, "golden_guard.py"),
+        "def assert_not_golden(inputs, *, allow_eval_only=False):\n  # sha256\n  sys.exit(1)\n",
+      );
+      await Deno.writeTextFile(
+        join(detect, "test_golden_guard.py"),
+        "import unittest\n",
+      );
+      await Deno.writeTextFile(
+        join(detect, "s3hud", "__init__.py"),
+        "",
+      );
+      await Deno.writeTextFile(
+        join(detect, "s3hud", "context.py"),
+        "def predict():\n    return None\n",
+      );
+      await Deno.writeTextFile(
+        join(detect, "export_context_small.py"),
+        "def main():\n    pass\n",
+      );
+    };
+    await writeValidSupport();
+
+    await Deno.writeTextFile(
+      join(detect, "train_rogue.py"),
+      "from torch import nn\n\ndef main():\n    pass\n",
+    );
+    const unguarded = await checkDetectGoldenGuard(root);
+    assertEquals(
+      unguarded.filter((f) => f.ruleId === "DETECT-GOLDEN-GUARD").length,
+      1,
+    );
+    assertEquals(unguarded[0].file, "video-analyzer/detect/train_rogue.py");
+
+    await Deno.writeTextFile(
+      join(detect, "train_rogue.py"),
+      "from golden_guard import assert_not_golden\n\n" +
+        "def main():\n" +
+        "    # from golden_guard import assert_not_golden\n" +
+        "    assert_not_golden([])\n" +
+        "    assert_not_golden([], allow_eval_only=True)\n",
+    );
+    const bypass = await checkDetectGoldenGuard(root);
+    assertEquals(bypass.length, 1);
+    assertEquals(bypass[0].ruleId, "DETECT-GOLDEN-GUARD");
+    assert(bypass[0].message.includes("allow_eval_only=True"));
+
+    await Deno.writeTextFile(
+      join(detect, "train_rogue.py"),
+      "from golden_guard import assert_not_golden\n\n" +
+        "def main():\n" +
+        "    assert_not_golden([])\n",
+    );
+    assertEquals(await checkDetectGoldenGuard(root), []);
+  } finally {
+    await Deno.remove(root, { recursive: true }).catch(() => undefined);
   }
 });
 

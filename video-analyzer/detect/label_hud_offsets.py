@@ -36,6 +36,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from golden_guard import assert_not_golden
 from s3hud.inference import HudDetector
 
 ROOT = Path(__file__).resolve().parent
@@ -146,6 +147,10 @@ def main() -> None:
         return
 
     rows = load_hud_rows()
+    assert_not_golden(
+        [DATA / "manifest.jsonl", *rows,
+         *(DATA / r["path"] for r in rows if r.get("path"))]
+    )
     if not rows:
         raise SystemExit("no cls=='hud' rows in manifest.jsonl")
     print(f"labelling {len(rows)} HUD frames with {args.model.name}")

@@ -1411,6 +1411,308 @@ export async function checkLivePixelAnchors(
   return findings;
 }
 
+/**
+ * Every training, fine-tuning, sampling and negative-mining script under
+ * `video-analyzer/detect/` must import and call `golden_guard.assert_not_golden`
+ * before touching dataset inputs. Read-only eval/inference modules are listed
+ * explicitly; adding a new script is denied by default until it is guarded or
+ * consciously added here, so a future training script cannot bypass the gate.
+ */
+const DETECT_GOLDEN_GUARD_EXEMPT = new Map<string, string>([
+  [
+    "video-analyzer/detect/export_context_small.py",
+    "read-only eval/export script (no training or sampling data input)",
+  ],
+  ["video-analyzer/detect/s3hud/__init__.py", "package marker"],
+  [
+    "video-analyzer/detect/s3hud/context.py",
+    "inference-time context classifier module",
+  ],
+]);
+
+function stripPythonCommentsAndDocstrings(source: string): string {
+  // Remove triple-quoted docstrings first so a prose mention cannot satisfy
+  // the import/call check, then strip inline `#` comments line by line.
+  const withoutDocstrings = source
+    .replaceAll(/"""[\s\S]*?"""/g, "")
+    .replaceAll(/'''[\s\S]*?'''/g, "");
+  return withoutDocstrings.split("\n").map((line) => {
+    let inSingle = false;
+    let inDouble = false;
+    for (let i = 0; i < line.length; i++) {
+      const ch = line[i];
+      if (ch === "\\") {
+        i++;
+        continue;
+      }
+      if (ch === "'" && !inDouble) inSingle = !inSingle;
+      else if (ch === '"' && !inSingle) inDouble = !inDouble;
+      else if (ch === "#" && !inSingle && !inDouble) return line.slice(0, i);
+    }
+    return line;
+  }).join("\n");
+}
+
+interface GoldenManifestClip {
+  id: string;
+  media?: { local?: string[]; lan?: string[] };
+  truth?: string | null;
+}
+
+export async function checkDetectGoldenGuard(
+  targetDir: string,
+): Promise<Finding[]> {
+  const findings: Finding[] = [];
+  const root = resolve(targetDir);
+  const detectDir = join(root, "video-analyzer", "detect");
+  if (!(await exists(detectDir))) return findings;
+
+  const blocklistRel = "video-analyzer/detect/golden_eval_blocklist.json";
+  const guardRel = "video-analyzer/detect/golden_guard.py";
+  const testRel = "video-analyzer/detect/test_golden_guard.py";
+  const blocklistPath = join(root, blocklistRel);
+
+  let blocklist: {
+    clips?: Array<{
+      id?: string;
+      basenames?: string[];
+      stems?: string[];
+      paths?: string[];
+      head_1mb_sha256?: string | null;
+    }>;
+  } | null = null;
+
+  if (!(await exists(blocklistPath))) {
+    findings.push({
+      ruleId: "DETECT-GOLDEN-GUARD",
+      severity: "error",
+      file: blocklistRel,
+      message: "Golden evaluation blocklist is missing.",
+      why:
+        "Training/sampling scripts need a read-only inventory of the 13-clip golden eval set to match clip IDs, basenames/stems, paths and content hashes.",
+      fix:
+        "Restore video-analyzer/detect/golden_eval_blocklist.json from video-analyzer/eval/golden_clips.json.",
+    });
+  } else {
+    try {
+      blocklist = JSON.parse(await Deno.readTextFile(blocklistPath));
+    } catch (error) {
+      findings.push({
+        ruleId: "DETECT-GOLDEN-GUARD",
+        severity: "error",
+        file: blocklistRel,
+        message: `Golden evaluation blocklist is not valid JSON: ${error}`,
+        why:
+          "golden_guard.py loads this manifest at runtime; malformed JSON disables the zero-leakage gate.",
+        fix:
+          "Fix the JSON syntax and keep it in sync with video-analyzer/eval/golden_clips.json.",
+      });
+    }
+  }
+
+  if (blocklist) {
+    const clips = blocklist.clips ?? [];
+    const evalManifestRel = "video-analyzer/eval/golden_clips.json";
+    const evalManifestPath = join(root, evalManifestRel);
+    if (clips.length !== 13) {
+      findings.push({
+        ruleId: "DETECT-GOLDEN-GUARD",
+        severity: "error",
+        file: blocklistRel,
+        message:
+          `Golden evaluation blocklist has ${clips.length} clips instead of 13.`,
+        why:
+          "The L1/L2 contract freezes all 13 golden clips; a partial blocklist lets a held-out golden recording leak into training.",
+        fix:
+          "Regenerate the blocklist from video-analyzer/eval/golden_clips.json so all 13 clips are present.",
+      });
+    }
+    if (await exists(evalManifestPath)) {
+      try {
+        const manifest = JSON.parse(
+          await Deno.readTextFile(evalManifestPath),
+        ) as { clips?: GoldenManifestClip[] };
+        const byId = new Map(
+          clips.map((clip) => [clip.id ?? "", clip] as const),
+        );
+        for (const sourceClip of manifest.clips ?? []) {
+          const blocked = byId.get(sourceClip.id);
+          if (!blocked) {
+            findings.push({
+              ruleId: "DETECT-GOLDEN-GUARD",
+              severity: "error",
+              file: blocklistRel,
+              message:
+                `Golden blocklist is missing clip id "${sourceClip.id}" from ${evalManifestRel}.`,
+              why:
+                "Drift between the golden manifest and the training blocklist would silently allow a golden clip into training.",
+              fix:
+                `Add the "${sourceClip.id}" clip metadata (basenames, stems, paths) to golden_eval_blocklist.json.`,
+            });
+            continue;
+          }
+          const expectedPaths = [
+            ...(sourceClip.media?.local ?? []),
+            ...(sourceClip.media?.lan ?? []),
+          ];
+          for (const path of expectedPaths) {
+            const basename = path.replaceAll("\\", "/").split("/").pop() ?? "";
+            const dot = basename.lastIndexOf(".");
+            const stem = dot > 0 ? basename.slice(0, dot) : basename;
+            if (!(blocked.paths ?? []).includes(path)) {
+              findings.push({
+                ruleId: "DETECT-GOLDEN-GUARD",
+                severity: "error",
+                file: blocklistRel,
+                message:
+                  `Golden blocklist clip "${sourceClip.id}" is missing path "${path}".`,
+                why:
+                  "Known local/LAN golden paths must stay in the read-only inventory so path-based matching cannot regress.",
+                fix:
+                  "Copy the path from video-analyzer/eval/golden_clips.json into golden_eval_blocklist.json.",
+              });
+            }
+            if (!(blocked.basenames ?? []).includes(basename)) {
+              findings.push({
+                ruleId: "DETECT-GOLDEN-GUARD",
+                severity: "error",
+                file: blocklistRel,
+                message:
+                  `Golden blocklist clip "${sourceClip.id}" is missing basename "${basename}".`,
+                why:
+                  "Basename matching is the primary defense against renamed/copied golden media folders.",
+                fix:
+                  "Add the basename to clip.basenames in golden_eval_blocklist.json.",
+              });
+            }
+            if (!(blocked.stems ?? []).includes(stem)) {
+              findings.push({
+                ruleId: "DETECT-GOLDEN-GUARD",
+                severity: "error",
+                file: blocklistRel,
+                message:
+                  `Golden blocklist clip "${sourceClip.id}" is missing stem "${stem}".`,
+                why:
+                  "Stem matching catches extracted-frame naming such as `<golden-stem>_0001.png`.",
+                fix:
+                  "Add the stem to clip.stems in golden_eval_blocklist.json.",
+              });
+            }
+          }
+        }
+      } catch (error) {
+        findings.push({
+          ruleId: "DETECT-GOLDEN-GUARD",
+          severity: "error",
+          file: evalManifestRel,
+          message: `Golden manifest is not valid JSON: ${error}`,
+          why:
+            "The static gate cannot prove blocklist parity against an unreadable golden manifest.",
+          fix: "Fix video-analyzer/eval/golden_clips.json.",
+        });
+      }
+    }
+  }
+
+  const guardPath = join(root, guardRel);
+  if (!(await exists(guardPath))) {
+    findings.push({
+      ruleId: "DETECT-GOLDEN-GUARD",
+      severity: "error",
+      file: guardRel,
+      message: "Golden guard module golden_guard.py is missing.",
+      why:
+        "Training and sampling scripts import assert_not_golden from this module; without it the hard L1 fuse does not exist.",
+      fix:
+        "Restore video-analyzer/detect/golden_guard.py with assert_not_golden(inputs, *, allow_eval_only=False).",
+    });
+  } else {
+    const guard = await Deno.readTextFile(guardPath);
+    for (
+      const [token, detail] of [
+        ["def assert_not_golden(", "assert_not_golden entrypoint"],
+        ["allow_eval_only", "allow_eval_only keyword"],
+        ["sys.exit(1)", "sys.exit(1) hard fuse"],
+        ["sha256", "first-1MB SHA-256 content matching"],
+      ] as const
+    ) {
+      if (!guard.includes(token)) {
+        findings.push({
+          ruleId: "DETECT-GOLDEN-GUARD",
+          severity: "error",
+          file: guardRel,
+          message: `golden_guard.py is missing the ${detail}.`,
+          why:
+            "The golden-set zero-leakage contract requires clip-ID, basename/stem, optional hash blocking and an explicit exit(1) fuse.",
+          fix:
+            `Restore the ${detail} in golden_guard.py instead of weakening the guard.`,
+        });
+      }
+    }
+  }
+
+  if (!(await exists(join(root, testRel)))) {
+    findings.push({
+      ruleId: "DETECT-GOLDEN-GUARD",
+      severity: "error",
+      file: testRel,
+      message: "Golden guard unit tests are missing.",
+      why:
+        "Positive and negative tests prove normal training samples pass while golden basenames, IDs and hashes fuse.",
+      fix:
+        "Restore video-analyzer/detect/test_golden_guard.py and run it with python3 -m unittest.",
+    });
+  }
+
+  const detectFiles = await walkFiles(detectDir);
+  for (const file of detectFiles) {
+    if (!file.endsWith(".py")) continue;
+    const rel = relative(root, file).replaceAll("\\", "/");
+    if (rel === guardRel || rel === testRel) continue;
+    const relInDetect = rel.slice("video-analyzer/detect/".length);
+    if (/^(?:test_[^/]*|.*_test)\.py$/.test(relInDetect)) continue;
+    const exemptReason = DETECT_GOLDEN_GUARD_EXEMPT.get(rel);
+    if (exemptReason) continue;
+
+    const source = stripPythonCommentsAndDocstrings(
+      await Deno.readTextFile(file),
+    );
+    const importsGuard =
+      /^\s*(?:from\s+golden_guard\s+import\s+[^\n]*\bassert_not_golden\b|import\s+golden_guard\b)/m
+        .test(source);
+    const callsGuard = /(?<![\w.])(?:golden_guard\.)?assert_not_golden\s*\(/
+      .test(source);
+    if (!importsGuard || !callsGuard) {
+      findings.push({
+        ruleId: "DETECT-GOLDEN-GUARD",
+        severity: "error",
+        file: rel,
+        message:
+          `${relInDetect} does not import and call golden_guard.assert_not_golden().`,
+        why:
+          "Every training, fine-tuning, sampling and negative-mining entrypoint under video-analyzer/detect/ must fuse if its input hits the 13-clip golden evaluation set (clip ID, basename/stem, path or first-1MB hash).",
+        fix:
+          "Add `from golden_guard import assert_not_golden` and call `assert_not_golden(...)` on every dataset input before reading frames/metadata. Read-only eval scripts belong in DETECT_GOLDEN_GUARD_EXEMPT with a reason.",
+      });
+    }
+    if (/allow_eval_only\s*=\s*True/.test(source)) {
+      findings.push({
+        ruleId: "DETECT-GOLDEN-GUARD",
+        severity: "error",
+        file: rel,
+        message:
+          `${relInDetect} bypasses the golden guard with allow_eval_only=True.`,
+        why:
+          "Only explicit read-only eval scripts may pass allow_eval_only=True; training/sampling scripts must never disable the zero-leakage fuse.",
+        fix:
+          "Remove allow_eval_only=True from training/sampling callers and filter golden inputs out of the dataset instead.",
+      });
+    }
+  }
+
+  return findings;
+}
+
 export async function runStaticGuardrails(
   targetDir: string,
   opts: { skipCommands?: boolean; skipBuild?: boolean } = {},
@@ -1436,6 +1738,7 @@ export async function runStaticGuardrails(
     ...(await checkLivePixelAnchors(root)),
     ...(await checkVerifiedModelLoading(root)),
     ...(await checkGuiChangelogUserFacing(root)),
+    ...(await checkDetectGoldenGuard(root)),
   ];
 
   const hasCmdFail = commands.some((c) => c.status === "fail");

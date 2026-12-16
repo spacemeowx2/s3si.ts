@@ -1,0 +1,208 @@
+{
+  "schema_version": 1,
+  "description": "Read-only inventory of the 13-clip golden evaluation set. Training, fine-tuning, sampling and negative-mining inputs must never match these clip IDs, basenames/stems, paths or content hashes.",
+  "source_manifest": "video-analyzer/eval/golden_clips.json",
+  "hash_scope": "first_1048576_bytes_sha256",
+  "hash_bytes": 1048576,
+  "path_patterns": [
+    "(^|/)recordings/golden/[^/]+\\.mkv$",
+    "(^|/)s3si-golden-media/recordings/golden/[^/]+\\.mkv$"
+  ],
+  "clips": [
+    {
+      "id": "m1129",
+      "match_id": "2026-11-29_07-04-37",
+      "language": "ja",
+      "mode": "turf_war",
+      "truth": "video-analyzer/eval/truth/2026-11-29_07-04-37.json",
+      "media_env": "S3SI_GOLDEN_M1129",
+      "basenames": ["2026-11-29 07-04-37.mkv"],
+      "stems": ["2026-11-29 07-04-37"],
+      "paths": [
+        "recordings/2026-11-29 07-04-37.mkv",
+        "SpaceI5-950/recordings/2026-11-29 07-04-37.mkv"
+      ],
+      "head_1mb_sha256": "cf7b28353c380ccb13b271af1003e0f41c98938a42a10e48af59f06300da4509"
+    },
+    {
+      "id": "m0536",
+      "match_id": "2026-11-27_05-36-09",
+      "language": "ja",
+      "mode": "unknown",
+      "truth": "video-analyzer/eval/truth/2026-11-27_05-36-09.json",
+      "media_env": "S3SI_GOLDEN_M0536",
+      "basenames": ["2026-11-27 05-36-09.mkv"],
+      "stems": ["2026-11-27 05-36-09"],
+      "paths": [
+        "recordings/2026-11-27 05-36-09.mkv",
+        "SpaceI5-950/recordings/2026-11-27 05-36-09.mkv"
+      ],
+      "head_1mb_sha256": null
+    },
+    {
+      "id": "m0810",
+      "match_id": "2026-11-26_08-10-18",
+      "language": "ja",
+      "mode": "unknown",
+      "truth": "video-analyzer/eval/truth/2026-11-26_08-10-18.json",
+      "media_env": "S3SI_GOLDEN_M0810",
+      "basenames": ["2026-11-26 08-10-18.mkv"],
+      "stems": ["2026-11-26 08-10-18"],
+      "paths": [
+        "recordings/2026-11-26 08-10-18.mkv",
+        "SpaceI5-950/recordings/2026-11-26 08-10-18.mkv"
+      ],
+      "head_1mb_sha256": null
+    },
+    {
+      "id": "m0643",
+      "match_id": "2026-11-26_06-43-18",
+      "language": "zh-Hans",
+      "mode": "unknown",
+      "truth": "video-analyzer/eval/truth/2026-11-26_06-43-18.json",
+      "media_env": "S3SI_GOLDEN_M0643",
+      "basenames": ["2026-11-26 06-43-18.mkv"],
+      "stems": ["2026-11-26 06-43-18"],
+      "paths": [
+        "recordings/2026-11-26 06-43-18.mkv",
+        "SpaceI5-950/recordings/2026-11-26 06-43-18.mkv"
+      ],
+      "head_1mb_sha256": null
+    },
+    {
+      "id": "golden-sz-zh",
+      "match_id": null,
+      "language": "zh-Hans",
+      "mode": "splat_zones",
+      "truth": null,
+      "media_env": "S3SI_GOLDEN_SZ_ZH",
+      "basenames": ["splat-zones-zh.mkv"],
+      "stems": ["splat-zones-zh"],
+      "paths": [
+        "recordings/golden/splat-zones-zh.mkv",
+        "SpaceI5-950/recordings/golden/splat-zones-zh.mkv"
+      ],
+      "head_1mb_sha256": null
+    },
+    {
+      "id": "golden-sz-ja",
+      "match_id": null,
+      "language": "ja",
+      "mode": "splat_zones",
+      "truth": null,
+      "media_env": "S3SI_GOLDEN_SZ_JA",
+      "basenames": ["splat-zones-ja.mkv"],
+      "stems": ["splat-zones-ja"],
+      "paths": [
+        "recordings/golden/splat-zones-ja.mkv",
+        "SpaceI5-950/recordings/golden/splat-zones-ja.mkv"
+      ],
+      "head_1mb_sha256": null
+    },
+    {
+      "id": "golden-sz-en",
+      "match_id": null,
+      "language": "en",
+      "mode": "splat_zones",
+      "truth": null,
+      "media_env": "S3SI_GOLDEN_SZ_EN",
+      "basenames": ["splat-zones-en.mkv"],
+      "stems": ["splat-zones-en"],
+      "paths": [
+        "recordings/golden/splat-zones-en.mkv",
+        "SpaceI5-950/recordings/golden/splat-zones-en.mkv"
+      ],
+      "head_1mb_sha256": null
+    },
+    {
+      "id": "golden-tc-zh",
+      "match_id": null,
+      "language": "zh-Hans",
+      "mode": "tower_control",
+      "truth": null,
+      "media_env": "S3SI_GOLDEN_TC_ZH",
+      "basenames": ["tower-control-zh.mkv"],
+      "stems": ["tower-control-zh"],
+      "paths": [
+        "recordings/golden/tower-control-zh.mkv",
+        "SpaceI5-950/recordings/golden/tower-control-zh.mkv"
+      ],
+      "head_1mb_sha256": null
+    },
+    {
+      "id": "golden-tc-ja",
+      "match_id": null,
+      "language": "ja",
+      "mode": "tower_control",
+      "truth": null,
+      "media_env": "S3SI_GOLDEN_TC_JA",
+      "basenames": ["tower-control-ja.mkv"],
+      "stems": ["tower-control-ja"],
+      "paths": [
+        "recordings/golden/tower-control-ja.mkv",
+        "SpaceI5-950/recordings/golden/tower-control-ja.mkv"
+      ],
+      "head_1mb_sha256": null
+    },
+    {
+      "id": "golden-rm-zht",
+      "match_id": null,
+      "language": "zh-Hant",
+      "mode": "rainmaker",
+      "truth": null,
+      "media_env": "S3SI_GOLDEN_RM_ZHT",
+      "basenames": ["rainmaker-zh-hant.mkv"],
+      "stems": ["rainmaker-zh-hant"],
+      "paths": [
+        "recordings/golden/rainmaker-zh-hant.mkv",
+        "SpaceI5-950/recordings/golden/rainmaker-zh-hant.mkv"
+      ],
+      "head_1mb_sha256": null
+    },
+    {
+      "id": "golden-rm-en",
+      "match_id": null,
+      "language": "en",
+      "mode": "rainmaker",
+      "truth": null,
+      "media_env": "S3SI_GOLDEN_RM_EN",
+      "basenames": ["rainmaker-en.mkv"],
+      "stems": ["rainmaker-en"],
+      "paths": [
+        "recordings/golden/rainmaker-en.mkv",
+        "SpaceI5-950/recordings/golden/rainmaker-en.mkv"
+      ],
+      "head_1mb_sha256": null
+    },
+    {
+      "id": "golden-cb-zh",
+      "match_id": null,
+      "language": "zh-Hans",
+      "mode": "clam_blitz",
+      "truth": null,
+      "media_env": "S3SI_GOLDEN_CB_ZH",
+      "basenames": ["clam-blitz-zh.mkv"],
+      "stems": ["clam-blitz-zh"],
+      "paths": [
+        "recordings/golden/clam-blitz-zh.mkv",
+        "SpaceI5-950/recordings/golden/clam-blitz-zh.mkv"
+      ],
+      "head_1mb_sha256": null
+    },
+    {
+      "id": "golden-cb-ja",
+      "match_id": null,
+      "language": "ja",
+      "mode": "clam_blitz",
+      "truth": null,
+      "media_env": "S3SI_GOLDEN_CB_JA",
+      "basenames": ["clam-blitz-ja.mkv"],
+      "stems": ["clam-blitz-ja"],
+      "paths": [
+        "recordings/golden/clam-blitz-ja.mkv",
+        "SpaceI5-950/recordings/golden/clam-blitz-ja.mkv"
+      ],
+      "head_1mb_sha256": null
+    }
+  ]
+}
