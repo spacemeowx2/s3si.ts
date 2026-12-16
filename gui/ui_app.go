@@ -611,6 +611,10 @@ func (a *AppUI) toastAction(kind, title, label string, fn func()) {
 	})
 }
 
+func (a *AppUI) notify(kind, message string) {
+	a.toast(kind, message, "")
+}
+
 func (a *AppUI) report(err error) {
 	if err == nil {
 		return

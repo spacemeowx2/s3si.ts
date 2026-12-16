@@ -414,6 +414,7 @@ func (a *AppUI) updateDialog() {
 		accepted := ui.NewSignal(settings.ExperienceProgramConsent == "accepted")
 		recordingDir := ui.NewSignal(settings.RecordingDir)
 		busy := ui.NewSignal(false)
+		repairBusy := ui.NewSignal(false)
 		saveMatchData := func() {
 			if busy.Peek() {
 				return
@@ -593,6 +594,42 @@ func (a *AppUI) updateDialog() {
 								ui.Icon(iconFolder).Style(icon15)
 								ui.Text(T(a.lang, "update.openDataDir", nil))
 							})
+						})
+					})
+					divider()
+					ui.Row().Style(
+						s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center),
+						s.Justify(s.SpaceBetween), s.Gap(16), s.Wrap(true),
+					).Children(func() {
+						ui.Column().Style(s.Gap(2), s.Grow(1), s.Basis(260)).Children(func() {
+							ui.Text(T(a.lang, "update.repairTitle", nil)).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
+							ui.Text(T(a.lang, "update.repairHint", nil)).Style(styleSmallMuted, s.Wrap(true))
+						})
+						appGhost("").Label(T(a.lang, "update.repairButton", nil)).Disabled(repairBusy).OnClick(func() {
+							if repairBusy.Peek() {
+								return
+							}
+							repairBusy.Set(true)
+							go func() {
+								_, err := a.svc.RepairDataDir()
+								a.post(func() {
+									repairBusy.Set(false)
+									if err != nil {
+										a.report(err)
+										return
+									}
+									a.notify("success", T(a.lang, "update.repairDone", nil))
+								})
+							}()
+						}).Children(func() {
+							ui.Dynamic(func() {
+								if repairBusy.Get() {
+									spinner(14)
+								} else {
+									ui.Icon(iconShield).Style(icon15)
+								}
+							})
+							ui.Text(T(a.lang, "update.repairButton", nil))
 						})
 					})
 					ui.Collapsible(T(a.lang, "settings.techDetails", nil), ui.NewSignal(false), func() {
