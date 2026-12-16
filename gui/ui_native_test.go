@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"image"
 	"image/png"
@@ -1321,6 +1322,7 @@ func TestNativeUpdateDialogControlsAndNoReprompt(t *testing.T) {
 	for _, want := range []string{
 		"界面语言", "本机录像目录（选填）", "参与体验改进计划",
 		"技术详情（运行环境）", "关于与更新",
+		"修复安装与权限", "修复权限", "修复数据目录权限与残留文件",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("settings dialog missing %q: %q", want, tt.Texts())
@@ -1428,6 +1430,72 @@ func TestNativeUpdateDialogControlsAndNoReprompt(t *testing.T) {
 	}
 	if c.ui.updateOpen.Peek() {
 		t.Fatal("设置与更新 dialog did not close after toggle")
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
+func TestNativeRepairDataDirButton(t *testing.T) {
+	c := testCore(t)
+	c.ui.started = true // no window: drop async event broadcasts instead of racing UI signals
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	c.ui.runtime.Set(RuntimeView{
+		ShellVersion: "0.11.2", DenoVersion: "deno 2.9.8",
+		Language: LanguageZhCN, LanguagePreference: LanguageSystem,
+		DataDir: c.DataDir(),
+	})
+	c.ui.matchData.Set(MatchDataSettings{
+		ExperienceProgramConsent: experienceConsentAccepted,
+	})
+	c.ui.view.Set(viewProfiles)
+
+	called := make(chan string, 1)
+	c.repairFn = func(_ context.Context, dataDir string) (RepairResult, error) {
+		called <- dataDir
+		return RepairResult{OK: true, StoppedProcesses: 1, CleanedTempFiles: 2}, nil
+	}
+	// RepairDataDir broadcasts live status when it stops the session and once
+	// more after refreshing scripts/models; wait for both so the background
+	// goroutine has finished before TempDir cleanup removes the test folder.
+	liveEvents := make(chan struct{}, 4)
+	c.SetUISink(func(kind string, _ any) {
+		if kind == "live" {
+			select {
+			case liveEvents <- struct{}{}:
+			default:
+			}
+		}
+	})
+
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if err := tt.Click("设置与更新"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText("修复安装与权限") || !tt.HasText("修复数据目录权限与残留文件") {
+		t.Fatalf("repair row missing from settings: %q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleButton, "修复权限"); !ok {
+		t.Fatalf("repair button missing from accessibility tree: %q", tt.Texts())
+	}
+	if err := tt.Click("修复权限"); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case got := <-called:
+		if got != c.DataDir() {
+			t.Fatalf("RepairDataDir data dir = %q, want %q", got, c.DataDir())
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("repair button did not call RepairDataDir")
+	}
+	deadline := time.After(2 * time.Second)
+	for i := 0; i < 2; i++ {
+		select {
+		case <-liveEvents:
+		case <-deadline:
+			t.Fatal("RepairDataDir did not finish refreshing live state")
+		}
 	}
 	assertNoSignalWarnings(t, tt)
 }

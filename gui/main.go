@@ -3,6 +3,7 @@ package main
 import (
 	_ "embed"
 	"log"
+	"os"
 	"sync/atomic"
 
 	"github.com/egoist/mygo"
@@ -15,6 +16,11 @@ var quitting atomic.Bool
 var trayIcon []byte
 
 func main() {
+	// Internal elevated repair mode: run without opening a window or taking
+	// the single-instance lock so it can run beside the parent GUI.
+	if isRepairInvocation(os.Args[1:]) {
+		os.Exit(runRepairCLI(os.Args[1:]))
+	}
 	mygo.App.SetName("s3si")
 	shellVersion = mygo.App.Version()
 	mygo.Use(updater.Plugin)

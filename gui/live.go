@@ -442,7 +442,7 @@ func (m *LiveManager) SaveLayout(in OverlayLayout) (OverlayLayout, error) {
 	m.layoutMu.Lock()
 	defer m.layoutMu.Unlock()
 	if err := writeJSONAtomic(m.layoutPath(), out, 0o600); err != nil {
-		return out, err
+		return out, withRepairPermissionHint(err)
 	}
 	return out, nil
 }
@@ -1257,14 +1257,14 @@ func (m *LiveManager) Prepare(force bool) error {
 
 func (m *LiveManager) prepareFiles(ctx context.Context, force bool) error {
 	if _, err := m.ensureScripts(true); err != nil {
-		return err
+		return withRepairPermissionHint(err)
 	}
 	ready, _, _ := m.refreshModels()
 	if ready && !force {
 		return nil
 	}
 	if err := m.runModels(ctx, force); err != nil {
-		return err
+		return withRepairPermissionHint(err)
 	}
 	m.refreshModels()
 	return nil

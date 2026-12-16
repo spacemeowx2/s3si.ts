@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -48,6 +49,10 @@ type Core struct {
 
 	splatMu  sync.Mutex
 	splatWin map[string]*mygo.Window
+
+	// repairFn is a test seam for the elevated directory repair. Production
+	// uses repairDataDirElevated.
+	repairFn func(context.Context, string) (RepairResult, error)
 }
 
 func NewCore() *Core {
@@ -429,6 +434,53 @@ func (c *Core) RunNow(id string) error {
 		}
 	}()
 	return nil
+}
+
+// RepairDataDir stops the live session, fixes the data directory's ownership,
+// ACLs and stale temp files, then proves the current non-elevated user can
+// write and atomically replace files there.
+func (c *Core) RepairDataDir(ctx context.Context) (RepairResult, error) {
+	if c.live != nil {
+		_ = c.live.Stop()
+	}
+	repair := c.repairFn
+	if repair == nil {
+		repair = repairDataDirElevated
+	}
+	res, err := repair(ctx, c.dataDir)
+	if err != nil {
+		res.OK = false
+		return res, err
+	}
+	probePath := filepath.Join(c.dataDir, ".s3si-repair-probe")
+	if err := writeFileAtomic(probePath, []byte("ok"), 0o600); err != nil {
+		res.OK = false
+		res.Message = err.Error()
+		return res, withRepairPermissionHint(fmt.Errorf("数据目录写入自检失败: %w", err))
+	}
+	if err := os.Remove(probePath); err != nil && !os.IsNotExist(err) {
+		res.OK = false
+		res.Message = err.Error()
+		return res, withRepairPermissionHint(fmt.Errorf("数据目录删除自检失败: %w", err))
+	}
+	if c.live != nil {
+		if _, err := os.Stat(c.live.layoutPath()); err == nil {
+			if _, err := c.live.SaveLayout(c.live.Layout()); err != nil {
+				res.OK = false
+				res.Message = err.Error()
+				return res, withRepairPermissionHint(fmt.Errorf("布局文件写入自检失败: %w", err))
+			}
+			res.LayoutVerified = true
+		}
+		_, _ = c.live.ensureScripts(true)
+		c.live.refreshModels()
+		c.live.broadcast()
+	}
+	res.OK = true
+	if res.Message == "" {
+		res.Message = "已修复数据目录权限"
+	}
+	return res, nil
 }
 
 // CancelRun stops the active upload for a profile. It is a no-op when nothing

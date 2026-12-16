@@ -205,6 +205,16 @@ type AppInfo struct {
 	DataDir  string `json:"dataDir"`
 }
 
+// RepairResult is returned by the elevated repair process and by Core's
+// post-repair self-test.
+type RepairResult struct {
+	OK               bool   `json:"ok"`
+	StoppedProcesses int    `json:"stoppedProcesses"`
+	CleanedTempFiles int    `json:"cleanedTempFiles"`
+	LayoutVerified   bool   `json:"layoutVerified"`
+	Message          string `json:"message,omitempty"`
+}
+
 // Settings are the GUI's own preferences.
 type Settings struct {
 	LoginMode string `json:"loginMode"`

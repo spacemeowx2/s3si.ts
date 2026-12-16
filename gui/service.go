@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"os"
 	"runtime"
@@ -107,6 +108,12 @@ func (s *Service) OpenURL(raw string) error {
 
 func (s *Service) OpenDataDir() error {
 	return mygo.Shell.OpenPath(s.core.DataDir())
+}
+
+// RepairDataDir stops the live session, fixes data directory ownership/ACLs
+// and leftover files, then verifies writes as the current non-elevated user.
+func (s *Service) RepairDataDir() (RepairResult, error) {
+	return s.core.RepairDataDir(context.Background())
 }
 
 func (s *Service) OpenProfileDir(id string) error {
