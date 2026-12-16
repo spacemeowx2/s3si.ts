@@ -40,10 +40,25 @@ func normalizeProxyURL(raw string) string {
 	return "http://" + raw
 }
 
+// normalizeSocksProxyURL turns a bare WinINET `socks=host:port` into a
+// socks5h:// URL (remote DNS resolution). Both Go's net/http and Deno 2.9+
+// speak socks5h:// natively.
+func normalizeSocksProxyURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if strings.Contains(raw, "://") {
+		return raw
+	}
+	return "socks5h://" + raw
+}
+
 // splitWinInetProxyServer handles all ProxyServer shapes:
 //   - `127.0.0.1:7897` (plain host:port, used for both schemes)
 //   - `http://127.0.0.1:7897` / `socks5://127.0.0.1:7897`
 //   - `http=127.0.0.1:7897;https=127.0.0.1:7897` (per-scheme list)
+//   - `socks=127.0.0.1:10808` (SOCKS-only entry, mapped to socks5h://)
 func splitWinInetProxyServer(server string) (httpProxy, httpsProxy string) {
 	server = strings.TrimSpace(server)
 	if server == "" {
@@ -55,6 +70,7 @@ func splitWinInetProxyServer(server string) (httpProxy, httpsProxy string) {
 		return normalized, normalized
 	}
 
+	var socksProxy string
 	for _, part := range strings.Split(server, ";") {
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -70,22 +86,67 @@ func splitWinInetProxyServer(server string) (httpProxy, httpsProxy string) {
 			httpProxy = normalizeProxyURL(value)
 		case "https":
 			httpsProxy = normalizeProxyURL(value)
-		case "socks":
-			// Do NOT rewrite a WinINET `socks=host:port` entry as an http://
-			// proxy: sending HTTP CONNECT to a SOCKS-only port fails, and Deno
-			// fetch does not support SOCKS proxies.
+		case "socks", "socks5":
+			// Never rewrite a SOCKS port as http:// (HTTP CONNECT fails on a
+			// SOCKS-only listener); preserve it as socks5h:// so both Go's
+			// net/http and Deno 2.9+ can dial it directly when no HTTP proxy is
+			// configured.
+			socksProxy = normalizeSocksProxyURL(value)
 		}
 	}
 
-	// A ProxyServer entry that only lists one scheme still applies to both:
-	// an HTTP proxy speaks CONNECT for https URLs.
+	// A ProxyServer entry that only lists one HTTP scheme still applies to
+	// both: an HTTP proxy speaks CONNECT for https URLs.
 	if httpProxy == "" {
 		httpProxy = httpsProxy
 	}
 	if httpsProxy == "" {
 		httpsProxy = httpProxy
 	}
+	if httpProxy == "" && httpsProxy == "" && socksProxy != "" {
+		httpProxy = socksProxy
+		httpsProxy = socksProxy
+	}
 	return httpProxy, httpsProxy
+}
+
+// parseWinHTTPProxyList parses the proxy list returned by WinHttpGetProxyForUrl
+// for a PAC script (for example `PROXY 127.0.0.1:7890; DIRECT`,
+// `SOCKS5 127.0.0.1:10808`, or a plain `127.0.0.1:7890`).
+func parseWinHTTPProxyList(list string) (httpProxy, httpsProxy string) {
+	list = strings.TrimSpace(list)
+	if list == "" {
+		return "", ""
+	}
+	for _, entry := range strings.Split(list, ";") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		fields := strings.Fields(entry)
+		if len(fields) == 0 {
+			continue
+		}
+		if len(fields) == 1 {
+			if strings.EqualFold(fields[0], "DIRECT") {
+				return "", ""
+			}
+			return splitWinInetProxyServer(fields[0])
+		}
+		kind := strings.ToUpper(fields[0])
+		addr := fields[1]
+		switch kind {
+		case "DIRECT":
+			return "", ""
+		case "PROXY", "HTTP", "HTTPS":
+			u := normalizeProxyURL(addr)
+			return u, u
+		case "SOCKS", "SOCKS4", "SOCKS5":
+			u := normalizeSocksProxyURL(addr)
+			return u, u
+		}
+	}
+	return "", ""
 }
 
 // parseWinInetOverride converts ProxyOverride into a comma-separated NO_PROXY
@@ -151,6 +212,28 @@ func envContainsKey(env []string, keys ...string) bool {
 		}
 	}
 	return false
+}
+
+// withDefaultEnv sets key=value when env has no non-empty entry for key,
+// replacing any empty key= entry so child processes do not see duplicates.
+func withDefaultEnv(env []string, key, value string) []string {
+	out := make([]string, 0, len(env)+1)
+	hasValue := false
+	for _, entry := range env {
+		name, val, ok := strings.Cut(entry, "=")
+		if ok && strings.EqualFold(name, key) {
+			if strings.TrimSpace(val) != "" {
+				hasValue = true
+				out = append(out, entry)
+			}
+			continue
+		}
+		out = append(out, entry)
+	}
+	if !hasValue {
+		out = append(out, key+"="+value)
+	}
+	return out
 }
 
 // mergeProxyEnv injects the detected proxy variables without overriding an

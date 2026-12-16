@@ -646,3 +646,45 @@ func TestModelStatusNeedsTheVerifiedDigest(t *testing.T) {
 		t.Fatalf("verified: ready=%v done=%d total=%d", ready, done, total)
 	}
 }
+
+func TestLiveModelsArgsSkipsDenoConfigAndNpm(t *testing.T) {
+	got := liveModelsArgs("/app/models.ts", false)
+	want := []string{"run", "--no-config", "--no-npm", "-A", "/app/models.ts"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("liveModelsArgs(false) = %q, want %q", got, want)
+	}
+	gotForce := liveModelsArgs("/app/models.ts", true)
+	wantForce := append(want, "--force")
+	if !slices.Equal(gotForce, wantForce) {
+		t.Fatalf("liveModelsArgs(true) = %q, want %q", gotForce, wantForce)
+	}
+}
+
+func TestLiveChildEnvSetsSystemCAStore(t *testing.T) {
+	t.Setenv("DENO_TLS_CA_STORE", "")
+	m := &LiveManager{core: &Core{dataDir: t.TempDir()}}
+	env := m.childEnv("", true)
+	if !slices.Contains(env, "DENO_TLS_CA_STORE=mozilla,system") {
+		t.Fatalf("expected DENO_TLS_CA_STORE=mozilla,system in childEnv, got %q", env)
+	}
+}
+
+func TestSaveLayoutConcurrentSerialized(t *testing.T) {
+	m := &LiveManager{core: &Core{dataDir: t.TempDir()}}
+	const workers = 12
+	errCh := make(chan error, workers)
+	for i := 0; i < workers; i++ {
+		i := i
+		go func() {
+			l := defaultOverlayLayout()
+			l.Modules.Score.X = i * 10
+			_, err := m.SaveLayout(l)
+			errCh <- err
+		}()
+	}
+	for i := 0; i < workers; i++ {
+		if err := <-errCh; err != nil {
+			t.Fatalf("concurrent SaveLayout failed: %v", err)
+		}
+	}
+}

@@ -13,15 +13,33 @@ import (
 
 var layoutEditPreload = `
 window.__S3SI_LAYOUT_EDIT__ = true;
-window.addEventListener("message", function (event) {
-  var data = event.data;
-  if (!data || data.type !== "s3si-overlay-layout" || !data.layout) return;
-  try {
-    if (window.mygo && window.mygo.call) {
-      window.mygo.call("LiveLayoutBridge.Save", data.layout);
+(function () {
+  var pending = null;
+  var timer = null;
+  function flush() {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
     }
-  } catch (err) {}
-});
+    if (!pending) return;
+    var layout = pending;
+    pending = null;
+    try {
+      if (window.mygo && window.mygo.call) {
+        window.mygo.call("LiveLayoutBridge.Save", layout);
+      }
+    } catch (err) {}
+  }
+  window.addEventListener("message", function (event) {
+    var data = event.data;
+    if (!data || data.type !== "s3si-overlay-layout" || !data.layout) return;
+    pending = data.layout;
+    if (timer !== null) clearTimeout(timer);
+    timer = setTimeout(flush, 120);
+  });
+  window.addEventListener("pagehide", flush);
+  window.addEventListener("beforeunload", flush);
+})();
 `
 
 // LiveLayoutBridge is the one bound service left: the overlay editor's page
@@ -34,6 +52,9 @@ type LiveLayoutBridge struct {
 func (b *LiveLayoutBridge) Save(layout OverlayLayout) error {
 	saved, err := b.core.live.SaveLayout(layout)
 	if err != nil {
+		if ui := b.core.ui; ui != nil {
+			ui.post(func() { ui.report(err) })
+		}
 		return err
 	}
 	if ui := b.core.ui; ui != nil {

@@ -66,10 +66,31 @@ func TestParseWinInetProxyPerSchemeSingleEntryMirrors(t *testing.T) {
 	}
 }
 
-func TestParseWinInetProxySocksOnlyNotMappedToHTTP(t *testing.T) {
+func TestParseWinInetProxySocksOnlyMappedToSocks5h(t *testing.T) {
 	cfg := parseWinInetProxy("socks=127.0.0.1:7897", "")
-	if cfg.HTTPProxy != "" || cfg.HTTPSProxy != "" {
-		t.Fatalf("socks-only WinINET entry must not become an HTTP proxy, got %+v", cfg)
+	if cfg.HTTPProxy != "socks5h://127.0.0.1:7897" || cfg.HTTPSProxy != "socks5h://127.0.0.1:7897" {
+		t.Fatalf("socks-only WinINET entry must map to socks5h:// (never http://), got %+v", cfg)
+	}
+}
+
+func TestParseWinHTTPProxyList(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"PROXY 127.0.0.1:7890; DIRECT", "http://127.0.0.1:7890"},
+		{"HTTPS 127.0.0.1:7891", "http://127.0.0.1:7891"},
+		{"SOCKS5 127.0.0.1:10808; DIRECT", "socks5h://127.0.0.1:10808"},
+		{"SOCKS 127.0.0.1:10808", "socks5h://127.0.0.1:10808"},
+		{"127.0.0.1:7897", "http://127.0.0.1:7897"},
+		{"DIRECT", ""},
+		{"", ""},
+	}
+	for _, tc := range cases {
+		httpP, httpsP := parseWinHTTPProxyList(tc.in)
+		if httpP != tc.want || httpsP != tc.want {
+			t.Fatalf("parseWinHTTPProxyList(%q) = (%q, %q), want %q", tc.in, httpP, httpsP, tc.want)
+		}
 	}
 }
 

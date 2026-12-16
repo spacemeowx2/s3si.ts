@@ -24,6 +24,21 @@ func randomID(n int) string {
 	return hex.EncodeToString(b)
 }
 
+var (
+	renameFileFn          = os.Rename
+	writeInPlaceFn        = os.WriteFile
+	retrySleepFn          = time.Sleep
+	isRetryableRenameErrFn = isRetryableRenameErr
+	atomicRenameBackoffs  = []time.Duration{
+		15 * time.Millisecond,
+		30 * time.Millisecond,
+		60 * time.Millisecond,
+		120 * time.Millisecond,
+		200 * time.Millisecond,
+		300 * time.Millisecond,
+	}
+)
+
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
@@ -32,11 +47,45 @@ func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
 	if err := os.WriteFile(tmp, data, mode); err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, path); err != nil {
+	if err := replaceFileAtomic(tmp, path, data, mode); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
 	return nil
+}
+
+func replaceFileAtomic(tmp, path string, data []byte, mode os.FileMode) error {
+	err := renameFileFn(tmp, path)
+	if err == nil {
+		return nil
+	}
+	if !isRetryableRenameErrFn(err) {
+		return err
+	}
+	// On Windows, a read-only target or a transient open handle (Defender AV
+	// scanning tmp, or server.ts reading overlay-layout.json) makes MoveFileExW
+	// return ERROR_ACCESS_DENIED / ERROR_SHARING_VIOLATION. Clear read-only
+	// once and retry with brief backoff.
+	if fi, statErr := os.Stat(path); statErr == nil && !fi.IsDir() && fi.Mode().Perm()&0o200 == 0 {
+		_ = os.Chmod(path, mode|0o200)
+	}
+	for _, delay := range atomicRenameBackoffs {
+		retrySleepFn(delay)
+		err = renameFileFn(tmp, path)
+		if err == nil {
+			return nil
+		}
+		if !isRetryableRenameErrFn(err) {
+			return err
+		}
+	}
+	// If another process still holds the target open with read+write sharing
+	// (no delete sharing), in-place overwrite succeeds where MoveFileExW fails.
+	if writeErr := writeInPlaceFn(path, data, mode); writeErr == nil {
+		_ = os.Remove(tmp)
+		return nil
+	}
+	return err
 }
 
 func writeJSONAtomic(path string, v any, mode os.FileMode) error {
