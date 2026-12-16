@@ -235,47 +235,21 @@ func (a *AppUI) statusBadge(id string) ui.Element {
 }
 
 func (a *AppUI) profileTabs(id string) {
-	ui.Row().Style(
-		s.Width(s.Fill), s.Padding(10, 28, 12, 28), s.Direction(s.Horizontal), s.Align(s.Center),
-		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
-	).Children(func() {
-		ui.Row().Style(styleSegmented).Children(func() {
-			a.tabButton(id, tabOverview, T(a.lang, "tabs.overview", nil), nil)
-			a.tabButton(id, tabBattles, T(a.lang, "tabs.battles", nil), func() int {
-				if view := a.history.Get(); view != nil {
-					return view.Total
-				}
-				return 0
-			})
-			a.tabButton(id, tabSettings, T(a.lang, "tabs.settings", nil), nil)
+	pageTabBar(func() {
+		pageTab(T(a.lang, "tabs.overview", nil), func() bool { return a.tab.Get() == tabOverview }, nil, func() {
+			a.selectTab(tabOverview)
 		})
-	})
-}
-
-func (a *AppUI) tabButton(id, tab, label string, count func() int) {
-	ui.Button("").Style(
-		styleSegment, s.FontSize(13),
-		s.Dynamic(func() s.Attr {
-			if a.tab.Get() == tab {
-				return styleSegmentActive
+		pageTab(T(a.lang, "tabs.battles", nil), func() bool { return a.tab.Get() == tabBattles }, func() int {
+			if view := a.history.Get(); view != nil {
+				return view.Total
 			}
-			return s.Attr{}
-		}),
-	).OnClick(func() {
-		a.selectTab(tab)
-	}).Children(func() {
-		ui.Text(label)
-		if count != nil {
-			ui.Row().Style(
-				s.Height(17), s.Padding(0, 6), s.Radius(999),
-				s.Background(s.Palette.SurfacePressed),
-				s.Align(s.Center), s.Justify(s.Center),
-			).Hidden(func() bool { return count() == 0 }).Children(func() {
-				ui.Text(func() string { return intString(count()) }).Style(
-					s.FontSize(10.5), s.FontWeight(s.Semibold), s.TextColor(dimText()),
-				)
-			})
-		}
+			return 0
+		}, func() {
+			a.selectTab(tabBattles)
+		})
+		pageTab(T(a.lang, "tabs.settings", nil), func() bool { return a.tab.Get() == tabSettings }, nil, func() {
+			a.selectTab(tabSettings)
+		})
 	})
 }
 

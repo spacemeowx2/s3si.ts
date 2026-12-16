@@ -45,8 +45,11 @@ func TestNativeProfilesViewRenders(t *testing.T) {
 	c.ui.history.Set(syntheticHistory())
 	c.ui.historyLoading.Set(false)
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 760)
-	if !tt.HasText("Profiles") {
-		t.Fatal("profiles heading is missing")
+	if !tt.HasText("账号") {
+		t.Fatal("accounts heading is missing")
+	}
+	if !tt.HasText("实时工具") {
+		t.Fatal("live tools section label is missing")
 	}
 	if !tt.HasText("Ada") {
 		t.Fatal("profile name is missing")
@@ -440,7 +443,7 @@ func TestNativeViewFuzz(t *testing.T) {
 		case 9:
 			tt.Advance(120 * time.Millisecond)
 		}
-		if !tt.HasText("Profiles") {
+		if !tt.HasText("账号") {
 			t.Fatalf("step %d: sidebar disappeared: %q", step, tt.Texts())
 		}
 	}
@@ -514,17 +517,18 @@ func TestNativeReplayCardShowsOnlyWhileRunning(t *testing.T) {
 		ReplayURL: "http://127.0.0.1:8765/player", Port: 8765, UptimeSeconds: 5,
 	}
 	c.ui.liveStatus.Set(&status)
+	c.ui.liveTab.Set(liveTabReplay)
 	c.ui.view.Set(viewLive)
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
-	if !tt.HasText("录像回放") {
-		t.Fatalf("replay card missing: %q", tt.Texts())
+	if !tt.HasText("录像回放分析") || !tt.HasText("在浏览器中打开播放器") {
+		t.Fatalf("replay tab missing: %q", tt.Texts())
 	}
 	status.State = liveStopped
 	status.Running = false
 	c.ui.liveStatus.Set(&status)
 	tt.Frame()
-	if tt.HasExactText("录像回放") {
-		t.Fatalf("replay card did not hide after stop: %q", tt.Texts())
+	if tt.HasText("在浏览器中打开播放器") {
+		t.Fatalf("replay player did not hide after stop: %q", tt.Texts())
 	}
 }
 
@@ -596,6 +600,7 @@ func TestNativeLayoutLingerControlAndDefaults(t *testing.T) {
 	layout.PostMatchLingerSec = 22
 	c.ui.layout.Set(layout)
 	c.ui.layoutEdit.Set(true)
+	c.ui.liveTab.Set(liveTabLayout)
 	c.ui.view.Set(viewLive)
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 1200)
 	if !tt.HasText("对局结束后保留") {
@@ -681,6 +686,7 @@ func TestNativeFileReplayHasNoNestedLabelsOrCards(t *testing.T) {
 		DenoPath: "/usr/local/bin/deno", ScriptVersion: "live-1", PortAvailable: true,
 	}
 	c.ui.liveInfo.Set(&info)
+	c.ui.liveTab.Set(liveTabReplay)
 	c.ui.view.Set(viewLive)
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 1100)
 	texts := tt.Texts()
@@ -698,6 +704,87 @@ func TestNativeFileReplayHasNoNestedLabelsOrCards(t *testing.T) {
 	}
 	if count("按原速播放") != 1 {
 		t.Fatalf("realtime label repeated: %q", texts)
+	}
+}
+
+func TestNativeLiveTabsSwitchAndKeepSourceKindInSync(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	settings := defaultLiveSettings()
+	settings.SourceKind = "live"
+	c.ui.liveSettings.Set(&settings)
+	info := LiveInfo{
+		Platform: "darwin", Supported: true, FFmpegPath: "/usr/local/bin/ffmpeg",
+		DenoPath: "/usr/local/bin/deno", ScriptVersion: "live-1", PortAvailable: true,
+		ModelsReady: true, ModelsBytes: 24 << 20, ModelsTotal: 24 << 20,
+	}
+	c.ui.liveInfo.Set(&info)
+	c.ui.view.Set(viewLive)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 860)
+	for _, label := range []string{"直播面板", "对局记录", "悬浮层布局", "录像回放"} {
+		if !tt.HasText(label) {
+			t.Fatalf("live tab %q missing: %q", label, tt.Texts())
+		}
+	}
+	if err := tt.Click("录像回放"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ui.liveSettings.Peek().SourceKind; got != "file" {
+		t.Fatalf("source kind after selecting replay = %q, want file", got)
+	}
+	if !tt.HasText("录像回放分析") || !tt.HasText("开始分析并播放") {
+		t.Fatalf("replay tab content missing: %q", tt.Texts())
+	}
+	if tt.HasText("启动直播") {
+		t.Fatalf("replay tab must not show the head start CTA: %q", tt.Texts())
+	}
+	if err := tt.Click("直播面板"); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.ui.liveSettings.Peek().SourceKind; got != "live" {
+		t.Fatalf("source kind after returning to dashboard = %q, want live", got)
+	}
+}
+
+func TestNativeLiveConsoleUsesCleanLabels(t *testing.T) {
+	c := testCore(t)
+	settings := defaultLiveSettings()
+	settings.Source = "OBS Virtual Camera"
+	settings.SourceKind = "live"
+	c.ui.liveSettings.Set(&settings)
+	info := LiveInfo{
+		Platform: "darwin", Supported: true, FFmpegPath: "/usr/local/bin/ffmpeg",
+		DenoPath: "/usr/local/bin/deno", ScriptVersion: "live-1", PortAvailable: true,
+		ModelsReady: true, ModelsBytes: 24 << 20, ModelsTotal: 24 << 20,
+	}
+	c.ui.liveInfo.Set(&info)
+	c.ui.liveStatus.Set(&LiveStatus{
+		State: liveRunning, Running: true, Port: 8765, SourceKind: "live",
+		Source: "OBS Virtual Camera", UptimeSeconds: 120,
+		Health: &LiveHealth{
+			Active: true, Status: "smooth", FramesTotal: 300,
+			Kills: 4, Deaths: 2, AliveSelf: 3, AliveEnemy: 2,
+			TeamKills: 12, TeamDeaths: 9, Scene: "battle",
+			Context: "hud", HMM: "live", BattleT: 120, Timer: 120,
+			HasTimer: true, FPSActual: 10, TargetFPS: 10,
+		},
+	})
+	c.ui.view.Set(viewLive)
+	tt := ui.NewTester(c.ui.viewRoot, 1280, 860)
+	for _, label := range []string{
+		"个人击杀 / 阵亡", "队伍击杀 / 阵亡", "当前存活（我 / 敌）", "本局用时",
+		"对局进行中", "环境与画面源已就绪",
+	} {
+		if !tt.HasText(label) {
+			t.Fatalf("dashboard label %q missing: %q", label, tt.Texts())
+		}
+	}
+	for _, leaked := range []string{"battle · battle", "hud · live", "2:00 · battle", "读取 8 人顶部 HUD 与地图图标", "修改配置 修改配置"} {
+		if tt.HasText(leaked) {
+			t.Fatalf("dashboard leaked internal text %q: %q", leaked, tt.Texts())
+		}
 	}
 }
 

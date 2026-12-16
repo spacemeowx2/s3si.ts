@@ -201,6 +201,11 @@ var (
 		s.TextColor(s.Palette.Text), s.NoWrap(true),
 		s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.BorderStrong)),
 		s.Pressed(s.Background(s.Palette.SurfacePressed), s.BorderColor(s.Palette.BorderStrong), s.TextColor(s.Palette.Text)),
+		s.Disabled(
+			s.Background(s.Palette.SurfacePressed),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.TextColor(dimText()), s.Shadow(s.BoxShadow{}),
+		),
 	)
 	stylePrimaryButton = s.Of(
 		styleButton,
@@ -208,6 +213,11 @@ var (
 		s.TextColor(s.Palette.AccentText), primaryShadow,
 		s.Hover(s.Background(s.Palette.AccentHover), s.TextColor(s.Palette.AccentText)),
 		s.Pressed(s.Background(s.Palette.AccentPressed), s.TextColor(s.Palette.AccentText)),
+		s.Disabled(
+			s.Background(s.Palette.SurfacePressed),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.TextColor(dimText()), s.Shadow(s.BoxShadow{}),
+		),
 	)
 	styleDangerButton = s.Of(
 		styleButton,
@@ -215,10 +225,20 @@ var (
 		s.TextColor(s.Palette.AccentText),
 		s.Hover(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText)),
 		s.Pressed(s.Background(dangerPressed()), s.TextColor(s.Palette.AccentText)),
+		s.Disabled(
+			s.Background(s.Palette.SurfacePressed),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.TextColor(dimText()), s.Shadow(s.BoxShadow{}),
+		),
 	)
 	styleToolbarButton = s.Of(
 		styleButton,
 		s.Height(30), s.Padding(0, 10), s.Radius(8), s.FontSize(12),
+		s.Disabled(
+			s.Background(s.Palette.SurfacePressed),
+			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+			s.TextColor(dimText()), s.Shadow(s.BoxShadow{}),
+		),
 	)
 	styleGhostButton = s.Of(
 		styleButton,
@@ -297,6 +317,74 @@ func segmentStyle(active bool) s.Attr {
 
 func segmentButton(label string, active bool, fn func()) ui.Element {
 	return ui.Button(label).Style(segmentStyle(active)).OnClick(fn)
+}
+
+// pageTabBar is the one page-level tab strip both Profile and Live use: a
+// full-width hairline row with straight underline indicators, never a pill.
+func pageTabBar(fn func()) ui.Element {
+	return ui.Row().Style(
+		s.Width(s.Fill), s.Padding(0, 28), s.Gap(24),
+		s.Direction(s.Horizontal), s.Align(s.End),
+		s.BorderWidth(0, 0, 1, 0), s.BorderColor(s.Palette.Border),
+	).Children(fn)
+}
+
+// pageTab is a borderless tab whose active marker is a pure square-cornered
+// underline bar flush against the tab strip's hairline.
+func pageTab(label string, active func() bool, count func() int, fn func()) ui.Element {
+	return ui.Button("").Label(label).Style(
+		s.Direction(s.Vertical), s.Align(s.Start), s.Justify(s.End),
+		s.Padding(10, 2, 0, 2), s.Gap(8),
+		s.Background(s.Transparent), s.BorderWidth(0), s.Radius(0),
+		s.Cursor(s.CursorPointer), s.NoShrink(true),
+		s.Hover(s.Background(s.Transparent)),
+		s.Pressed(s.Background(s.Transparent)),
+	).OnClick(fn).Children(func() {
+		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(7)).Children(func() {
+			ui.Text(label).Style(
+				s.FontSize(13.5),
+				s.Dynamic(func() s.Attr {
+					if active() {
+						return s.Of(s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text))
+					}
+					return s.Of(s.FontWeight(s.Medium), s.TextColor(s.Palette.TextMuted), s.Hover(s.TextColor(s.Palette.Text)))
+				}),
+			)
+			if count != nil {
+				ui.Show(func() bool { return count() > 0 }, func() {
+					ui.Row().Style(
+						s.Height(18), s.Padding(0, 6), s.Radius(999),
+						s.Align(s.Center), s.Justify(s.Center),
+						s.Dynamic(func() s.Attr {
+							if active() {
+								return s.Background(accentSoft())
+							}
+							return s.Background(s.Palette.SurfacePressed)
+						}),
+					).Children(func() {
+						ui.Text(func() string { return intString(count()) }).Style(
+							s.FontSize(10.5), s.FontWeight(s.Semibold), s.NoWrap(true),
+							s.Dynamic(func() s.Attr {
+								if active() {
+									return s.TextColor(accentInk())
+								}
+								return s.TextColor(dimText())
+							}),
+						)
+					})
+				})
+			}
+		})
+		ui.Box().Style(
+			s.Height(2.5), s.Width(s.Fill), s.Radius(0),
+			s.Dynamic(func() s.Attr {
+				if active() {
+					return s.Background(s.Palette.Accent)
+				}
+				return s.Background(s.Transparent)
+			}),
+		)
+	})
 }
 
 // ---------------------------------------------------------------- pieces

@@ -78,7 +78,12 @@ func TestNativeVisualGate(t *testing.T) {
 	for _, scenario := range scenarios {
 		t.Run(scenario.ID, func(t *testing.T) {
 			c := testCore(t)
-			c.ui.appInfo.Version = "0.10.1"
+			c.ui.appInfo.Version = "0.11.2"
+			c.ui.runtime.Set(RuntimeView{
+				ShellVersion: "0.11.2", DenoVersion: "deno 2.9.8",
+				Language: LanguageZhCN, LanguagePreference: "system",
+				DataDir: "/Users/demo/.local/share/s3si",
+			})
 			settings := defaultLiveSettings()
 			c.ui.liveSettings.Set(&settings)
 			profile := gateProfile()
@@ -116,9 +121,46 @@ func TestNativeVisualGate(t *testing.T) {
 			}
 
 			switch scenario.State {
+			case "live:dashboard":
+				settings.SourceKind = "live"
+				settings.Source = "OBS Virtual Camera"
+				c.ui.liveSettings.Set(&settings)
+				c.ui.liveStatus.Set(liveStatus())
+			case "live:setup":
+				settings.SourceKind = "live"
+				settings.Source = "OBS Virtual Camera"
+				c.ui.liveSettings.Set(&settings)
+				c.ui.liveStatus.Set(&LiveStatus{State: liveStopped, SourceKind: "live", Source: "OBS Virtual Camera"})
+				info.FFmpegPath = ""
+				info.FFmpegDownloadable = true
+				info.FFmpegDownloadSize = 18_400_000
+			case "live:replay":
+				settings.SourceKind = "file"
+				settings.File = "/Users/demo/Videos/battle_2026-01-10.mp4"
+				settings.Loop = true
+				settings.Realtime = true
+				c.ui.liveSettings.Set(&settings)
+				c.ui.liveTab.Set(liveTabReplay)
+				c.ui.liveStatus.Set(&LiveStatus{State: liveStopped, SourceKind: "file"})
+			case "live:replay-running":
+				settings.SourceKind = "file"
+				settings.File = "/Users/demo/Videos/battle_2026-01-10.mp4"
+				settings.Loop = true
+				settings.Realtime = true
+				c.ui.liveSettings.Set(&settings)
+				c.ui.liveTab.Set(liveTabReplay)
+				status := liveStatus()
+				status.SourceKind = "file"
+				status.Source = settings.File
+				status.ReplayURL = "http://127.0.0.1:8765/player?session=demo"
+				c.ui.liveStatus.Set(status)
 			case "live:language":
 				// The Live guide renders the game-UI language picker from settings.
+				settings.SourceKind = "live"
+				settings.Source = "OBS Virtual Camera"
+				c.ui.liveSettings.Set(&settings)
 				c.ui.liveStatus.Set(liveStatus())
+				c.ui.editLiveConf.Set(true)
 			case "live:capture":
 				status := liveStatus()
 				status.Health = &LiveHealth{
@@ -159,12 +201,14 @@ func TestNativeVisualGate(t *testing.T) {
 			case "live:layout":
 				c.ui.overlayHTML = "<html></html>"
 				c.ui.layoutEdit.Set(true)
+				c.ui.liveTab.Set(liveTabLayout)
 				layout := defaultLayout()
 				layout.ChartStyle = overlayChartStyleClassic
 				c.ui.layout.Set(layout)
 				c.ui.liveStatus.Set(liveStatus())
 			case "live:recent", "live:feedback":
 				c.ui.liveStatus.Set(liveStatus())
+				c.ui.liveTab.Set(liveTabMatches)
 				c.ui.matches.Set(gateRecentMatches())
 				c.ui.matchesLoading.Set(false)
 				if scenario.State == "live:feedback" {
@@ -175,12 +219,18 @@ func TestNativeVisualGate(t *testing.T) {
 				// The send-logs dialog: live page behind it, empty note.
 				c.ui.liveStatus.Set(liveStatus())
 				c.ui.supportOpen.Set(true)
-			case "settings:match-data":
+			case "settings:match-data", "settings:modal":
 				c.ui.matchData.Set(MatchDataSettings{
 					ExperienceProgramConsent: "accepted",
 					RecordingDir:             "~/Videos/Splatoon",
 				})
 				c.ui.updateOpen.Set(true)
+			case "profile:overview":
+				c.ui.tab.Set(tabOverview)
+			case "profile:battles":
+				c.ui.history.Set(history)
+				c.ui.historyLoading.Set(false)
+				c.ui.tab.Set(tabBattles)
 			case "consent:first-run":
 				c.ui.experienceOpen.Set(true)
 			case "history":
@@ -212,12 +262,12 @@ func TestNativeVisualGate(t *testing.T) {
 				c.ui.tab.Set(tabOverview)
 			}
 			c.ui.liveInfo.Set(&info)
-			if scenario.State == "live:recent" || scenario.State == "live:feedback" ||
-				scenario.State == "live:language" || scenario.State == "live:capture" ||
-				scenario.State == "live:waiting" || scenario.State == "live:lagging" ||
-				scenario.State == "live:layout" {
+			switch scenario.State {
+			case "live:dashboard", "live:setup", "live:replay", "live:replay-running",
+				"live:recent", "live:feedback", "live:language", "live:capture",
+				"live:waiting", "live:lagging", "live:layout", "support:dialog":
 				c.ui.view.Set(viewLive)
-			} else {
+			default:
 				c.ui.view.Set(viewProfiles)
 			}
 
@@ -232,8 +282,6 @@ func TestNativeVisualGate(t *testing.T) {
 			switch scenario.State {
 			case "live:recent":
 				scrollTestLabelToTop(tt, "最近对局", ui.Point{X: 800, Y: 500}, 150)
-			case "live:layout":
-				scrollTestLabelToTop(tt, "悬浮层布局", ui.Point{X: 800, Y: 500}, 70)
 			}
 			path := filepath.Join(outDir, scenario.ID+".after.png")
 			if err := writePNG(path, tt.Image()); err != nil {
