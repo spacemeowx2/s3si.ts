@@ -202,9 +202,9 @@ var (
 		s.Hover(s.Background(s.Palette.SurfaceHover), s.BorderColor(s.Palette.BorderStrong)),
 		s.Pressed(s.Background(s.Palette.SurfacePressed), s.BorderColor(s.Palette.BorderStrong), s.TextColor(s.Palette.Text)),
 		s.Disabled(
-			s.Background(s.Palette.SurfacePressed),
-			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-			s.TextColor(dimText()), s.Shadow(s.BoxShadow{}),
+			s.Background(s.LightDark(s.Hex("#e9edf3"), s.Hex("#1e2430"))),
+			s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+			s.TextColor(s.Palette.TextMuted), s.Shadow(s.BoxShadow{}),
 		),
 	)
 	stylePrimaryButton = s.Of(
@@ -214,9 +214,9 @@ var (
 		s.Hover(s.Background(s.Palette.AccentHover), s.TextColor(s.Palette.AccentText)),
 		s.Pressed(s.Background(s.Palette.AccentPressed), s.TextColor(s.Palette.AccentText)),
 		s.Disabled(
-			s.Background(s.Palette.SurfacePressed),
-			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-			s.TextColor(dimText()), s.Shadow(s.BoxShadow{}),
+			s.Background(s.LightDark(s.Hex("#e9edf3"), s.Hex("#1e2430"))),
+			s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+			s.TextColor(s.Palette.TextMuted), s.Shadow(s.BoxShadow{}),
 		),
 	)
 	styleDangerButton = s.Of(
@@ -226,18 +226,18 @@ var (
 		s.Hover(s.Background(s.Palette.Danger), s.TextColor(s.Palette.AccentText)),
 		s.Pressed(s.Background(dangerPressed()), s.TextColor(s.Palette.AccentText)),
 		s.Disabled(
-			s.Background(s.Palette.SurfacePressed),
-			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-			s.TextColor(dimText()), s.Shadow(s.BoxShadow{}),
+			s.Background(s.LightDark(s.Hex("#e9edf3"), s.Hex("#1e2430"))),
+			s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+			s.TextColor(s.Palette.TextMuted), s.Shadow(s.BoxShadow{}),
 		),
 	)
 	styleToolbarButton = s.Of(
 		styleButton,
 		s.Height(30), s.Padding(0, 10), s.Radius(8), s.FontSize(12),
 		s.Disabled(
-			s.Background(s.Palette.SurfacePressed),
-			s.BorderWidth(1), s.BorderColor(s.Palette.Border),
-			s.TextColor(dimText()), s.Shadow(s.BoxShadow{}),
+			s.Background(s.LightDark(s.Hex("#e9edf3"), s.Hex("#1e2430"))),
+			s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
+			s.TextColor(s.Palette.TextMuted), s.Shadow(s.BoxShadow{}),
 		),
 	)
 	styleGhostButton = s.Of(

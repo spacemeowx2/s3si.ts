@@ -1003,17 +1003,19 @@ func (a *AppUI) sidebar() {
 
 		// accounts section: count and import, then the profile list
 		ui.Row().Style(
-			s.Width(s.Fill), s.Padding(6, 8, 2, 8), s.Gap(8),
-			s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween),
+			s.Width(s.Fill), s.MarginTop(10), s.Padding(2, 8), s.Gap(8),
+			s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween),
 		).Children(func() {
-			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
-				ui.Text(T(a.lang, "nav.sectionAccounts", nil)).Style(
-					s.FontSize(13), s.FontWeight(s.Semibold), s.LetterSpacing(-0.1),
-				)
-				ui.Text(func() string {
-					return TP(a.lang, "profiles.accountCount", len(a.profiles.Get()), nil)
-				}).Style(styleSmallMuted)
-			})
+			ui.Text(func() string {
+				label := T(a.lang, "nav.sectionAccounts", nil)
+				if count := len(a.profiles.Get()); count > 0 {
+					return label + " · " + intString(count)
+				}
+				return label
+			}).Style(
+				s.FontSize(11.5), s.FontWeight(s.Semibold), s.LetterSpacing(0.55),
+				s.TextColor(dimText()), s.NoWrap(true),
+			)
 			iconButton(T(a.lang, "nav.importTitle", nil), iconDownload, a.importProfile)
 		})
 
@@ -1071,7 +1073,7 @@ func (a *AppUI) sidebar() {
 
 func sidebarSectionLabel(label string) ui.Element {
 	return ui.Text(label).Style(
-		s.FontSize(10.5), s.FontWeight(s.Semibold), s.LetterSpacing(0.65),
+		s.FontSize(11.5), s.FontWeight(s.Semibold), s.LetterSpacing(0.55),
 		s.TextColor(dimText()), s.Padding(2, 8, 0, 8), s.NoWrap(true),
 	)
 }
@@ -1085,7 +1087,7 @@ func (a *AppUI) liveNavEntry() {
 			if a.view.Get() == viewLive {
 				return s.Of(
 					s.Background(s.Palette.Surface),
-					s.BorderWidth(1), s.BorderColor(s.LightDark(s.RGBA(255, 92, 141, 0.38), s.RGBA(255, 92, 141, 0.42))),
+					s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
 					cardShadow,
 				)
 			}

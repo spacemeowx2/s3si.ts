@@ -775,13 +775,17 @@ func TestNativeLiveConsoleUsesCleanLabels(t *testing.T) {
 	tt := ui.NewTester(c.ui.viewRoot, 1280, 860)
 	for _, label := range []string{
 		"个人击杀 / 阵亡", "队伍击杀 / 阵亡", "当前存活（我 / 敌）", "本局用时",
-		"对局进行中", "环境与画面源已就绪",
+		"对局识别中 · 个人 K/D 4/2", "环境与画面源已就绪",
+		"本局个人表现", "全队实时累计", "人数优势 +1", "当前对局时长",
 	} {
 		if !tt.HasText(label) {
 			t.Fatalf("dashboard label %q missing: %q", label, tt.Texts())
 		}
 	}
-	for _, leaked := range []string{"battle · battle", "hud · live", "2:00 · battle", "读取 8 人顶部 HUD 与地图图标", "修改配置 修改配置"} {
+	for _, leaked := range []string{
+		"battle · battle", "hud · live", "2:00 · battle",
+		"读取 8 人顶部 HUD 与地图图标", "修改配置 修改配置", "对局进行中", "等待下一局",
+	} {
 		if tt.HasText(leaked) {
 			t.Fatalf("dashboard leaked internal text %q: %q", leaked, tt.Texts())
 		}

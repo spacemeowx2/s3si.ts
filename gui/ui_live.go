@@ -509,7 +509,7 @@ func (a *AppUI) liveDashboardTab() {
 				}
 			})
 			ui.Show(func() bool { return a.liveRunning() }, func() { a.liveRunningConsole() })
-			ui.Show(func() bool { return !a.liveRunning() }, func() { a.liveStoppedCard() })
+			ui.Show(func() bool { return !a.liveRunning() && !a.liveNeedsSetup() }, func() { a.liveStoppedCard() })
 			a.liveLanCard()
 		})
 	})
@@ -547,27 +547,39 @@ func (a *AppUI) liveReadyBar() {
 	ui.Row().Style(
 		s.Width(s.Fill), s.Padding(10, 14), s.Radius(12), s.Gap(12),
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Wrap(true),
-		s.Background(okSoft()),
-		s.BorderWidth(1), s.BorderColor(s.LightDark(s.RGBA(22, 167, 101, 0.24), s.RGBA(57, 201, 138, 0.25))),
+		s.Background(s.Palette.Surface),
+		s.BorderWidth(1), s.BorderColor(s.Palette.Border),
+		cardShadow,
 	).Children(func() {
-		ui.Icon(iconCheck).Style(icon16, s.TextColor(s.Palette.Success), s.NoShrink(true))
+		ui.Box().Style(
+			s.Width(26), s.Height(26), s.Radius(13),
+			s.Align(s.Center), s.Justify(s.Center), s.NoShrink(true),
+			s.Background(okSoft()),
+		).Children(func() {
+			ui.Icon(iconCheck).Style(icon15, s.TextColor(s.Palette.Success))
+		})
 		ui.Text(func() string {
 			source := a.liveSourceValue()
 			if source == "" {
 				source = "—"
 			}
 			return T(a.lang, "live.ready.text", nil) + " · " + source
-		}).Style(s.FontSize(12.5), s.FontWeight(s.Semibold), s.Grow(1), s.Wrap(true))
+		}).Style(
+			s.FontSize(12.5), s.FontWeight(s.Semibold), s.TextColor(s.Palette.Text),
+			s.Grow(1), s.Wrap(true),
+		)
 		ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
-			ui.Button("").Label(T(a.lang, "live.ready.copy", nil)).Style(styleToolbarButton).OnClick(a.copyLiveURL).Children(func() {
-				ui.Icon(iconCopy).Style(icon15)
-				ui.Text(T(a.lang, "live.ready.copy", nil))
-			})
-			ui.Button("").Label(T(a.lang, "live.openPreview", nil)).Style(styleToolbarButton).
-				Disabled(func() bool { return !a.liveRunning() }).
-				OnClick(func() { a.runProfileAction(func() error { return a.svc.OpenLiveURL() }, "") }).Children(func() {
-				ui.Icon(iconExternal).Style(icon15)
-				ui.Text(T(a.lang, "live.openPreview", nil))
+			ui.Show(func() bool { return !a.editLiveConf.Get() }, func() {
+				ui.Button("").Label(T(a.lang, "live.ready.copy", nil)).Style(styleToolbarButton).OnClick(a.copyLiveURL).Children(func() {
+					ui.Icon(iconCopy).Style(icon15)
+					ui.Text(T(a.lang, "live.ready.copy", nil))
+				})
+				ui.Button("").Label(T(a.lang, "live.openPreview", nil)).Style(styleToolbarButton).
+					Disabled(func() bool { return !a.liveRunning() }).
+					OnClick(func() { a.runProfileAction(func() error { return a.svc.OpenLiveURL() }, "") }).Children(func() {
+					ui.Icon(iconExternal).Style(icon15)
+					ui.Text(T(a.lang, "live.openPreview", nil))
+				})
 			})
 			ui.Button("").Label(func() string {
 				if a.editLiveConf.Get() {
@@ -766,22 +778,54 @@ func (a *AppUI) liveConsoleHeadline() string {
 		return TB(a.lang, st.Error)
 	}
 	if st.State == liveRunning {
-		if st.Health != nil && st.Health.Active && st.Health.Status != "waiting" {
-			return T(a.lang, "live.console.inMatch", nil)
+		if h := a.liveHealth(); h != nil && h.Active && h.Status != "waiting" {
+			kd := intString(h.Kills) + "/" + intString(h.Deaths)
+			return T(a.lang, "live.console.headlineMatch", map[string]any{"kd": kd})
 		}
-		return T(a.lang, "live.console.between", nil)
+		return T(a.lang, "live.console.headlineIdle", nil)
 	}
 	return a.liveStateLabel(st.State)
 }
 
-func (a *AppUI) liveBattleHint() string {
-	if a.liveKind() == "file" {
-		return T(a.lang, "live.console.replay", nil)
+func (a *AppUI) liveInMatch() bool {
+	h := a.liveHealth()
+	return h != nil && h.Active && h.Status != "waiting"
+}
+
+func (a *AppUI) liveKDHint() string {
+	if !a.liveInMatch() {
+		return T(a.lang, "live.console.waiting", nil)
 	}
-	if h := a.liveHealth(); h != nil && h.Active && h.Status != "waiting" {
-		return T(a.lang, "live.console.inMatch", nil)
+	if h := a.liveHealth(); h != nil && h.Assists > 0 {
+		return T(a.lang, "live.console.kdHintAssists", map[string]any{"count": h.Assists})
 	}
-	return T(a.lang, "live.console.between", nil)
+	return T(a.lang, "live.console.kdHint", nil)
+}
+
+func (a *AppUI) liveAliveHint() string {
+	if !a.liveInMatch() {
+		return T(a.lang, "live.console.waiting", nil)
+	}
+	h := a.liveHealth()
+	if h == nil {
+		return T(a.lang, "live.console.waiting", nil)
+	}
+	diff := h.AliveSelf - h.AliveEnemy
+	switch {
+	case diff > 0:
+		return T(a.lang, "live.console.aliveAdvantage", map[string]any{"diff": diff})
+	case diff < 0:
+		return T(a.lang, "live.console.aliveDisadvantage", map[string]any{"diff": -diff})
+	default:
+		return T(a.lang, "live.console.aliveEven", nil)
+	}
+}
+
+func (a *AppUI) liveTimeHint() string {
+	if !a.liveInMatch() {
+		return T(a.lang, "live.console.timeIdle", nil)
+	}
+	return T(a.lang, "live.console.timeHint", nil)
 }
 
 func (a *AppUI) liveRunningConsole() {
@@ -833,7 +877,7 @@ func (a *AppUI) liveRunningConsole() {
 					}
 					return T(a.lang, "live.console.noData", nil)
 				},
-				func() string { return a.liveBattleHint() }, true)
+				func() string { return a.liveKDHint() }, true)
 			consoleMetric(T(a.lang, "live.console.team", nil),
 				func() string {
 					if h := a.liveHealth(); h != nil {
@@ -845,7 +889,7 @@ func (a *AppUI) liveRunningConsole() {
 					if settings := a.liveSettings.Get(); settings != nil && !settings.Team {
 						return T(a.lang, "live.stat.teamKdOff", nil)
 					}
-					return a.liveBattleHint()
+					return T(a.lang, "live.console.teamHint", nil)
 				}, false)
 			consoleMetric(T(a.lang, "live.console.alive", nil),
 				func() string {
@@ -854,7 +898,7 @@ func (a *AppUI) liveRunningConsole() {
 					}
 					return T(a.lang, "live.console.noData", nil)
 				},
-				func() string { return a.liveBattleHint() }, false)
+				func() string { return a.liveAliveHint() }, false)
 			consoleMetric(T(a.lang, "live.console.time", nil),
 				func() string {
 					h := a.liveHealth()
@@ -866,12 +910,7 @@ func (a *AppUI) liveRunningConsole() {
 					}
 					return fmtLiveDuration(h.BattleT)
 				},
-				func() string {
-					if h := a.liveHealth(); h != nil && h.Active && h.Status != "waiting" {
-						return T(a.lang, "live.console.inMatch", nil)
-					}
-					return T(a.lang, "live.console.between", nil)
-				}, false)
+				func() string { return a.liveTimeHint() }, false)
 		})
 	})
 }
@@ -1578,7 +1617,6 @@ func (a *AppUI) liveGuide() {
 					}
 					if info.FFmpegDownloadable {
 						ui.Text(T(a.lang, "live.ffmpeg.missingHint", map[string]any{"size": fmtBytes(info.FFmpegDownloadSize)})).Style(styleSmallMuted)
-						ui.Text(T(a.lang, "live.ffmpeg.license", nil)).Style(styleTiny)
 						return
 					}
 					msg := defaultString(info.FFmpegDownloadError, info.FFmpegError)
