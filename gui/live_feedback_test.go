@@ -349,3 +349,85 @@ func TestMatchHasMismatch(t *testing.T) {
 		t.Fatal("a one-kill gap should require review")
 	}
 }
+
+func TestToBattlePlayerSubtractsAssistsFromSplatNetKills(t *testing.T) {
+	// SplatNet result.kill is kill_or_assist (K+A); pure kills = kill - assist.
+	rec, ok := readVsRecord([]byte(vsWinJSON))
+	if !ok {
+		t.Fatal("readVsRecord failed")
+	}
+	if rec.Kills != 4 || rec.Assists != 1 || rec.Deaths != 2 {
+		t.Fatalf("got K/D/A = %d/%d/%d, want 4/2/1", rec.Kills, rec.Deaths, rec.Assists)
+	}
+	// Guard against malformed negative subtraction.
+	clamped := toBattlePlayer(vsPlayerRaw{
+		Name: "Edge",
+		Result: &struct {
+			Kill    int `json:"kill"`
+			Death   int `json:"death"`
+			Assist  int `json:"assist"`
+			Special int `json:"special"`
+		}{Kill: 1, Assist: 3, Death: 2, Special: 1},
+	})
+	if clamped.Kills != 0 || clamped.Assists != 3 {
+		t.Fatalf("clamped = %+v, want Kills=0 Assists=3", clamped)
+	}
+}
+
+func TestEnrichAllReconcilesStaleKillOrAssistTruth(t *testing.T) {
+	dir := t.TempDir()
+	profileDir := filepath.Join(dir, "profiles", "p1")
+	exportDir := filepath.Join(profileDir, "export")
+	if err := os.MkdirAll(exportDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(profileDir, "profile.json"), []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(exportDir, "uid_20240102T120000Z.json"), []byte(vsWinJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	core := &Core{
+		dataDir: dir,
+		order:   []string{"p1"},
+		profiles: map[string]*Profile{
+			"p1": {ID: "p1", Dir: profileDir, meta: ProfileMeta{ID: "p1", Name: "Main"}},
+		},
+	}
+	manager := NewLiveManager(core)
+	manager.settings = defaultLiveSettings()
+	manager.matches = matchStore{path: filepath.Join(dir, "live-matches.json")}
+	// Simulate a match aligned by an older release that copied SplatNet's
+	// kill_or_assist (5) instead of pure kills (5 - 1 = 4).
+	stale := RecentMatch{
+		SampleID:   "m_stale_truth",
+		StartedAt:  "2024-01-02T12:00:00Z",
+		EndedAt:    "2024-01-02T12:03:00Z",
+		Recognized: MatchCounts{Kills: 4, Deaths: 2, Assists: 1},
+		Truth: &MatchTruth{
+			BattleID: "VsHistoryDetail-x",
+			PlayedAt: "2024-01-02T12:00:00Z",
+			Kills:    5,
+			Deaths:   2,
+			Assists:  1,
+			Specials: 3,
+		},
+		Diffs: matchDiffs(
+			MatchCounts{Kills: 4, Deaths: 2, Assists: 1},
+			MatchTruth{Kills: 5, Deaths: 2, Assists: 1},
+		),
+	}
+	manager.matches.upsert(stale)
+	manager.enrichAll()
+
+	got, ok := manager.matches.get("m_stale_truth")
+	if !ok || got.Truth == nil {
+		t.Fatalf("expected reconciled match, got %+v", got)
+	}
+	if got.Truth.Kills != 4 || got.Truth.Assists != 1 {
+		t.Fatalf("reconciled truth = %+v, want Kills=4 Assists=1", got.Truth)
+	}
+	if matchHasMismatch(got.Diffs) {
+		t.Fatalf("expected exact diffs after reconciliation, got %+v", got.Diffs)
+	}
+}

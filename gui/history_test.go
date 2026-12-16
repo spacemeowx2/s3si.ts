@@ -127,8 +127,8 @@ func TestLoadHistoryReadsExportedBattles(t *testing.T) {
 	if view.Items[1].Kind != "VS" || view.Items[1].Result != "WIN" {
 		t.Fatalf("second item = %+v, want winning VS battle", view.Items[1])
 	}
-	if view.Items[1].Kills != 5 || view.Items[1].Deaths != 2 || view.Items[1].Weapon != "Splattershot Jr." {
-		t.Fatalf("VS player projection = %+v", view.Items[1])
+	if view.Items[1].Kills != 4 || view.Items[1].Deaths != 2 || view.Items[1].Assists != 1 || view.Items[1].Weapon != "Splattershot Jr." {
+		t.Fatalf("VS player projection = %+v (want pure kills = raw.kill - raw.assist = 4)", view.Items[1])
 	}
 	if view.Items[1].Knockout != "WIN" || view.Items[1].Duration != 180 {
 		t.Fatalf("VS detail projection = %+v", view.Items[1])

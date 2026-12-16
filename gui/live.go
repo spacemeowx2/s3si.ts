@@ -229,7 +229,8 @@ type LiveManager struct {
 	matchEvents []MatchEvent
 	matchLast   MatchCounts
 
-	recordingTried map[string]bool
+	recordingTried  map[string]bool
+	truthReconciled bool
 }
 
 func NewLiveManager(c *Core) *LiveManager {

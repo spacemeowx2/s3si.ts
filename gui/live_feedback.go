@@ -364,16 +364,25 @@ func (m *LiveManager) enrichAll() {
 		return
 	}
 	settings := m.Settings()
-	needsHistory := false
-	for _, item := range items {
-		if item.Truth == nil {
-			needsHistory = true
-			break
+	needsHistory := !m.truthReconciled
+	if !needsHistory {
+		for _, item := range items {
+			if item.Truth == nil {
+				needsHistory = true
+				break
+			}
 		}
 	}
 	var candidates []BattleRecord
+	byID := map[string]BattleRecord{}
 	if needsHistory {
 		candidates = m.historyCandidates()
+		for _, rec := range candidates {
+			if strings.TrimSpace(rec.ID) != "" {
+				byID[rec.ID] = rec
+			}
+		}
+		m.truthReconciled = true
 	}
 	claimed := map[string]bool{}
 	for _, item := range items {
@@ -398,6 +407,18 @@ func (m *LiveManager) enrichAll() {
 				item.AlignNote = note
 				item.Diffs = matchDiffs(item.Recognized, truth)
 				claimed[truth.BattleID] = true
+			}
+		} else if item.Truth != nil && item.Truth.BattleID != "" {
+			if rec, ok := byID[item.Truth.BattleID]; ok {
+				if item.Truth.Kills != rec.Kills || item.Truth.Deaths != rec.Deaths || item.Truth.Assists != rec.Assists {
+					updated := *item.Truth
+					updated.Kills = rec.Kills
+					updated.Deaths = rec.Deaths
+					updated.Assists = rec.Assists
+					updated.Specials = rec.Specials
+					item.Truth = &updated
+					item.Diffs = matchDiffs(item.Recognized, updated)
+				}
 			}
 		}
 		if item.Telemetry == "" || item.Telemetry == "disabled" {
