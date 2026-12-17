@@ -1377,6 +1377,9 @@ async function captureNativeScenarios(
     {
       S3SI_NATIVE_SHOT: screenshots,
       S3SI_NATIVE_GATE: manifest,
+      // Keep the native gate hermetic: the Go test pins its resource root to an
+      // empty temp dir instead of reading local gui/resources build artifacts.
+      S3SI_VISUAL_GATE_ISOLATED: "1",
     },
   );
   if (res.ok) return { ok: true };

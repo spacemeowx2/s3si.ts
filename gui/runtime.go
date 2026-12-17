@@ -74,7 +74,7 @@ func (r *RuntimeManager) Ensure() error {
 			return nil
 		}
 	}
-	deno, version, err := resolveDeno()
+	deno, version, err := resolveDenoFor(r.core)
 	if err != nil {
 		return err
 	}
@@ -194,7 +194,7 @@ func loadBundle(dir, version, source string) (*Bundle, error) {
 // replace the current one. Newer updater-installed bundles win; a shell with a
 // newer uploader, or the same version rebuilt, refreshes the copy in place.
 func (r *RuntimeManager) shouldRefreshBundled(current *Bundle) bool {
-	res, err := mygo.App.Path(mygo.PathResources)
+	res, err := r.core.resourceRoot()
 	if err != nil {
 		return false
 	}
@@ -254,7 +254,7 @@ func compareBundleVersions(a, b string) int {
 // installBundled copies the bundle shipped in resources/ into the user data
 // directory, so that updates can replace it without touching the app.
 func (r *RuntimeManager) installBundled() (*Bundle, error) {
-	res, err := mygo.App.Path(mygo.PathResources)
+	res, err := r.core.resourceRoot()
 	if err != nil {
 		return nil, err
 	}
@@ -372,8 +372,8 @@ func bundleUpToDate(srcDir, destDir string) bool {
 	return true
 }
 
-func resolveDeno() (string, string, error) {
-	res, _ := mygo.App.Path(mygo.PathResources)
+func resolveDenoFor(core *Core) (string, string, error) {
+	res, _ := core.resourceRoot()
 	exe := "deno"
 	if runtime.GOOS == "windows" {
 		exe = "deno.exe"

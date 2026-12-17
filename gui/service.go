@@ -94,7 +94,12 @@ func (s *Service) ClearLogs(id string) error {
 	return s.core.logs.Clear(id, p.logPath())
 }
 
-func (s *Service) Runtime() RuntimeView { return s.core.runtime.Info() }
+func (s *Service) Runtime() RuntimeView {
+	if s.core.runtimeOverride != nil {
+		return s.core.runtimeOverride()
+	}
+	return s.core.runtime.Info()
+}
 
 // CheckGUIUpdate opens MyGo's signed auto-update window.
 func (s *Service) CheckGUIUpdate() { updater.CheckForUpdates() }
