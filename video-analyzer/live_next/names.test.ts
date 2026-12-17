@@ -86,3 +86,105 @@ Deno.test("a one-glyph kana typo still merges under the shared suffix", () => {
   assertEquals(typo.id, first.id);
   assertEquals(typo.isNew, false);
 });
+
+Deno.test("clipped prolonged-sound reading folds into the full name", () => {
+  // Real 4-enemy match: `うなぎチャハーン` was briefly OCR'd as `なーン`.
+  // Stripping `ー` would shrink the clip to two glyphs; the shape keeps it.
+  const book = new NameBook();
+  const full = book.observe("うなぎチャハーン", 0.9, 10);
+  const clip = book.observe("なーン", 0.88, 12);
+  assertEquals(clip.id, full.id);
+  assertEquals(clip.isNew, false);
+  assertEquals(book.get(full.id)?.name, "うなぎチャハーン");
+});
+
+Deno.test("a clipped fragment arriving first is upgraded by the full reading", () => {
+  const book = new NameBook();
+  const clip = book.observe("なーン", 0.99, 10);
+  const full = book.observe("うなぎチャハーン", 0.9, 12);
+  assertEquals(full.id, clip.id);
+  assertEquals(full.isNew, false);
+  assertEquals(book.get(clip.id)?.name, "うなぎチャハーン");
+});
+
+Deno.test("real four-enemy roster with a split long name stays four identities", () => {
+  const book = new NameBook();
+  const one = book.observe("ん", 0.95, 10);
+  const sato = book.observe("さとう", 0.95, 11);
+  const kouta = book.observe("Kouta", 0.95, 12);
+  const unagi = book.observe("うなぎチャハーン", 0.9, 13);
+  const clip = book.observe("なーン", 0.87, 14);
+  assertEquals(clip.id, unagi.id);
+  assertEquals(clip.isNew, false);
+  assertEquals(new Set([one.id, sato.id, kouta.id, unagi.id]).size, 4);
+  assertEquals(book.get(one.id)?.name, "ん");
+  assertEquals(book.get(sato.id)?.name, "さとう");
+  assertEquals(book.get(kouta.id)?.name, "Kouta");
+  assertEquals(book.get(unagi.id)?.name, "うなぎチャハーン");
+});
+
+Deno.test("one and two glyph names never merge into longer names", () => {
+  for (
+    const [short, long] of [
+      ["あ", "あいう"],
+      ["あい", "あいう"],
+      ["さ", "さとう"],
+      ["ん", "うなぎチャハーン"],
+    ] as const
+  ) {
+    const shortFirst = new NameBook();
+    const a = shortFirst.observe(short, 0.99, 10);
+    const b = shortFirst.observe(long, 0.99, 12);
+    assertEquals(b.id === a.id, false, `${short} -> ${long}`);
+
+    const longFirst = new NameBook();
+    const c = longFirst.observe(long, 0.99, 10);
+    const d = longFirst.observe(short, 0.99, 12);
+    assertEquals(d.id === c.id, false, `${long} -> ${short}`);
+  }
+});
+
+Deno.test("a short contiguous prefix is not mistaken for a fragment", () => {
+  // Distinct players `さとう` and `さとうざかな`; both are confident and three
+  // glyphs is a plausible complete name even though it is a prefix.
+  for (
+    const order of [["さとう", "さとうざかな"], [
+      "さとうざかな",
+      "さとう",
+    ]] as const
+  ) {
+    const book = new NameBook();
+    const a = book.observe(order[0], 0.99, 10);
+    const b = book.observe(order[1], 0.99, 12);
+    assertEquals(b.id === a.id, false, `${order[0]} vs ${order[1]}`);
+  }
+});
+
+Deno.test("clan-tagged players never fragment-merge on a tag or short core", () => {
+  const ayase = new NameBook();
+  const a = ayase.observe("アヤセ*AyKr", 0.99, 10);
+  const b = ayase.observe("カララ*AyKr", 0.99, 12);
+  assertEquals(b.id === a.id, false);
+
+  const ra = new NameBook();
+  const c = ra.observe("カララ*AyKr", 0.99, 10);
+  const d = ra.observe("ララ*AyKr", 0.99, 12);
+  assertEquals(d.id === c.id, false);
+
+  const tagless = new NameBook();
+  const e = tagless.observe("アヤセ*AyKr", 0.99, 10);
+  const f = tagless.observe("アヤセ", 0.99, 12);
+  assertEquals(f.id === e.id, false);
+});
+
+Deno.test("an ambiguous fragment contained by two players never merges", () => {
+  const book = new NameBook();
+  const unagi = book.observe("うなぎチャハーン", 0.95, 10);
+  const other = book.observe("なまえーん", 0.95, 12);
+  assertEquals(other.id === unagi.id, false);
+  // `なーン` (shape `なーん`) is an ordered subsequence of both long names.
+  const clip = book.observe("なーン", 0.9, 14);
+  assertEquals(clip.isNew, true);
+  assertEquals(clip.id === unagi.id, false);
+  assertEquals(clip.id === other.id, false);
+});
