@@ -1,0 +1,105 @@
+# Live recognition pipeline (L1/L2)
+
+`video-analyzer/live_next/` — frame capture, ONNX context/assist models, OCR,
+fixed-HUD readers, temporal FSM, roster/special/objective trackers and the
+two-stage L1/L2 activation gate feeding the server and file runner.
+
+## Sub-features
+
+- capture: `camera.ts` one ffmpeg process with stacked native crops + 512x288
+  context, bounded FIFO buffer (`--max-buffer-sec`, default 8 s), monotonic
+  clock; Windows DirectShow, Linux V4L2/X11, macOS AVFoundation sources;
+  `video-analyzer/live_next/camera_check.ts` synthetic ffmpeg check.
+- context-and-layout: `context.ts` MobileNetV3 screen state
+  (`hud`/`map`/`finish`/`result`/`menu`) and `layout.ts` auto HUD offset.
+- ocr-and-temporal: `ocr.ts` timer/respawn/death banner/kill feed, multilingual
+  feed grammars (`zh-Hans`/`zh-Hant`/`ja`/`en`/`auto`), death evidence per
+  language; `temporal.ts` deterministic screen FSM + battle sessions.
+- kill-feed-and-names: `kill_feed.ts` physical feed-card tracks, OCR label
+  enrichment, double-kill stack decoding; `names.ts`/`text.ts` spelling
+  clustering and optional vision LLM cleanup (`llm-name.ts`, disabled with
+  `--no-llm` or unavailable gateway).
+- roster-and-specials: `team.ts` 8-slot top-HUD/X-map icon ledger (team K/D,
+  alive, map-counted deaths, re-death floor); `special_hud.ts` fixed-HUD
+  special-ready/cast/death-with-special/wipeout events; `special_hud_check.ts`
+  pixel/cost forensics.
+- objective: `objective_score.ts` ranked remaining counters/penalties/lead,
+  monotonic confirmation contract, mode hint latch from pre-battle rule banner
+  (`mode_hint.ts`), Turf War/unreadable stay null; `objective_check.ts` CLI.
+- two-stage-gate: `two_stage_gate.ts` runs L1 HUD/FSM/enemy-death gate every
+  frame and only runs assist YOLO at L2 inside enemy-death/kill-feed activation
+  windows; `PipelineState.assist_l2` exposes evaluated ratio; NaN/Inf output
+  throws structured error.
+- assist-clock: `domain_types.ts` branded `WallTimeSec`/`PlayfieldTimeSec`/
+  `NormX`/`NormY`/`Px`; `playfield_clock.ts` single monotonic clock pausing on
+  map/death cam; `assist_episodes.ts`/`assist_events.ts` event machine ticks
+  every frame (even empty detections), dedupes flicker, static-HUD threshold 6
+  s.
+- model-admission: every ONNX requires sibling `.manifest.json` verified by
+  `model_manifest.ts` (SHA-256, input geometry, `zero_leakage`, `audit_passed`,
+  `finite_smoke_passed`, canonical task `assist-marker`); schema shared with
+  `video-analyzer/schemas/model_manifest.py`; dev-only
+  `S3SI_ALLOW_UNVERIFIED_MODEL=1` bypass must never ship.
+- runner-pipeline: `pipeline.ts` event-scheduled OCR/observations/events/state;
+  `run_file.ts` offline analyzer (`--file`, `--start`, `--duration`, `--fps`,
+  `--team`, `--no-assist`, `--auto-layout`, `--ui-lang`, `--trace`,
+  `--record-observations`, `--obs-out`).
+
+## How to get to it (user POV)
+
+Live capture via the GUI Live page or
+`deno run -A video-analyzer/live_next/server.ts --source "OBS Virtual Camera"`;
+recordings via `run_file.ts` or the GUI Recording Replay / `/player`. All of
+these consume the same pipeline modules and publish state/events to the overlay
+and GUI health endpoint.
+
+## Driving it with verify-s3si
+
+```bash
+# analyzer unit + trace tests (460 tests, no video/models needed)
+deno task --cwd video-analyzer test
+deno task verify:trace
+
+# pipeline static guardrails (kernel boundary, assist tick/clock, pixel anchors)
+deno task verify:live-lint
+
+# runtime checks: model downloader SHA-256 mirror + synthetic ffmpeg camera
+deno task verify:runtime --out artifacts/e2e-runtime
+
+# real recording analysis on a short slice (needs models + ffmpeg)
+deno run -A video-analyzer/live_next/run_file.ts \
+  --file "/Volumes/SSD/s3si-golden-media/2026-11-29 07-04-37.mkv" \
+  --start 60 --duration 30 --out /tmp/s3si-run.jsonl
+```
+
+- Pure tests (`two_stage_gate.test.ts`, `domain_types.test.ts`,
+  `assist_trace.test.ts`, `temporal.test.ts`, `feed_cards.test.ts`,
+  `roster.test.ts`, `special_hud.test.ts`, `objective_score.test.ts`,
+  `model_manifest*.test.ts`) are the deterministic proof for logic/schema
+  changes. Add regression tests there.
+- `assist_trace.test.ts` / `verify:trace` replays fixtures through the
+  production state machine and asserts event conservation; use it for assist
+  changes rather than a single video.
+- Real video/model runs are heavy or require downloaded weights; without models
+  `video-analyzer/models_b4/assist-yolo.onnx` inference is an unreachable path
+  on this checkout — state that and rely on fixture/model-admission tests plus
+  `replay:kernel` (model-free). Heavy golden A/B runs belong on `S8845Box`.
+
+## Gotchas
+
+- Model weights are downloaded on demand and `.onnx`/`.onnx.data` are not in
+  git; a missing model is not a code bug, but `assist_yolo` checks degrade to
+  zero assists where allowed. Never set `S3SI_ALLOW_UNVERIFIED_MODEL=1` for
+  evidence.
+- No reader may close a battle on a fixed timer; only explicit timer/HUD/timer
+  evidence governs sessions. The assist state machine must tick on every frame
+  even without detections — `LIVE-ASSIST-TICK` guardrail names the fix.
+- One `PlayfieldTimeSec` clock feeds tracker/gate/consumers; mixing wall time or
+  `frame.t` is a type/lint failure. Don't "fix" it by casting.
+- Overlay/hydrate behavior depends on event schema; changing event fields
+  requires updating server hydrate, overlay/companion renderers and their tests
+  together.
+- `--no-team` disables team ledger output in `run_file.ts`, but special-HUD
+  top-strip reading needs the strip; don't assume it removes all top-HUD work.
+- Heavy frames/CPU spikes can look like missing features; check `/healthz`
+  (`lagging`/`dropping`) and FIFO buffer settings before debugging recognition.

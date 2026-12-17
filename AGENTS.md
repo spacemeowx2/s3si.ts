@@ -45,6 +45,15 @@ rather than long prose rules.
   ```
 - PR acceptance skill for review/QA agents:
   `.agents/skills/pr-acceptance/SKILL.md`
+- Project verification skill + behavior-level Feature Map tree:
+  `.agents/skills/verify-s3si/SKILL.md`
+  (`launch / doctor / drive / prove /
+  clean up`). Run `deno task doctor`
+  before driving a build, `deno task verify:features` for tree drift, and
+  `deno task verify:fast` for the fast pre-PR gate (tree check + live lint +
+  Deno/analyzer tests + `go test ./...` + strict golden-observation kernel
+  replay). Maintain the Feature Map leaf in the same PR as a user-visible
+  behavior change.
 
 ## PR Evidence & Tiered Merge
 

@@ -46,6 +46,12 @@ jobs:
         run: deno check ${{ steps.entries.outputs.paths }}
       - name: Run tests
         run: deno test
+      - name: Verify Feature Map tree
+        run: deno task verify:features
+        if: ${{ matrix.deno == '2.x' }}
+      - name: Test Feature Map tree and doctor helpers
+        run: deno test --allow-read --allow-write verify/feature-skill.test.ts verify/doctor.test.ts
+        if: ${{ matrix.deno == '2.x' }}
       - name: Run video-analyzer live_next tests
         working-directory: video-analyzer
         run: deno task test
