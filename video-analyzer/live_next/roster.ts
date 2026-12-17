@@ -251,18 +251,15 @@ function logRatio(
  * new X, or an X that vanished after a respawn).
  */
 function mapSignature(read: MapRosterRead): string {
-  if (read.badges || read.rows) {
-    const parts: string[] = [];
-    for (const b of read.badges ?? []) {
-      parts.push(b.dead > b.alive ? "D" : "A");
-    }
-    for (const r of read.rows ?? []) {
-      parts.push(r.dead > r.alive ? "D" : "A");
-    }
-    return parts.join("");
+  // Only the ally plates key the signature: the enemy rows are read for
+  // `deadEnemy` / logs but never touch the enemy slots, so an enemy-row change
+  // must not re-run the ally-plate logic (the sliding panel would otherwise
+  // open phantom ally deaths on every row flicker).
+  const parts: string[] = [];
+  for (const b of read.badges ?? []) {
+    parts.push(b.dead > b.alive ? "D" : "A");
   }
-  return `${read.selfDead},${read.deadSelf},${read.deadEnemy},` +
-    `${(read.enemyRows ?? []).join(",")}`;
+  return parts.join("");
 }
 
 /** All six bijections of the three non-self badges to the three ally slots. */
@@ -442,26 +439,17 @@ export class RosterLedger {
       }
     }
 
-    // Enemy rows are the top HUD's e0..e3, so identity is exact.
-    if (read.rows) {
-      for (let i = 0; i < 4 && i < read.rows.length; i++) {
-        const row = read.rows[i];
-        const st = this.#slots[4 + i];
-        this.#advance(st, t);
-        this.#apply(
-          st,
-          4 + i,
-          row.dead,
-          row.alive,
-          this.#cal.map.rowSlope,
-          t,
-          events,
-          -Infinity,
-          Infinity,
-          true,
-        );
-      }
-    }
+    // Enemy rows are deliberately NOT folded into the four enemy slots. The
+    // assist gate needs a pure "top-HUD enemy alive -> dead" transition, and the
+    // X-map's loadout panel is a different, less reliable representation: it
+    // slides during open/close and its row model reads a dead row as alive (and
+    // an alive row as dead) on those frames. Folding it in here let X-map
+    // open/close fabricate enemy death edges — a premature "alive" freed a real
+    // death and the returning HUD reopened it, and a false "dead" opened a
+    // phantom kill — which the gate then spent on extra assists. The map still
+    // reads the rows (one 8-plate inference) for `deadEnemy` / logs, but the
+    // returning top HUD alone owns the enemy slot state, exactly like it owns
+    // the player's own plate above.
     return { state: this.state(), events };
   }
 
@@ -500,8 +488,6 @@ export class RosterLedger {
     events: RosterEvent[],
     lrMin = -Infinity,
     lrMax = Infinity,
-    /** A confident map snapshot closes a death on this frame, not after 0.5 s. */
-    instantAlive = false,
   ): void {
     if (dead <= 0 && alive <= 0) return;
     st.logOdds = clamp(
@@ -517,9 +503,6 @@ export class RosterLedger {
       }
     }
     this.#trackAlive(st, t);
-    if (instantAlive && alive >= 0.95 && dead <= 0.05) {
-      st.aliveSince = t - ALIVE_REARM_SECONDS;
-    }
     this.#settle(st, slot, t, events);
   }
 

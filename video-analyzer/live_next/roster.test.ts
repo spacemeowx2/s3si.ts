@@ -231,19 +231,43 @@ Deno.test("an ally respawn waits for the returning HUD row", () => {
   assertEquals(ledger.state().aliveSelf, 4);
 });
 
-Deno.test("map enemy rows move the exact slot on respawn plus death", () => {
+Deno.test("map enemy rows never move an enemy slot", () => {
   const ledger = new RosterLedger();
   hold(ledger, 0, 0.3, row());
   hold(ledger, 0.3, 0.5, row(undefined, [D, A, A, A]));
   assertEquals(ledger.state().teamKills, 1);
+  // The map reads e0 alive and e1 dead. Neither may move an enemy slot: the
+  // X-map's sliding loadout panel is unreliable, and the top HUD alone owns the
+  // enemy alive/dead state. A false "dead" row here must not open a phantom
+  // kill, and a false "alive" row must not free the HUD's death.
   const result = ledger.observeMap(
     0.8,
     mapRead(false, [false, false, false], [false, true, false, false]),
   );
-  assertEquals(result.state.teamKills, 2);
+  assertEquals(result.state.teamKills, 1);
   assertEquals(result.state.aliveEnemy, 3);
-  assertEquals(result.events.length, 1);
-  assertEquals(result.events[0].slot, 5);
+  assertEquals(result.events.length, 0);
+});
+
+Deno.test("an X-map alive read cannot fabricate a second enemy death", () => {
+  const ledger = new RosterLedger();
+  hold(ledger, 0, 0.3, row());
+  hold(ledger, 0.3, 0.5, row(undefined, [D, A, A, A]));
+  assertEquals(ledger.state().teamKills, 1);
+  // The enemy stays down for seconds. While the X-map slides in, its panel
+  // reads the still-dead e0 as "alive"; that must not free the death, or the
+  // returning HUD would reopen the same X as a second team kill / extra assist.
+  ledger.observeMap(
+    5.0,
+    mapRead(false, [false, false, false], [false, false, false, false]),
+  );
+  assertEquals(ledger.state().teamKills, 1);
+  assertEquals(ledger.state().aliveEnemy, 3);
+  // The HUD returns and still shows the X: no second death edge is counted.
+  const resync = ledger.observe(5.1, row(undefined, [D, A, A, A]));
+  assertEquals(resync.events.length, 0);
+  assertEquals(ledger.state().teamKills, 1);
+  assertEquals(ledger.state().aliveEnemy, 3);
 });
 
 Deno.test("a static map snapshot is one observation", () => {
@@ -320,20 +344,20 @@ Deno.test("the first HUD row after a map is a normal observation", () => {
   assertEquals(ledger.state().teamDeaths, 3);
 });
 
-Deno.test("post-map HUD confirms an extra enemy X", () => {
+Deno.test("post-map HUD opens the enemy X the map ignored", () => {
   const ledger = new RosterLedger();
   hold(ledger, 0, 0.3, row());
+  // The map reads e0 dead, but the enemy rows never touch the slots, so the
+  // ledger still has all four enemies alive until the HUD returns.
   const map = ledger.observeMap(
     0.4,
     mapRead(false, [false, false, false], [true, false, false, false]),
   );
-  assertEquals(map.state.teamKills, 1);
-  // The map put the kill on e0; the HUD shows a second X on e1.
-  const resync = ledger.observe(
-    0.5,
-    row(undefined, [D, A, A, A]),
-  );
-  assertEquals(resync.events.length, 0);
+  assertEquals(map.state.teamKills, 0);
+  assertEquals(map.state.aliveEnemy, 4);
+  // The returning HUD opens the e0 death, then a second X on e1.
+  hold(ledger, 0.5, 0.5, row(undefined, [D, A, A, A]));
+  assertEquals(ledger.state().teamKills, 1);
   hold(ledger, 0.6, 0.5, row(undefined, [D, D, A, A]));
   assertEquals(ledger.state().teamKills, 2);
 });
