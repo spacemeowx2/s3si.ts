@@ -20,6 +20,7 @@
     "verify:support": "deno run --allow-read --allow-env=GH_TOKEN --allow-net=api.github.com verify/support-gate.ts",
     "verify:live-lint": "deno run -A ./verify/live-next-lint.ts",
     "replay:kernel": "deno run -A ./video-analyzer/live_next/kernel_replay.ts",
+    "replay:golden": "sh -c 'obs_dir=\"${S3SI_GOLDEN_OBS_DIR:-/Volumes/SSD/s3si-golden-observations}\"; for f in \"$obs_dir\"/*.jsonl; do set -- \"$@\" --input \"$f\"; done; exec deno run -A ./video-analyzer/live_next/kernel_replay.ts \"$@\" --strict-freshness'",
     "evidence:live-next": "deno run -A ./scripts/live-next-evidence.ts",
     "golden": "deno run -A ./video-analyzer/eval/golden_gate.ts",
     "verify:model": "deno run -A ./verify/cli.ts model-check",

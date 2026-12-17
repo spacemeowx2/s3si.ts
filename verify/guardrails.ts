@@ -1724,6 +1724,243 @@ export async function checkDetectGoldenGuard(
   return findings;
 }
 
+// ---------------------------------------------------------------------------
+// GUI Go guardrails (Windows WebView2 sync eval + atomic user-data writes)
+// ---------------------------------------------------------------------------
+
+/** Blank Go comments and string literals while preserving newlines/columns. */
+function stripGoCommentsAndStrings(source: string): string {
+  let out = "";
+  let i = 0;
+  while (i < source.length) {
+    const ch = source[i];
+    const next = source[i + 1];
+    if (ch === "/" && next === "/") {
+      while (i < source.length && source[i] !== "\n") {
+        out += " ";
+        i++;
+      }
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      out += "  ";
+      i += 2;
+      while (
+        i < source.length &&
+        !(source[i] === "*" && source[i + 1] === "/")
+      ) {
+        out += source[i] === "\n" ? "\n" : " ";
+        i++;
+      }
+      if (i < source.length) {
+        out += "  ";
+        i += 2;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      out += " ";
+      i++;
+      while (i < source.length) {
+        if (source[i] === "\\") {
+          out += "  ";
+          i += 2;
+          continue;
+        }
+        const c = source[i];
+        out += c === "\n" ? "\n" : " ";
+        i++;
+        if (c === '"') break;
+      }
+      continue;
+    }
+    if (ch === "`") {
+      out += " ";
+      i++;
+      while (i < source.length) {
+        const c = source[i];
+        out += c === "\n" ? "\n" : " ";
+        i++;
+        if (c === "`") break;
+      }
+      continue;
+    }
+    if (ch === "'") {
+      out += " ";
+      i++;
+      while (i < source.length) {
+        if (source[i] === "\\") {
+          out += "  ";
+          i += 2;
+          continue;
+        }
+        const c = source[i];
+        out += c === "\n" ? "\n" : " ";
+        i++;
+        if (c === "'") break;
+      }
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+interface GoBlockRange {
+  name: string;
+  start: number;
+  end: number;
+}
+
+function matchingBraceEnd(source: string, openBrace: number): number {
+  let depth = 0;
+  for (let i = openBrace; i < source.length; i++) {
+    if (source[i] === "{") depth++;
+    else if (source[i] === "}") {
+      depth--;
+      if (depth === 0) return i + 1;
+    }
+  }
+  return source.length;
+}
+
+function goFuncRanges(source: string): GoBlockRange[] {
+  const ranges: GoBlockRange[] = [];
+  const re = /^func\s+(?:\([^)\n]*\)\s*)?([A-Za-z_]\w*)\s*\(/gm;
+  for (const m of source.matchAll(re)) {
+    const openBrace = source.indexOf("{", (m.index ?? 0) + m[0].length);
+    if (openBrace < 0) continue;
+    ranges.push({
+      name: m[1],
+      start: m.index ?? 0,
+      end: matchingBraceEnd(source, openBrace),
+    });
+  }
+  return ranges;
+}
+
+function goRoutineRanges(source: string): GoBlockRange[] {
+  const ranges: GoBlockRange[] = [];
+  const re = /\bgo\s+func\s*\(\s*\)\s*\{/g;
+  for (const m of source.matchAll(re)) {
+    const openBrace = (m.index ?? 0) + m[0].length - 1;
+    ranges.push({
+      name: "",
+      start: m.index ?? 0,
+      end: matchingBraceEnd(source, openBrace),
+    });
+  }
+  return ranges;
+}
+
+const WEBVIEW_EVAL_CALL_RE = /\.(EvalContext|Eval)\s*\(/g;
+
+/**
+ * Page.Eval (and EvalContext) waits on a channel fulfilled by the WebView's
+ * UI-thread callback. Calling it synchronously in a UI handler deadlocks
+ * Windows WebView2. Only an async goroutine that also bounds the wait with a
+ * context timeout (the `pushLayout` helper pattern) is allowed.
+ */
+export function auditGuiSyncWebViewEvalSource(
+  relFile: string,
+  source: string,
+): Finding[] {
+  if (relFile.endsWith("_test.go")) return [];
+  const stripped = stripGoCommentsAndStrings(source);
+  const safeBlocks = goRoutineRanges(stripped).filter((range) =>
+    /\bWithTimeout\s*\(/.test(stripped.slice(range.start, range.end))
+  );
+  const findings: Finding[] = [];
+  for (const m of stripped.matchAll(WEBVIEW_EVAL_CALL_RE)) {
+    const idx = m.index ?? 0;
+    if (safeBlocks.some((range) => idx >= range.start && idx < range.end)) {
+      continue;
+    }
+    findings.push({
+      ruleId: "GUI-NO-SYNC-WEBVIEW-EVAL",
+      severity: "error",
+      file: relFile,
+      line: stripped.slice(0, idx).split("\n").length,
+      message: `WebView \`${
+        m[1]
+      }\` is called outside an async timeout-bounded helper.`,
+      why:
+        "Page.Eval waits on a channel fulfilled by WebView's UI-thread callback; calling it synchronously inside a UI handler (or without a timeout) deadlocks Windows WebView2 or hangs a goroutine forever.",
+      fix:
+        "Dispatch through `go func()` with `context.WithTimeout(...)` and call `Page().EvalContext(ctx, code)` inside it, or call an existing async eval helper. Never call `Page.Eval` directly from a UI callback.",
+    });
+  }
+  return findings;
+}
+
+export async function checkGuiSyncWebViewEval(
+  targetDir: string,
+): Promise<Finding[]> {
+  const root = resolve(targetDir);
+  const dir = join(root, "gui");
+  const findings: Finding[] = [];
+  for (const file of await walkFiles(dir)) {
+    if (!file.endsWith(".go") || file.endsWith("_test.go")) continue;
+    const rel = relative(root, file).replaceAll("\\", "/");
+    findings.push(
+      ...auditGuiSyncWebViewEvalSource(rel, await Deno.readTextFile(file)),
+    );
+  }
+  return findings;
+}
+
+const ATOMIC_WRITE_HELPER_FUNCS = new Set(["writeFileAtomic"]);
+
+/**
+ * User data, config and profile writes must go through the retrying atomic
+ * helper (`writeFileAtomic` / `writeJSONAtomic` in gui/util.go), never a bare
+ * `os.WriteFile`. A direct write can truncate profile.json/settings.json or
+ * lose data when Windows denies the rename/open interleaving with antivirus.
+ */
+export function auditGuiAtomicDataWriteSource(
+  relFile: string,
+  source: string,
+): Finding[] {
+  if (relFile.endsWith("_test.go")) return [];
+  const stripped = stripGoCommentsAndStrings(source);
+  const funcs = goFuncRanges(stripped);
+  const findings: Finding[] = [];
+  for (const m of stripped.matchAll(/\bos\.WriteFile\s*\(/g)) {
+    const idx = m.index ?? 0;
+    const enclosing = funcs.find((f) => idx >= f.start && idx < f.end);
+    if (enclosing && ATOMIC_WRITE_HELPER_FUNCS.has(enclosing.name)) continue;
+    findings.push({
+      ruleId: "GUI-ATOMIC-DATA-WRITE",
+      severity: "error",
+      file: relFile,
+      line: stripped.slice(0, idx).split("\n").length,
+      message: "Direct os.WriteFile in a GUI user-data/config write path.",
+      why:
+        "A non-atomic write can leave profile.json, settings.json or other user data truncated/corrupted if the app exits mid-write or Windows denies a concurrent rename/open (Defender, another s3si process).",
+      fix:
+        "Use `writeFileAtomic(path, data, mode)` or `writeJSONAtomic(path, v, mode)` from gui/util.go so writes use a unique temp file and retrying atomic rename.",
+    });
+  }
+  return findings;
+}
+
+export async function checkGuiAtomicDataWrite(
+  targetDir: string,
+): Promise<Finding[]> {
+  const root = resolve(targetDir);
+  const dir = join(root, "gui");
+  const findings: Finding[] = [];
+  for (const file of await walkFiles(dir)) {
+    if (!file.endsWith(".go") || file.endsWith("_test.go")) continue;
+    const rel = relative(root, file).replaceAll("\\", "/");
+    findings.push(
+      ...auditGuiAtomicDataWriteSource(rel, await Deno.readTextFile(file)),
+    );
+  }
+  return findings;
+}
+
 export async function runStaticGuardrails(
   targetDir: string,
   opts: { skipCommands?: boolean; skipBuild?: boolean } = {},
@@ -1750,6 +1987,8 @@ export async function runStaticGuardrails(
     ...(await checkVerifiedModelLoading(root)),
     ...(await checkGuiChangelogUserFacing(root)),
     ...(await checkDetectGoldenGuard(root)),
+    ...(await checkGuiSyncWebViewEval(root)),
+    ...(await checkGuiAtomicDataWrite(root)),
   ];
 
   const hasCmdFail = commands.some((c) => c.status === "fail");

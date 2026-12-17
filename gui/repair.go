@@ -84,12 +84,7 @@ func writeRepairResultFile(resultPath string, res RepairResult) error {
 		return err
 	}
 	data = append(data, '\n')
-	if dir := filepath.Dir(resultPath); dir != "" && dir != "." {
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
-		}
-	}
-	return os.WriteFile(resultPath, data, 0o600)
+	return writeFileAtomic(resultPath, data, 0o600)
 }
 
 // validateRepairDataDir rejects empty paths, filesystem roots, user home

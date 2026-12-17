@@ -300,7 +300,7 @@ func copyBundleFiles(srcDir, dstDir string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(filepath.Join(dstDir, e.Name()), data, 0o600); err != nil {
+		if err := writeFileAtomic(filepath.Join(dstDir, e.Name()), data, 0o600); err != nil {
 			return err
 		}
 	}
