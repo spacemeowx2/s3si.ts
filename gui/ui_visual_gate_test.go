@@ -253,7 +253,7 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 		c.ui.overlayHTML = "<html></html>"
 		c.ui.layoutEdit.Set(true)
 		c.ui.liveTab.Set(liveTabLayout)
-		layout := defaultLayout()
+		layout := defaultOverlayLayout()
 		layout.ChartStyle = overlayChartStyleClassic
 		c.ui.layout.Set(layout)
 		c.ui.liveStatus.Set(liveStatus())

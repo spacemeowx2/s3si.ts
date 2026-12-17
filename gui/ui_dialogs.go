@@ -490,6 +490,30 @@ func (a *AppUI) updateDialog() {
 							}
 						}).Style(s.Width(190))
 					})
+					ui.Row().Style(
+						s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center),
+						s.Justify(s.SpaceBetween), s.Gap(16), s.Wrap(true),
+					).Children(func() {
+						ui.Column().Style(s.Gap(2), s.Grow(1), s.Basis(220)).Children(func() {
+							ui.Text(T(a.lang, "update.closeActionSection", nil)).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
+							ui.Text(T(a.lang, "update.closeActionHint", nil)).Style(styleSmallMuted, s.Wrap(true))
+						})
+						closeLabels := []string{
+							T(a.lang, "update.closeActionTray", nil),
+							T(a.lang, "update.closeActionQuit", nil),
+						}
+						closeSig := ui.NewSignal(closeLabels[0])
+						if normalizeCloseAction(runtime.CloseAction) == closeActionQuit {
+							closeSig.Set(closeLabels[1])
+						}
+						ui.Select(closeSig, closeLabels).Label(T(a.lang, "update.closeActionSection", nil)).OnChange(func() {
+							action := closeActionTray
+							if closeSig.Peek() == closeLabels[1] {
+								action = closeActionQuit
+							}
+							a.changeCloseAction(action)
+						}).Style(s.Width(190))
+					})
 					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 						ui.Column().Style(s.Gap(2)).Children(func() {
 							ui.Text(T(a.lang, "settings.matchData.recordingDir", nil)).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))

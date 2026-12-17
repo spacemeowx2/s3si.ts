@@ -1295,6 +1295,16 @@ func (a *AppUI) changeLoginMode(mode string) {
 	}()
 }
 
+func (a *AppUI) changeCloseAction(action string) {
+	go func() {
+		if err := a.svc.SetCloseAction(action); err != nil {
+			a.post(func() { a.report(err) })
+		} else {
+			a.post(func() { a.toast("success", T(a.lang, "update.settingsSaved", nil), "") })
+		}
+	}()
+}
+
 func (a *AppUI) runProfileAction(fn func() error, success string) {
 	go func() {
 		err := fn()

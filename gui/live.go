@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -2280,12 +2281,29 @@ func (m *LiveManager) OpenLog() error {
 	return mygo.Shell.OpenPath(m.logPath)
 }
 
+// livePreviewURL marks the browser preview opened from the GUI so overlay.html
+// can show an idle hint without changing the clean OBS browser-source URL
+// stored in LiveStatus.URL.
+func livePreviewURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	q := u.Query()
+	q.Set("preview", "1")
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
 func (m *LiveManager) OpenURL() error {
 	st := m.Status()
 	if !st.Running || st.URL == "" {
 		return errors.New("实时识别地址不可用")
 	}
-	return mygo.Shell.OpenExternal(st.URL)
+	return mygo.Shell.OpenExternal(livePreviewURL(st.URL))
 }
 
 // OpenReplayURL opens the file-replay player view. It is only available when

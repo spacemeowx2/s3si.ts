@@ -151,6 +151,11 @@ func (s *Service) SetLanguage(lang string) error {
 	return s.core.SetLanguage(lang)
 }
 
+// SetCloseAction stores what closing the main window should do.
+func (s *Service) SetCloseAction(action string) error {
+	return s.core.SetCloseAction(action)
+}
+
 // ---------------------------------------------------------------- live overlay
 
 func (s *Service) LiveSettings() LiveSettings { return s.core.live.Settings() }

@@ -603,8 +603,51 @@ func TestNativeLanCompanionCard(t *testing.T) {
 	}
 }
 
+func TestNativeLanCompanionRestartHintInBothDirections(t *testing.T) {
+	c := testCore(t)
+	settings := defaultLiveSettings()
+	// Turning off while the running session still serves the companion used
+	// to hit the disabled-card early return and hide the restart hint.
+	settings.LanCompanion = false
+	settings.LanIP = "192.168.1.23"
+	settings.LanToken = "ABCD2345"
+	c.ui.liveSettings.Set(&settings)
+	c.ui.liveInfo.Set(&LiveInfo{LanIPs: []string{"192.168.1.23"}})
+	c.ui.liveStatus.Set(&LiveStatus{
+		State: liveRunning, Running: true, SourceKind: "live",
+		Port: 8765, CompanionActive: true,
+	})
+	c.ui.view.Set(viewLive)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 1400)
+	if !tt.HasText("更改局域网副屏设置需重启直播后生效") {
+		t.Fatalf("restart hint missing while turning companion off: %q", tt.Texts())
+	}
+
+	// Enabling while the running session never bound --lan must warn too.
+	settings.LanCompanion = true
+	c.ui.liveSettings.Set(&settings)
+	c.ui.liveStatus.Set(&LiveStatus{
+		State: liveRunning, Running: true, SourceKind: "live",
+		Port: 8765, CompanionActive: false,
+	})
+	tt.Frame()
+	if !tt.HasText("更改局域网副屏设置需重启直播后生效") {
+		t.Fatalf("restart hint missing while turning companion on: %q", tt.Texts())
+	}
+
+	// A file replay session is not live capture: no restart hint there.
+	c.ui.liveStatus.Set(&LiveStatus{
+		State: liveRunning, Running: true, SourceKind: "file",
+		Port: 8765, CompanionActive: false,
+	})
+	tt.Frame()
+	if tt.HasText("更改局域网副屏设置需重启直播后生效") {
+		t.Fatalf("restart hint shown for file replay: %q", tt.Texts())
+	}
+}
+
 func TestNativeLayoutLingerControlAndDefaults(t *testing.T) {
-	if got := defaultLayout().PostMatchLingerSec; got != overlayDefaultPostMatchLingerSec {
+	if got := defaultOverlayLayout().PostMatchLingerSec; got != overlayDefaultPostMatchLingerSec {
 		t.Fatalf("default linger = %d, want %d", got, overlayDefaultPostMatchLingerSec)
 	}
 	c := testCore(t)
@@ -613,7 +656,7 @@ func TestNativeLayoutLingerControlAndDefaults(t *testing.T) {
 	info := LiveInfo{Platform: "darwin", Supported: true}
 	c.ui.liveInfo.Set(&info)
 	c.ui.overlayHTML = "<html></html>"
-	layout := defaultLayout()
+	layout := defaultOverlayLayout()
 	layout.PostMatchLingerSec = 22
 	c.ui.layout.Set(layout)
 	c.ui.layoutEdit.Set(true)
@@ -625,6 +668,130 @@ func TestNativeLayoutLingerControlAndDefaults(t *testing.T) {
 	}
 	if !tt.HasText("结算后继续显示本局面板的秒数；0 表示立即收起") {
 		t.Fatalf("linger hint missing: %q", tt.Texts())
+	}
+}
+
+func waitForLayout(t *testing.T, c *Core, want func(OverlayLayout) bool) OverlayLayout {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		got := c.live.Layout()
+		if want(got) {
+			return got
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("overlay-layout.json not persisted in time: %+v", got)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestNativeLayoutCompactAndResetKeepModulesVisible(t *testing.T) {
+	c := testCore(t)
+	settings := defaultLiveSettings()
+	c.ui.liveSettings.Set(&settings)
+	info := LiveInfo{Platform: "darwin", Supported: true}
+	c.ui.liveInfo.Set(&info)
+	c.ui.overlayHTML = "<html></html>"
+	c.ui.liveTab.Set(liveTabLayout)
+	c.ui.layoutEdit.Set(true)
+	c.ui.view.Set(viewLive)
+
+	custom := defaultOverlayLayout()
+	custom.PostMatchLingerSec = 27
+	custom.ChartStyle = overlayChartStyleClassic
+	custom.Modules.Score = OverlayModuleLayout{X: 40, Y: -15, Scale: 1.4, Visible: false}
+	custom.Modules.Team = OverlayModuleLayout{X: 8, Scale: 1.2, Visible: false}
+	custom.Modules.Victims.Visible = false
+	custom.Modules.Chart.Visible = false
+	custom.Modules.Multi.Visible = false
+	c.ui.layout.Set(custom)
+
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 1600)
+	if err := tt.Click("紧凑模式"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	compact := c.ui.layout.Peek()
+	if !compact.Modules.Score.Visible || compact.Modules.Score.Scale != 0.9 ||
+		compact.Modules.Score.X != 0 || compact.Modules.Score.Y != 0 {
+		t.Fatalf("compact score = %+v, want visible scale 0.9 at origin", compact.Modules.Score)
+	}
+	if !compact.Modules.Team.Visible || compact.Modules.Team.Scale != 0.9 {
+		t.Fatalf("compact team = %+v, want visible scale 0.9", compact.Modules.Team)
+	}
+	if !compact.Modules.Victims.Visible || compact.Modules.Victims.Scale != 0.85 {
+		t.Fatalf("compact victims = %+v, want visible scale 0.85", compact.Modules.Victims)
+	}
+	if !compact.Modules.Multi.Visible || compact.Modules.Multi.Scale != 1 {
+		t.Fatalf("compact multi = %+v, want visible scale 1", compact.Modules.Multi)
+	}
+	if compact.Modules.Chart.Visible {
+		t.Fatalf("compact chart = %+v, want hidden", compact.Modules.Chart)
+	}
+	if compact.PostMatchLingerSec != 27 || compact.ChartStyle != overlayChartStyleClassic {
+		t.Fatalf("compact dropped preferences: linger=%d style=%q", compact.PostMatchLingerSec, compact.ChartStyle)
+	}
+	for _, label := range []string{"K/D 计数", "队伍状态", "击倒列表", "连杀提示"} {
+		if !tt.Checked(label) {
+			t.Fatalf("compact unchecked %q", label)
+		}
+	}
+	if tt.Checked("K/D 曲线") {
+		t.Fatal("compact left the chart checkbox checked")
+	}
+	waitForLayout(t, c, func(got OverlayLayout) bool {
+		return got.Modules.Score.Visible && got.Modules.Score.Scale == 0.9 &&
+			got.Modules.Multi.Visible && !got.Modules.Chart.Visible &&
+			got.PostMatchLingerSec == 27 && got.ChartStyle == overlayChartStyleClassic
+	})
+
+	if err := tt.Click("全部重置"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	reset := c.ui.layout.Peek()
+	for name, mod := range map[string]OverlayModuleLayout{
+		"score":   reset.Modules.Score,
+		"team":    reset.Modules.Team,
+		"victims": reset.Modules.Victims,
+		"chart":   reset.Modules.Chart,
+		"multi":   reset.Modules.Multi,
+	} {
+		if !mod.Visible || mod.X != 0 || mod.Y != 0 || mod.Scale != 1 {
+			t.Fatalf("reset %s = %+v, want visible at 0,0 scale 1", name, mod)
+		}
+	}
+	if reset.PostMatchLingerSec != overlayDefaultPostMatchLingerSec ||
+		reset.ChartStyle != overlayDefaultChartStyle {
+		t.Fatalf("reset defaults = linger %d style %q", reset.PostMatchLingerSec, reset.ChartStyle)
+	}
+	for _, label := range []string{"K/D 计数", "队伍状态", "击倒列表", "K/D 曲线", "连杀提示"} {
+		if !tt.Checked(label) {
+			t.Fatalf("reset unchecked %q", label)
+		}
+	}
+	waitForLayout(t, c, func(got OverlayLayout) bool {
+		return got.Modules.Score.Visible && got.Modules.Team.Visible &&
+			got.Modules.Victims.Visible && got.Modules.Chart.Visible &&
+			got.Modules.Multi.Visible &&
+			got.PostMatchLingerSec == overlayDefaultPostMatchLingerSec &&
+			got.ChartStyle == overlayDefaultChartStyle
+	})
+}
+
+func TestNativeSettingsCloseActionSelector(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	c.ui.updateOpen.Set(true)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if !tt.HasText("关闭主窗口时") {
+		t.Fatalf("close action section missing: %q", tt.Texts())
+	}
+	if !tt.HasText("最小化到托盘") {
+		t.Fatalf("default close action choice missing: %q", tt.Texts())
 	}
 }
 

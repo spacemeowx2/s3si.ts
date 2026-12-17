@@ -518,6 +518,43 @@
     #layout-editor button:hover {
       background: rgba(255, 255, 255, .16);
     }
+    /* Browser-preview-only waiting hint: injected and shown only when the GUI
+       opens the page with ?preview=1 while no battle is active. OBS never
+       loads this element, so its pixels stay unchanged. */
+    #preview-wait {
+      position: fixed;
+      left: 32px;
+      top: 32px;
+      z-index: 50;
+      max-width: calc(100vw - 64px);
+      padding: 14px 20px;
+      border: 1px solid rgba(255, 255, 255, .16);
+      border-radius: 14px;
+      background: rgba(15, 13, 22, .88);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, .45);
+      color: var(--paper);
+      font-size: 18px;
+      font-weight: 600;
+      line-height: 1.5;
+      pointer-events: none;
+      display: none;
+    }
+    #preview-wait.show {
+      display: block;
+    }
+    #preview-wait::before {
+      content: "";
+      display: inline-block;
+      width: 10px;
+      height: 10px;
+      margin-right: 10px;
+      border-radius: 50%;
+      background: #ffb347;
+      vertical-align: middle;
+    }
+    #preview-wait.connected::before {
+      background: var(--green);
+    }
     </style>
   </head>
   <body>
@@ -676,8 +713,33 @@
       // kills, the K/D chart and the multi-kill banner update over the video.
       const embedded = window.__S3SI_LAYOUT_EDIT__ === true;
       const previewMode = embedded;
-      const editMode = new URLSearchParams(location.search).get("edit") ===
-          "1" || embedded;
+      const urlParams = new URLSearchParams(location.search);
+      const editMode = urlParams.get("edit") === "1" || embedded;
+      const browserPreview = !embedded && !editMode &&
+        urlParams.get("preview") === "1";
+      const PREVIEW_TEXT = (() => {
+        const lang = (navigator.language || "en").toLowerCase();
+        if (lang.startsWith("zh")) {
+          return {
+            connected: "已连接 · 等待对局开始（进入对战后自动显示 HUD）",
+            connecting: "正在连接 · 等待对局开始（进入对战后自动显示 HUD）",
+          };
+        }
+        if (lang.startsWith("ja")) {
+          return {
+            connected:
+              "接続済み · バトル開始を待機中（開始すると HUD が表示されます）",
+            connecting:
+              "接続中 · バトル開始を待機中（開始すると HUD が表示されます）",
+          };
+        }
+        return {
+          connected:
+            "Connected · Waiting for battle (HUD appears automatically in match)",
+          connecting:
+            "Connecting · Waiting for battle (HUD appears automatically in match)",
+        };
+      })();
       const OFFSET_LIMIT_X = 1920;
       const OFFSET_LIMIT_Y = 1080;
       const MIN_SCALE = 0.4;
@@ -1122,8 +1184,23 @@
         $("deaths").textContent = deaths;
       }
 
+      let previewWaitEl = null;
+      let previewConnected = false;
+      let hudVisible = false;
+
+      function renderPreviewWait() {
+        if (!browserPreview || !previewWaitEl) return;
+        previewWaitEl.classList.toggle("show", !hudVisible);
+        previewWaitEl.classList.toggle("connected", previewConnected);
+        previewWaitEl.textContent = previewConnected
+          ? PREVIEW_TEXT.connected
+          : PREVIEW_TEXT.connecting;
+      }
+
       function setVisible(visible) {
+        hudVisible = visible;
         $("hud").classList.toggle("idle", !visible);
+        renderPreviewWait();
       }
 
       const OBJECTIVE_MODE_LABELS = (() => {
@@ -2189,8 +2266,12 @@
         ws.onopen = () => {
           failures = 0;
           lastMsgAt = Date.now();
+          previewConnected = true;
+          renderPreviewWait();
         };
         ws.onclose = () => {
+          previewConnected = false;
+          renderPreviewWait();
           failures++;
           // Chromium throttles timers in hidden browser sources, so a dead
           // socket can stay dead for minutes.  After a long outage reload the
@@ -2222,6 +2303,13 @@
           }
           el.classList.add("show");
         }, 500);
+      }
+
+      if (browserPreview) {
+        previewWaitEl = document.createElement("div");
+        previewWaitEl.id = "preview-wait";
+        document.body.appendChild(previewWaitEl);
+        renderPreviewWait();
       }
 
       renderVictims();
