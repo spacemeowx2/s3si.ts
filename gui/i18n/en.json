@@ -896,5 +896,15 @@
   "update.repairDone": "Installation and permissions repaired",
   "update.generalSection": "General",
   "live.start.tooltipSource": "Choose a capture source first",
-  "live.replay.envMissingTitle": "Environment setup is incomplete"
+  "live.replay.envMissingTitle": "Environment setup is incomplete",
+  "live.stopLive": "Stop Live",
+  "live.stopReplay": "Stop Replay",
+  "live.start.tooltipReplayRunning": "Stop the running replay first",
+  "live.replay.tooltipLiveRunning": "Stop live capture first",
+  "live.notice.replayRunningTitle": "Recording replay is running",
+  "live.notice.replayRunningBody": "Live capture and recording replay are independent. Stop the current replay before starting live capture.",
+  "live.notice.replayRunningGo": "Go to Recording Replay",
+  "live.notice.liveRunningTitle": "Live capture is running",
+  "live.notice.liveRunningBody": "Live capture and recording replay are independent. Stop the current live capture before starting a replay.",
+  "live.notice.liveRunningGo": "Go to Live Dashboard"
 }

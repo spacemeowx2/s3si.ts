@@ -844,3 +844,157 @@ func TestLiveCaptureBusyPortErrorPointsToAdvancedSettings(t *testing.T) {
 		t.Fatalf("busy live port error is not translated: %q", got)
 	}
 }
+
+func TestNewLiveManagerStartsWithSafeDefaults(t *testing.T) {
+	c := &Core{dataDir: t.TempDir()}
+	m := NewLiveManager(c)
+	s := m.Settings()
+	if !s.AutoLayout || !s.Team {
+		t.Fatalf("new manager defaults lost: autoLayout=%v team=%v", s.AutoLayout, s.Team)
+	}
+	if s.SchemaVersion != liveSettingsSchemaVersion {
+		t.Fatalf("schemaVersion = %d, want %d", s.SchemaVersion, liveSettingsSchemaVersion)
+	}
+}
+
+func TestLegacyLiveSettingsZeroStructCorruptionMigratesOnce(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "live.json")
+	legacy := `{"sourceKind":"live","source":"OBS Virtual Camera","port":8765,"fps":10,"autoLayout":false,"team":false,"offsetX":0,"offsetY":0}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	c := &Core{dataDir: dir}
+	m := NewLiveManager(c)
+	m.loadSettings()
+	s := m.Settings()
+	if !s.AutoLayout || !s.Team {
+		t.Fatalf("legacy corruption not repaired: autoLayout=%v team=%v", s.AutoLayout, s.Team)
+	}
+	if s.SchemaVersion != liveSettingsSchemaVersion {
+		t.Fatalf("schemaVersion = %d, want %d", s.SchemaVersion, liveSettingsSchemaVersion)
+	}
+
+	var disk LiveSettings
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &disk); err != nil {
+		t.Fatal(err)
+	}
+	if !disk.AutoLayout || !disk.Team || disk.SchemaVersion != liveSettingsSchemaVersion {
+		t.Fatalf("migration was not persisted: %+v", disk)
+	}
+
+	// The migration is one-shot: a user who explicitly turns both off after
+	// v2 must keep false across reloads.
+	s.AutoLayout = false
+	s.Team = false
+	if _, err := m.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	again := NewLiveManager(c)
+	again.loadSettings()
+	got := again.Settings()
+	if got.AutoLayout || got.Team {
+		t.Fatalf("v2 explicit false was overwritten: autoLayout=%v team=%v", got.AutoLayout, got.Team)
+	}
+	if got.SchemaVersion != liveSettingsSchemaVersion {
+		t.Fatalf("schemaVersion after reload = %d, want %d", got.SchemaVersion, liveSettingsSchemaVersion)
+	}
+}
+
+func TestLegacyLiveSettingsExplicitOffsetsAreNotOverwritten(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "live.json")
+	legacy := `{"sourceKind":"live","source":"OBS Virtual Camera","autoLayout":false,"team":false,"offsetX":16,"offsetY":0}`
+	if err := os.WriteFile(path, []byte(legacy), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Core{dataDir: dir}
+	m := NewLiveManager(c)
+	m.loadSettings()
+	s := m.Settings()
+	if s.AutoLayout || s.Team {
+		t.Fatalf("legacy file with explicit offsets must stay conservative: autoLayout=%v team=%v", s.AutoLayout, s.Team)
+	}
+	if s.OffsetX != 16 || s.OffsetY != 0 {
+		t.Fatalf("offsets changed: %d,%d", s.OffsetX, s.OffsetY)
+	}
+	if s.SchemaVersion != liveSettingsSchemaVersion {
+		t.Fatalf("schemaVersion = %d, want %d", s.SchemaVersion, liveSettingsSchemaVersion)
+	}
+}
+
+func TestLiveSettingsSchemaVersionPreservesExplicitFalse(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "live.json")
+	body := `{"schemaVersion":2,"sourceKind":"live","source":"OBS Virtual Camera","autoLayout":false,"team":false,"offsetX":0,"offsetY":0}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c := &Core{dataDir: dir}
+	m := NewLiveManager(c)
+	m.loadSettings()
+	s := m.Settings()
+	if s.AutoLayout || s.Team {
+		t.Fatalf("v2 explicit false was overwritten: autoLayout=%v team=%v", s.AutoLayout, s.Team)
+	}
+	if s.SchemaVersion != liveSettingsSchemaVersion {
+		t.Fatalf("schemaVersion = %d", s.SchemaVersion)
+	}
+}
+
+func TestStopReplayClearsStaleHealth(t *testing.T) {
+	c := &Core{dataDir: t.TempDir()}
+	m := NewLiveManager(c)
+	s := defaultLiveSettings()
+	s.SourceKind = "file"
+	s.File = "/tmp/replay.mkv"
+	m.settings = s
+	sess := &liveSession{
+		sourceKind: "file",
+		source:     s.File,
+		port:       8765,
+		done:       make(chan struct{}),
+	}
+	close(sess.done)
+	m.mu.Lock()
+	m.session = sess
+	m.state = liveRunning
+	m.startedAt = time.Now()
+	m.health = &LiveHealth{Active: true, Kills: 9, Deaths: 1, BattleID: 42}
+	m.mu.Unlock()
+
+	if err := m.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	st := m.Status()
+	if st.Health != nil {
+		t.Fatalf("replay health lingered after Stop: %+v", st.Health)
+	}
+	if st.Error != "" || st.Running || st.State != liveStopped {
+		t.Fatalf("replay status lingered after Stop: %+v", st)
+	}
+}
+
+func TestStatusErrorIdentifiesLastSourceKind(t *testing.T) {
+	m := &LiveManager{state: liveError, lastError: "replay exploded", lastSourceKind: "file"}
+	s := defaultLiveSettings()
+	s.File = "/tmp/replay.mkv"
+	st := m.statusLocked(s)
+	if st.SourceKind != "file" {
+		t.Fatalf("error SourceKind = %q, want file", st.SourceKind)
+	}
+	if st.Error != "replay exploded" {
+		t.Fatalf("error text lost: %q", st.Error)
+	}
+	m.state = liveStopped
+	m.lastError = ""
+	st = m.statusLocked(s)
+	if st.SourceKind != "live" || st.Error != "" {
+		t.Fatalf("clean stopped status kept stale error kind/error: %+v", st)
+	}
+}

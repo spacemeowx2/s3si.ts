@@ -561,9 +561,11 @@ func (c *Core) SetNxapiConsent(id string) error {
 func (c *Core) Start() {
 	c.loadSettings()
 	c.loadProfiles()
-	// Load live.json before the UI starts its async state reads, otherwise a
-	// zero LiveSettings snapshot can overwrite the saved consent choice.
+	// Load live.json before the UI starts its async state reads, then seed the
+	// native UI synchronously before its first frame so a zero LiveSettings
+	// snapshot can never overwrite the saved consent or layout choices.
 	c.live.Init()
+	c.ui.SyncLiveSettings()
 
 	if runtime.GOOS == "darwin" {
 		mygo.App.SetMenu(mygo.NewMenu([]*mygo.MenuItem{

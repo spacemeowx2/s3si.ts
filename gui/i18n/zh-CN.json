@@ -896,5 +896,15 @@
   "update.repairDone": "已修复安装与权限",
   "update.generalSection": "通用偏好",
   "live.start.tooltipSource": "请先选择画面源",
-  "live.replay.envMissingTitle": "还缺少运行环境"
+  "live.replay.envMissingTitle": "还缺少运行环境",
+  "live.stopLive": "停止直播",
+  "live.stopReplay": "停止回放",
+  "live.start.tooltipReplayRunning": "请先停止当前录像回放",
+  "live.replay.tooltipLiveRunning": "请先停止当前直播识别",
+  "live.notice.replayRunningTitle": "录像回放正在运行",
+  "live.notice.replayRunningBody": "直播识别与录像回放互不影响。如需开始直播识别，请先停止当前回放。",
+  "live.notice.replayRunningGo": "前往录像回放",
+  "live.notice.liveRunningTitle": "直播识别正在运行",
+  "live.notice.liveRunningBody": "直播识别与录像回放互不影响。如需开始录像回放，请先停止当前直播识别。",
+  "live.notice.liveRunningGo": "前往直播面板"
 }

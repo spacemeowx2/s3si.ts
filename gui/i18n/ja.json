@@ -896,5 +896,15 @@
   "update.repairDone": "インストールと権限を修復しました",
   "update.generalSection": "一般設定",
   "live.start.tooltipSource": "先にキャプチャ元を選択してください",
-  "live.replay.envMissingTitle": "実行環境がまだ不足しています"
+  "live.replay.envMissingTitle": "実行環境がまだ不足しています",
+  "live.stopLive": "ライブ停止",
+  "live.stopReplay": "リプレイ停止",
+  "live.start.tooltipReplayRunning": "実行中のリプレイを先に停止してください",
+  "live.replay.tooltipLiveRunning": "先にライブ認識を停止してください",
+  "live.notice.replayRunningTitle": "録画リプレイを実行中です",
+  "live.notice.replayRunningBody": "ライブ認識と録画リプレイは独立しています。ライブ認識を始めるには、現在のリプレイを停止してください。",
+  "live.notice.replayRunningGo": "録画リプレイへ移動",
+  "live.notice.liveRunningTitle": "ライブ認識を実行中です",
+  "live.notice.liveRunningBody": "ライブ認識と録画リプレイは独立しています。録画リプレイを始めるには、現在のライブ認識を停止してください。",
+  "live.notice.liveRunningGo": "ライブパネルへ移動"
 }
