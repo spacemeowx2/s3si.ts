@@ -1057,7 +1057,7 @@ func TestNativeLiveTabsClickThroughWithoutStaleModeBleed(t *testing.T) {
 	assertNoSignalWarnings(t, tt)
 }
 
-func TestNativeLiveStartPersistsLiveKindBeforeStartLive(t *testing.T) {
+func TestNativeLiveStartUsesLiveKindWithoutOverwritingPersistedSourceKind(t *testing.T) {
 	c := testCore(t)
 	c.ui.started = true // no window: drop async event broadcasts instead of racing UI signals
 	if _, err := c.CreateProfile("Ada"); err != nil {
@@ -1082,7 +1082,7 @@ func TestNativeLiveStartPersistsLiveKindBeforeStartLive(t *testing.T) {
 		t.Fatalf("启动直播 should be enabled with ready env and source: ok=%v disabled=%v tip=%q", ok, btn.Disabled, btn.Description)
 	}
 	observed := make(chan error, 1)
-	c.ui.svc.beforeStartLive = func() {
+	c.ui.svc.beforeStartLive = func(kind string) {
 		var disk LiveSettings
 		data, err := os.ReadFile(filepath.Join(c.DataDir(), "live.json"))
 		if err != nil {
@@ -1093,12 +1093,16 @@ func TestNativeLiveStartPersistsLiveKindBeforeStartLive(t *testing.T) {
 			observed <- err
 			return
 		}
-		if disk.SourceKind != "live" {
-			observed <- &startObserveError{msg: "live.json before StartLive = sourceKind=" + disk.SourceKind + ", want live"}
+		if disk.SourceKind != "file" {
+			observed <- &startObserveError{msg: "live.json before StartLiveKind = sourceKind=" + disk.SourceKind + ", want persisted file"}
 			return
 		}
-		if mgr := c.live.Settings(); mgr.SourceKind != "live" {
-			observed <- &startObserveError{msg: "manager settings before StartLive = sourceKind=" + mgr.SourceKind}
+		if mgr := c.live.Settings(); mgr.SourceKind != "file" {
+			observed <- &startObserveError{msg: "manager settings before StartLiveKind = sourceKind=" + mgr.SourceKind}
+			return
+		}
+		if kind != "live" {
+			observed <- &startObserveError{msg: "StartLiveKind kind = " + kind + ", want live"}
 			return
 		}
 		observed <- nil
@@ -1106,8 +1110,8 @@ func TestNativeLiveStartPersistsLiveKindBeforeStartLive(t *testing.T) {
 	if err := tt.Click("启动直播"); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.ui.liveSettings.Peek().SourceKind; got != "live" {
-		t.Fatalf("startLive did not set visible settings kind to live synchronously: %q", got)
+	if got := c.ui.liveSettings.Peek().SourceKind; got != "file" {
+		t.Fatalf("starting live capture mutated visible persisted SourceKind to %q", got)
 	}
 	select {
 	case err := <-observed:
@@ -1115,12 +1119,12 @@ func TestNativeLiveStartPersistsLiveKindBeforeStartLive(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("StartLive was not called")
+		t.Fatal("StartLiveKind was not called")
 	}
 	assertNoSignalWarnings(t, tt)
 }
 
-func TestNativeReplayStartPersistsFileKindBeforeStartLive(t *testing.T) {
+func TestNativeReplayStartUsesFileKindWithoutOverwritingPersistedSourceKind(t *testing.T) {
 	c := testCore(t)
 	c.ui.started = true // no window: drop async event broadcasts instead of racing UI signals
 	if _, err := c.CreateProfile("Ada"); err != nil {
@@ -1153,13 +1157,9 @@ func TestNativeReplayStartPersistsFileKindBeforeStartLive(t *testing.T) {
 	if got := c.ui.liveSettings.Peek().File; got != clip {
 		t.Fatalf("file input did not update settings: %q", got)
 	}
-	// Simulate a stale persisted kind while the visible tab is 录像回放.
-	stale := *c.ui.liveSettings.Peek()
-	stale.SourceKind = "live"
-	c.ui.liveSettings.Set(&stale)
 
 	observed := make(chan error, 1)
-	c.ui.svc.beforeStartLive = func() {
+	c.ui.svc.beforeStartLive = func(kind string) {
 		var disk LiveSettings
 		data, err := os.ReadFile(filepath.Join(c.DataDir(), "live.json"))
 		if err != nil {
@@ -1170,13 +1170,17 @@ func TestNativeReplayStartPersistsFileKindBeforeStartLive(t *testing.T) {
 			observed <- err
 			return
 		}
-		if disk.SourceKind != "file" || disk.File != clip {
-			observed <- &startObserveError{msg: "live.json before StartLive = sourceKind=" + disk.SourceKind + " file=" + disk.File}
+		if disk.SourceKind != "live" || disk.File != clip {
+			observed <- &startObserveError{msg: "live.json before StartLiveKind = sourceKind=" + disk.SourceKind + " file=" + disk.File}
 			return
 		}
 		mgr := c.live.Settings()
-		if mgr.SourceKind != "file" || mgr.File != clip {
-			observed <- &startObserveError{msg: "manager settings before StartLive = sourceKind=" + mgr.SourceKind + " file=" + mgr.File}
+		if mgr.SourceKind != "live" || mgr.File != clip {
+			observed <- &startObserveError{msg: "manager settings before StartLiveKind = sourceKind=" + mgr.SourceKind + " file=" + mgr.File}
+			return
+		}
+		if kind != "file" {
+			observed <- &startObserveError{msg: "StartLiveKind kind = " + kind + ", want file"}
 			return
 		}
 		observed <- nil
@@ -1184,8 +1188,8 @@ func TestNativeReplayStartPersistsFileKindBeforeStartLive(t *testing.T) {
 	if err := tt.Click("开始分析并播放"); err != nil {
 		t.Fatal(err)
 	}
-	if got := c.ui.liveSettings.Peek().SourceKind; got != "file" {
-		t.Fatalf("startLive did not set visible settings kind to file synchronously: %q", got)
+	if got := c.ui.liveSettings.Peek().SourceKind; got != "live" {
+		t.Fatalf("starting replay mutated visible persisted SourceKind to %q", got)
 	}
 	select {
 	case err := <-observed:
@@ -1193,7 +1197,7 @@ func TestNativeReplayStartPersistsFileKindBeforeStartLive(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("StartLive was not called")
+		t.Fatal("StartLiveKind was not called")
 	}
 	assertNoSignalWarnings(t, tt)
 }
@@ -1303,6 +1307,45 @@ func TestNativeLiveDashboardIsolatesRunningReplay(t *testing.T) {
 	}
 	if !strings.Contains(start.Description, "录像回放") {
 		t.Fatalf("启动直播 tooltip = %q, want replay-running hint", start.Description)
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
+func TestNativeLiveDashboardDoesNotSpinStartLiveWhileReplayPrepares(t *testing.T) {
+	c := testCore(t)
+	if _, err := c.CreateProfile("Ada"); err != nil {
+		t.Fatal(err)
+	}
+	settings := defaultLiveSettings()
+	settings.SourceKind = "live"
+	settings.Source = "OBS Virtual Camera"
+	settings.File = "/tmp/replay-secret.mkv"
+	c.ui.liveSettings.Set(&settings)
+	info := readyLiveInfo()
+	c.ui.liveInfo.Set(&info)
+	c.ui.liveStatus.Set(&LiveStatus{
+		State: livePreparing, Running: true, SourceKind: "file",
+		Source: settings.File, Port: 8765,
+	})
+	c.ui.liveTab.Set(liveTabDashboard)
+	c.ui.view.Set(viewLive)
+	tt := ui.NewTester(c.ui.viewRoot, 1280, 900)
+
+	start, ok := tt.AccessByRole(ui.RoleButton, "启动直播")
+	if !ok {
+		t.Fatalf("启动直播 button missing while replay prepares: %q", tt.Texts())
+	}
+	if !start.Disabled {
+		t.Fatal("启动直播 must be disabled while replay prepares")
+	}
+	if tt.HasText("启动中…") {
+		t.Fatalf("启动直播 spun as starting while only the replay prepares: %q", tt.Texts())
+	}
+	if !strings.Contains(start.Description, "录像回放") {
+		t.Fatalf("启动直播 tooltip = %q, want replay-running hint", start.Description)
+	}
+	if !tt.HasText("录像回放正在运行") {
+		t.Fatalf("replay-running notice missing: %q", tt.Texts())
 	}
 	assertNoSignalWarnings(t, tt)
 }

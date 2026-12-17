@@ -15,8 +15,8 @@ import (
 type Service struct {
 	core *Core
 	// beforeStartLive is a test seam used to observe the settings persisted
-	// right before the real StartLive runs.
-	beforeStartLive func()
+	// right before the real StartLive/StartLiveKind runs.
+	beforeStartLive func(kind string)
 }
 
 func (s *Service) AppInfo() AppInfo {
@@ -184,10 +184,14 @@ func (s *Service) PrepareFFmpeg(force bool) error { return s.core.live.PrepareFF
 func (s *Service) PickFFmpegFile() (string, error) { return s.core.live.PickFFmpegFile() }
 
 func (s *Service) StartLive() error {
+	return s.StartLiveKind(s.core.live.Settings().SourceKind)
+}
+
+func (s *Service) StartLiveKind(kind string) error {
 	if s.beforeStartLive != nil {
-		s.beforeStartLive()
+		s.beforeStartLive(kind)
 	}
-	return s.core.live.Start()
+	return s.core.live.StartKind(kind)
 }
 
 func (s *Service) StopLive() error { return s.core.live.Stop() }

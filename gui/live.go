@@ -497,7 +497,9 @@ func (m *LiveManager) Init() {
 	m.broadcast()
 	if m.Settings().StartOnLaunch {
 		go func() {
-			if err := m.Start(); err != nil {
+			// StartOnLaunch belongs to OBS live capture; a persisted replay
+			// source must not hijack launch behavior.
+			if err := m.StartKind("live"); err != nil {
 				m.appendLog("err", err.Error())
 			}
 		}()
@@ -593,10 +595,10 @@ func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
 		source = m.session.source
 		startedAt = m.session.startedAt
 		lanActive = m.session.lan
-	} else if m.lastSourceKind != "" && (m.state == liveError || m.lastError != "") {
-		// An error produced by a finished session must identify which mode
-		// (live capture vs file replay) failed, not whichever saved setting
-		// happens to be selected in the UI.
+	} else if m.lastSourceKind != "" && (m.preparing || m.state == liveError || m.lastError != "") {
+		// A run in progress and an error produced by a finished session must
+		// identify which mode (live capture vs file replay) owns the analyzer,
+		// not whichever saved SourceKind happens to be persisted.
 		sourceKind = m.lastSourceKind
 		if sourceKind == "file" {
 			source = s.File
@@ -1480,8 +1482,11 @@ func effectiveLivePort(s LiveSettings) (int, error) {
 	return 0, livePortBusyError(s.Port)
 }
 
-func (m *LiveManager) startSettings() (LiveSettings, error) {
+func (m *LiveManager) startSettings(kind string) (LiveSettings, error) {
 	s := m.Settings()
+	// The run kind is in-memory only: starting a replay must not overwrite the
+	// persisted SourceKind that Start() and the settings UI rely on.
+	s.SourceKind = kind
 	port, err := effectiveLivePort(s)
 	if err != nil {
 		return s, err
@@ -1491,11 +1496,17 @@ func (m *LiveManager) startSettings() (LiveSettings, error) {
 }
 
 func (m *LiveManager) Start() error {
-	return m.start(false)
+	return m.StartKind(m.Settings().SourceKind)
 }
 
-func (m *LiveManager) start(auto bool) error {
-	s, err := m.startSettings()
+// StartKind starts an explicit source kind ("live" or "file") for this run
+// without mutating the persisted SourceKind in live.json.
+func (m *LiveManager) StartKind(kind string) error {
+	return m.start(kind, false)
+}
+
+func (m *LiveManager) start(kind string, auto bool) error {
+	s, err := m.startSettings(kind)
 	if err != nil {
 		return err
 	}
@@ -1800,7 +1811,7 @@ func (m *LiveManager) monitor(sess *liveSession) {
 	} else {
 		m.resetToStopped("进程已结束")
 	}
-	if !stopping && s.AutoRestart && s.SourceKind == "live" && !quitting.Load() {
+	if !stopping && s.AutoRestart && sess.sourceKind == "live" && !quitting.Load() {
 		lifetime := time.Since(sess.startedAt)
 		m.mu.Lock()
 		if lifetime < 30*time.Second {
@@ -1852,10 +1863,12 @@ func (m *LiveManager) scheduleAutoRestart(delay time.Duration) {
 			return
 		}
 		s := m.Settings()
-		if !s.AutoRestart || s.SourceKind != "live" {
+		if !s.AutoRestart {
 			return
 		}
-		if err := m.start(true); err != nil {
+		// Auto-restart only ever belongs to live capture, regardless of the
+		// persisted SourceKind selected in the settings UI.
+		if err := m.start("live", true); err != nil {
 			m.appendLog("err", "自动重启失败: "+err.Error())
 		}
 	})

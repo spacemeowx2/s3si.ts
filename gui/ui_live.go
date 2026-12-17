@@ -160,6 +160,18 @@ func (a *AppUI) liveCaptureState() string {
 	return st.State
 }
 
+// liveStartBusy reports whether starting the given mode is in flight or its
+// analyzer is still preparing/starting. The two modes stay independent so a
+// preparing replay never spins the live capture button.
+func (a *AppUI) liveStartBusy(kind string) bool {
+	if kind == "file" {
+		return a.liveBusy.Get() == "start-replay" || a.replayPreparing()
+	}
+	return a.liveBusy.Get() == "start-live" ||
+		a.liveCaptureState() == livePreparing ||
+		a.liveCaptureState() == liveStarting
+}
+
 func (a *AppUI) liveKind() string {
 	if st := a.liveStatus.Get(); st != nil && st.Running && st.SourceKind != "" {
 		return st.SourceKind
@@ -507,7 +519,7 @@ func (a *AppUI) liveHeadSubtitle() string {
 
 func (a *AppUI) liveStartButton() ui.Element {
 	busy := func() bool {
-		return a.liveBusy.Get() == "start" || a.liveStatusValue().State == livePreparing || a.liveStatusValue().State == liveStarting
+		return a.liveStartBusy("live")
 	}
 	return ui.Button("").Label(T(a.lang, "live.startLive", nil)).Style(stylePrimaryButton).
 		Disabled(func() bool {
@@ -541,14 +553,14 @@ func (a *AppUI) liveStartButton() ui.Element {
 		return ""
 	}).OnClick(a.startLiveCapture).Children(func() {
 		ui.Dynamic(func() {
-			if busy() || a.liveBusy.Get() == "start" {
+			if busy() {
 				spinner(16)
 			} else {
 				ui.Icon(iconPlay).Style(icon16)
 			}
 		})
 		ui.Text(func() string {
-			if busy() || a.liveBusy.Get() == "start" {
+			if busy() {
 				return T(a.lang, "live.starting", nil)
 			}
 			return T(a.lang, "live.startLive", nil)
@@ -1233,18 +1245,15 @@ func (a *AppUI) liveHero() {
 					})
 				})
 			}, func() {
+				busy := func() bool { return a.liveStartBusy(a.liveKind()) }
 				ui.Button("").Label(func() string {
-					if a.liveBusy.Get() == "start" || a.liveStatusValue().State == livePreparing {
+					if busy() {
 						return T(a.lang, "live.starting", nil)
 					}
 					return T(a.lang, "live.start", nil)
 				}).Style(stylePrimaryButton).
 					Disabled(func() bool {
-						if a.liveBusy.Get() != "" {
-							return true
-						}
-						st := a.liveStatus.Get()
-						if st != nil && st.State == livePreparing {
+						if a.liveBusy.Get() != "" || busy() {
 							return true
 						}
 						if a.liveKind() == "live" {
@@ -1266,14 +1275,14 @@ func (a *AppUI) liveHero() {
 					}
 				}).Children(func() {
 					ui.Dynamic(func() {
-						if a.liveBusy.Get() == "start" || a.liveStatusValue().State == livePreparing {
+						if busy() {
 							spinner(16)
 						} else {
 							ui.Icon(iconPlay).Style(icon16)
 						}
 					})
 					ui.Text(func() string {
-						if a.liveBusy.Get() == "start" || a.liveStatusValue().State == livePreparing {
+						if busy() {
 							return T(a.lang, "live.starting", nil)
 						}
 						return T(a.lang, "live.start", nil)
@@ -2244,7 +2253,7 @@ func (a *AppUI) liveReplayFormCard() {
 					return ""
 				}).OnClick(a.startReplay).Children(func() {
 					ui.Dynamic(func() {
-						if a.liveBusy.Get() == "start" || a.replayPreparing() {
+						if a.liveStartBusy("file") {
 							spinner(14)
 						} else {
 							ui.Icon(iconPlay).Style(icon15)
@@ -3402,7 +3411,6 @@ func (a *AppUI) startLiveKind(kind string) {
 		return
 	}
 	next := *settings
-	next.SourceKind = kind
 	if kind == "live" && strings.TrimSpace(next.Source) == "" {
 		a.toast("error", T(a.lang, "live.config.sourceRequired", nil), "")
 		return
@@ -3411,16 +3419,19 @@ func (a *AppUI) startLiveKind(kind string) {
 		a.toast("error", T(a.lang, "live.config.fileRequired", nil), "")
 		return
 	}
-	// Cancel any pending debounced save and persist the kind immediately
-	// before StartLive reads the manager settings. A 350ms timer must never
-	// race the live process startup with a stale SourceKind.
+	busyTag := "start-live"
+	if kind == "file" {
+		busyTag = "start-replay"
+	}
+	// Flush any pending live settings edits before starting, but keep the
+	// persisted SourceKind untouched: StartLiveKind carries the run kind in
+	// memory so watching a replay cannot hijack StartOnLaunch or live.json.
 	a.saveGen++
-	a.liveSettings.Set(&next)
-	a.liveBusy.Set("start")
+	a.liveBusy.Set(busyTag)
 	go func() {
 		saved, err := a.svc.SaveLiveSettings(next)
 		if err == nil {
-			err = a.svc.StartLive()
+			err = a.svc.StartLiveKind(kind)
 		}
 		a.post(func() {
 			a.liveBusy.Set("")
