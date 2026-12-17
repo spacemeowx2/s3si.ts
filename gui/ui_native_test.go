@@ -1735,6 +1735,51 @@ func TestNativeLiveMoreMenuModalsOpenAndClose(t *testing.T) {
 	assertNoSignalWarnings(t, tt)
 }
 
+func TestNativeSettingsRowsStackAtStandardWindowSizes(t *testing.T) {
+	for _, size := range []struct{ width, height float32 }{{1120, 900}, {1120, 760}} {
+		c := testCore(t)
+		c.ui.started = true
+		c.ui.runtime.Set(RuntimeView{
+			ShellVersion: "0.11.3", Language: LanguageZhCN,
+			LanguagePreference: LanguageSystem, DataDir: c.DataDir(),
+		})
+		c.ui.matchData.Set(MatchDataSettings{ExperienceProgramConsent: experienceConsentAccepted})
+		c.ui.view.Set(viewProfiles)
+		tt := ui.NewTester(c.ui.viewRoot, size.width, size.height)
+		if err := tt.Click("设置与更新"); err != nil {
+			t.Fatal(err)
+		}
+		language, ok := tt.Find("界面语言")
+		if !ok {
+			t.Fatalf("%.0fx%.0f: language row missing", size.width, size.height)
+		}
+		closeAction, ok := tt.Find("关闭主窗口时")
+		if !ok {
+			t.Fatalf("%.0fx%.0f: close action row missing", size.width, size.height)
+		}
+		if closeAction.X != language.X || closeAction.Y <= language.Y {
+			t.Fatalf("%.0fx%.0f: preference rows are not stacked vertically: language=%+v close=%+v",
+				size.width, size.height, language, closeAction)
+		}
+		if err := tt.Click("关闭"); err != nil {
+			t.Fatalf("%.0fx%.0f: close button unreachable: %v", size.width, size.height, err)
+		}
+	}
+}
+
+func clickScrolling(t *testing.T, tt *ui.Tester, label string, viewport ui.Point, dy float32) {
+	t.Helper()
+	for i := 0; i < 16; i++ {
+		if err := tt.Click(label); err == nil {
+			return
+		}
+		tt.Scroll(viewport, 0, dy)
+	}
+	if err := tt.Click(label); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestNativeUpdateDialogControlsAndNoReprompt(t *testing.T) {
 	c := testCore(t)
 	c.ui.started = true // no window: drop async event broadcasts instead of racing UI signals
@@ -1812,16 +1857,14 @@ func TestNativeUpdateDialogControlsAndNoReprompt(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 
-	// Collapsed technical details open and close.
-	if err := tt.Click("技术详情（运行环境）"); err != nil {
-		t.Fatal(err)
-	}
+	// Collapsed technical details open and close; scroll the settings list
+	// when taller fonts push them below the fold.
+	dialogViewport := ui.Point{X: 560, Y: 450}
+	clickScrolling(t, tt, "技术详情（运行环境）", dialogViewport, 120)
 	if !tt.HasText("数据目录") || !tt.HasText(c.DataDir()) || !tt.HasText("deno 2.9.8") {
 		t.Fatalf("technical details did not expand: %q", tt.Texts())
 	}
-	if err := tt.Click("技术详情（运行环境）"); err != nil {
-		t.Fatal(err)
-	}
+	clickScrolling(t, tt, "技术详情（运行环境）", dialogViewport, -120)
 	if tt.HasText(c.DataDir()) || tt.HasText("deno 2.9.8") {
 		t.Fatalf("technical details did not collapse: %q", tt.Texts())
 	}
@@ -1832,9 +1875,7 @@ func TestNativeUpdateDialogControlsAndNoReprompt(t *testing.T) {
 		t.Fatal("settings re-prompted the experience consent dialog")
 	}
 
-	if err := tt.Click("关闭"); err != nil {
-		t.Fatal(err)
-	}
+	clickScrolling(t, tt, "关闭", dialogViewport, -120)
 	if c.ui.updateOpen.Peek() {
 		t.Fatal("设置与更新 dialog did not close")
 	}
