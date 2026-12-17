@@ -443,8 +443,8 @@ func (a *AppUI) updateDialog() {
 			}
 			saveMatchData()
 		}
-		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(640)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(18)).Children(func() {
+		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(660)).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 				ui.Row().Style(
 					s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start),
 					s.Justify(s.SpaceBetween), s.Gap(10),
@@ -456,17 +456,13 @@ func (a *AppUI) updateDialog() {
 					iconButton(T(a.lang, "common.close", nil), iconX, func() { a.updateOpen.Set(false) })
 				})
 
-				// 1. General preferences: language first, then recording folder.
-				ui.Column().Style(s.Gap(14)).Children(func() {
+				// 1. General preferences: compact selectors side by side, then recording folder.
+				ui.Column().Style(s.Gap(10)).Children(func() {
 					sectionHeading(T(a.lang, "update.generalSection", nil), "")
 					ui.Row().Style(
-						s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center),
-						s.Justify(s.SpaceBetween), s.Gap(16), s.Wrap(true),
+						s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start),
+						s.Gap(12), s.Wrap(true),
 					).Children(func() {
-						ui.Column().Style(s.Gap(2), s.Grow(1), s.Basis(220)).Children(func() {
-							ui.Text(T(a.lang, "update.languageSection", nil)).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
-							ui.Text(T(a.lang, "update.languageHint", nil)).Style(styleSmallMuted, s.Wrap(true))
-						})
 						prefs := []string{"system", LanguageZhCN, LanguageJa, LanguageEn}
 						selected := runtime.LanguagePreference
 						if !isLanguagePreference(selected) {
@@ -481,38 +477,48 @@ func (a *AppUI) updateDialog() {
 							initial = languageLabel[selected]
 						}
 						labelSig := ui.NewSignal(initial)
-						ui.Select(labelSig, labels).Label(T(a.lang, "update.languageSection", nil)).OnChange(func() {
-							for i, label := range labels {
-								if label == labelSig.Peek() {
-									a.changeLanguage(prefs[i])
-									return
-								}
-							}
-						}).Style(s.Width(190))
-					})
-					ui.Row().Style(
-						s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center),
-						s.Justify(s.SpaceBetween), s.Gap(16), s.Wrap(true),
-					).Children(func() {
-						ui.Column().Style(s.Gap(2), s.Grow(1), s.Basis(220)).Children(func() {
-							ui.Text(T(a.lang, "update.closeActionSection", nil)).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
-							ui.Text(T(a.lang, "update.closeActionHint", nil)).Style(styleSmallMuted, s.Wrap(true))
-						})
 						closeLabels := []string{
 							T(a.lang, "update.closeActionTray", nil),
 							T(a.lang, "update.closeActionQuit", nil),
 						}
-						closeSig := ui.NewSignal(closeLabels[0])
+						initialClose := closeLabels[0]
 						if normalizeCloseAction(runtime.CloseAction) == closeActionQuit {
-							closeSig.Set(closeLabels[1])
+							initialClose = closeLabels[1]
 						}
-						ui.Select(closeSig, closeLabels).Label(T(a.lang, "update.closeActionSection", nil)).OnChange(func() {
-							action := closeActionTray
-							if closeSig.Peek() == closeLabels[1] {
-								action = closeActionQuit
-							}
-							a.changeCloseAction(action)
-						}).Style(s.Width(190))
+						closeSig := ui.NewSignal(initialClose)
+						ui.Column().Style(s.Gap(4), s.Grow(1), s.Basis(240)).Children(func() {
+							ui.Row().Style(
+								s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center),
+								s.Justify(s.SpaceBetween), s.Gap(8),
+							).Children(func() {
+								ui.Text(T(a.lang, "update.languageSection", nil)).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
+								ui.Select(labelSig, labels).Label(T(a.lang, "update.languageSection", nil)).OnChange(func() {
+									for i, label := range labels {
+										if label == labelSig.Peek() {
+											a.changeLanguage(prefs[i])
+											return
+										}
+									}
+								}).Style(s.Width(168))
+							})
+							ui.Text(T(a.lang, "update.languageHint", nil)).Style(styleSmallMuted, s.Wrap(true))
+						})
+						ui.Column().Style(s.Gap(4), s.Grow(1), s.Basis(240)).Children(func() {
+							ui.Row().Style(
+								s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center),
+								s.Justify(s.SpaceBetween), s.Gap(8),
+							).Children(func() {
+								ui.Text(T(a.lang, "update.closeActionSection", nil)).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
+								ui.Select(closeSig, closeLabels).Label(T(a.lang, "update.closeActionSection", nil)).OnChange(func() {
+									action := closeActionTray
+									if closeSig.Peek() == closeLabels[1] {
+										action = closeActionQuit
+									}
+									a.changeCloseAction(action)
+								}).Style(s.Width(168))
+							})
+							ui.Text(T(a.lang, "update.closeActionHint", nil)).Style(styleSmallMuted, s.Wrap(true))
+						})
 					})
 					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
 						ui.Column().Style(s.Gap(2)).Children(func() {
@@ -589,7 +595,7 @@ func (a *AppUI) updateDialog() {
 				divider()
 
 				// 3. About & updates; raw runtime details stay tucked away.
-				ui.Column().Style(s.Gap(12)).Children(func() {
+				ui.Column().Style(s.Gap(8)).Children(func() {
 					sectionHeading(T(a.lang, "update.aboutSection", nil), "")
 					ui.Row().Style(
 						s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start),
