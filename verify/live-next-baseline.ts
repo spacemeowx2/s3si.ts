@@ -71,12 +71,27 @@ export type BaselineProbeScenario = {
   trace: string;
   frames: number;
   events: KernelReplayResult["events"];
+  transitions?: KernelReplayResult["transitions"];
   track?: KernelReplayResult["track"];
   final: {
     screen: string;
     scene: string;
     playfield: number;
     assist_pending: number;
+    frame?: number;
+    t?: number;
+    session_id?: number | null;
+    session_open?: boolean;
+    playfield_paused?: boolean;
+    kills?: number;
+    assists?: number;
+    deaths?: number;
+    enemy_deaths?: number;
+    sessions?: number;
+    assist_open?: number;
+    assist_filtered?: number;
+    gate_active?: boolean;
+    l2_open?: boolean;
   };
   counters: KernelReplayResult["counters"];
   timing: KernelReplayResult["timing"];
@@ -119,15 +134,24 @@ function emptyState(
 export function normaliseProbe(
   scenario: BaselineProbeScenario,
 ): KernelReplayResult {
+  // Kernel probes carry the complete final `KernelState`; legacy probes only
+  // report the four fields they know about. Preserve every field that exists
+  // instead of throwing away counters/flags from the baseline's own state.
+  const final = emptyState(scenario.final);
+  for (const [key, value] of Object.entries(scenario.final)) {
+    if (value !== undefined) {
+      (final as unknown as Record<string, unknown>)[key] = value;
+    }
+  }
   return {
     version: 1,
     trace: scenario.trace,
     kind: "trace",
     frames: scenario.frames,
     events: scenario.events,
-    transitions: [],
+    transitions: scenario.transitions ?? [],
     track: scenario.track ?? [],
-    final: emptyState(scenario.final),
+    final,
     counters: scenario.counters,
     timing: scenario.timing,
   };

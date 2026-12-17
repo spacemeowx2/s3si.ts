@@ -207,12 +207,16 @@ type TickLike = {
 type ReplayResult = {
   trace: string;
   frames: number;
+  version?: number;
+  kind?: string;
   events: Array<{
     type: string;
     t: number;
     emittedAt: number;
     key: string;
+    detail?: Record<string, string | number | boolean | null>;
   }>;
+  transitions?: unknown[];
   track: Array<{
     t: number;
     screen: string;
@@ -225,6 +229,7 @@ type ReplayResult = {
     scene: string;
     playfield: number;
     assist_pending: number;
+    [key: string]: unknown;
   };
   counters: {
     sessions: number;
@@ -253,6 +258,42 @@ function keyOf(event: StepLike): string | null {
         : null;
   }
   return null;
+}
+
+/**
+ * Replay through the baseline's own `kernel/` + `replay.ts` when it ships
+ * them.  This is the same engine that produces the current result (including
+ * `clock_pause` / `clock_resume` events), so the diff only reports real
+ * behaviour changes instead of legacy-vs-kernel noise.
+ */
+async function kernelReplay(
+  root: string,
+  scenarioId: string,
+  inputFrames: unknown[],
+): Promise<ReplayResult | null> {
+  const liveNext = join(root, "video-analyzer", "live_next");
+  const replayPath = join(liveNext, "replay.ts");
+  const kernelPath = join(liveNext, "kernel", "kernel.ts");
+  if (!(await exists(replayPath)) || !(await exists(kernelPath))) {
+    return null;
+  }
+  const module = await import(pathToFileURL(replayPath).href) as {
+    replayFrames?: (
+      frames: readonly unknown[],
+      traceName: string,
+      options?: unknown,
+    ) =>
+      & Omit<ReplayResult, "legacy">
+      & Partial<Pick<ReplayResult, "trace" | "frames">>;
+  };
+  if (typeof module.replayFrames !== "function") return null;
+  const result = module.replayFrames(inputFrames, scenarioId);
+  return {
+    ...result,
+    trace: result.trace ?? scenarioId,
+    frames: result.frames ?? inputFrames.length,
+    legacy: false,
+  };
 }
 
 async function legacyReplay(
@@ -533,7 +574,8 @@ async function main(): Promise<void> {
       await Deno.readTextFile(resolve(args.frames)),
     ) as FramesFile;
     for (const scenario of payload.scenarios) {
-      const result = await legacyReplay(root, scenario.id, scenario.frames);
+      const result = await kernelReplay(root, scenario.id, scenario.frames) ??
+        await legacyReplay(root, scenario.id, scenario.frames);
       if (result) scenarios.push(result);
     }
   }
