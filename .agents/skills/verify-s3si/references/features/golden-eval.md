@@ -55,16 +55,17 @@ deno test video-analyzer/eval/
 # golden gate on committed manifest/truth resolution
 deno task golden --no-main --strict
 
-# full A/B against a main worktree (HEAVY: run on S8845Box only)
+# full A/B against a main worktree (HEAVY: dedicated golden-eval host only)
 git worktree add .accept/golden-main main
 deno task golden --main-dir .accept/golden-main
 ```
 
-- Local golden media exists at `/Volumes/SSD/s3si-golden-media` on this Mac
-  mini; a full 13-clip A/B is heavy and should be reserved for `S8845Box`. For a
-  quick local check, rely on manifest/truth resolution unit tests
-  (`golden_gate.test.ts`) and the state-machine/trace gates; or run a single
-  clip slice with `run_file.ts` if models are present.
+- Golden media may be present at `/Volumes/SSD/s3si-golden-media` (or via
+  `S3SI_GOLDEN_MEDIA_ROOT`) on a workstation; a full 13-clip A/B is heavy and
+  should be reserved for the designated golden-eval host. For a quick local
+  check, rely on manifest/truth resolution unit tests (`golden_gate.test.ts`)
+  and the state-machine/trace gates; or run a single clip slice with
+  `run_file.ts` if models are present.
 - Event evaluation requires Python + predictions/truth; if predictions aren't
   available, cover `eval_report`/`truth_schema` tests and state the Python eval
   path as not run.

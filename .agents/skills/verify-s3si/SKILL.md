@@ -35,9 +35,10 @@ directory).
   against the user's real profile or data directory: copy profile files to a
   temp directory, pass `--profile-path`, or use `ui.Tester` / test seams.
 
-Heavy golden replays and `ab-eval` run on `S8845Box` (local mirror
-`s3si-golden-media/`). Mac mini is for quick targeted probes; never run heavy
-golden/offline evaluation on `SpaceI5-950` (the user's live gaming host).
+Heavy golden replays and `ab-eval` run on the designated golden-eval host (using
+its local `s3si-golden-media/` mirror). Keep quick targeted probes on a
+workstation; never run heavy golden/offline evaluation on the live
+gaming/streaming host.
 
 ## The loop: launch → doctor → drive → prove → clean up
 

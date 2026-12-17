@@ -161,6 +161,25 @@ export function versionAtLeast(actual: string, required: string): boolean {
   return true;
 }
 
+export function nodeVersionCheck(
+  version: string | null,
+  required: string,
+): { status: "pass" | "warn"; detail: string } {
+  if (!version) {
+    return {
+      status: "warn",
+      detail: "not found (needed for GUI npm scripts)",
+    };
+  }
+  if (versionAtLeast(version, required)) {
+    return { status: "pass", detail: version };
+  }
+  return {
+    status: "warn",
+    detail: `${version} (GUI wants >= ${required})`,
+  };
+}
+
 async function firstLine(
   cmd: string,
   args: string[],
@@ -248,15 +267,12 @@ async function toolchainItems(root: string): Promise<DoctorItem[]> {
     // optional
   }
   const nodeV = await firstLine("node", ["--version"], root);
+  const nodeCheck = nodeVersionCheck(nodeV, nodeReq);
   items.push({
     id: "tool-node",
-    status: nodeV ? "pass" : "warn",
+    status: nodeCheck.status,
     label: "Node",
-    detail: nodeV
-      ? `${nodeV}${
-        versionAtLeast(nodeV, nodeReq) ? "" : ` (GUI wants >= ${nodeReq})`
-      }`
-      : "not found (needed for GUI npm scripts)",
+    detail: nodeCheck.detail,
   });
   const npmV = await firstLine("npm", ["--version"], root);
   items.push({

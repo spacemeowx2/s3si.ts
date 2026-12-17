@@ -95,4 +95,4 @@ deno task evidence:live-next --no-baseline --out artifacts/live-next-evidence.js
   this machine; that is distinct from `stale`.
 - Reading observations uses normal Deno permissions;
   `run_file.ts --record-observations` needs write access and the full
-  model/ffmpeg stack (heavy paths on `S8845Box`).
+  model/ffmpeg stack (heavy paths belong on the designated golden-eval host).

@@ -85,10 +85,10 @@ files; read those first, then sequence the journey. Baseline preconditions in
    and inspect event/state divergence; run golden observation replay
    (`live-kernel-replay.md`) and record freshness status honestly (`fresh` vs
    `unpinned`).
-3. For model/pipeline/golden changes, run `golden` A/B on `S8845Box`
-   (`golden-eval.md`), verify truth/report contracts, and publish proof blocks
-   for the current head (`verification-harness.md`). Never run heavy golden on
-   `SpaceI5-950`.
+3. For model/pipeline/golden changes, run `golden` A/B on the designated
+   golden-eval host (`golden-eval.md`), verify truth/report contracts, and
+   publish proof blocks for the current head (`verification-harness.md`). Never
+   run heavy golden evaluation on the live gaming/streaming host.
 
 ## PR acceptance sweep
 

@@ -1,6 +1,11 @@
 import { assertEquals } from "../dev_deps.ts";
 import { join } from "node:path";
-import { assessBuildFreshness, parseSemver, versionAtLeast } from "./doctor.ts";
+import {
+  assessBuildFreshness,
+  nodeVersionCheck,
+  parseSemver,
+  versionAtLeast,
+} from "./doctor.ts";
 
 Deno.test("doctor build freshness: absent, fresh and stale artifacts", async () => {
   const root = await Deno.makeTempDir({ prefix: "s3si-doctor-" });
@@ -41,4 +46,15 @@ Deno.test("doctor semver parsing compares versions numerically", () => {
   assertEquals(versionAtLeast("1.9.0", "1.10.0"), false);
   assertEquals(versionAtLeast("2.0.0", "10.0.0"), false);
   assertEquals(versionAtLeast("22.13.0", "22.6.0"), true);
+});
+
+Deno.test("doctor warns when Node is older than the GUI requirement", () => {
+  assertEquals(nodeVersionCheck("v22.13.0", "22.6.0"), {
+    status: "pass",
+    detail: "v22.13.0",
+  });
+  const old = nodeVersionCheck("v20.11.0", "22.6.0");
+  assertEquals(old.status, "warn");
+  assertEquals(old.detail.includes("22.6.0"), true);
+  assertEquals(nodeVersionCheck(null, "22.6.0").status, "warn");
 });

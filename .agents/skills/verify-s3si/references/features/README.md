@@ -32,8 +32,9 @@ at the end.
   path unreachable with the missing dependency.
 - Use a free port and temp output directory for `server.ts` / `run_file.ts`;
   stop every process you start and re-check with `doctor`.
-- Heavy golden video A/B and `ab-eval` belong on `S8845Box`; never run heavy
-  golden evaluation on `SpaceI5-950`. Mac mini is for quick targeted probes.
+- Heavy golden video A/B and `ab-eval` belong on the designated golden-eval
+  host; never run heavy golden evaluation on the live gaming/streaming host.
+  Keep quick targeted probes on a workstation.
 - Prefer existing gates (`deno task verify:fast`, `verify:runtime`, `verify:ui`,
   `verify:trace`, `replay:kernel`, `golden`, `worker:test`, `go test ./...`)
   over ad-hoc scripts.

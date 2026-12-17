@@ -8,19 +8,27 @@
  *   4. verify:self + video-analyzer tests (`deno task test`)
  *   5. native GUI Go tests (`go test -count=1 ./...` in gui/)
  *   6. strict golden-observation kernel replay:
- *      - `replay:golden` when that task exists (PR #192 adds it), else
- *      - `replay:kernel -- <inputs> --strict-freshness` over
- *        `S3SI_GOLDEN_OBS_DIR` (default /Volumes/SSD/s3si-golden-observations),
- *        falling back to the checked-in fixtures when no streams exist.
+ *      - first check the observation directory (`S3SI_GOLDEN_OBS_DIR`, default
+ *        /Volumes/SSD/s3si-golden-observations) for real `*.jsonl` streams;
+ *      - when streams exist, use `replay:golden` if that task exists (PR #192
+ *        adds it), else `replay:kernel -- <inputs> --strict-freshness`;
+ *      - when the directory is absent/empty, fall back to the checked-in
+ *        fixtures via `replay:kernel -- --strict-freshness` (never run
+ *        `replay:golden` with a literal unmatched glob: its `sh` loop has no
+ *        `nullglob` and would pass `*.jsonl` to kernel_replay.ts).
  */
 import { join, resolve } from "node:path";
 import { REPO_ROOT, runCmd } from "./worktree.ts";
 
-interface Step {
+export interface Step {
   name: string;
   cmd: string;
   args: string[];
   cwd: string;
+}
+
+export interface GoldenReplayOptions {
+  obsDir?: string;
 }
 
 async function exists(path: string): Promise<boolean> {
@@ -45,17 +53,12 @@ async function readTasks(root: string): Promise<Record<string, string>> {
   }
 }
 
-async function goldenReplayStep(root: string): Promise<Step> {
+export async function goldenReplayStep(
+  root: string,
+  opts: GoldenReplayOptions = {},
+): Promise<Step> {
   const tasks = await readTasks(root);
-  if (typeof tasks["replay:golden"] === "string") {
-    return {
-      name: "Golden observation replay (deno task replay:golden)",
-      cmd: Deno.execPath(),
-      args: ["task", "replay:golden"],
-      cwd: root,
-    };
-  }
-  const obsDir = Deno.env.get("S3SI_GOLDEN_OBS_DIR") ??
+  const obsDir = opts.obsDir ?? Deno.env.get("S3SI_GOLDEN_OBS_DIR") ??
     "/Volumes/SSD/s3si-golden-observations";
   const inputs: string[] = [];
   if (await exists(obsDir)) {
@@ -71,6 +74,15 @@ async function goldenReplayStep(root: string): Promise<Step> {
       name: "Golden observation replay (fixtures; no observation dir streams)",
       cmd: Deno.execPath(),
       args: ["task", "replay:kernel", "--", "--strict-freshness"],
+      cwd: root,
+    };
+  }
+  if (typeof tasks["replay:golden"] === "string") {
+    return {
+      name:
+        `Golden observation replay (${inputs.length} stream(s) via deno task replay:golden)`,
+      cmd: Deno.execPath(),
+      args: ["task", "replay:golden"],
       cwd: root,
     };
   }

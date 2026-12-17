@@ -83,7 +83,8 @@ deno run -A video-analyzer/live_next/run_file.ts \
 - Real video/model runs are heavy or require downloaded weights; without models
   `video-analyzer/models_b4/assist-yolo.onnx` inference is an unreachable path
   on this checkout — state that and rely on fixture/model-admission tests plus
-  `replay:kernel` (model-free). Heavy golden A/B runs belong on `S8845Box`.
+  `replay:kernel` (model-free). Heavy golden A/B runs belong on the designated
+  golden-eval host.
 
 ## Gotchas
 
