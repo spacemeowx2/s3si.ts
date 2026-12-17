@@ -407,7 +407,21 @@ func (a *AppUI) deleteDialog() {
 func (a *AppUI) updateDialog() {
 	ui.Dialog(a.updateOpen, func(panel ui.Element) {
 		panel.Label(T(a.lang, "update.title", nil))
-		panel.Style(s.Width(680), s.MaxWidth(680), s.MaxHeight(720), s.Radius(20))
+		windowSize := ui.Current().Size()
+		dialogHeight := func() float32 {
+			room := windowSize.Get().Height - 48
+			if room > 800 {
+				room = 800
+			}
+			if room < 320 {
+				room = 320
+			}
+			return room
+		}
+		panel.Style(
+			s.Width(680), s.MaxWidth(680), s.Radius(20),
+			s.Dynamic(func() s.Attr { return s.MaxHeight(dialogHeight()) }),
+		)
 		runtime := a.runtime.Peek()
 		settings := a.matchData.Peek()
 		consent := ui.NewSignal(settings.ExperienceProgramConsent)
@@ -443,8 +457,11 @@ func (a *AppUI) updateDialog() {
 			}
 			saveMatchData()
 		}
-		ui.ScrollView().Style(s.Width(s.Fill), s.MaxHeight(640)).Children(func() {
-			ui.Column().Style(s.Width(s.Fill), s.Gap(18)).Children(func() {
+		ui.ScrollView().Style(
+			s.Width(s.Fill),
+			s.Dynamic(func() s.Attr { return s.MaxHeight(dialogHeight() - 60) }),
+		).Children(func() {
+			ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
 				ui.Row().Style(
 					s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start),
 					s.Justify(s.SpaceBetween), s.Gap(10),
@@ -456,7 +473,7 @@ func (a *AppUI) updateDialog() {
 					iconButton(T(a.lang, "common.close", nil), iconX, func() { a.updateOpen.Set(false) })
 				})
 
-				// 1. General preferences: language first, then recording folder.
+				// 1. General preferences: language, close action, then recording folder.
 				ui.Column().Style(s.Gap(14)).Children(func() {
 					sectionHeading(T(a.lang, "update.generalSection", nil), "")
 					ui.Row().Style(
@@ -488,6 +505,31 @@ func (a *AppUI) updateDialog() {
 									return
 								}
 							}
+						}).Style(s.Width(190))
+					})
+					ui.Row().Style(
+						s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center),
+						s.Justify(s.SpaceBetween), s.Gap(16), s.Wrap(true),
+					).Children(func() {
+						ui.Column().Style(s.Gap(2), s.Grow(1), s.Basis(220)).Children(func() {
+							ui.Text(T(a.lang, "update.closeActionSection", nil)).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
+							ui.Text(T(a.lang, "update.closeActionHint", nil)).Style(styleSmallMuted, s.Wrap(true))
+						})
+						closeLabels := []string{
+							T(a.lang, "update.closeActionTray", nil),
+							T(a.lang, "update.closeActionQuit", nil),
+						}
+						initialClose := closeLabels[0]
+						if normalizeCloseAction(runtime.CloseAction) == closeActionQuit {
+							initialClose = closeLabels[1]
+						}
+						closeSig := ui.NewSignal(initialClose)
+						ui.Select(closeSig, closeLabels).Label(T(a.lang, "update.closeActionSection", nil)).OnChange(func() {
+							action := closeActionTray
+							if closeSig.Peek() == closeLabels[1] {
+								action = closeActionQuit
+							}
+							a.changeCloseAction(action)
 						}).Style(s.Width(190))
 					})
 					ui.Column().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
@@ -565,7 +607,7 @@ func (a *AppUI) updateDialog() {
 				divider()
 
 				// 3. About & updates; raw runtime details stay tucked away.
-				ui.Column().Style(s.Gap(12)).Children(func() {
+				ui.Column().Style(s.Gap(8)).Children(func() {
 					sectionHeading(T(a.lang, "update.aboutSection", nil), "")
 					ui.Row().Style(
 						s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start),

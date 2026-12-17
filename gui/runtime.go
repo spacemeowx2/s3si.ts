@@ -138,6 +138,7 @@ func (r *RuntimeManager) Info() RuntimeView {
 		LoginMode:          r.core.LoginMode(),
 		Language:           r.core.Language(),
 		LanguagePreference: r.core.LanguagePreference(),
+		CloseAction:        r.core.CloseAction(),
 		DataDir:            r.core.DataDir(),
 	}
 }

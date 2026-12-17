@@ -180,6 +180,7 @@ type RuntimeView struct {
 	LoginMode          string `json:"loginMode"`
 	Language           string `json:"language"`
 	LanguagePreference string `json:"languagePreference"`
+	CloseAction        string `json:"closeAction"`
 	DataDir            string `json:"dataDir"`
 }
 
@@ -217,8 +218,9 @@ type RepairResult struct {
 
 // Settings are the GUI's own preferences.
 type Settings struct {
-	LoginMode string `json:"loginMode"`
-	Language  string `json:"language"`
+	LoginMode   string `json:"loginMode"`
+	Language    string `json:"language"`
+	CloseAction string `json:"closeAction,omitempty"`
 }
 
 // LiveSettings are the GUI-side preferences of the live overlay server.

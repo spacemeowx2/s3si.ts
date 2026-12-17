@@ -18,6 +18,20 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+const (
+	closeActionTray = "tray"
+	closeActionQuit = "quit"
+)
+
+// normalizeCloseAction keeps the user's explicit quit choice and treats any
+// missing or unknown value as the historic minimize-to-tray behavior.
+func normalizeCloseAction(value string) string {
+	if value == closeActionQuit {
+		return closeActionQuit
+	}
+	return closeActionTray
+}
+
 // Core owns the profiles, the scheduler and the runtime.
 type Core struct {
 	mu       sync.RWMutex
@@ -45,7 +59,9 @@ type Core struct {
 
 	stopCh   chan struct{}
 	stopOnce sync.Once
-	wg       sync.WaitGroup
+	// quitApp is a test seam for the application quit request.
+	quitApp func()
+	wg      sync.WaitGroup
 
 	splatMu  sync.Mutex
 	splatWin map[string]*mygo.Window
@@ -70,8 +86,9 @@ func NewCore() *Core {
 		dataDir:  dataDir,
 		profiles: map[string]*Profile{},
 		settings: Settings{
-			LoginMode: defaultLoginMode(),
-			Language:  LanguageSystem,
+			LoginMode:   defaultLoginMode(),
+			Language:    LanguageSystem,
+			CloseAction: closeActionTray,
 		},
 		stopCh:   make(chan struct{}),
 		splatWin: map[string]*mygo.Window{},
@@ -138,6 +155,7 @@ func (c *Core) loadSettings() {
 	if s.Language == "" {
 		s.Language = LanguageSystem
 	}
+	s.CloseAction = normalizeCloseAction(s.CloseAction)
 	c.settings = s
 	c.settingsMu.Unlock()
 }
@@ -151,8 +169,37 @@ func (c *Core) saveSettings() {
 
 func (c *Core) Settings() Settings {
 	c.settingsMu.RLock()
-	defer c.settingsMu.RUnlock()
-	return c.settings
+	s := c.settings
+	c.settingsMu.RUnlock()
+	s.CloseAction = normalizeCloseAction(s.CloseAction)
+	return s
+}
+
+// CloseAction is "tray" (default) or "quit".
+func (c *Core) CloseAction() string {
+	return normalizeCloseAction(c.Settings().CloseAction)
+}
+
+func (c *Core) SetCloseAction(action string) error {
+	action = normalizeCloseAction(action)
+	c.settingsMu.Lock()
+	c.settings.CloseAction = action
+	c.settingsMu.Unlock()
+	c.saveSettings()
+	c.broadcastRuntime()
+	return nil
+}
+
+// Quit cleanly shuts down background work, the live server and the tray, then
+// asks the application to exit.
+func (c *Core) Quit() {
+	quitting.Store(true)
+	c.Stop()
+	if c.quitApp != nil {
+		c.quitApp()
+		return
+	}
+	mygo.App.Quit()
 }
 
 // LoginMode is an app-wide preference: the same browser choice applies to
@@ -610,10 +657,15 @@ func (c *Core) createWindow() {
 		Content:              ui.View(c.ui.viewRoot),
 	})
 	win.OnClose(func(e *mygo.CloseEvent) {
-		if !quitting.Load() {
-			e.PreventDefault()
-			win.Hide()
+		if quitting.Load() {
+			return
 		}
+		e.PreventDefault()
+		if c.CloseAction() == closeActionQuit {
+			c.Quit()
+			return
+		}
+		win.Hide()
 	})
 	c.win = win
 	c.ui.attach(win)

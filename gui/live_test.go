@@ -118,6 +118,68 @@ func TestNormalizeOverlayLayout(t *testing.T) {
 	}
 }
 
+func TestDefaultOverlayLayoutShowsAllModules(t *testing.T) {
+	layout := defaultOverlayLayout()
+	for name, mod := range map[string]OverlayModuleLayout{
+		"score":   layout.Modules.Score,
+		"team":    layout.Modules.Team,
+		"victims": layout.Modules.Victims,
+		"chart":   layout.Modules.Chart,
+		"multi":   layout.Modules.Multi,
+	} {
+		if !mod.Visible || mod.X != 0 || mod.Y != 0 || mod.Scale != 1 {
+			t.Fatalf("default %s = %+v, want visible at 0,0 scale 1", name, mod)
+		}
+	}
+	if layout.PostMatchLingerSec != overlayDefaultPostMatchLingerSec ||
+		layout.ChartStyle != overlayDefaultChartStyle {
+		t.Fatalf("defaults = %+v", layout)
+	}
+}
+
+func TestCompactLayoutKeepsModulesVisibleAndPreferences(t *testing.T) {
+	c := testCore(t)
+	base := defaultOverlayLayout()
+	base.PostMatchLingerSec = 23
+	base.ChartStyle = overlayChartStyleClassic
+	base.Modules.Score = OverlayModuleLayout{X: 50, Y: 20, Scale: 1.5, Visible: false}
+	c.ui.layout.Set(base)
+
+	got := c.ui.compactLayout()
+	if !got.Modules.Score.Visible || got.Modules.Score.Scale != 0.9 ||
+		got.Modules.Score.X != 0 || got.Modules.Score.Y != 0 {
+		t.Fatalf("compact score = %+v", got.Modules.Score)
+	}
+	if !got.Modules.Team.Visible || got.Modules.Team.Scale != 0.9 {
+		t.Fatalf("compact team = %+v", got.Modules.Team)
+	}
+	if !got.Modules.Victims.Visible || got.Modules.Victims.Scale != 0.85 {
+		t.Fatalf("compact victims = %+v", got.Modules.Victims)
+	}
+	if !got.Modules.Multi.Visible || got.Modules.Multi.Scale != 1 {
+		t.Fatalf("compact multi = %+v", got.Modules.Multi)
+	}
+	if got.Modules.Chart.Visible {
+		t.Fatalf("compact chart = %+v, want hidden", got.Modules.Chart)
+	}
+	if got.PostMatchLingerSec != 23 || got.ChartStyle != overlayChartStyleClassic {
+		t.Fatalf("compact dropped preferences: %+v", got)
+	}
+}
+
+func TestLivePreviewURL(t *testing.T) {
+	if got := livePreviewURL(""); got != "" {
+		t.Fatalf("empty preview URL = %q", got)
+	}
+	got := livePreviewURL("http://127.0.0.1:8765/")
+	if got != "http://127.0.0.1:8765/?preview=1" {
+		t.Fatalf("preview URL = %q", got)
+	}
+	if strings.Contains("http://127.0.0.1:8765/", "preview") {
+		t.Fatal("status URL must stay clean for OBS")
+	}
+}
+
 func TestOverlayPostMatchLinger(t *testing.T) {
 	if got := defaultOverlayLayout().PostMatchLingerSec; got != overlayDefaultPostMatchLingerSec {
 		t.Fatalf("default linger = %d", got)

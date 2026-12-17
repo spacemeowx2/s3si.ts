@@ -539,6 +539,7 @@ type DrawnLine = {
 async function bootPageHarness(
   filename: "./companion.html" | "./overlay.html",
   size: { width: number; height: number },
+  opts?: { search?: string; language?: string },
 ) {
   const html = await Deno.readTextFile(new URL(filename, import.meta.url));
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
@@ -728,6 +729,7 @@ async function bootPageHarness(
   let wsInstance: {
     onmessage?: (ev: { data: string }) => void;
     onopen?: () => void;
+    onclose?: () => void;
     close: () => void;
   } | null = null;
 
@@ -761,6 +763,11 @@ async function bootPageHarness(
     querySelector: () => null,
     querySelectorAll: () => [],
     createElement: (tag: string) => new MockElement(tag),
+    createTextNode: (text: string) => {
+      const node = new MockElement("#text");
+      node.textContent = text;
+      return node;
+    },
     addEventListener: () => undefined,
   };
 
@@ -797,8 +804,12 @@ async function bootPageHarness(
   runner(
     mockWindow,
     mockDoc,
-    { language: "zh-CN" },
-    { protocol: "http:", host: "127.0.0.1:8765", search: "" },
+    { language: opts?.language ?? "zh-CN" },
+    {
+      protocol: "http:",
+      host: "127.0.0.1:8765",
+      search: opts?.search ?? "",
+    },
     {
       getItem: () => null,
       setItem: () => undefined,
@@ -822,7 +833,17 @@ async function bootPageHarness(
     for (const fn of onMessageListeners) fn(payload);
   };
 
-  return { send, arcs, polys, lines, paths, getEl };
+  return {
+    send,
+    arcs,
+    polys,
+    lines,
+    paths,
+    getEl,
+    body: mockDoc.body,
+    openSocket: () => wsInstance?.onopen?.(),
+    closeSocket: () => wsInstance?.onclose?.(),
+  };
 }
 
 Deno.test("companion.html: backdated event preserves history, clock reset clears tactical events, markers sit above +max", async () => {
@@ -1157,4 +1178,95 @@ Deno.test("companion & overlay ignore stale historical event counters instead of
       `${file}: stale event appended a backward spike at lastChartT`,
     );
   }
+});
+
+Deno.test("overlay.html: ?preview=1 shows an idle waiting hint and OBS stays untouched", async () => {
+  const size = { width: 1000, height: 520 };
+
+  // Default OBS browser-source URL: no preview element is even created.
+  const obs = await bootPageHarness("./overlay.html", size);
+  assertEquals(
+    obs.body.children.some((el) => el.id === "preview-wait"),
+    false,
+    "OBS overlay must not get the preview waiting banner",
+  );
+
+  const preview = await bootPageHarness("./overlay.html", size, {
+    search: "?preview=1",
+    language: "zh-CN",
+  });
+  const wait = preview.body.children.find((el) => el.id === "preview-wait");
+  assert(wait, "preview waiting banner was not created");
+  assert(wait.classList.contains("show"), "banner hidden while idle");
+  assert(
+    wait.textContent.includes("正在连接 · 等待对局开始"),
+    `connecting hint: ${wait.textContent}`,
+  );
+
+  preview.openSocket();
+  assert(wait.classList.contains("connected"), "connected style missing");
+  assert(
+    wait.textContent.includes(
+      "已连接 · 等待对局开始（进入对战后自动显示 HUD）",
+    ),
+    `connected hint: ${wait.textContent}`,
+  );
+
+  // An idle state update keeps the hint; an active battle hides it.
+  preview.send({
+    type: "state",
+    live: true,
+    active: false,
+    battle_id: 1,
+    battle_t: 0,
+    kills: 0,
+    deaths: 0,
+  });
+  assert(wait.classList.contains("show"), "banner hidden while idle state");
+  preview.send({
+    type: "state",
+    live: true,
+    active: true,
+    battle_id: 1,
+    battle_t: 1,
+    kills: 0,
+    deaths: 0,
+  });
+  assert(!wait.classList.contains("show"), "banner stayed during battle");
+  preview.send({
+    type: "state",
+    live: true,
+    active: false,
+    battle_id: 1,
+    battle_t: 1,
+    kills: 0,
+    deaths: 0,
+  });
+  assert(wait.classList.contains("show"), "banner did not return after battle");
+
+  preview.closeSocket();
+  assert(
+    wait.textContent.includes("正在连接 · 等待对局开始"),
+    `disconnected hint: ${wait.textContent}`,
+  );
+
+  const edit = await bootPageHarness("./overlay.html", size, {
+    search: "?preview=1&edit=1",
+  });
+  assertEquals(
+    edit.body.children.some((el) => el.id === "preview-wait"),
+    false,
+    "edit mode must not get the preview waiting banner",
+  );
+
+  const english = await bootPageHarness("./overlay.html", size, {
+    search: "?preview=1",
+    language: "en-US",
+  });
+  const enWait = english.body.children.find((el) => el.id === "preview-wait");
+  assert(enWait, "english preview banner was not created");
+  assert(
+    enWait.textContent.includes("Connecting · Waiting for battle"),
+    `english hint: ${enWait.textContent}`,
+  );
 });

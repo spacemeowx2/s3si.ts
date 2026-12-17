@@ -2395,7 +2395,7 @@ func (a *AppUI) lanCardKey() string {
 		enabled = settings.LanCompanion
 	}
 	if status != nil {
-		running = status.Running
+		running = status.Running && status.SourceKind != "file"
 		active = status.CompanionActive
 	}
 	var ips []string
@@ -2421,7 +2421,7 @@ func (a *AppUI) liveLanCard() {
 		}
 		running, active := false, false
 		if status := a.liveStatus.Peek(); status != nil {
-			running = status.Running
+			running = status.Running && status.SourceKind != "file"
 			active = status.CompanionActive
 		}
 		enabled := settings.LanCompanion
@@ -2495,6 +2495,11 @@ func (a *AppUI) liveLanCard() {
 					ui.Icon(iconWifi).Style(icon18, s.TextColor(dimText()))
 					ui.Text(T(a.lang, "live.lan.offHint", nil)).Style(styleSmallMuted, s.Grow(1))
 				})
+				if needsRestart {
+					ui.Row().Style(s.Width(s.Fill), s.MarginTop(10)).Children(func() {
+						lanNote(iconAlert, T(a.lang, "live.lan.restartHint", nil), true)
+					})
+				}
 				return
 			}
 
@@ -2725,7 +2730,7 @@ func (a *AppUI) liveLayoutCard() {
 					a.commitLayout(next)
 				})
 				ui.Button(T(a.lang, "live.layout.reset", nil)).Style(styleToolbarButton).OnClick(func() {
-					next := defaultLayout()
+					next := defaultOverlayLayout()
 					a.layout.Set(next)
 					score.Set(next.Modules.Score.Visible)
 					team.Set(next.Modules.Team.Visible)
@@ -2820,15 +2825,8 @@ func layoutToggle(sig *ui.Signal[bool], label string, fn func(bool)) ui.Element 
 	return ui.Checkbox(sig, label).OnChange(func() { fn(sig.Peek()) })
 }
 
-func defaultLayout() OverlayLayout {
-	next := OverlayLayout{Version: 1}
-	next.PostMatchLingerSec = overlayDefaultPostMatchLingerSec
-	next.ChartStyle = overlayDefaultChartStyle
-	return normalizeLayout(next)
-}
-
 func (a *AppUI) compactLayout() OverlayLayout {
-	next := defaultLayout()
+	next := defaultOverlayLayout()
 	next.PostMatchLingerSec = a.layout.Peek().PostMatchLingerSec
 	next.ChartStyle = normalizeOverlayChartStyle(a.layout.Peek().ChartStyle)
 	next.Modules.Chart.Visible = false
