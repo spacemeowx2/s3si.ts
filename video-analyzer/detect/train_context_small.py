@@ -69,6 +69,8 @@ import torch.nn as nn
 from torch.utils.data import DataLoader, Dataset, WeightedRandomSampler
 from torchvision.models import MobileNet_V3_Small_Weights, mobilenet_v3_small
 
+from golden_guard import assert_not_golden
+
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / "data_context"
 MODELS = ROOT / "models"
@@ -675,6 +677,16 @@ def main() -> None:
         torch.backends.cudnn.benchmark = True
     train_rows = load_manifest("train")
     val_rows = load_manifest("val")
+    assert_not_golden(
+        [
+            DATA / "manifest.jsonl",
+            args.offsets,
+            *train_rows,
+            *val_rows,
+            *(DATA / r["path"] for r in [*train_rows, *val_rows]
+              if r.get("path")),
+        ]
+    )
     if not train_rows:
         raise SystemExit("no train rows; run build_context_dataset.py first")
     if not args.offsets.exists():

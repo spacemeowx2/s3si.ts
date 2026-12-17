@@ -117,6 +117,11 @@ and an external wire contract (`src/splatnet3.ts`, `src/exporters/**`, …) need
   replays off Mac mini (reserve Mac mini for quick targeted probes), and
   **never** run golden video testing or heavy offline evaluation on
   `SpaceI5-950` (that machine is the user's live gaming/streaming host).
+- **Cross-machine transfer hygiene**: never leave
+  `python3 -m http.server --bind 0.0.0.0` running to transfer datasets or model
+  weights. Use a one-shot `scp` or Taildrop push instead. If a temporary HTTP
+  server is truly required, wrap it in `timeout 600` and clean it up explicitly
+  when the transfer finishes.
 
 ## Release Policy (ship promptly)
 
