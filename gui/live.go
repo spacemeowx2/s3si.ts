@@ -36,6 +36,10 @@ const (
 	liveDefaultPort = 8765
 	liveDefaultFPS  = 10
 	liveLogLimit    = 2000
+
+	// Bump when live.json needs a one-shot migration. Version 2 repairs files
+	// written by the zero-struct startup bug (autoLayout/team=false).
+	liveSettingsSchemaVersion = 2
 )
 
 // Live overlay game-UI languages. The GUI persists the canonical form and
@@ -85,16 +89,17 @@ func defaultLiveSource() string {
 
 func defaultLiveSettings() LiveSettings {
 	return LiveSettings{
-		SourceKind: "live",
-		Source:     defaultLiveSource(),
-		Port:       liveDefaultPort,
-		FPS:        liveDefaultFPS,
-		AutoLayout: true,
-		Team:       true,
-		LLM:        false,
-		LLMUrl:     "http://127.0.0.1:3425/v1/chat/completions",
-		LLMModel:   "auto/glm-5.3-flash",
-		Realtime:   true,
+		SchemaVersion: liveSettingsSchemaVersion,
+		SourceKind:    "live",
+		Source:        defaultLiveSource(),
+		Port:          liveDefaultPort,
+		FPS:           liveDefaultFPS,
+		AutoLayout:    true,
+		Team:          true,
+		LLM:           false,
+		LLMUrl:        "http://127.0.0.1:3425/v1/chat/completions",
+		LLMModel:      "auto/glm-5.3-flash",
+		Realtime:      true,
 		// The game may run in any of the four supported UI languages. "auto"
 		// detects the feed grammar from the first readable rows instead of
 		// forcing Chinese, which mis-parsed every other installation.
@@ -108,6 +113,9 @@ func defaultLiveSettings() LiveSettings {
 
 func normalizeLiveSettings(in LiveSettings) LiveSettings {
 	d := defaultLiveSettings()
+	if in.SchemaVersion < liveSettingsSchemaVersion {
+		in.SchemaVersion = liveSettingsSchemaVersion
+	}
 	if in.SourceKind != "live" && in.SourceKind != "file" {
 		in.SourceKind = d.SourceKind
 	}
@@ -197,6 +205,7 @@ type LiveManager struct {
 	state           string
 	message         string
 	lastError       string
+	lastSourceKind  string
 	startedAt       time.Time
 	session         *liveSession
 	preparing       bool
@@ -241,9 +250,10 @@ type LiveManager struct {
 
 func NewLiveManager(c *Core) *LiveManager {
 	return &LiveManager{
-		core:    c,
-		state:   liveStopped,
-		logPath: filepath.Join(c.DataDir(), "live", "live.log"),
+		core:     c,
+		state:    liveStopped,
+		settings: defaultLiveSettings(),
+		logPath:  filepath.Join(c.DataDir(), "live", "live.log"),
 	}
 }
 
@@ -487,7 +497,9 @@ func (m *LiveManager) Init() {
 	m.broadcast()
 	if m.Settings().StartOnLaunch {
 		go func() {
-			if err := m.Start(); err != nil {
+			// StartOnLaunch belongs to OBS live capture; a persisted replay
+			// source must not hijack launch behavior.
+			if err := m.StartKind("live"); err != nil {
 				m.appendLog("err", err.Error())
 			}
 		}()
@@ -497,13 +509,37 @@ func (m *LiveManager) Init() {
 func (m *LiveManager) loadSettings() {
 	s := defaultLiveSettings()
 	data, err := os.ReadFile(m.settingsPath())
-	if err == nil {
+	existed := err == nil
+	rawVersion := 0
+	if existed {
+		// Read the raw schema version before normalize bumps it so legacy
+		// files (written before v2) get the one-shot self-heal migration.
+		var raw struct {
+			SchemaVersion int `json:"schemaVersion"`
+		}
+		if json.Unmarshal(data, &raw) == nil {
+			rawVersion = raw.SchemaVersion
+		}
 		_ = json.Unmarshal(data, &s)
+	}
+	migrated := false
+	if existed && rawVersion < liveSettingsSchemaVersion {
+		if !s.AutoLayout && !s.Team && s.OffsetX == 0 && s.OffsetY == 0 {
+			s.AutoLayout = true
+			s.Team = true
+		}
+		s.SchemaVersion = liveSettingsSchemaVersion
+		migrated = true
 	}
 	s = normalizeLiveSettings(s)
 	m.settingsMu.Lock()
 	m.settings = s
 	m.settingsMu.Unlock()
+	if migrated {
+		// Best effort: a read-only data dir must not block startup; the
+		// in-memory settings are already repaired for this run.
+		_ = writeJSONAtomic(m.settingsPath(), s, 0o600)
+	}
 }
 
 func (m *LiveManager) Settings() LiveSettings {
@@ -559,6 +595,16 @@ func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
 		source = m.session.source
 		startedAt = m.session.startedAt
 		lanActive = m.session.lan
+	} else if m.lastSourceKind != "" && (m.preparing || m.state == liveError || m.lastError != "") {
+		// A run in progress and an error produced by a finished session must
+		// identify which mode (live capture vs file replay) owns the analyzer,
+		// not whichever saved SourceKind happens to be persisted.
+		sourceKind = m.lastSourceKind
+		if sourceKind == "file" {
+			source = s.File
+		} else {
+			source = s.Source
+		}
 	}
 	if port > 0 {
 		url = fmt.Sprintf("http://127.0.0.1:%d/", port)
@@ -1210,6 +1256,7 @@ func (m *LiveManager) refreshModels() (bool, int64, int64) {
 // ---------------------------------------------------------------- lifecycle
 
 func (m *LiveManager) Prepare(force bool) error {
+	sourceKind := m.Settings().SourceKind
 	m.mu.Lock()
 	if m.preparing || m.session != nil {
 		m.mu.Unlock()
@@ -1221,6 +1268,7 @@ func (m *LiveManager) Prepare(force bool) error {
 	m.state = livePreparing
 	m.message = "正在准备实时识别"
 	m.lastError = ""
+	m.lastSourceKind = sourceKind
 	m.progress = nil
 	ctx, cancel := context.WithCancel(context.Background())
 	m.prepareCancel = cancel
@@ -1434,8 +1482,11 @@ func effectiveLivePort(s LiveSettings) (int, error) {
 	return 0, livePortBusyError(s.Port)
 }
 
-func (m *LiveManager) startSettings() (LiveSettings, error) {
+func (m *LiveManager) startSettings(kind string) (LiveSettings, error) {
 	s := m.Settings()
+	// The run kind is in-memory only: starting a replay must not overwrite the
+	// persisted SourceKind that Start() and the settings UI rely on.
+	s.SourceKind = kind
 	port, err := effectiveLivePort(s)
 	if err != nil {
 		return s, err
@@ -1445,11 +1496,17 @@ func (m *LiveManager) startSettings() (LiveSettings, error) {
 }
 
 func (m *LiveManager) Start() error {
-	return m.start(false)
+	return m.StartKind(m.Settings().SourceKind)
 }
 
-func (m *LiveManager) start(auto bool) error {
-	s, err := m.startSettings()
+// StartKind starts an explicit source kind ("live" or "file") for this run
+// without mutating the persisted SourceKind in live.json.
+func (m *LiveManager) StartKind(kind string) error {
+	return m.start(kind, false)
+}
+
+func (m *LiveManager) start(kind string, auto bool) error {
+	s, err := m.startSettings(kind)
 	if err != nil {
 		return err
 	}
@@ -1480,6 +1537,7 @@ func (m *LiveManager) start(auto bool) error {
 	m.state = livePreparing
 	m.message = "正在准备实时识别"
 	m.lastError = ""
+	m.lastSourceKind = s.SourceKind
 	m.progress = nil
 	ctx, cancel := context.WithCancel(context.Background())
 	m.prepareCancel = cancel
@@ -1637,6 +1695,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		return errLiveCanceled
 	}
 	m.session = sess
+	m.lastSourceKind = sess.sourceKind
 	m.preparing = false
 	m.state = liveStarting
 	m.message = "正在启动实时识别"
@@ -1752,7 +1811,7 @@ func (m *LiveManager) monitor(sess *liveSession) {
 	} else {
 		m.resetToStopped("进程已结束")
 	}
-	if !stopping && s.AutoRestart && s.SourceKind == "live" && !quitting.Load() {
+	if !stopping && s.AutoRestart && sess.sourceKind == "live" && !quitting.Load() {
 		lifetime := time.Since(sess.startedAt)
 		m.mu.Lock()
 		if lifetime < 30*time.Second {
@@ -1804,10 +1863,12 @@ func (m *LiveManager) scheduleAutoRestart(delay time.Duration) {
 			return
 		}
 		s := m.Settings()
-		if !s.AutoRestart || s.SourceKind != "live" {
+		if !s.AutoRestart {
 			return
 		}
-		if err := m.start(true); err != nil {
+		// Auto-restart only ever belongs to live capture, regardless of the
+		// persisted SourceKind selected in the settings UI.
+		if err := m.start("live", true); err != nil {
 			m.appendLog("err", "自动重启失败: "+err.Error())
 		}
 	})

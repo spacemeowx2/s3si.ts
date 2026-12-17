@@ -224,6 +224,10 @@ type Settings struct {
 // LiveSettings are the GUI-side preferences of the live overlay server.
 // They live in <user data>/live.json, not in settings.json.
 type LiveSettings struct {
+	// SchemaVersion tracks one-shot settings migrations. Legacy files have no
+	// version (0); v2 self-heals the zero-struct corruption that reset
+	// AutoLayout and Team to false.
+	SchemaVersion int    `json:"schemaVersion,omitempty"`
 	SourceKind    string `json:"sourceKind"` // "live" or "file"
 	Source        string `json:"source"`
 	File          string `json:"file"`

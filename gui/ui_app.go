@@ -211,14 +211,7 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 	}
 
 	a.loadUIState()
-	settings := svc.LiveSettings()
-	a.liveSettings.Set(&settings)
-	if settings.SourceKind == "file" {
-		a.liveTab.Set(liveTabReplay)
-	}
-	a.portDraft.Set(intString(settings.Port))
-	a.offsetXDraft.Set(intString(settings.OffsetX))
-	a.offsetYDraft.Set(intString(settings.OffsetY))
+	a.SyncLiveSettings()
 	layout := svc.LiveLayout()
 	a.layout.Set(normalizeLayout(layout))
 	a.overlayHTML, _ = svc.LiveOverlayHTML()
@@ -237,6 +230,17 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 	}
 	a.selectProfileInitial(navProfile)
 	return a
+}
+
+// SyncLiveSettings seeds the live signals synchronously from the manager so
+// the first frame already holds the real live.json values. The async refresh
+// can arrive later; until then a UI save must never write a zero struct.
+func (a *AppUI) SyncLiveSettings() {
+	settings := a.svc.LiveSettings()
+	a.liveSettings.Set(&settings)
+	a.portDraft.Set(intString(settings.Port))
+	a.offsetXDraft.Set(intString(settings.OffsetX))
+	a.offsetYDraft.Set(intString(settings.OffsetY))
 }
 
 func (a *AppUI) attach(win *mygo.Window) {
@@ -376,13 +380,13 @@ func (a *AppUI) applyEvent(kind string, payload any) {
 			if prev == nil || prev.State != status.State {
 				go a.refreshLiveInfo()
 			}
-			if status.State == liveRunning {
+			if status.State == liveRunning && status.Running && status.SourceKind == "file" {
 				a.syncReplayWeb()
 			} else {
-				// Preparing, starting, stopped and errored all show either a
-				// spinner or nothing: an embedded player would keep decoding
-				// behind it, so tear it down and let the running state make
-				// a new one.
+				// Preparing, starting, stopped, errored or live capture all
+				// show either a spinner or nothing: an embedded replay player
+				// would keep decoding behind it, so tear it down and let a
+				// running file replay make a new one.
 				a.destroyReplayWeb()
 			}
 		}
