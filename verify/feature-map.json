@@ -390,6 +390,7 @@
       "invariants": [
         "verify/ passes deno fmt, deno lint, deno check, and deno task verify:self",
         "Every new bug class discovered in review is promoted into verify/",
+        "When all replay traces match, the review page keeps one real event timeline inspectable without marking it as changed.",
         "Support recovery claims require the same tested Windows build, both feedback sources revisited, and separate player confirmation for recovery."
       ],
       "verifiers": [

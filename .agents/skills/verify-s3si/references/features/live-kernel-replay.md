@@ -39,7 +39,8 @@ the golden-observation replay gate.
 - workbench: `deno task evidence:live-next` writes
   `artifacts/live-next-evidence.json` with graph diff, trace replay diff vs a
   real baseline worktree, fuzz report, invariants, freshness and mounted
-  `ab-eval` metrics.
+  `ab-eval` metrics. When every trace matches, the review page keeps one
+  matching timeline with real events open for inspection.
 
 ## How to get to it (user POV)
 
