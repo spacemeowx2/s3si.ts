@@ -24,11 +24,14 @@ the golden-observation replay gate.
   `.jsonl[.gz]` streams (`--input` repeatable), `--baseline-ref`/`--baseline`,
   `--out`, `--samples`, `--strict-freshness`, `--json`; reports events added/
   removed/moved, state-track divergence and real ms/frame.
-- golden-observations: PR #192 adds `replay:golden`, which replays every
-  `*.jsonl` under `S3SI_GOLDEN_OBS_DIR` (default
-  `/Volumes/SSD/s3si-golden-observations`) with `--strict-freshness`. On a
-  checkout where that task is not yet merged, `verify:fast` runs the same
-  `replay:kernel --strict-freshness` over the same directory.
+- golden-observations: `replay:golden` runs
+  `video-analyzer/live_next/replay_golden.ts`, which probes
+  `S3SI_GOLDEN_OBS_DIR` (default `/Volumes/SSD/s3si-golden-observations`) for
+  `*.jsonl` streams in TypeScript and replays them with `--strict-freshness`.
+  When the directory is missing or has no streams it prints a `DEGRADED` notice
+  and hint, then falls back to checked-in kernel fixtures with exit 0.
+  `verify:fast` probes the same directory and falls back to fixtures directly
+  when no streams exist.
 - state-graph: `kernel/graph.ts` `KERNEL_STATE_GRAPH` generated from machine
   constants (thresholds/hysteresis/cooldowns); graph diff is included in the
   workbench evidence.
@@ -55,11 +58,9 @@ then replay with `deno task replay:kernel --input <out.jsonl.gz>`.
 # checked-in fixtures (no video/models needed)
 deno task replay:kernel -- --strict-freshness
 
-# golden observations (the same invocation replay:golden wraps once present)
-obs_dir="${S3SI_GOLDEN_OBS_DIR:-/Volumes/SSD/s3si-golden-observations}"
-args=()
-for f in "$obs_dir"/*.jsonl; do [ -e "$f" ] && args+=(--input "$f"); done
-deno task replay:kernel -- "${args[@]}" --strict-freshness
+# golden observations (TS driver probes S3SI_GOLDEN_OBS_DIR / default path;
+# missing dir or no *.jsonl -> DEGRADED notice + checked-in fixture fallback)
+deno task replay:golden
 
 # structured diff against the closest baseline ref
 deno task replay:kernel -- --input video-analyzer/live_next/fixtures/assist_trace.json --baseline-ref auto --json
@@ -88,9 +89,10 @@ deno task evidence:live-next --no-baseline --out artifacts/live-next-evidence.js
   as stale and fix the root cause.
 - `deno task replay:kernel` takes task args after `--` (Deno task separator);
   without it option parsing may drop arguments or hit Deno task flags.
-- Missing observation directory / no `*.jsonl` files: fall back to checked-in
-  fixtures and state the golden path is unavailable on this machine. Don't
-  create an empty pass from zero streams.
+- Missing observation directory / no `*.jsonl` files: `replay:golden` prints a
+  `DEGRADED` notice with a hint and falls back to checked-in fixtures; state the
+  golden path is unavailable on this machine. Don't create an empty pass from
+  zero streams.
 - `unpinned` includes hand-written fixtures and streams with no active model on
   this machine; that is distinct from `stale`.
 - Reading observations uses normal Deno permissions;
