@@ -25,7 +25,11 @@ doctor/fast entries.
   captures FeatureMap-driven native screenshots and overlay/companion pages,
   comparing same-runner origin/main baseline (no committed OS baselines);
   `verify:preview` checks the generated PR review page in Chromium;
-  `verify:perf` measures live_next throughput/RSS/bundle bytes.
+  `verify:perf` prepares both bundles before timing and measures live_next
+  throughput/RSS/bundle bytes as median of 6 alternating paired rounds (each a
+  median of 5 timed passes after 3 warm-ups over 30,000 frames; thresholds stay
+  duration 15% / RSS 20% / bundle 2%). `verify/perf.test.ts` pins preparation
+  before sampling, symmetric-order pass, and >15% regression rejection.
 - evidence: `deno task evidence --pr <N>` writes `artifacts/pr-evidence.json`
   with changed file classes, FeatureMap nodes, checks, perf, visual diffs and
   risk tier; `preview:r2` publishes throwaway interactive review page to R2 with
@@ -78,7 +82,7 @@ deno task verify:ui
 
 # targeted self tests for verify/
 deno task verify:self
-deno test verify/feature-skill.test.ts verify/doctor.test.ts
+deno test verify/feature-skill.test.ts verify/doctor.test.ts verify/fast.test.ts verify/perf.test.ts
 
 # PR acceptance (isolated worktree) and cleanup
 deno task accept run --pr <N> --keep-worktree

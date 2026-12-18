@@ -63,7 +63,9 @@ rather than long prose rules.
   overlay and LAN companion still compare their real pages. No OS-specific
   baseline files are committed.
 - `deno task verify:perf` — live_next HMM frame throughput, RSS and bundle bytes
-  vs `origin/main` (`artifacts/perf.json`).
+  vs `origin/main` (`artifacts/perf.json`), prepared before timing and compared
+  as alternating paired rounds (median of 6 rounds x median of 5 timed passes
+  over 30,000 frames; 15% duration / 20% RSS / 2% bundle thresholds).
 - `deno task evidence --pr <N>` — writes `artifacts/pr-evidence.json`: changed
   file classes, FeatureMap nodes, checks, perf, visual diffs, risk tier.
 - `deno task preview:r2` — builds the single-PR interactive review page

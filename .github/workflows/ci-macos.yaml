@@ -49,8 +49,8 @@ jobs:
       - name: Verify Feature Map tree
         run: deno task verify:features
         if: ${{ matrix.deno == '2.x' }}
-      - name: Test Feature Map tree and doctor helpers
-        run: deno test --allow-read --allow-write verify/feature-skill.test.ts verify/doctor.test.ts verify/fast.test.ts
+      - name: Test verification skill helpers
+        run: deno test --allow-read --allow-write verify/feature-skill.test.ts verify/doctor.test.ts verify/fast.test.ts verify/perf.test.ts
         if: ${{ matrix.deno == '2.x' }}
       - name: Run video-analyzer live_next tests
         working-directory: video-analyzer
