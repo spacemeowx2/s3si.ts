@@ -19,8 +19,12 @@ two-stage L1/L2 activation gate feeding the server and file runner.
   enrichment, double-kill stack decoding; `names.ts`/`text.ts` spelling
   clustering and optional vision LLM cleanup (`llm-name.ts`, disabled with
   `--no-llm` or unavailable gateway).
-- roster-and-specials: `team.ts` 8-slot top-HUD/X-map icon ledger (team K/D,
-  alive, map-counted deaths, re-death floor); `special_hud.ts` fixed-HUD
+- roster-and-specials: `team.ts` 8-slot roster ledger (team K/D, alive, re-death
+  floor): self/ally slots fold top-HUD icon evidence plus X-map badge evidence,
+  while enemy slots 4..7 are advanced only by the top HUD; X-map enemy loadout
+  rows are read for `deadEnemy`/logs but never write enemy slots (the assist
+  gate requires a pure top-HUD enemy alive->dead transition, so sliding X-map
+  rows cannot fabricate phantom kills or deaths). `special_hud.ts` fixed-HUD
   special-ready/cast/death-with-special/wipeout events; `special_hud_check.ts`
   pixel/cost forensics.
 - objective: `objective_score.ts` ranked remaining counters/penalties/lead,
@@ -97,6 +101,10 @@ deno run -A video-analyzer/live_next/run_file.ts \
   even without detections — `LIVE-ASSIST-TICK` guardrail names the fix.
 - One `PlayfieldTimeSec` clock feeds tracker/gate/consumers; mixing wall time or
   `frame.t` is a type/lint failure. Don't "fix" it by casting.
+- X-map enemy rows are diagnostics/logs only; they never move enemy slots 4..7.
+  A test expecting an X-map row to open/close an enemy death is asserting the
+  pre-#201 bug (`roster.test.ts` pins both the X-map read and the returning
+  top-HUD alive->dead transition).
 - Overlay/hydrate behavior depends on event schema; changing event fields
   requires updating server hydrate, overlay/companion renderers and their tests
   together.
