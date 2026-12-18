@@ -45,6 +45,15 @@ rather than long prose rules.
   ```
 - PR acceptance skill for review/QA agents:
   `.agents/skills/pr-acceptance/SKILL.md`
+- Project verification skill + behavior-level Feature Map tree:
+  `.agents/skills/verify-s3si/SKILL.md`
+  (`launch / doctor / drive / prove /
+  clean up`). Run `deno task doctor`
+  before driving a build, `deno task verify:features` for tree drift, and
+  `deno task verify:fast` for the fast pre-PR gate (tree check + live lint +
+  Deno/analyzer tests + `go test ./...` + strict golden-observation kernel
+  replay). Maintain the Feature Map leaf in the same PR as a user-visible
+  behavior change.
 
 ## PR Evidence & Tiered Merge
 
@@ -54,7 +63,9 @@ rather than long prose rules.
   overlay and LAN companion still compare their real pages. No OS-specific
   baseline files are committed.
 - `deno task verify:perf` — live_next HMM frame throughput, RSS and bundle bytes
-  vs `origin/main` (`artifacts/perf.json`).
+  vs `origin/main` (`artifacts/perf.json`), prepared before timing and compared
+  as alternating paired rounds (median of 6 rounds x median of 5 timed passes
+  over 30,000 frames; 15% duration / 20% RSS / 2% bundle thresholds).
 - `deno task evidence --pr <N>` — writes `artifacts/pr-evidence.json`: changed
   file classes, FeatureMap nodes, checks, perf, visual diffs, risk tier.
 - `deno task preview:r2` — builds the single-PR interactive review page

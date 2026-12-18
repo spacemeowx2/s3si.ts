@@ -1,0 +1,71 @@
+# GUI overlay layout editor
+
+Native **Overlay Layout** tab in the Live page: edit the real OBS overlay's
+modules in a local WebView preview and persist `overlay-layout.json`.
+
+## Sub-features
+
+- preview-surface: embeds `overlay.html` in a local `srcDoc`/WebView preview
+  with `window.__S3SI_LAYOUT_EDIT__ = true`; the preview never dials `/ws` and
+  works while the live server is stopped.
+- modules: K/D, team, victims, timeline chart, multi-kill — per-module
+  offset/scale/visibility plus post-match linger seconds and chart style
+  (`advantage` zero-axis vs `classic` lines).
+- interactions: **Edit layout** toggles edit mode; drag modules to move, wheel
+  to scale, double-click reset a module, visibility toggles, **Compact** preset
+  (keeps modules visible, preserves preferences/chart style/layout behavior),
+  **Reset all**, collapse preview, open in browser (`?edit=1`).
+- persistence: edits bridge through `LiveLayoutBridge` -> Go `SaveLiveLayout`
+  (clamped, atomic write) to `<data dir>/overlay-layout.json`; the server's
+  `/layout.json` is polled by OBS overlay pages so attached sources update
+  without refresh; layout writes are serialized.
+- controls: layout controls stay on the card surface, never inside the 1920x1080
+  preview canvas; chart style switch is a card control.
+- bridge contract: `mygo.BindAs("LiveLayoutBridge", ...)` with
+  `LiveLayoutBridge.Save`, matching `verify/feature-map.json` `gui.live-layout`
+  selectors `.live-layout-*`.
+
+## How to get to it (user POV)
+
+Open Live overlay in the sidebar, switch to **Overlay Layout**. Click **Edit
+layout**, drag/scale modules or toggle them in the preview, change Chart style
+or keep-panel-after-match seconds, then **Done**; **Compact** or **Reset all**
+apply presets. Changes persist and reach an attached OBS Browser Source.
+
+## Driving it with verify-s3si
+
+```bash
+# native layout tests (normalize, clamp, compact/reset, persistence, linger)
+cd gui && go test -run 'TestNativeLayout|TestNormalizeOverlayLayout|TestDefaultOverlayLayoutShowsAllModules|TestCompactLayoutKeepsModulesVisibleAndPreferences|TestReadOverlayLayout|TestSaveLayoutConcurrentSerialized|TestOverlayPostMatchLinger' ./...
+
+# full native gate
+cd gui && go test ./...
+
+# web overlay side can be driven in Chromium via the runtime/visual gates
+deno task verify:runtime --out artifacts/e2e-runtime
+deno task verify:ui
+```
+
+- For the overlay page itself, open `http://127.0.0.1:<port>/?edit=1` (or embed
+  `__S3SI_LAYOUT_EDIT__`) and assert `.live-layout-*` selectors, drag/ wheel
+  updates, `s3si-overlay-layout` messages, and restart round-trip of
+  `overlay-layout.json`.
+- Check persistence through the file after editing (or `/layout.json` if a test
+  server runs) and confirm a reload re-reads the same values.
+- `verify:ui` covers the `.live-layout-chart-style` scenario; use screenshots
+  plus file assertions, not pixels alone.
+
+## Gotchas
+
+- Editing must work with the live server stopped; the preview is local-only and
+  must not require `/ws` or fetched data.
+- Both Go and TypeScript clamp offsets/scale/visibility; changing bounds on one
+  side without updating the other breaks parity/contract tests.
+- Layout writes are atomic and serialized; concurrent saves must not corrupt
+  `overlay-layout.json` (tests cover this).
+- `postMatchLingerSec` and `chartStyle` are behavior preferences preserved by
+  Compact/Reset; Reset all should still keep those two preferences.
+- If a manual check runs the embedded WebView, the edit-mode preview is not the
+  OBS overlay page; verify the OBS path via `/layout.json` polling separately.
+- Don't move controls into the preview canvas; the preview is the user's overlay
+  pixels and must stay unobstructed.
