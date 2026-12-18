@@ -237,6 +237,26 @@ Deno.test("victimFromText extracts English names after Splatted", () => {
   assertEquals(victimFromText("Splatted", null, "en"), null);
 });
 
+Deno.test("victimFromText preserves single-character victim names", () => {
+  // Chinese kill row with and without the optional space/punctuation.
+  assertEquals(victimFromText("击倒了 ん!", null), "ん");
+  assertEquals(victimFromText("击倒了ん!", null), "ん");
+  assertEquals(victimFromText("击倒了 あ！", null), "あ");
+  assertEquals(victimFromText("击倒了X!", null), "X");
+  assertEquals(victimFromText("击倒了 ん!", ["ん", "さとう"]), "ん");
+  // Japanese kill/death rows, including the dropped-particle variant.
+  assertEquals(victimFromText("ん を たおした!", null, "ja"), "ん");
+  assertEquals(victimFromText("んをたおした!", null, "ja"), "ん");
+  assertEquals(victimFromText("ん を おした!", null, "ja"), "ん");
+  assertEquals(victimFromText("ん に やられた!", null, "ja"), "ん");
+  // English kill/death rows.
+  assertEquals(victimFromText("Splatted ん!", null, "en"), "ん");
+  assertEquals(victimFromText("Splatted X!", null, "en"), "X");
+  assertEquals(marker("击倒了 ん!"), "kill");
+  assertEquals(marker("ん を たおした!", "ja"), "kill");
+  assertEquals(marker("Splatted ん!", "en"), "kill");
+});
+
 Deno.test("parseDeath handles Japanese death banners and rejects teammate Ouch! callouts", () => {
   // Real Splatoon 3 Japanese death cards carry `<weapon> で` above `やられた!`.
   const weapon = parseDeath(

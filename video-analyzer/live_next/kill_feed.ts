@@ -135,7 +135,12 @@ function readLabel(
   }
 }
 
-/** Highest confidence, then longest stable spelling, then most readings. */
+/**
+ * Confident answer first; among confident readings prefer the fuller (longer)
+ * spelling, then higher confidence, then most readings.  A clipped OCR read
+ * (`なーン`, 3 glyphs) must not lock out the full name (`うなぎチャハーン`)
+ * when the full reading appears only once on the same physical card.
+ */
 function bestLabel(labels: Map<string, Label>): Label | null {
   let best: Label | null = null;
   for (const entry of labels.values()) {
@@ -149,18 +154,26 @@ function bestLabel(labels: Map<string, Label>): Label | null {
       if (confident) best = entry;
       continue;
     }
+    const longer = [...entry.raw].length - [...best.raw].length;
     if (!confident) {
-      if (entry.confidence > best.confidence) best = entry;
+      if (entry.confidence > best.confidence) {
+        best = entry;
+      } else if (
+        entry.confidence === best.confidence &&
+        (longer > 0 || (longer === 0 && entry.hits > best.hits))
+      ) {
+        best = entry;
+      }
       continue;
     }
-    const longer = [...entry.raw].length - [...best.raw].length;
-    if (longer > 0 && (entry.hits >= 2 || best.hits < 2)) {
+    if (longer > 0) {
       best = entry;
       continue;
     }
+    if (longer < 0) continue;
     if (
-      longer === 0 && (entry.confidence > best.confidence ||
-        (entry.confidence === best.confidence && entry.hits > best.hits))
+      entry.confidence > best.confidence ||
+      (entry.confidence === best.confidence && entry.hits > best.hits)
     ) {
       best = entry;
     }

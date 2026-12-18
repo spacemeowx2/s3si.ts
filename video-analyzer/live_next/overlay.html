@@ -219,6 +219,19 @@
       color: var(--orange);
       letter-spacing: -.02em;
     }
+    .victim-overflow {
+      min-height: 30px;
+      padding: 4px 0;
+      opacity: .72;
+    }
+    .victim-overflow .victim-name {
+      font-size: 14px;
+      font-weight: 800;
+      letter-spacing: .08em;
+    }
+    .victim-overflow .victim-count {
+      font-size: 16px;
+    }
     .victim-empty {
       padding: 10px 0 12px;
       font-size: 18px;
@@ -1287,6 +1300,11 @@
       // same name never split into separate rows.  Until the vision model
       // answers, the row shows the OCR reading; the late name event replaces
       // it for every kill of that identity.
+      //
+      // `victims` is the lossless state; it is NEVER truncated.  A transient
+      // OCR split can push the hidden identities past the display cap, and a
+      // later kill or name merge must still be able to fold them back in.
+      const VICTIM_DISPLAY_ROWS = 4;
 
       function addVictim(candidate) {
         const pending = candidate.clusterId != null
@@ -1302,8 +1320,6 @@
           count: 1,
         });
         mergeVictims();
-        victims.sort((a, b) => b.count - a.count);
-        victims = victims.slice(0, 4);
         renderVictims();
       }
 
@@ -1324,7 +1340,13 @@
           if (existing) {
             existing.count += v.count;
             if (!existing.meaning && v.meaning) existing.meaning = v.meaning;
-            if (!existing.text && v.text) existing.text = v.text;
+            if (
+              v.text &&
+              (!existing.text ||
+                [...v.text].length > [...existing.text].length)
+            ) {
+              existing.text = v.text;
+            }
           } else {
             byKey.set(key, v);
             merged.push(v);
@@ -1344,17 +1366,23 @@
             hit = true;
           }
         }
-        for (const old of ids) {
-          if (old !== id) pendingNames.delete(old);
-        }
+        for (const old of ids) pendingNames.delete(old);
         if (!hit) {
           pendingNames.set(id, { name, meaning: meaning || null });
           return;
         }
         mergeVictims();
-        victims.sort((a, b) => b.count - a.count);
-        victims = victims.slice(0, 4);
         renderVictims();
+      }
+
+      function victimRowHtml(v) {
+        const meaning = v.meaning
+          ? `<em class="victim-meaning">（${escapeHtml(v.meaning)}）</em>`
+          : "";
+        const name = v.text
+          ? `<span class="victim-name">${escapeHtml(v.text)}${meaning}</span>`
+          : `<span class="victim-name">ENEMY${meaning}</span>`;
+        return `<div class="victim-row">${name}<span class="victim-count">x${v.count}</span></div>`;
       }
 
       function renderVictims() {
@@ -1363,15 +1391,16 @@
             '<div class="victim-empty">WAITING FOR SPLATS</div>';
           return;
         }
-        victimList.innerHTML = victims.map((v) => {
-          const meaning = v.meaning
-            ? `<em class="victim-meaning">（${escapeHtml(v.meaning)}）</em>`
-            : "";
-          const name = v.text
-            ? `<span class="victim-name">${escapeHtml(v.text)}${meaning}</span>`
-            : `<span class="victim-name">ENEMY${meaning}</span>`;
-          return `<div class="victim-row">${name}<span class="victim-count">x${v.count}</span></div>`;
-        }).join("");
+        const sorted = [...victims].sort((a, b) => b.count - a.count);
+        const shown = sorted.slice(0, VICTIM_DISPLAY_ROWS);
+        const hidden = sorted.slice(VICTIM_DISPLAY_ROWS);
+        let html = shown.map(victimRowHtml).join("");
+        if (hidden.length) {
+          const hiddenCount = hidden.reduce((sum, v) => sum + v.count, 0);
+          html +=
+            `<div class="victim-row victim-overflow"><span class="victim-name">+${hidden.length} MORE</span><span class="victim-count">x${hiddenCount}</span></div>`;
+        }
+        victimList.innerHTML = html;
       }
 
       function addKillVictim(ev) {
@@ -2161,8 +2190,6 @@
               count: Number(v.count) || 0,
             }));
             mergeVictims();
-            victims.sort((a, b) => b.count - a.count);
-            victims = victims.slice(0, 4);
             const points = Array.isArray(msg.chartPoints) ? msg.chartPoints : [];
             chartPoints = points.map((p) => ({
               t: Number(p.t) || 0,

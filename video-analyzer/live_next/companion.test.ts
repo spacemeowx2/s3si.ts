@@ -1270,3 +1270,119 @@ Deno.test("overlay.html: ?preview=1 shows an idle waiting hint and OBS stays unt
     `english hint: ${enWait.textContent}`,
   );
 });
+
+Deno.test("overlay.html: ENEMIES keeps hidden victim counts across a late name merge", async () => {
+  const h = await bootPageHarness("./overlay.html", {
+    width: 1000,
+    height: 520,
+  });
+  h.send({
+    type: "state",
+    live: true,
+    active: true,
+    battle_id: 7,
+    battle_t: 30,
+    kills: 0,
+    deaths: 0,
+    alive_self: 4,
+    alive_enemy: 4,
+    team_kills: 0,
+    team_deaths: 0,
+  });
+  const kill = (id: number, victim: string, kills: number) => {
+    h.send({
+      type: "event",
+      event: "kill",
+      t: 30 + kills,
+      battle_id: 7,
+      battle_t: 30 + kills,
+      kills,
+      deaths: 0,
+      alive_self: 4,
+      alive_enemy: 4,
+      team_kills: kills,
+      team_deaths: 0,
+      victim,
+      victim_id: id,
+    });
+  };
+  // Real 4-enemy roster plus a transient fifth OCR-split row.
+  kill(1, "ん", 1);
+  kill(2, "さとう", 2);
+  kill(3, "Kouta", 3);
+  kill(4, "うなぎチャハーン", 4);
+  kill(5, "なーン", 5);
+
+  const list = h.getEl("victim-list");
+  assert(list.innerHTML.includes("+1 MORE"), list.innerHTML);
+  assert(list.innerHTML.includes("x1"), list.innerHTML);
+  // The top four rows are shown; the fifth stays in memory, not discarded.
+  assertEquals((list.innerHTML.match(/class="victim-row"/g) ?? []).length, 4);
+
+  // A late canonical name folds the hidden OCR-split row back into its owner;
+  // its kill is recovered instead of lost to an earlier truncation.
+  h.send({
+    type: "name",
+    id: 4,
+    victim: "うなぎチャハーン",
+    meaning: "鳗鱼茶饭",
+    merged: [5],
+  });
+  assert(!list.innerHTML.includes("+1 MORE"), list.innerHTML);
+  assert(list.innerHTML.includes("うなぎチャハーン"), list.innerHTML);
+  assert(list.innerHTML.includes("x2"), list.innerHTML);
+  assertEquals((list.innerHTML.match(/class="victim-row"/g) ?? []).length, 4);
+});
+
+Deno.test("overlay.html: hydrate keeps overflow rows and same-id fuller names win", async () => {
+  const h = await bootPageHarness("./overlay.html", {
+    width: 1000,
+    height: 520,
+  });
+  h.send({
+    type: "hydrate",
+    battle_id: 9,
+    victims: [
+      { id: 1, victim: "ん", count: 3 },
+      { id: 2, victim: "さとう", count: 1 },
+      { id: 3, victim: "Kouta", count: 1 },
+      { id: 4, victim: "なーン", count: 1 },
+      { id: 5, victim: "あ", count: 1 },
+    ],
+    chartPoints: [],
+    events: [],
+    objectivePoints: [],
+  });
+  const list = h.getEl("victim-list");
+  assert(list.innerHTML.includes("+1 MORE"), list.innerHTML);
+  h.send({
+    type: "name",
+    id: 4,
+    victim: "うなぎチャハーン",
+    meaning: null,
+    merged: [5],
+  });
+  assert(list.innerHTML.includes("うなぎチャハーン"), list.innerHTML);
+  assert(!list.innerHTML.includes("+1 MORE"), list.innerHTML);
+  assert(list.innerHTML.includes("x2"), list.innerHTML);
+
+  // A same-cluster OCR upgrade replaces the clipped display text while
+  // adding the kill to the same row.
+  h.send({
+    type: "event",
+    event: "kill",
+    t: 40,
+    battle_id: 9,
+    battle_t: 40,
+    kills: 1,
+    deaths: 0,
+    alive_self: 4,
+    alive_enemy: 4,
+    team_kills: 1,
+    team_deaths: 0,
+    victim: "うなぎチャハーン",
+    victim_id: 4,
+  });
+  assert(list.innerHTML.includes("うなぎチャハーン"), list.innerHTML);
+  assert(list.innerHTML.includes("x3"), list.innerHTML);
+});

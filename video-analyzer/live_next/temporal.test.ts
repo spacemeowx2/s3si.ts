@@ -1309,3 +1309,37 @@ Deno.test("upper-slot re-acquire is not stolen by a similar lower track after a 
   );
   assertEquals(fusion.kills.length, 2);
 });
+
+Deno.test("a fuller confident label wins over a repeated partial reading", () => {
+  const fusion = new OnlineFusion();
+  openBattle(fusion, 3);
+
+  // The same physical card first reads as the clipped `なーン` twice, then
+  // settles on the full `うなぎチャハーン` for a single frame.
+  fusion.step(feedFrame(0.3, [killCard("なーン", 208, 31)]));
+  fusion.step(feedFrame(0.5, [killCard("なーン", 208, 31)]));
+  assertEquals(fusion.kills.length, 1);
+  assertEquals(fusion.kills[0].victim, "なーン");
+
+  fusion.step(feedFrame(0.7, [killCard("うなぎチャハーン", 208, 31)]));
+  assertEquals(fusion.kills.length, 1);
+  assertEquals(fusion.kills[0].victim, "うなぎチャハーン");
+
+  // A later partial read must not downgrade the full label.
+  fusion.step(feedFrame(0.9, [killCard("なーン", 208, 31)]));
+  assertEquals(fusion.kills[0].victim, "うなぎチャハーン");
+});
+
+Deno.test("single-character victim labels survive the kill feed tracker", () => {
+  for (const name of ["ん", "あ", "X"]) {
+    const fusion = new OnlineFusion();
+    openBattle(fusion, 3);
+    for (let i = 0; i < 4; i++) {
+      fusion.step(
+        feedFrame(0.3 + i * 0.1, [killCard(name, 208, 41)]),
+      );
+    }
+    assertEquals(fusion.kills.length, 1, name);
+    assertEquals(fusion.kills[0].victim, name);
+  }
+});
