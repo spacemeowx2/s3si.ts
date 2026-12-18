@@ -205,32 +205,55 @@ export class CdpPage {
       stderr: "piped",
     });
     const proc = cmd.spawn();
+    let ws: WebSocket | null = null;
+    let page: CdpPage | null = null;
+    try {
+      // Parse "DevTools listening on ws://127.0.0.1:<port>/..." from stderr.
+      const port = await readDevToolsPort(proc.stderr);
+      const pageWsUrl = await resolvePageWsUrl(port);
 
-    // Parse "DevTools listening on ws://127.0.0.1:<port>/..." from stderr.
-    const port = await readDevToolsPort(proc.stderr);
-    const pageWsUrl = await resolvePageWsUrl(port);
+      ws = new WebSocket(pageWsUrl);
+      await new Promise<void>((resolveOpen, rejectOpen) => {
+        const timer = setTimeout(
+          () => rejectOpen(new Error("CDP WebSocket connect timeout")),
+          10_000,
+        );
+        ws!.onopen = () => {
+          clearTimeout(timer);
+          resolveOpen();
+        };
+        ws!.onerror = () => {
+          clearTimeout(timer);
+          rejectOpen(new Error("CDP WebSocket connection failed"));
+        };
+      });
 
-    const ws = new WebSocket(pageWsUrl);
-    await new Promise<void>((resolveOpen, rejectOpen) => {
-      const timer = setTimeout(
-        () => rejectOpen(new Error("CDP WebSocket connect timeout")),
-        10_000,
-      );
-      ws.onopen = () => {
-        clearTimeout(timer);
-        resolveOpen();
-      };
-      ws.onerror = () => {
-        clearTimeout(timer);
-        rejectOpen(new Error("CDP WebSocket connection failed"));
-      };
-    });
-
-    const page = new CdpPage(proc, ws, userDataDir);
-    await page.send("Page.enable");
-    await page.send("Runtime.enable");
-    await page.setViewport(width, height);
-    return page;
+      page = new CdpPage(proc, ws, userDataDir);
+      await page.send("Page.enable");
+      await page.send("Runtime.enable");
+      await page.setViewport(width, height);
+      return page;
+    } catch (err) {
+      if (page) {
+        await page.close().catch(() => undefined);
+      } else {
+        try {
+          ws?.close();
+        } catch {
+          // ignore
+        }
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+        await proc.status.catch(() => undefined);
+        await Deno.remove(userDataDir, { recursive: true }).catch(() =>
+          undefined
+        );
+      }
+      throw err;
+    }
   }
 
   send(
@@ -368,14 +391,29 @@ export class CdpPage {
 
 async function readDevToolsPort(
   stderr: ReadableStream<Uint8Array>,
+  timeoutMs = 12_000,
 ): Promise<number> {
   const reader = stderr.getReader();
   const dec = new TextDecoder();
   let buf = "";
-  const deadline = performance.now() + 12_000;
+  const deadline = performance.now() + timeoutMs;
   try {
     while (performance.now() < deadline) {
-      const { done, value } = await reader.read();
+      const remaining = Math.max(1, Math.ceil(deadline - performance.now()));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      // A silently hung Chromium never closes stderr, so a bare
+      // `await reader.read()` would ignore the deadline forever.
+      const timeout = new Promise<{ timedOut: true }>((resolveTimeout) => {
+        timer = setTimeout(() => resolveTimeout({ timedOut: true }), remaining);
+      });
+      const read = reader.read().then((result) => ({
+        timedOut: false as const,
+        result,
+      }));
+      const outcome = await Promise.race([read, timeout]);
+      if (timer !== undefined) clearTimeout(timer);
+      if (outcome.timedOut) break;
+      const { done, value } = outcome.result;
       if (done) break;
       buf += dec.decode(value, { stream: true });
       const m = buf.match(/DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)\//);
@@ -396,6 +434,11 @@ async function readDevToolsPort(
   } catch {
     // ignore
   }
+  try {
+    await reader.cancel();
+  } catch {
+    // ignore
+  }
   throw new Error(`Chromium did not emit DevTools port. Stderr:\n${buf}`);
 }
 
@@ -403,7 +446,13 @@ async function resolvePageWsUrl(port: number): Promise<string> {
   const deadline = performance.now() + 8_000;
   while (performance.now() < deadline) {
     try {
-      const resp = await fetch(`http://127.0.0.1:${port}/json/list`);
+      const remaining = Math.max(
+        1,
+        Math.min(2_000, deadline - performance.now()),
+      );
+      const resp = await fetch(`http://127.0.0.1:${port}/json/list`, {
+        signal: AbortSignal.timeout(remaining),
+      });
       if (resp.ok) {
         const list = (await resp.json()) as Array<{
           type?: string;
