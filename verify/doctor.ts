@@ -10,6 +10,10 @@
  * profiles.
  */
 import { join, relative, resolve } from "node:path";
+import {
+  goldenObservationsDir,
+  probeGoldenObservations,
+} from "../video-analyzer/live_next/replay_golden.ts";
 import { findChromiumBinary } from "./cdp.ts";
 import { checkFeatureSkillTree, FEATURES_REL } from "./feature-skill.ts";
 import { REPO_ROOT, runCmd } from "./worktree.ts";
@@ -483,14 +487,8 @@ async function goldenItems(root: string): Promise<DoctorItem[]> {
       : `manifest not found (checked env/S3SI_GOLDEN_MEDIA_ROOT, /Volumes/SSD/s3si-golden-media, ~/s3si-golden-media)`,
   });
 
-  const obsDir = Deno.env.get("S3SI_GOLDEN_OBS_DIR") ??
-    "/Volumes/SSD/s3si-golden-observations";
-  let obsCount = 0;
-  if (await exists(obsDir)) {
-    for await (const entry of Deno.readDir(obsDir)) {
-      if (entry.isFile && entry.name.endsWith(".jsonl")) obsCount++;
-    }
-  }
+  const obsDir = goldenObservationsDir();
+  const obsCount = (await probeGoldenObservations(obsDir)).streams.length;
   let tasks: Record<string, string> = {};
   try {
     const denoJson = JSON.parse(

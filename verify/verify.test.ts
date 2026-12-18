@@ -5,6 +5,8 @@ function assert(cond: boolean, msg?: string): void {
   if (!cond) throw new Error(msg ?? "Assertion failed");
 }
 import {
+  auditGuiAtomicDataWriteSource,
+  auditGuiSyncWebViewEvalSource,
   auditModelLoadingSource,
   buildBackendTranslator,
   checkCiCjkFonts,
@@ -138,6 +140,64 @@ Deno.test("model loading guardrail forbids raw ONNX sessions", () => {
   assertEquals(
     auditModelLoadingSource("video-analyzer/live_next/context.ts", bad).length,
     0,
+  );
+});
+
+Deno.test("GUI-NO-SYNC-WEBVIEW-EVAL flags direct Page.Eval and allows async timeout helpers/tests", () => {
+  const direct =
+    `func (a *AppUI) onClick() {\n  _, _ = web.Page().Eval("window.postMessage(1)")\n}\n`;
+  const bad = auditGuiSyncWebViewEvalSource("gui/ui_live.go", direct);
+  assertEquals(bad.length, 1);
+  assertEquals(bad[0].ruleId, "GUI-NO-SYNC-WEBVIEW-EVAL");
+  assertEquals(bad[0].line, 2);
+
+  const noTimeout =
+    `func (a *AppUI) push() {\n  go func() {\n    _, _ = web.Page().EvalContext(context.Background(), code)\n  }()\n}\n`;
+  const noTimeoutFindings = auditGuiSyncWebViewEvalSource(
+    "gui/ui_live.go",
+    noTimeout,
+  );
+  assertEquals(noTimeoutFindings.length, 1);
+  assertEquals(noTimeoutFindings[0].ruleId, "GUI-NO-SYNC-WEBVIEW-EVAL");
+
+  const helper =
+    `func (a *AppUI) pushLayout() {\n  go func() {\n    ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)\n    defer cancel()\n    _, _ = web.Page().EvalContext(ctx, code)\n  }()\n}\n`;
+  assertEquals(auditGuiSyncWebViewEvalSource("gui/ui_live.go", helper), []);
+
+  // Only the helper definition is exempt; *_test.go may use Page.Eval directly.
+  assertEquals(
+    auditGuiSyncWebViewEvalSource("gui/ui_live_test.go", direct),
+    [],
+  );
+  assertEquals(
+    auditGuiSyncWebViewEvalSource(
+      "gui/ui_live.go",
+      `// Page.Eval(code) must not be called synchronously\nfunc (a *AppUI) f() { a.pushLayout() }\n`,
+    ),
+    [],
+  );
+});
+
+Deno.test("GUI-ATOMIC-DATA-WRITE flags direct os.WriteFile and allows the atomic helper/tests", () => {
+  const direct =
+    `func saveProfile(path string, data []byte) error {\n  return os.WriteFile(path, data, 0o600)\n}\n`;
+  const bad = auditGuiAtomicDataWriteSource("gui/profile.go", direct);
+  assertEquals(bad.length, 1);
+  assertEquals(bad[0].ruleId, "GUI-ATOMIC-DATA-WRITE");
+  assertEquals(bad[0].line, 2);
+
+  const good =
+    `func saveProfile(path string, v any) error {\n  return writeJSONAtomic(path, v, 0o600)\n}\n`;
+  assertEquals(auditGuiAtomicDataWriteSource("gui/profile.go", good), []);
+
+  const helper =
+    `var writeInPlaceFn = os.WriteFile\n\nfunc writeFileAtomic(path string, data []byte, mode os.FileMode) error {\n  tmp := path + ".tmp"\n  return os.WriteFile(tmp, data, mode)\n}\n`;
+  assertEquals(auditGuiAtomicDataWriteSource("gui/util.go", helper), []);
+
+  // Test files are allowed to seed fixtures with os.WriteFile.
+  assertEquals(
+    auditGuiAtomicDataWriteSource("gui/profile_test.go", direct),
+    [],
   );
 });
 

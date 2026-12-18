@@ -134,6 +134,12 @@ and an external wire contract (`src/splatnet3.ts`, `src/exporters/**`, …) need
   server is truly required, wrap it in `timeout 600` and clean it up explicitly
   when the transfer finishes.
 
+## Subagent Model Routing
+
+- Coding/implementation subagents default to DeepSeek
+  (`opencode / magpie/auto/deepseek-v4.1-flash`, or `deepseek-v4-pro` for harder
+  work). Do not dispatch implementation work to Google models by default.
+
 ## Release Policy (ship promptly)
 
 - Do not let merged user-facing fixes or features pile up unreleased on `main`:
