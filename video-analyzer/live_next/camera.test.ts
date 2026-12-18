@@ -3,9 +3,19 @@ import {
   bufferedFrameStream,
   cameraArgs,
   cameraFilterGraph,
+  CTX_H,
+  CTX_W,
+  decodeFrame,
+  FRAME_H_NO_HI,
+  FRAME_W,
   latestFrameStream,
   parseCaptureSource,
   readCameraFrames,
+  regionRgb,
+  TOP_H,
+  TOP_HI_H,
+  TOP_HI_W,
+  TOP_W,
 } from "./camera.ts";
 
 Deno.test("parseCaptureSource keeps DirectShow names on Windows", () => {
@@ -177,6 +187,126 @@ Deno.test("cameraFilterGraph keeps the native tiles without team crops", () => {
   // The small top strip stays for the assist gate.
   assertEquals(graph.includes("[to]"), true);
   assertEquals(graph.includes("[mk]scale=640:360"), true);
+});
+
+Deno.test("cameraFilterGraph converts to bgr24 once before split", () => {
+  for (const includeTeam of [true, false]) {
+    for (const includeHi of [true, false]) {
+      const graph = cameraFilterGraph(10, includeTeam, undefined, includeHi);
+      assertEquals(
+        graph.startsWith(
+          "[0:v]fps=10,scale=1920:1080,format=bgr24,split=",
+        ),
+        true,
+      );
+      // The source conversion, the optional native-tile chain conversion and
+      // the final output conversion.  Per-crop/pad conversions must be gone.
+      assertEquals(graph.match(/format=bgr24/g)?.length, includeHi ? 3 : 2);
+      assertEquals(
+        graph.includes(
+          `pad=${FRAME_W}:${TOP_HI_H}:0:0:black,format=bgr24[hi]`,
+        ),
+        includeHi,
+      );
+      if (!includeHi) assertEquals(graph.includes("black,format="), false);
+    }
+  }
+});
+
+Deno.test("regionRgb matches the scalar BGR->RGB swap", () => {
+  const scalarRegionRgb = (
+    data: Uint8Array,
+    row: number,
+    width: number,
+    height: number,
+  ): Uint8Array => {
+    const out = new Uint8Array(width * height * 3);
+    const srcStride = FRAME_W * 3;
+    const dstStride = width * 3;
+    for (let y = 0; y < height; y++) {
+      let s = (row + y) * srcStride;
+      let d = y * dstStride;
+      const end = d + dstStride;
+      for (; d < end; s += 3, d += 3) {
+        out[d] = data[s + 2];
+        out[d + 1] = data[s + 1];
+        out[d + 2] = data[s];
+      }
+    }
+    return out;
+  };
+
+  // Enough rows for the largest row+height case, including non-zero offsets.
+  const raw = new Uint8Array(FRAME_W * 3 * 8);
+  for (let i = 0; i < raw.length; i++) raw[i] = (i * 73 + 19) & 0xff;
+  const shifted = new Uint8Array(raw.length + 1);
+  shifted.set(raw, 1);
+  const unaligned = shifted.subarray(1);
+
+  const cases = [
+    { row: 0, width: 4, height: 1 },
+    // Non-multiple-of-4 widths take the scalar fallback.
+    { row: 1, width: 6, height: 2 },
+    { row: 2, width: 140, height: 3 },
+    { row: 0, width: 640, height: 2 },
+    { row: 5, width: 460, height: 2 },
+  ];
+  for (const view of [raw, unaligned]) {
+    for (const { row, width, height } of cases) {
+      assertEquals(
+        regionRgb(view, row, width, height),
+        scalarRegionRgb(view, row, width, height),
+      );
+    }
+  }
+});
+
+Deno.test("decodeFrame lazily decodes and caches cropped regions", () => {
+  const data = new Uint8Array(FRAME_W * FRAME_H_NO_HI * 3);
+  const frame = decodeFrame(data, true, false);
+
+  // Accessing the marker first freezes its copy; later mutations of the raw
+  // frame must not leak through and repeated reads reuse the same buffer.
+  const marker = frame.marker;
+  assertEquals(frame.marker, marker);
+  data.fill(0x7b);
+  assertEquals(frame.marker, marker);
+  assertEquals(marker[0], 0);
+
+  // The context crop was not touched above, so it is still deferred until
+  // first access and observes the current raw frame (512x288 BGR top-left).
+  const context = frame.context;
+  assertEquals(context.length, CTX_W * CTX_H * 3);
+  assertEquals(context[0], 0x7b);
+  assertEquals(frame.context, context);
+  assertEquals(context[CTX_W * 3], 0x7b);
+
+  // Every remaining crop is cached too: repeated reads return one object.
+  for (
+    const key of [
+      "top",
+      "map",
+      "enemies",
+      "timer",
+      "respawn",
+      "death",
+      "feed",
+      "objective",
+      "rule",
+    ] as const
+  ) {
+    const first = frame[key];
+    assertEquals(frame[key], first);
+  }
+  assertEquals(frame.top.length, TOP_W * TOP_H * 3);
+  assertEquals(frame.topHi.length, 0);
+
+  const withHi = decodeFrame(data, false, true);
+  assertEquals(withHi.top.length, TOP_W * TOP_H * 3);
+  assertEquals(withHi.topHi.length, TOP_HI_W * TOP_HI_H * 3);
+  assertEquals(withHi.map.length, 0);
+  assertEquals(withHi.enemies.length, 0);
+  assertEquals(withHi.context.length, CTX_W * CTX_H * 3);
 });
 
 Deno.test("latestFrameStream drops stale frames and keeps the newest", async () => {

@@ -1,7 +1,7 @@
 /**
  * Run the live OCR/context/temporal pipeline over a recording.
  *
- *   deno run --allow-read --allow-run --allow-ffi video-analyzer/live_next/run_file.ts \
+ *   deno run --allow-read --allow-run --allow-ffi --allow-env video-analyzer/live_next/run_file.ts \
  *     --file "recordings/2026-11-29 07-04-37.mkv" --match m1129
  *
  * Add `--record-observations artifacts/match.jsonl.gz` to write the versioned
@@ -55,6 +55,19 @@ const parseOffset = (raw: string): LayoutOffset => {
 };
 const file = value("--file");
 if (!file) throw new Error("usage: run_file.ts --file <video> [--match m1129]");
+// Offline file mode is a serial frame pipeline, so a hardware-derived ORT
+// intra-op pool (2-4 threads, capped at 4) cuts ONNX wall time without the
+// live path's 10 Hz/jitter constraints.  S3SI_ORT_THREADS still wins when set;
+// without --allow-env we simply keep the model defaults.
+try {
+  if (!Deno.env.get("S3SI_ORT_THREADS")) {
+    const cores = navigator.hardwareConcurrency || 4;
+    const threads = Math.min(4, Math.max(1, Math.floor(cores / 2)));
+    if (threads > 1) Deno.env.set("S3SI_ORT_THREADS", String(threads));
+  }
+} catch {
+  // No env permission: keep the conservative model defaults.
+}
 const match = value("--match");
 const uiLang = parseUiLangOption(value("--ui-lang"));
 const out = value("--out");

@@ -32,22 +32,25 @@ const H = 288;
 const MEAN = [0.485, 0.456, 0.406];
 const STD = [0.229, 0.224, 0.225];
 
-function resizeToRgbChw(
+/** Exported for deterministic preprocessing tests. */
+export function resizeToRgbChw(
   src: Uint8Array,
   srcW: number,
   srcH: number,
+  out: Float32Array,
 ): Float32Array {
-  const out = new Float32Array(3 * H * W);
   const plane = H * W;
   // The camera composite is already 512x288.  At that size the bilinear
   // sampling below is an identity map (fx = fy = 0), so convert and normalize
-  // directly instead of running the four-tap interpolation.
+  // directly instead of running the four-tap interpolation.  Write the three
+  // channel planes with unrolled loads/stores into the reused float buffer to
+  // avoid ~440k per-frame element operations and a 1.8 MB allocation.
   if (srcW === W && srcH === H) {
     for (let p = 0, i = 0; p < plane; p++, i += 3) {
-      for (let c = 0; c < 3; c++) {
-        // ffmpeg input is BGR; the network expects RGB.
-        out[c * plane + p] = (src[i + (2 - c)] / 255 - MEAN[c]) / STD[c];
-      }
+      // ffmpeg input is BGR; the network expects RGB.
+      out[p] = (src[i + 2] / 255 - MEAN[0]) / STD[0];
+      out[plane + p] = (src[i + 1] / 255 - MEAN[1]) / STD[1];
+      out[plane * 2 + p] = (src[i] / 255 - MEAN[2]) / STD[2];
     }
     return out;
   }
@@ -91,6 +94,9 @@ export class ContextClassifier {
   #session: ort.InferenceSession;
   #inputName: string;
   #thresholds: Record<string, number>;
+  /** Reused CHW float buffer + tensor: one inference is in flight at a time. */
+  #input = new Float32Array(3 * H * W);
+  #tensor: ort.Tensor;
 
   private constructor(
     session: ort.InferenceSession,
@@ -100,6 +106,7 @@ export class ContextClassifier {
     this.#session = session;
     this.#inputName = inputName;
     this.#thresholds = thresholds;
+    this.#tensor = new ort.Tensor("float32", this.#input, [1, 3, H, W]);
   }
 
   static async create(
@@ -157,9 +164,10 @@ export class ContextClassifier {
     /** Predicted top-HUD `(dx, dy)` in nominal 1920x1080 pixels. */
     offset?: LayoutOffset;
   }> {
-    const input = resizeToRgbChw(frame, width, height);
-    const tensor = new ort.Tensor("float32", input, [1, 3, H, W]);
-    const output = await this.#session.run({ [this.#inputName]: tensor });
+    resizeToRgbChw(frame, width, height, this.#input);
+    const output = await this.#session.run({
+      [this.#inputName]: this.#tensor,
+    });
     const logits = output[this.#session.outputNames[0]].data as Float32Array;
     // The multi-task model adds a second `offset` head; the older single-task
     // model only exposes `logits`, so the field stays optional.
