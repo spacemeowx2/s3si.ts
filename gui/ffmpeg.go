@@ -90,49 +90,7 @@ func (m *LiveManager) ffmpegAsset() (ffmpegAsset, string, error) {
 // directory, then stores its path in live.json. It shares the live preparing
 // state so the UI can show progress and Stop can cancel it.
 func (m *LiveManager) PrepareFFmpeg(force bool) error {
-	m.mu.Lock()
-	if m.preparing || m.session != nil {
-		m.mu.Unlock()
-		return errors.New("实时识别正在运行或准备中")
-	}
-	m.preparing = true
-	m.prepareGen++
-	gen := m.prepareGen
-	m.state = livePreparing
-	m.message = "正在准备 ffmpeg"
-	m.lastError = ""
-	m.progress = nil
-	ctx, cancel := context.WithCancel(context.Background())
-	m.prepareCancel = cancel
-	m.mu.Unlock()
-	m.broadcast()
-
-	go func() {
-		defer func() {
-			m.mu.Lock()
-			if m.prepareGen == gen {
-				m.prepareCancel = nil
-				m.preparing = false
-			}
-			m.mu.Unlock()
-		}()
-		if err := m.downloadFFmpeg(ctx, force); err != nil {
-			if !m.prepareGenAt(gen) {
-				return
-			}
-			if errors.Is(err, context.Canceled) {
-				m.resetToStopped("已取消")
-				return
-			}
-			m.fail(err)
-			return
-		}
-		if !m.prepareGenAt(gen) {
-			return
-		}
-		m.resetToStopped("ffmpeg 已就绪")
-	}()
-	return nil
+	return m.prepareEnvironment(func(ctx context.Context) error { return m.downloadFFmpeg(ctx, force) })
 }
 
 func (m *LiveManager) downloadFFmpeg(ctx context.Context, force bool) error {
@@ -144,8 +102,7 @@ func (m *LiveManager) downloadFFmpeg(ctx context.Context, force bool) error {
 	if !force {
 		if fi, err := os.Stat(dest); err == nil && !fi.IsDir() {
 			if _, err := ffmpegVersion(dest); err == nil {
-				m.useFFmpeg(dest)
-				return nil
+				return m.useFFmpeg(dest)
 			}
 		}
 	}
@@ -188,7 +145,9 @@ func (m *LiveManager) downloadFFmpeg(ctx context.Context, force bool) error {
 			return err
 		}
 	}
-	m.useFFmpeg(dest)
+	if err := m.useFFmpeg(dest); err != nil {
+		return err
+	}
 	m.appendLog("run", "[ffmpeg] 已就绪: "+dest)
 	return nil
 }
@@ -280,14 +239,13 @@ func (m *LiveManager) setLiveProgress(label string, done, total int64) {
 	m.broadcast()
 }
 
-func (m *LiveManager) useFFmpeg(path string) {
-	s := m.Settings()
-	s.FFmpegPath = path
-	_, _ = m.SaveSettings(s)
+func (m *LiveManager) useFFmpeg(path string) error {
+	_, err := m.updateSettings(func(s *LiveSettings) { s.FFmpegPath = path })
 	m.mu.Lock()
 	m.progress = nil
 	m.mu.Unlock()
 	m.broadcast()
+	return err
 }
 
 func (m *LiveManager) PickFFmpegFile() (string, error) {

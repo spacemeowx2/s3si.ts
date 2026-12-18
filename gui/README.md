@@ -62,7 +62,25 @@ recording replay works everywhere.
   not bundled: the live page can download the pinned `ffmpeg-static` b6.0 GPL
   build into `<user data>/runtime/ffmpeg/` or use an installed binary.
   `onnxruntime-node` is fetched into `video-analyzer/node_modules` on first
-  start.
+  start. The setup button prepares FFmpeg when needed, the models and the
+  server dependency cache together. Updating shared components requires both
+  analyzers to be idle.
+- **Checking a blank source.** The dashboard reports incoming frames, match
+  entry and OBS browser connections separately. **查看输入画面** shows a
+  single frame with the clock region outlined. The preview stays in memory
+  for up to 30 seconds and never enters the support log. Outside a match,
+  **测试 OBS 显示** asks before showing a five-second marker on connected OBS
+  sources. Viewers can see it. Check the source order if the marker is hidden.
+- **Recording replay.** **录像回放 / Recording replay** starts another
+  analyzer on its own temporary loopback port. Each player follows its own
+  playback clock. Starting, pausing or stopping a recording leaves live capture,
+  its layout, LAN companion and battle history alone. The two analyzers share
+  installed files and have separate language, frame rate, team counts,
+  translation preferences and logs.
+- **Name translation.** Each workspace has its own optional image-capable
+  gateway and model. A remote endpoint requires approval in that workspace.
+  Changing the endpoint or model invalidates that approval. The connection
+  test sends a generated image. Failures leave original names visible.
 - **LAN companion.** The live page's **局域网副屏 / LAN companion** card is
   opt-in. It binds the server to `0.0.0.0` and shares only the read-only
   `/companion` page and its WebSocket; layout writes, `/ws`, `/media`,
@@ -124,6 +142,14 @@ frontend build or webview for the main window. Run the view tests with
 open every dialog and fuzz the views in `ui.Tester` without opening a window.
 `npm run generate:game-data` refreshes `game-data.json` from the public
 SplatNet locale files when the game adds stages or weapons.
+
+For an end-to-end check from the repository root, use
+`deno task verify:parallel-journey <media-dir>` with the local golden media
+mirror and pinned models. It runs two real analyzers, a camera adapter, a
+Chromium page simulating the OBS host and two replay players. Use
+`deno task verify:live-journey <media-dir>` to check marker expiry separately.
+These short probes do not exercise a physical camera, an installed desktop
+upgrade or a user's OBS scene.
 
 ## Building installers
 

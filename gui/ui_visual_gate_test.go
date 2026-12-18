@@ -187,13 +187,27 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 		info.FFmpegPath = ""
 		info.FFmpegDownloadable = true
 		info.FFmpegDownloadSize = 18_400_000
+	case "live:entry":
+		settings.Source = "OBS Virtual Camera"
+		c.ui.liveSettings.Set(&settings)
+		st := liveStatus()
+		st.OBSClients = 1
+		st.Health = &LiveHealth{Status: "smooth", EntryState: "waiting_timer", FramesTotal: 135, FPSActual: 10, TargetFPS: 10}
+		c.ui.liveStatus.Set(st)
+		hidden := defaultOverlayLayout()
+		for _, m := range overlayModuleRefs(&hidden) {
+			m.Visible = false
+		}
+		c.ui.layout.Set(hidden)
 	case "live:replay":
-		settings.SourceKind = "file"
+		settings.SourceKind = "live"
+		settings.Source = "OBS Virtual Camera"
+		c.ui.liveStatus.Set(liveStatus())
 		settings.File = "/Users/demo/Videos/battle_2026-01-10.mp4"
 		settings.Loop = true
 		c.ui.liveSettings.Set(&settings)
 		c.ui.liveTab.Set(liveTabReplay)
-		c.ui.liveStatus.Set(&LiveStatus{State: liveStopped, SourceKind: "file"})
+		c.ui.replayStatus.Set(&LiveStatus{State: liveStopped, SourceKind: "file"})
 	case "live:replay-running":
 		settings.SourceKind = "file"
 		settings.File = "/Users/demo/Videos/battle_2026-01-10.mp4"
@@ -203,8 +217,9 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 		status := liveStatus()
 		status.SourceKind = "file"
 		status.Source = settings.File
-		status.ReplayURL = "http://127.0.0.1:8765/player?session=demo"
-		c.ui.liveStatus.Set(status)
+		status.Port = 18766
+		status.ReplayURL = "http://127.0.0.1:18766/player?session=demo"
+		c.ui.replayStatus.Set(status)
 	case "live:language":
 		// The Live guide renders the game-UI language picker from settings.
 		settings.SourceKind = "live"
@@ -250,7 +265,11 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 		info.FFmpegDownloadable = true
 		info.FFmpegDownloadSize = 18_400_000
 	case "live:layout":
-		c.ui.overlayHTML = "<html></html>"
+		overlay, err := os.ReadFile(filepath.Join("..", "video-analyzer", "live_next", "overlay.html"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.ui.overlayHTML = string(overlay)
 		c.ui.layoutEdit.Set(true)
 		c.ui.liveTab.Set(liveTabLayout)
 		layout := defaultOverlayLayout()
@@ -316,7 +335,7 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 	switch scenario.State {
 	case "live:dashboard", "live:setup", "live:replay", "live:replay-running",
 		"live:recent", "live:feedback", "live:language", "live:capture",
-		"live:waiting", "live:lagging", "live:layout", "support:dialog":
+		"live:entry", "live:waiting", "live:lagging", "live:layout", "support:dialog":
 		c.ui.view.Set(viewLive)
 	default:
 		c.ui.view.Set(viewProfiles)

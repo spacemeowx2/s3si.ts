@@ -12,10 +12,18 @@ and layout/health HTTP endpoints.
   banner, and timeline (`#chart-panel` / `#chart`).
 - websocket-state: `/ws` streams state/events; reconnect uses hydrate
   (`objectivePoints` timeline, recent `hydrate.events` including tactical
-  events) so a Browser Source reload keeps history; auto reconnect.
+  events) so a Browser Source reload keeps history. Disconnect clears the HUD,
+  scores, victims and banner before reconnecting.
 - health: `/healthz` is the single pipeline verdict with fields status (`smooth`
   / `waiting` / `lagging` / `dropping`), reason, lag/process/fps/
   queue/capture-drop counters, ui_lang, mode, replay_url and current state.
+  `clients` totals `obs_clients`, `preview_clients` and `replay_clients`. Only
+  the OBS browser source reports `role=obs` via the OBS browser API. A plain
+  browser, the editor and legacy live `/ws` clients count as previews.
+- An authenticated desktop request can briefly show an OBS test marker outside a
+  match after explicit confirmation. Only current OBS sockets receive the
+  marker. It disappears after five seconds, at match entry or on disconnect. It
+  never generates scores, battle events or replays.
 - layout: `/layout.json` GET/POST (loopback) stores modules offsets/scales/
   visibility, `postMatchLingerSec`, `chartStyle`; overlay polls it (~1.5 s) so
   layout edits apply without OBS refresh; `?edit=1` turns the real overlay into
@@ -34,11 +42,10 @@ and layout/health HTTP endpoints.
 
 ## How to get to it (user POV)
 
-Start live capture or a file replay server and add `http://127.0.0.1:8765/` (or
-configured port) as an OBS Browser Source at 1920x1080. The overlay appears
-transparent over the game; in OBS it reconnects after restarts. Use `?edit=1` in
-a browser (or the GUI Overlay Layout card) to arrange modules. Server CLI:
-`deno task live` or
+Start live capture and add `http://127.0.0.1:8765/` (or configured port) as an
+OBS Browser Source at 1920x1080. The overlay appears transparent over the game;
+in OBS it reconnects after restarts. Use `?edit=1` in a browser (or the GUI
+Overlay Layout card) to arrange modules. Server CLI: `deno task live` or
 `deno run -A video-analyzer/live_next/server.ts --source "OBS Virtual Camera"`.
 
 ## Driving it with verify-s3si
@@ -50,20 +57,21 @@ deno task verify:runtime --out artifacts/e2e-runtime
 # fixed-viewport visual scenarios (overlay HUD, objective, classic chart)
 deno task verify:ui
 
-# live backend smoke on a free port with a recording (needs ffmpeg)
+# Standalone recording HUD on a separate port (needs ffmpeg)
 deno run -A video-analyzer/live_next/server.ts \
   --file "/Volumes/SSD/s3si-golden-media/2026-11-29 07-04-37.mkv" \
   --start 60 --duration 20 --port 18765 --no-llm --no-realtime
 curl -s http://127.0.0.1:18765/healthz
-# inspect overlay in Chromium or CDP at http://127.0.0.1:18765/
+# inspect http://127.0.0.1:18765/overlay.html?replay=1 in Chromium or CDP
 ```
 
 - Verify selectors `#hud`, `#kbox b`, `#dbox b`, `#alive-self`, `#alive-enemy`,
   `#victim-list`, `#chart`, `#objective-line`,
   `#chart-panel[data-chart-style='classic']` and no console/page errors.
-- For layout changes, POST `/layout.json` and assert the overlay's module
-  style/visibility and `data-chart-style` update without reload; restart and
-  assert persistence via the layout file.
+- For layout changes, POST `/layout.json` on the live server and assert the
+  overlay's module style/visibility and `data-chart-style` update without
+  reload; restart and assert persistence via the layout file. Replay uses its
+  own default layout and returns 405 on writes.
 - For health changes, drive `server.ts` with synthetic/delayed frames or inspect
   `/healthz` fields; do not rely on a fixed sleep. Evidence = `/healthz` JSON +
   UI pill state.

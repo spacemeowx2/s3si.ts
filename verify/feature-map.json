@@ -38,7 +38,12 @@
         "video-analyzer/",
         "video-analyzer/live_next/companion.ts",
         "video-analyzer/live_next/companion.html",
-        "video-analyzer/live_next/companion.test.ts"
+        "video-analyzer/live_next/companion.test.ts",
+        "verify/live-journey.ts",
+        "verify/live-entry.ts",
+        "verify/fixtures/live-camera.go",
+        "verify/replay-journey.ts",
+        "verify/parallel-journey.ts"
       ],
       "description": "5-model ONNX + OCR + HMM Splatoon 3 live pipeline, on-demand model downloader with SHA-256 verification, ffmpeg frame reader, HTTP/WS server, and transparent 1920x1080 OBS overlay.html. Optional LAN companion: a token-gated, read-only /companion screen for phones and tablets while every write/control endpoint stays loopback-only.",
       "invariants": [
@@ -68,7 +73,9 @@
         "MatchKernel.step(observation) returns { state, events, transitions }; every transition names its machine, edge and reason, so the R2 timeline can explain a behaviour change without a video.",
         "KERNEL_STATE_GRAPH is generated from the state-machine constants (thresholds, hysteresis frames, cooldown windows), so the R2 state-chart diff cannot drift from the code.",
         "deno task replay:kernel replays .jsonl/.jsonl.gz or the checked-in traces at >1,000 frames/s and reports events added/removed/moved plus state-track divergence against a baseline worktree.",
-        "kernel/fuzz.test.ts drives 1,000+ seeded adversarial streams (frame drops, 2 s blackouts, duplicate/backwards timestamps, one-frame noise, scene cuts, resolution scaling) and shrinks any failure to a minimal frame sequence."
+        "kernel/fuzz.test.ts drives 1,000+ seeded adversarial streams (frame drops, 2 s blackouts, duplicate/backwards timestamps, one-frame noise, scene cuts, resolution scaling) and shrinks any failure to a minimal frame sequence.",
+        "A real HUD with a readable clock inside a centered inset can open a match after a result screen. Results alone remain suppressed.",
+        "A replay HUD needs a replay connection and draws against its own playhead. Pausing one player cannot pause the other player or live capture."
       ],
       "uiSelectors": {
         "hud": "#hud",
@@ -134,7 +141,8 @@
         "gui/ui_icons.go",
         "gui/ui_native_test.go",
         "gui/ui_profiles.go",
-        "gui/ui_theme.go"
+        "gui/ui_theme.go",
+        "gui/profile_recovery_test.go"
       ],
       "description": "Native Go desktop shell for multiple Nintendo profiles: a player-facing status console, one primary upload action, an overflow menu, a 3-step quick setup, settings that stay editable during a run, diagnostics, battle history and trilingual i18n.",
       "invariants": [
@@ -142,9 +150,11 @@
         "The profile home leads with a status console and one primary upload action; raw logs live in the diagnostics dialog",
         "The profile header exposes SplatNet, folder, diagnostics and delete from one overflow menu",
         "ui.Tester renders profiles, battles and live, switches tabs, opens every dialog, follows a status update and fuzzes the views without a window",
-        "Unconfigured profiles surface the 3-step quick setup card until Nintendo login and the stat.ink key are complete; dismissing it persists in ui-state.json",
+        "Upload actions share credential and exporter checks across the header, quick setup, shortcuts and scheduler. External token files skip browser login and local export needs no stat.ink key.",
         "Profile settings inputs and Save stay enabled while an upload runs; saving toasts that changes apply next run",
-        "The shell restores the last workspace, tab and profile from ui-state.json"
+        "The shell restores the last workspace, tab and profile from ui-state.json",
+        "Login success follows SplatNet verification. A tray resume only re-enables profiles paused by the tray, even across a restart.",
+        "Write failures remain visible, read-only profiles stay listed and a failed move to trash preserves the profile."
       ],
       "verifiers": [
         "static:gui-go-vet",
@@ -235,7 +245,8 @@
         "The bundle carries app/runtime versions, capture settings and log tails only; credentials (iksm_session, gtoken, bearer tokens, the LAN companion token) and the home directory are redacted before upload",
         "The client drops the oldest log lines until the body fits in 900 KB, and the receiver rejects any body over 1 MB",
         "The dialog shows the report id and copies it, so a user can quote it in a comment or issue",
-        "The receiver stores the bundle at logs/YYYY-MM-DD/<report_id>.json and a retry stays a duplicate instead of rewriting it"
+        "The receiver stores the bundle at logs/YYYY-MM-DD/<report_id>.json and a retry stays a duplicate instead of rewriting it",
+        "The log tail distinguishes live and replay, identifies running vs saved settings, and omits input images, recording paths, translator endpoints and names."
       ],
       "verifiers": [
         "static:gui-go-test-race",
@@ -269,27 +280,39 @@
         "gui/ui_battles.go",
         "gui/ui_live.go",
         "gui/qr.go",
-        "gui/qr_test.go"
+        "gui/qr_test.go",
+        "gui/ui_live_input.go",
+        "gui/ui_translation.go",
+        "gui/live_translation.go",
+        "gui/live_recovery_test.go",
+        "gui/live_parallel_test.go",
+        "gui/live_isolation_test.go",
+        "gui/live_translation_test.go"
       ],
-      "description": "Native Go Live Overlay workspace with a beginner 3-step guide, platform capture sources (DirectShow, V4L2, AVFoundation), macOS camera permission preflight, plain-language stats, embedded /player replay, layout preview and collapsible diagnostics.",
+      "description": "Separate native sidebar workspaces for live capture and recording review. Both analyzers can run concurrently with independent controls, settings, logs and web clients.",
       "invariants": [
         "gui/resources/live/ ships only lightweight runtime scripts/JSON (<= 512 KB) and NEVER contains ONNX models, node_modules, deno.lock, tests, or ffmpeg",
         "Linux live capture lists /dev/video* through V4L2 and an X11 display through x11grab; macOS lists AVFoundation devices; Windows keeps DirectShow names",
         "macOS live capture checks the Camera grant (the only privacy permission it needs) before Start, opens System Settings → Privacy & Security → Camera when denied, and filters ffmpeg's screen-capture pseudo-device so no Screen Recording grant is requested",
-        "LiveManager state machine enforces mutual exclusion, clean Stop() from every state, startup health grace, 3-failure reconnect threshold, and 5-short-crash fuse",
+        "Each analyzer owns one child, poller, cancellation scope and log. Stop, failure and restart of one leave its sibling running. Each has startup health grace and a three-failure reconnect threshold. Only live capture can auto-restart.",
         "All Live UI states (stopped, preparing, starting, running, reconnecting, error) render cleanly in zh-CN, en, and ja with zero leaked placeholders or console errors",
-        "Property-based UI fuzzing across view switches, config edits, viewport resizes, and state storms maintains all DOM and layout invariants",
+        "Native view tests cover navigation, configuration, multiple viewports and rapid status changes.",
         "Live page renders exactly 4 plain-language primary stat cards plus a compact health strip; technical metrics and logs stay collapsed until opened",
         "File replay mode embeds the /player view in a 16:9 frame, presents an actionable pick/start card before running, and never shows the detached OBS Browser Source URL card",
         "MKV recordings are remuxed to fragmented MP4 by the bundled ffmpeg (with an H.264 transcode fallback) before the /player video element plays them",
         "OBS running with zero browser-source clients is labelled as an unattached overlay and shows how to refresh the OBS Browser source",
-        "The missing-ffmpeg banner with one-click download and pick actions sits directly below the hero",
+        "Setup prepares ffmpeg, models and runtime dependencies, reports progress and errors on either page and refreshes sources on completion.",
         "Live mode shows a 3-step guide (environment, capture source, OBS address) with a combined environment status pill",
         "The live layout card opens the dedicated offline layout editor feature (gui.live-layout) from the Live workspace",
         "The LAN companion card renders a locally generated QR (no external API), lists active private IPv4 addresses, copies the tokenized URL, and explains same-Wi-Fi and Windows Private-network firewall steps in zh-CN/en/ja",
         "Virtual adapters, loopback, link-local and 100.64/10 addresses are filtered from the companion IP picker, with 192.168/16 preferred over 10/8 and 172.16/12",
         "macOS checks the Camera privacy grant before Start, shows a denied/permission note and opens System Settings → Privacy & Security → Camera",
-        "Capture sources show human-readable labels but persist canonical names such as v4l2:/dev/video0 or avfoundation:1"
+        "Capture sources show human-readable labels but persist canonical names such as v4l2:/dev/video0 or avfoundation:1",
+        "Windows camera readiness requires an enumerated DirectShow video name. Both older section lists and newer per-device labels work.",
+        "Receiving frames, detecting a match and an OBS source being connected are independent states. A user-requested preview shows one fresh frame locally and never enters the support bundle.",
+        "Outside a match, a confirmed five-second display test targets only connected OBS browser sources. It produces no score or history and disappears when a match starts.",
+        "Replay uses a different loopback port and its own language, rate, team stats and translation approval. It never publishes to live OBS, writes the live layout or creates battle history.",
+        "Remote translation requires consent for this mode, gateway and model. Test sends only a generated image. Translation failure keeps original names visible."
       ],
       "states": [
         "stopped",
@@ -317,9 +340,9 @@
       "userFacingName": "Overlay Layout Card",
       "area": "gui",
       "ownerPaths": [
-        "gui/src/live/LiveLayoutCard.tsx",
-        "gui/src/framework/hooks.ts",
-        "gui/src/mygo.ts",
+        "gui/ui_live.go",
+        "gui/ui_live_input.go",
+        "gui/ui_native_test.go",
         "gui/live.go",
         "gui/types.go",
         "gui/service.go",
@@ -333,25 +356,24 @@
         "Editing works with the live server stopped: overlay.html runs in a local srcDoc preview and the GUI persists through Go",
         "Layout controls live on the card surface, never inside the 1920x1080 preview canvas",
         "Module offsets, scale and visibility are clamped in both Go and TypeScript and saved atomically",
-        "An attached OBS browser source picks up GUI writes through GET /layout.json without a refresh"
+        "An attached OBS browser source picks up GUI writes through GET /layout.json without a refresh",
+        "When every module is hidden the dashboard and editor offer reversible visibility recovery without changing positions, scales, chart style or linger time."
       ],
       "uiSelectors": {
-        "layoutCard": ".live-layout-card",
-        "layoutControls": ".live-layout-controls",
-        "layoutToggle": ".live-layout-toggle input",
-        "layoutStage": ".live-layout-stage",
-        "layoutFrame": ".live-layout-frame",
-        "layoutCompact": ".live-layout-compact",
-        "layoutReset": ".live-layout-reset"
+        "layoutPreview": "#hud",
+        "score": "#score",
+        "chart": "#chart-panel",
+        "team": "#team-status",
+        "victims": "#victim-list",
+        "multi": "#multi-wrap"
       },
       "verifiers": [
         "static:deno-test-analyzer",
-        "guardrail:CONTRACT-MYGO-RPC",
         "guardrail:I18N-PARITY",
         "guardrail:I18N-BACKEND-COVERAGE",
-        "guardrail:ANTI-SLOP-REACT-EFFECT",
-        "runtime:gui-live-layout-cdp",
-        "runtime:overlay-cdp"
+        "runtime:overlay-cdp",
+        "runtime:gui-native-views",
+        "static:gui-go-test-race"
       ]
     },
     {
@@ -367,7 +389,8 @@
       "description": "Deterministic static guardrails, formal LiveManager state-machine checker, CDP runtime E2E, property-based UI fuzzer, and visual artifact generator.",
       "invariants": [
         "verify/ passes deno fmt, deno lint, deno check, and deno task verify:self",
-        "Every new bug class discovered in review is promoted into verify/"
+        "Every new bug class discovered in review is promoted into verify/",
+        "Support recovery claims require the same tested Windows build, both feedback sources revisited, and separate player confirmation for recovery."
       ],
       "verifiers": [
         "static:deno-fmt",
@@ -399,7 +422,8 @@
         "Telemetry is off when the Settings toggle is off, but explicit feedback submission still works",
         "Recent matches persist locally across launches and re-run alignment after a delayed SplatNet export",
         "Recording pairing prefers the file with the largest overlap and records start/end offsets plus the live event stream in match-bundles/<sample_id>.json",
-        "All new Live-tab and Settings copy exists in zh-CN, en, and ja with identical placeholders"
+        "All new Live-tab and Settings copy exists in zh-CN, en, and ja with identical placeholders",
+        "Live configuration saves cannot change consent or the recording directory. File playback never triggers recording pairing, telemetry or a new match."
       ],
       "uiSelectors": {
         "liveRecentCard": ".live-recent-card",
@@ -605,6 +629,32 @@
         "waitFor": ".live-health-pill.tone-warn"
       },
       {
+        "id": "gui.live-replay",
+        "title": "Replay · Independent playback",
+        "featureId": "gui.live-workspace",
+        "kind": "native",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "live:replay",
+        "caption": "The live analyzer stays active while a recording is selected. Starting replay does not require stopping capture.",
+        "baseline": "optional"
+      },
+      {
+        "id": "gui.live-entry",
+        "title": "Live · Waiting for timer",
+        "featureId": "gui.live-workspace",
+        "kind": "native",
+        "viewport": {
+          "width": 1280,
+          "height": 860
+        },
+        "state": "live:entry",
+        "caption": "Frames arrive but the clock is unreadable. Test the connected OBS source without playing and restore hidden modules without losing positions.",
+        "baseline": "optional"
+      },
+      {
         "id": "gui.live-waiting",
         "title": "Live · Waiting for first frame",
         "featureId": "gui.live-workspace",
@@ -640,8 +690,7 @@
           "height": 860
         },
         "state": "live:layout",
-        "caption": "Overlay layout card with the left-chart style switch (zero-axis advantage vs classic K/D lines) and the GUI-local overlay preview",
-        "waitFor": ".live-layout-chart-style"
+        "caption": "Overlay layout card with the left-chart style switch (zero-axis advantage vs classic K/D lines) and the GUI-local overlay preview"
       },
       {
         "id": "gui.settings-match-data",

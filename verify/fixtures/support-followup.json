@@ -1,0 +1,22 @@
+{
+  "id": "fictional-windows-example",
+  "owner": "example-maintainer",
+  "commentsCheckedAt": "2025-01-05T12:00:00Z",
+  "feedbackCheckedAt": "2025-01-05T12:10:00Z",
+  "lastFailure": { "version": "1.2.3", "at": "2025-01-01T12:00:00Z" },
+  "changedAt": "2025-01-02T12:00:00Z",
+  "verification": {
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "version": "1.2.4",
+    "at": "2025-01-03T12:00:00Z",
+    "checks": {
+      "windowsCleanInstall": "pass",
+      "windowsUpgrade": "skipped",
+      "obsBattleVisible": "untested",
+      "concurrentReplayIsolated": "untested",
+      "nextBattleRecorded": "untested",
+      "translationAndFallback": "pass"
+    }
+  },
+  "playerConfirmation": null
+}

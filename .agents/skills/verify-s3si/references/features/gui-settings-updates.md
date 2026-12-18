@@ -25,9 +25,9 @@ update check, runtime/data-dir repair.
 - shortcuts-dialog: lists ⌘/Ctrl+N new profile, ⌘/Ctrl+L live, ⌘/Ctrl+1/2/3
   tabs, ⌘/Ctrl+Enter upload, ↑/↓ profile list, `?` help, Esc close; active
   shortcuts honor modal/focus guards.
-- updates: in-app updater checks shell release (`shell-v*`) and bundle
-  (`s3si-bundle-*`) with SHA-256 verification; update dialog tests cover
-  controls and no-reprompt behavior.
+- updates: MyGo checks signed shell releases (`shell-v*`). On startup the
+  runtime also checks whether the bundled uploader needs refreshing. Update
+  dialog tests cover controls and no-reprompt behavior.
 - i18n: `zh-CN`, `ja`, `en` dictionaries complete with matching placeholders;
   backend messages translated with parameterized templates.
 
@@ -45,6 +45,8 @@ Press `?` (Shift+/) outside text inputs for shortcuts.
 cd gui && go test ./...
 
 cd gui && go test -run 'TestNativeUpdateDialog|TestNativeUpdateDialogControlsAndNoReprompt|TestNativeRepairDataDirButton|TestNativeSettingsCloseActionSelector|TestNativeTabsAndDialogs|TestCloseAction|TestCoreRepairDataDir|TestValidateRepairDataDir|TestCleanStaleTempFiles|TestNativeShortcutsWithoutPalette|TestI18nDictionaries|TestNativeUIKeysExist|TestBackendTranslationMatchesChineseTemplates' ./...
+
+cd gui && go test -race -run 'TestSettingsWriteFailure|TestCloseWithoutTray|TestDeleteProfileOnlyUsesTrash|TestLoginSuccessWaitsForSplatnetValidation' ./...
 
 # i18n / changelog / native guardrails
 deno task verify:static
@@ -69,7 +71,12 @@ deno task verify:ui
 - macOS defaults to external browser login; Windows/Linux embedded. Changing
   login mode affects next login, not a running attempt.
 - Login cannot start before nxapi consent; the error is user-visible and
-  expected when consent is unset.
+  expected when consent is unset. After receiving the callback, keep the dialog
+  in verification until SplatNet validates the token. Only the final
+  verification can show login success.
+- Failed preference writes preserve the previous language, login mode and close
+  action. With no tray, the window must stay recoverable. Profile deletion uses
+  the system trash and surfaces failures without a permanent deletion fallback.
 - `i18n` dictionaries must have identical keys/placeholders across zh-CN/en/ja;
   `verify:static` (`I18N-PARITY`, `I18N-BACKEND-COVERAGE`) and Go tests enforce
   this. New labels need all three languages.

@@ -141,11 +141,14 @@ Add an OBS Browser Source with URL `http://127.0.0.1:8765/`, 1920x1080,
 transparent. The overlay panels stay left of x=560; the feed reader uses the
 bottom-centre kill feed at x=686..1285, y=790..1068 (four stacked cards).
 
-The vision LLM for victim names and Chinese meanings is on by default; use
-`--no-llm` to disable it and `--llm-url` / `--llm-model` to point at another
-gateway. Non-Chinese game UIs use `--ui-lang zh-Hans|zh-Hant|ja|en|auto`
-(default `auto`: the first readable feed verb picks the grammar) for the
-localized kill-feed and death grammar.
+Optional name translation is off by default. Setting `--llm-url` sends cropped
+kill rows, recognized text and known names to your vision gateway. Remote
+destinations additionally require `--allow-remote-llm`. See the
+[translation settings and privacy notes](live_next/README.md#optional-name-translation).
+
+Non-Chinese game UIs use `--ui-lang zh-Hans|zh-Hant|ja|en|auto` (default `auto`:
+the first readable feed verb picks the grammar) for the localized kill-feed and
+death grammar.
 
 Replay a recording through the same live path (no capture device):
 

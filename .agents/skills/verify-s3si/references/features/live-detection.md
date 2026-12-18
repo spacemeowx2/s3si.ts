@@ -11,7 +11,11 @@ two-stage L1/L2 activation gate feeding the server and file runner.
   clock; Windows DirectShow, Linux V4L2/X11, macOS AVFoundation sources;
   `video-analyzer/live_next/camera_check.ts` synthetic ffmpeg check.
 - context-and-layout: `context.ts` MobileNetV3 screen state
-  (`hud`/`map`/`finish`/`result`/`menu`) and `layout.ts` auto HUD offset.
+  (`hud`/`map`/`finish`/`result`/`menu`), `entry_timer.ts` pre-session clock
+  recovery for centred letterboxed input with auto layout, and `layout.ts`
+  in-game icon offset. Check `entry_state`, `entry_suppressed`, `timer_source`,
+  `timer_box`, `timer_confidence` and `timer_valid` under `/healthz.state`. A
+  manual capture offset takes priority.
 - ocr-and-temporal: `ocr.ts` timer/respawn/death banner/kill feed, multilingual
   feed grammars (`zh-Hans`/`zh-Hant`/`ja`/`en`/`auto`), death evidence per
   language; `temporal.ts` deterministic screen FSM + battle sessions.
@@ -70,17 +74,25 @@ deno task verify:live-lint
 # runtime checks: model downloader SHA-256 mirror + synthetic ffmpeg camera
 deno task verify:runtime --out artifacts/e2e-runtime
 
+# Compare direct battle entry with entry after a result screen, at full and
+# inset size. Requires the local 2026-12-01 08-07-44.mkv and pinned models.
+deno run -A --config video-analyzer/deno.json verify/live-entry.ts "$S3SI_GOLDEN_MEDIA_ROOT"
+
+# Drive the same inset clip through the live camera reader, real server and
+# overlay in Chromium. Set CHROME_BIN if necessary, especially on Windows.
+deno run -A --config video-analyzer/deno.json verify/live-journey.ts "$S3SI_GOLDEN_MEDIA_ROOT"
+
 # real recording analysis on a short slice (needs models + ffmpeg)
 deno run -A video-analyzer/live_next/run_file.ts \
   --file "/Volumes/SSD/s3si-golden-media/2026-11-29 07-04-37.mkv" \
   --start 60 --duration 30 --out /tmp/s3si-run.jsonl
 ```
 
-- Pure tests (`two_stage_gate.test.ts`, `domain_types.test.ts`,
-  `assist_trace.test.ts`, `temporal.test.ts`, `feed_cards.test.ts`,
-  `roster.test.ts`, `special_hud.test.ts`, `objective_score.test.ts`,
-  `model_manifest*.test.ts`) are the deterministic proof for logic/schema
-  changes. Add regression tests there.
+- Pure tests (`entry_timer.test.ts`, `two_stage_gate.test.ts`,
+  `domain_types.test.ts`, `assist_trace.test.ts`, `temporal.test.ts`,
+  `feed_cards.test.ts`, `roster.test.ts`, `special_hud.test.ts`,
+  `objective_score.test.ts`, `model_manifest*.test.ts`) are the deterministic
+  proof for logic/schema changes. Add regression tests there.
 - `assist_trace.test.ts` / `verify:trace` replays fixtures through the
   production state machine and asserts event conservation; use it for assist
   changes rather than a single video.
@@ -92,6 +104,20 @@ deno run -A video-analyzer/live_next/run_file.ts \
 
 ## Gotchas
 
+- A connected browser and steady frame rate can coexist with no session.
+  `verify/live-entry.ts` expects no activation on the result screen and one
+  session on the ensuing battle. A replay of recorded observations starts
+  downstream of this decision. The short file probe does not exercise Windows
+  DirectShow, OBS source selection or overlay visibility.
+- `verify/live-journey.ts` builds a Go device adapter in a temp directory and
+  uses an ephemeral loopback server. It simulates the camera input and
+  Chromium's OBS host marker only. The real pipeline must keep the HUD hidden on
+  results, open one session, and show K/D with a recovered inset clock. The
+  unauthenticated preview must return 404. The desktop request must return a
+  fresh no-store frame with the recovered timer marked. Inspect
+  `artifacts/live-journey/result.json` and the rendered overlay in `live.png`.
+  The input frame stays in memory. Windows hardware and OBS scene composition
+  require separate validation.
 - Model weights are downloaded on demand and `.onnx`/`.onnx.data` are not in
   git; a missing model is not a code bug, but `assist_yolo` checks degrade to
   zero assists where allowed. Never set `S3SI_ALLOW_UNVERIFIED_MODEL=1` for

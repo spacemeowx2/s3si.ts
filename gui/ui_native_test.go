@@ -49,6 +49,7 @@ func newTestCoreFromOptions(t *testing.T, opts testCoreOptions) *Core {
 	c.runner = NewRunner(c)
 	c.login = NewLoginFlow(c)
 	c.live = NewLiveManager(c)
+	c.replay = newReplayManager(c)
 	c.ui = NewAppUI(c, &Service{core: c})
 	c.SetUISink(c.ui.Receive)
 	return c
@@ -533,7 +534,7 @@ func TestNativeReplayCardShowsOnlyWhileRunning(t *testing.T) {
 		State: liveRunning, Running: true, SourceKind: "file",
 		ReplayURL: "http://127.0.0.1:8765/player", Port: 8765, UptimeSeconds: 5,
 	}
-	c.ui.liveStatus.Set(&status)
+	c.ui.replayStatus.Set(&status)
 	c.ui.liveTab.Set(liveTabReplay)
 	c.ui.view.Set(viewLive)
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
@@ -542,7 +543,7 @@ func TestNativeReplayCardShowsOnlyWhileRunning(t *testing.T) {
 	}
 	status.State = liveStopped
 	status.Running = false
-	c.ui.liveStatus.Set(&status)
+	c.ui.replayStatus.Set(&status)
 	tt.Frame()
 	if tt.HasText("在浏览器中打开播放器") {
 		t.Fatalf("replay player did not hide after stop: %q", tt.Texts())
@@ -984,10 +985,10 @@ func TestNativeLiveTabsSwitchWithoutMutatingSourceKind(t *testing.T) {
 	if !tt.HasText("录像回放分析") || !tt.HasText("开始分析并播放") {
 		t.Fatalf("replay tab content missing: %q", tt.Texts())
 	}
-	if tt.HasText("启动直播") {
+	if tt.HasText("启动识别") {
 		t.Fatalf("replay tab must not show the head start CTA: %q", tt.Texts())
 	}
-	if err := tt.Click("直播面板"); err != nil {
+	if err := tt.Click("实时识别"); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.ui.liveSettings.Peek().SourceKind; got != "live" {
@@ -1129,15 +1130,15 @@ func TestNativeLiveDashboardHandlesPersistedFileKindWithMissingModels(t *testing
 	if tt.HasText("请选择录像文件") {
 		t.Fatalf("dashboard showed replay file-required text: %q", tt.Texts())
 	}
-	btn, ok := tt.AccessByRole(ui.RoleButton, "启动直播")
+	btn, ok := tt.AccessByRole(ui.RoleButton, "启动识别")
 	if !ok {
 		t.Fatalf("header start button missing: %q", tt.Texts())
 	}
 	if !btn.Disabled {
-		t.Fatal("启动直播 must be disabled while models are missing")
+		t.Fatal("启动识别 must be disabled while models are missing")
 	}
 	if !strings.Contains(btn.Description, "还需要准备：识别模型") {
-		t.Fatalf("启动直播 tooltip = %q, want missing-env hint", btn.Description)
+		t.Fatalf("启动识别 tooltip = %q, want missing-env hint", btn.Description)
 	}
 	assertNoSignalWarnings(t, tt)
 }
@@ -1169,7 +1170,7 @@ func TestNativeLiveTabsClickThroughWithoutStaleModeBleed(t *testing.T) {
 	if !tt.HasText("最近对局") || !tt.HasText("未启动 · 选择画面源后即可开始") {
 		t.Fatalf("matches tab content/header wrong: %q", tt.Texts())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, "启动直播"); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, "启动识别"); !ok {
 		t.Fatalf("start CTA missing on matches tab: %q", tt.Texts())
 	}
 
@@ -1182,7 +1183,7 @@ func TestNativeLiveTabsClickThroughWithoutStaleModeBleed(t *testing.T) {
 	if !tt.HasText("自由调整各模块的位置与大小") || !tt.HasText("未启动 · 选择画面源后即可开始") {
 		t.Fatalf("layout tab content/header wrong: %q", tt.Texts())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, "启动直播"); !ok {
+	if _, ok := tt.AccessByRole(ui.RoleButton, "启动识别"); !ok {
 		t.Fatalf("start CTA missing on layout tab: %q", tt.Texts())
 	}
 
@@ -1195,11 +1196,11 @@ func TestNativeLiveTabsClickThroughWithoutStaleModeBleed(t *testing.T) {
 	if !tt.HasText("开始分析并播放") || !tt.HasText("未启动 · 选择录像后即可开始") {
 		t.Fatalf("replay tab content/header wrong: %q", tt.Texts())
 	}
-	if _, ok := tt.AccessByRole(ui.RoleButton, "启动直播"); ok || tt.HasText("启动直播") {
+	if _, ok := tt.AccessByRole(ui.RoleButton, "启动识别"); ok || tt.HasText("启动识别") {
 		t.Fatalf("replay tab must hide header start CTA: %q", tt.Texts())
 	}
 
-	if err := tt.Click("直播面板"); err != nil {
+	if err := tt.Click("实时识别"); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.ui.liveTab.Peek(); got != liveTabDashboard {
@@ -1211,7 +1212,7 @@ func TestNativeLiveTabsClickThroughWithoutStaleModeBleed(t *testing.T) {
 	if tt.HasText("开始分析并播放") || tt.HasText("未启动 · 选择录像后即可开始") {
 		t.Fatalf("dashboard kept replay content after returning: %q", tt.Texts())
 	}
-	btn, ok := tt.AccessByRole(ui.RoleButton, "启动直播")
+	btn, ok := tt.AccessByRole(ui.RoleButton, "启动识别")
 	if !ok {
 		t.Fatalf("start CTA missing after returning to dashboard: %q", tt.Texts())
 	}
@@ -1244,9 +1245,9 @@ func TestNativeLiveStartUsesLiveKindWithoutOverwritingPersistedSourceKind(t *tes
 	c.ui.view.Set(viewLive)
 
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
-	btn, ok := tt.AccessByRole(ui.RoleButton, "启动直播")
+	btn, ok := tt.AccessByRole(ui.RoleButton, "启动识别")
 	if !ok || btn.Disabled {
-		t.Fatalf("启动直播 should be enabled with ready env and source: ok=%v disabled=%v tip=%q", ok, btn.Disabled, btn.Description)
+		t.Fatalf("启动识别 should be enabled with ready env and source: ok=%v disabled=%v tip=%q", ok, btn.Disabled, btn.Description)
 	}
 	observed := make(chan error, 1)
 	c.ui.svc.beforeStartLive = func(kind string) {
@@ -1274,7 +1275,7 @@ func TestNativeLiveStartUsesLiveKindWithoutOverwritingPersistedSourceKind(t *tes
 		}
 		observed <- nil
 	}
-	if err := tt.Click("启动直播"); err != nil {
+	if err := tt.Click("启动识别"); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.ui.liveSettings.Peek().SourceKind; got != "file" {
@@ -1392,7 +1393,7 @@ func TestNativeLiveTabsStayIsolatedWhileIdle(t *testing.T) {
 	if got := c.ui.liveSettings.Peek().SourceKind; got != "live" {
 		t.Fatalf("opening replay tab mutated source kind to %q", got)
 	}
-	if err := tt.Click("直播面板"); err != nil {
+	if err := tt.Click("实时识别"); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.ui.liveSettings.Peek().SourceKind; got != "live" {
@@ -1437,7 +1438,7 @@ func TestNativeLiveDashboardIsolatesRunningReplay(t *testing.T) {
 	c.ui.liveSettings.Set(&settings)
 	info := readyLiveInfo()
 	c.ui.liveInfo.Set(&info)
-	c.ui.liveStatus.Set(&LiveStatus{
+	c.ui.replayStatus.Set(&LiveStatus{
 		State: liveRunning, Running: true, SourceKind: "file",
 		Source: settings.File, ReplayURL: "http://127.0.0.1:8765/player",
 		Port: 8765, UptimeSeconds: 5,
@@ -1451,12 +1452,12 @@ func TestNativeLiveDashboardIsolatesRunningReplay(t *testing.T) {
 	c.ui.view.Set(viewLive)
 	tt := ui.NewTester(c.ui.viewRoot, 1280, 900)
 
-	for _, want := range []string{"停止回放", "前往录像回放", "未启动 · 选择画面源后即可开始"} {
+	for _, want := range []string{"启动识别", "未启动 · 选择画面源后即可开始"} {
 		if !tt.HasText(want) {
 			t.Fatalf("dashboard missing %q for running replay: %q", want, tt.Texts())
 		}
 	}
-	for _, leaked := range []string{"replay-secret.mkv", "个人击杀 / 阵亡", "对局识别中", "正在分析录像"} {
+	for _, leaked := range []string{"停止回放", "前往录像回放", "replay-secret.mkv", "个人击杀 / 阵亡", "对局识别中", "正在分析录像"} {
 		if tt.HasText(leaked) {
 			t.Fatalf("dashboard leaked replay content %q: %q", leaked, tt.Texts())
 		}
@@ -1468,12 +1469,12 @@ func TestNativeLiveDashboardIsolatesRunningReplay(t *testing.T) {
 	if !ok || !preview.Disabled {
 		t.Fatalf("live preview must be disabled while replay runs: ok=%v disabled=%v", ok, preview.Disabled)
 	}
-	start, ok := tt.AccessByRole(ui.RoleButton, "启动直播")
-	if !ok || !start.Disabled {
-		t.Fatalf("启动直播 must be disabled while replay runs: ok=%v disabled=%v", ok, start.Disabled)
+	start, ok := tt.AccessByRole(ui.RoleButton, "启动识别")
+	if !ok || start.Disabled {
+		t.Fatalf("启动识别 must stay enabled while replay runs: ok=%v disabled=%v", ok, start.Disabled)
 	}
-	if !strings.Contains(start.Description, "录像回放") {
-		t.Fatalf("启动直播 tooltip = %q, want replay-running hint", start.Description)
+	if strings.Contains(start.Description, "录像回放") {
+		t.Fatalf("启动识别 tooltip leaked replay status = %q", start.Description)
 	}
 	assertNoSignalWarnings(t, tt)
 }
@@ -1490,7 +1491,7 @@ func TestNativeLiveDashboardDoesNotSpinStartLiveWhileReplayPrepares(t *testing.T
 	c.ui.liveSettings.Set(&settings)
 	info := readyLiveInfo()
 	c.ui.liveInfo.Set(&info)
-	c.ui.liveStatus.Set(&LiveStatus{
+	c.ui.replayStatus.Set(&LiveStatus{
 		State: livePreparing, Running: true, SourceKind: "file",
 		Source: settings.File, Port: 8765,
 	})
@@ -1498,21 +1499,21 @@ func TestNativeLiveDashboardDoesNotSpinStartLiveWhileReplayPrepares(t *testing.T
 	c.ui.view.Set(viewLive)
 	tt := ui.NewTester(c.ui.viewRoot, 1280, 900)
 
-	start, ok := tt.AccessByRole(ui.RoleButton, "启动直播")
+	start, ok := tt.AccessByRole(ui.RoleButton, "启动识别")
 	if !ok {
-		t.Fatalf("启动直播 button missing while replay prepares: %q", tt.Texts())
+		t.Fatalf("启动识别 button missing while replay prepares: %q", tt.Texts())
 	}
-	if !start.Disabled {
-		t.Fatal("启动直播 must be disabled while replay prepares")
+	if start.Disabled {
+		t.Fatal("启动识别 must be enabled while replay prepares")
 	}
 	if tt.HasText("启动中…") {
-		t.Fatalf("启动直播 spun as starting while only the replay prepares: %q", tt.Texts())
+		t.Fatalf("启动识别 spun as starting while only the replay prepares: %q", tt.Texts())
 	}
-	if !strings.Contains(start.Description, "录像回放") {
-		t.Fatalf("启动直播 tooltip = %q, want replay-running hint", start.Description)
+	if strings.Contains(start.Description, "录像回放") {
+		t.Fatalf("启动识别 tooltip leaked replay status = %q", start.Description)
 	}
-	if !tt.HasText("录像回放正在运行") {
-		t.Fatalf("replay-running notice missing: %q", tt.Texts())
+	if tt.HasText("停止回放") {
+		t.Fatalf("dashboard must not control the replay: %q", tt.Texts())
 	}
 	assertNoSignalWarnings(t, tt)
 }
@@ -1538,20 +1539,20 @@ func TestNativeReplayTabIsolatesRunningLiveCapture(t *testing.T) {
 	c.ui.view.Set(viewLive)
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
 
-	for _, want := range []string{"停止直播", "前往直播面板"} {
-		if !tt.HasText(want) {
-			t.Fatalf("replay tab missing %q for running live capture: %q", want, tt.Texts())
+	for _, want := range []string{"停止识别", "前往直播面板"} {
+		if tt.HasText(want) {
+			t.Fatalf("replay tab exposes %q for running live capture: %q", want, tt.Texts())
 		}
 	}
 	start, ok := tt.AccessByRole(ui.RoleButton, "开始分析并播放")
 	if !ok {
 		t.Fatalf("replay start button missing: %q", tt.Texts())
 	}
-	if !start.Disabled {
-		t.Fatal("开始分析并播放 must be disabled while live capture runs")
+	if start.Disabled {
+		t.Fatal("开始分析并播放 must stay enabled while live capture runs")
 	}
-	if !strings.Contains(start.Description, "直播") {
-		t.Fatalf("replay start tooltip = %q, want live-running hint", start.Description)
+	if strings.Contains(start.Description, "直播") {
+		t.Fatalf("replay start tooltip leaked live status = %q", start.Description)
 	}
 	if tt.HasText("在浏览器中打开播放器") || tt.HasText("录像回放正在运行") {
 		t.Fatalf("replay card mounted during live capture: %q", tt.Texts())
@@ -1571,7 +1572,7 @@ func TestNativeLiveDashboardHidesStoppedReplayError(t *testing.T) {
 	c.ui.liveSettings.Set(&settings)
 	info := readyLiveInfo()
 	c.ui.liveInfo.Set(&info)
-	c.ui.liveStatus.Set(&LiveStatus{
+	c.ui.replayStatus.Set(&LiveStatus{
 		State: liveError, Running: false, SourceKind: "file",
 		Error: "replay exploded secret",
 	})
@@ -1917,6 +1918,8 @@ func TestNativeUpdateDialogControlsAndNoReprompt(t *testing.T) {
 
 func TestNativeRepairDataDirButton(t *testing.T) {
 	c := testCore(t)
+	c.resourcesDir = t.TempDir()
+	writeFixtureManifest(t, c.resourcesDir)
 	c.ui.started = true // no window: drop async event broadcasts instead of racing UI signals
 	if _, err := c.CreateProfile("Ada"); err != nil {
 		t.Fatal(err)
@@ -1936,9 +1939,7 @@ func TestNativeRepairDataDirButton(t *testing.T) {
 		called <- dataDir
 		return RepairResult{OK: true, StoppedProcesses: 1, CleanedTempFiles: 2}, nil
 	}
-	// RepairDataDir broadcasts live status when it stops the session and once
-	// more after refreshing scripts/models; wait for both so the background
-	// goroutine has finished before TempDir cleanup removes the test folder.
+	// Wait for the script/model refresh before cleaning up the test directory.
 	liveEvents := make(chan struct{}, 4)
 	c.SetUISink(func(kind string, _ any) {
 		if kind == "live" {
@@ -1971,12 +1972,10 @@ func TestNativeRepairDataDirButton(t *testing.T) {
 		t.Fatal("repair button did not call RepairDataDir")
 	}
 	deadline := time.After(2 * time.Second)
-	for i := 0; i < 2; i++ {
-		select {
-		case <-liveEvents:
-		case <-deadline:
-			t.Fatal("RepairDataDir did not finish refreshing live state")
-		}
+	select {
+	case <-liveEvents:
+	case <-deadline:
+		t.Fatal("RepairDataDir did not finish refreshing live state")
 	}
 	assertNoSignalWarnings(t, tt)
 }

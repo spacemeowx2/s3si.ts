@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -122,6 +123,12 @@ func (s *matchStore) list() []RecentMatch {
 	out := make([]RecentMatch, len(s.items))
 	copy(out, s.items)
 	return out
+}
+
+// Preserve legacy replay rows on disk without presenting them as live
+// history, pairing them with a current battle, or reporting their counts.
+func (s *matchStore) liveOnly() []RecentMatch {
+	return slices.DeleteFunc(s.list(), func(item RecentMatch) bool { return item.SourceKind == "file" })
 }
 
 func (s *matchStore) get(sampleID string) (RecentMatch, bool) {
@@ -287,7 +294,9 @@ func (m *LiveManager) finishMatchLocked(prev LiveHealth) *RecentMatch {
 		},
 		TeamKills:  prev.TeamKills,
 		TeamDeaths: prev.TeamDeaths,
-		SourceKind: settings.SourceKind,
+		// Only a running camera can create records. The saved preference may
+		// still point at an old file while the live tab is active.
+		SourceKind: "live",
 		Events:     events,
 		Diffs:      []MatchFieldDiff{},
 		Telemetry:  telemetry,
@@ -299,7 +308,7 @@ func (m *LiveManager) recordMatch(item RecentMatch) {
 	m.matches.save()
 	m.enrichAll()
 	// s3si often exports the battle after the overlay goes idle. Retry twice
-	// so alignment and the default-on telemetry do not depend on the user
+	// so alignment and any consented telemetry do not depend on the user
 	// keeping the Live tab open.
 	for _, delay := range []time.Duration{20 * time.Second, 90 * time.Second} {
 		time.AfterFunc(delay, func() { m.enrichAll() })
@@ -310,7 +319,7 @@ func (m *LiveManager) recordMatch(item RecentMatch) {
 // re-runs alignment because s3si may only export the battle a few seconds later.
 func (m *LiveManager) LiveMatches() []RecentMatch {
 	m.enrichAll()
-	return m.matches.list()
+	return m.matches.liveOnly()
 }
 
 func (m *LiveManager) MatchDataSettings() MatchDataSettings {
@@ -322,10 +331,10 @@ func (m *LiveManager) MatchDataSettings() MatchDataSettings {
 }
 
 func (m *LiveManager) SaveMatchDataSettings(in MatchDataSettings) (MatchDataSettings, error) {
-	s := m.Settings()
-	s.ExperienceProgramConsent = normalizeExperienceConsent(in.ExperienceProgramConsent)
-	s.RecordingDir = strings.Trim(strings.TrimSpace(in.RecordingDir), "\"")
-	saved, err := m.SaveSettings(s)
+	saved, err := m.updateSettings(func(s *LiveSettings) {
+		s.ExperienceProgramConsent = in.ExperienceProgramConsent
+		s.RecordingDir = in.RecordingDir
+	})
 	if err != nil {
 		return MatchDataSettings{}, err
 	}
@@ -342,9 +351,7 @@ func (m *LiveManager) SetExperienceProgramConsent(value string) (MatchDataSettin
 	if consent == experienceConsentUnset {
 		return MatchDataSettings{}, errors.New("体验改进计划的选择无效")
 	}
-	s := m.Settings()
-	s.ExperienceProgramConsent = consent
-	saved, err := m.SaveSettings(s)
+	saved, err := m.updateSettings(func(s *LiveSettings) { s.ExperienceProgramConsent = consent })
 	if err != nil {
 		return MatchDataSettings{}, err
 	}
@@ -359,7 +366,7 @@ func (m *LiveManager) SetExperienceProgramConsent(value string) (MatchDataSettin
 func (m *LiveManager) enrichAll() {
 	m.matchMu.Lock()
 	defer m.matchMu.Unlock()
-	items := m.matches.list()
+	items := m.matches.liveOnly()
 	if len(items) == 0 {
 		return
 	}
@@ -1000,7 +1007,7 @@ func postShareLimited(
 
 func (m *LiveManager) sendTelemetry(sampleID string) {
 	item, ok := m.matches.get(sampleID)
-	if !ok || item.Truth == nil {
+	if !ok || item.SourceKind == "file" || item.Truth == nil {
 		return
 	}
 	settings := m.Settings()

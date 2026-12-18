@@ -8,6 +8,7 @@ type ProfileMeta struct {
 	ID              string     `json:"id"`
 	Name            string     `json:"name"`
 	Enabled         bool       `json:"enabled"`
+	PausedByTray    bool       `json:"pausedByTray,omitempty"`
 	IntervalMinutes int        `json:"intervalMinutes"`
 	Exporters       []string   `json:"exporters"`
 	CreatedAt       time.Time  `json:"createdAt"`
@@ -229,26 +230,31 @@ type LiveSettings struct {
 	// SchemaVersion tracks one-shot settings migrations. Legacy files have no
 	// version (0); v2 self-heals the zero-struct corruption that reset
 	// AutoLayout and Team to false.
-	SchemaVersion int    `json:"schemaVersion,omitempty"`
-	SourceKind    string `json:"sourceKind"` // "live" or "file"
-	Source        string `json:"source"`
-	File          string `json:"file"`
-	Loop          bool   `json:"loop"`
-	Realtime      bool   `json:"realtime"`
-	Port          int    `json:"port"`
-	FPS           int    `json:"fps"`
-	AutoLayout    bool   `json:"autoLayout"`
-	Team          bool   `json:"team"`
-	LLM           bool   `json:"llm"`
-	LLMUrl        string `json:"llmUrl"`
-	LLMModel      string `json:"llmModel"`
-	OffsetX       int    `json:"offsetX"`
-	OffsetY       int    `json:"offsetY"`
-	ModelsBaseURL string `json:"modelsBaseUrl"`
-	FFmpegPath    string `json:"ffmpegPath"`
-	FFmpegBaseURL string `json:"ffmpegBaseUrl"`
-	StartOnLaunch bool   `json:"startOnLaunch"`
-	AutoRestart   bool   `json:"autoRestart"`
+	SchemaVersion    int    `json:"schemaVersion,omitempty"`
+	SourceKind       string `json:"sourceKind"` // "live" or "file"
+	Source           string `json:"source"`
+	File             string `json:"file"`
+	Loop             bool   `json:"loop"`
+	Realtime         bool   `json:"realtime"`
+	Port             int    `json:"port"`
+	FPS              int    `json:"fps"`
+	AutoLayout       bool   `json:"autoLayout"`
+	Team             bool   `json:"team"`
+	LLM              bool   `json:"llm"`
+	LLMUrl           string `json:"llmUrl"`
+	LLMModel         string `json:"llmModel"`
+	LLMConsent       string `json:"llmConsent,omitempty"` // approval bound to the selected remote endpoint and model
+	ReplayLLM        bool   `json:"replayLlm"`
+	ReplayLLMUrl     string `json:"replayLlmUrl"`
+	ReplayLLMModel   string `json:"replayLlmModel"`
+	ReplayLLMConsent string `json:"replayLlmConsent,omitempty"`
+	OffsetX          int    `json:"offsetX"`
+	OffsetY          int    `json:"offsetY"`
+	ModelsBaseURL    string `json:"modelsBaseUrl"`
+	FFmpegPath       string `json:"ffmpegPath"`
+	FFmpegBaseURL    string `json:"ffmpegBaseUrl"`
+	StartOnLaunch    bool   `json:"startOnLaunch"`
+	AutoRestart      bool   `json:"autoRestart"`
 	// LanCompanion serves the read-only /companion screen to phones and
 	// tablets on the local network. Off by default: the live server stays
 	// bound to 127.0.0.1 unless the streamer opts in.
@@ -262,7 +268,10 @@ type LiveSettings struct {
 	// UILang is the game's display language for the kill-feed / death-banner
 	// grammar: "auto" (default, detected from the first readable rows),
 	// "zh-Hans", "zh-Hant", "ja" or "en". It is passed through as --ui-lang.
-	UILang string `json:"uiLang"`
+	UILang       string `json:"uiLang"`
+	ReplayUILang string `json:"replayUiLang"`
+	ReplayFPS    int    `json:"replayFps"`
+	ReplayNoTeam bool   `json:"replayNoTeam"`
 	// ExperienceProgramConsent is the explicit three-state choice:
 	// "unset" (ask on next launch), "accepted" (anonymous accuracy reports
 	// may be sent automatically when a mismatch is detected), or "declined"
@@ -437,26 +446,29 @@ type LiveProgress struct {
 
 // LiveHealth is the slice of /healthz used by the live page.
 type LiveHealth struct {
-	Active     bool    `json:"active"`
-	Error      string  `json:"error"`
-	BattleID   int     `json:"battleId"`
-	Kills      int     `json:"kills"`
-	Deaths     int     `json:"deaths"`
-	Assists    int     `json:"assists"`
-	AliveSelf  int     `json:"aliveSelf"`
-	AliveEnemy int     `json:"aliveEnemy"`
-	TeamKills  int     `json:"teamKills"`
-	TeamDeaths int     `json:"teamDeaths"`
-	BattleT    float64 `json:"battleT"`
-	Timer      float64 `json:"timer"`
-	HasTimer   bool    `json:"hasTimer"`
-	FPS        float64 `json:"fps"`
-	Scene      string  `json:"scene"`
-	Context    string  `json:"context"`
-	HMM        string  `json:"hmm"`
-	Confidence float64 `json:"confidence"`
-	LagMs      float64 `json:"lagMs"`
-	ProcessMs  float64 `json:"processMs"`
+	EntryState  string  `json:"entryState,omitempty"`
+	TimerValid  bool    `json:"timerValid"`
+	TimerSource string  `json:"timerSource,omitempty"`
+	Active      bool    `json:"active"`
+	Error       string  `json:"error"`
+	BattleID    int     `json:"battleId"`
+	Kills       int     `json:"kills"`
+	Deaths      int     `json:"deaths"`
+	Assists     int     `json:"assists"`
+	AliveSelf   int     `json:"aliveSelf"`
+	AliveEnemy  int     `json:"aliveEnemy"`
+	TeamKills   int     `json:"teamKills"`
+	TeamDeaths  int     `json:"teamDeaths"`
+	BattleT     float64 `json:"battleT"`
+	Timer       float64 `json:"timer"`
+	HasTimer    bool    `json:"hasTimer"`
+	FPS         float64 `json:"fps"`
+	Scene       string  `json:"scene"`
+	Context     string  `json:"context"`
+	HMM         string  `json:"hmm"`
+	Confidence  float64 `json:"confidence"`
+	LagMs       float64 `json:"lagMs"`
+	ProcessMs   float64 `json:"processMs"`
 	// Status is the server's own verdict ("smooth" | "waiting" | "lagging" |
 	// "dropping"), so the pill cannot disagree with the lag/frame-budget numbers.
 	// Empty when an older server did not report /healthz.health.
@@ -486,31 +498,34 @@ type LiveHealth struct {
 	LayoutX              int     `json:"layoutX"`
 	LayoutY              int     `json:"layoutY"`
 	HasLayout            bool    `json:"hasLayout"`
+	Translation          string  `json:"translation,omitempty"`
 }
 
 // LiveStatus is the live server state pushed to the page.
 type LiveStatus struct {
-	State         string        `json:"state"` // stopped|preparing|starting|running|reconnecting|error
-	Message       string        `json:"message"`
-	Error         string        `json:"error"`
-	Running       bool          `json:"running"`
-	URL           string        `json:"url"`
-	ReplayURL     string        `json:"replayUrl"`
-	Port          int           `json:"port"`
-	SourceKind    string        `json:"sourceKind"`
-	Source        string        `json:"source"`
-	StartedAt     string        `json:"startedAt"`
-	UptimeSeconds int           `json:"uptimeSeconds"`
-	Clients       int           `json:"clients"`
-	OBSRunning    bool          `json:"obsRunning"`
-	Mode          string        `json:"mode"`
-	Health        *LiveHealth   `json:"health"`
-	Progress      *LiveProgress `json:"progress"`
-	ModelsReady   bool          `json:"modelsReady"`
-	ModelsBytes   int64         `json:"modelsBytes"`
-	ModelsTotal   int64         `json:"modelsTotal"`
-	LogPath       string        `json:"logPath"`
-	AutoRestart   bool          `json:"autoRestart"`
+	EnvironmentOnly bool          `json:"environmentOnly"`
+	State           string        `json:"state"` // stopped|preparing|starting|running|reconnecting|error
+	Message         string        `json:"message"`
+	Error           string        `json:"error"`
+	Running         bool          `json:"running"`
+	URL             string        `json:"url"`
+	ReplayURL       string        `json:"replayUrl"`
+	Port            int           `json:"port"`
+	SourceKind      string        `json:"sourceKind"`
+	Source          string        `json:"source"`
+	StartedAt       string        `json:"startedAt"`
+	UptimeSeconds   int           `json:"uptimeSeconds"`
+	Clients         int           `json:"clients"`
+	OBSClients      int           `json:"obsClients"`
+	OBSRunning      bool          `json:"obsRunning"`
+	Mode            string        `json:"mode"`
+	Health          *LiveHealth   `json:"health"`
+	Progress        *LiveProgress `json:"progress"`
+	ModelsReady     bool          `json:"modelsReady"`
+	ModelsBytes     int64         `json:"modelsBytes"`
+	ModelsTotal     int64         `json:"modelsTotal"`
+	LogPath         string        `json:"logPath"`
+	AutoRestart     bool          `json:"autoRestart"`
 	// CompanionURL is the LAN scan address (token included) when the companion
 	// is enabled; empty when it is off. The overlay URL above stays loopback.
 	CompanionURL string `json:"companionUrl"`

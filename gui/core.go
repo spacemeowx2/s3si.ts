@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -43,7 +44,7 @@ type Core struct {
 	settings   Settings
 
 	win  *mygo.Window
-	tray *mygo.Tray
+	tray atomic.Pointer[mygo.Tray]
 
 	// Native UI observers receive the same changes the web pages used to get
 	// through mygo events. AppUI applies them on the main thread.
@@ -56,6 +57,10 @@ type Core struct {
 	logs    *LogStore
 	login   *LoginFlow
 	live    *LiveManager
+	replay  *LiveManager
+	// Only the initial script/model installation touches shared files.
+	liveInstallMu sync.Mutex
+	liveStartMu   sync.RWMutex
 
 	stopCh   chan struct{}
 	stopOnce sync.Once
@@ -99,6 +104,7 @@ func NewCore() *Core {
 	c.runner = NewRunner(c)
 	c.login = NewLoginFlow(c)
 	c.live = NewLiveManager(c)
+	c.replay = newReplayManager(c)
 	c.ui = NewAppUI(c, &Service{core: c})
 	c.SetUISink(c.ui.Receive)
 	return c
@@ -160,11 +166,18 @@ func (c *Core) loadSettings() {
 	c.settingsMu.Unlock()
 }
 
-func (c *Core) saveSettings() {
-	c.settingsMu.RLock()
-	s := c.settings
-	c.settingsMu.RUnlock()
-	_ = writeJSONAtomic(c.settingsPath(), s, 0o600)
+// Serialize read, edit and save. A failed write must leave the last saved
+// preference in effect, including the action taken when the window closes.
+func (c *Core) updateSettings(edit func(*Settings)) error {
+	c.settingsMu.Lock()
+	defer c.settingsMu.Unlock()
+	next := c.settings
+	edit(&next)
+	if err := writeJSONAtomic(c.settingsPath(), next, 0o600); err != nil {
+		return withRepairPermissionHint(err)
+	}
+	c.settings = next
+	return nil
 }
 
 func (c *Core) Settings() Settings {
@@ -181,11 +194,9 @@ func (c *Core) CloseAction() string {
 }
 
 func (c *Core) SetCloseAction(action string) error {
-	action = normalizeCloseAction(action)
-	c.settingsMu.Lock()
-	c.settings.CloseAction = action
-	c.settingsMu.Unlock()
-	c.saveSettings()
+	if err := c.updateSettings(func(s *Settings) { s.CloseAction = normalizeCloseAction(action) }); err != nil {
+		return err
+	}
 	c.broadcastRuntime()
 	return nil
 }
@@ -219,10 +230,9 @@ func (c *Core) SetLoginMode(mode string) error {
 	if err != nil {
 		return err
 	}
-	c.settingsMu.Lock()
-	c.settings.LoginMode = mode
-	c.settingsMu.Unlock()
-	c.saveSettings()
+	if err := c.updateSettings(func(s *Settings) { s.LoginMode = mode }); err != nil {
+		return err
+	}
 	c.broadcastRuntime()
 	return nil
 }
@@ -250,10 +260,9 @@ func (c *Core) SetLanguage(lang string) error {
 	if err != nil {
 		return err
 	}
-	c.settingsMu.Lock()
-	c.settings.Language = lang
-	c.settingsMu.Unlock()
-	c.saveSettings()
+	if err := c.updateSettings(func(s *Settings) { s.Language = lang }); err != nil {
+		return err
+	}
 	c.broadcastRuntime()
 	c.rebuildTray()
 	return nil
@@ -435,27 +444,38 @@ func (c *Core) SaveProfile(in ProfileInput) (ProfileView, error) {
 }
 
 func (c *Core) DeleteProfile(id string) error {
-	c.mu.Lock()
-	p, ok := c.profiles[id]
+	return c.deleteProfile(id, mygo.Shell.TrashItem)
+}
+
+func (c *Core) deleteProfile(id string, trash func(string) error) error {
+	p, ok := c.profile(id)
 	if !ok {
-		c.mu.Unlock()
 		return errors.New("profile 不存在")
 	}
+	if !p.runMu.TryLock() {
+		return errBusy
+	}
+	defer p.runMu.Unlock()
+	// Drain pending writes before moving the folder. Stale references held
+	// by the scheduler and views must not recreate it after a successful move.
+	p.applyMu.Lock()
+	defer p.applyMu.Unlock()
+	p.stateMu.Lock()
+	p.metaMu.Lock()
+	alreadyDeleted := p.deleted.Swap(true)
+	p.metaMu.Unlock()
+	p.stateMu.Unlock()
+	if alreadyDeleted {
+		return errors.New("profile 不存在")
+	}
+	if err := trash(p.Dir); err != nil {
+		p.deleted.Store(false)
+		return fmt.Errorf("删除失败: %w", err)
+	}
+	c.mu.Lock()
 	delete(c.profiles, id)
 	c.order = slices.DeleteFunc(c.order, func(s string) bool { return s == id })
 	c.mu.Unlock()
-
-	p.cancelRun()
-	c.login.Cancel(id)
-	if err := mygo.Shell.TrashItem(p.Dir); err != nil {
-		if err := os.RemoveAll(p.Dir); err != nil {
-			c.mu.Lock()
-			c.profiles[id] = p
-			c.order = append(c.order, id)
-			c.mu.Unlock()
-			return fmt.Errorf("删除失败: %w", err)
-		}
-	}
 	c.broadcastProfiles()
 	return nil
 }
@@ -465,16 +485,9 @@ func (c *Core) SetEnabled(id string, enabled bool) error {
 	if !ok {
 		return errors.New("profile 不存在")
 	}
-	now := time.Now()
-	p.updateMeta(func(m *ProfileMeta) {
-		m.Enabled = enabled
-		if enabled {
-			n := addMinutes(now, 1)
-			m.NextRunAt = &n
-		} else {
-			m.NextRunAt = nil
-		}
-	})
+	if err := p.setEnabled(enabled, false); err != nil {
+		return err
+	}
 	c.broadcastProfiles()
 	return nil
 }
@@ -487,7 +500,7 @@ func (c *Core) RunNow(id string) error {
 	if p.running.Load() {
 		return errors.New("这个 profile 正在上传")
 	}
-	if reason := p.setupError(); reason != "" {
+	if reason := p.uploadError(); reason != "" {
 		return errors.New(reason)
 	}
 	go func() {
@@ -498,12 +511,16 @@ func (c *Core) RunNow(id string) error {
 	return nil
 }
 
-// RepairDataDir stops the live session, fixes the data directory's ownership,
+// RepairDataDir requires idle analyzers, fixes the data directory's ownership,
 // ACLs and stale temp files, then proves the current non-elevated user can
 // write and atomically replace files there.
 func (c *Core) RepairDataDir(ctx context.Context) (RepairResult, error) {
-	if c.live != nil {
-		_ = c.live.Stop()
+	c.liveStartMu.Lock()
+	defer c.liveStartMu.Unlock()
+	for _, manager := range []*LiveManager{c.live, c.replay} {
+		if manager != nil && manager.Status().Running {
+			return RepairResult{}, errors.New("修复前请先停止正在运行的直播识别和录像回放")
+		}
 	}
 	repair := c.repairFn
 	if repair == nil {
@@ -534,7 +551,11 @@ func (c *Core) RepairDataDir(ctx context.Context) (RepairResult, error) {
 			}
 			res.LayoutVerified = true
 		}
-		_, _ = c.live.ensureScripts(true)
+		if _, err := c.live.ensureScripts(true); err != nil {
+			res.OK = false
+			res.Message = err.Error()
+			return res, withRepairPermissionHint(err)
+		}
 		c.live.refreshModels()
 		c.live.broadcast()
 	}
@@ -561,7 +582,7 @@ func (c *Core) CancelRun(id string) error {
 
 func (c *Core) RunAll() {
 	for _, p := range c.profileList() {
-		if !p.snapshotMeta().Enabled || p.running.Load() || p.setupError() != "" {
+		if !p.snapshotMeta().Enabled || p.running.Load() || p.uploadError() != "" {
 			continue
 		}
 		id := p.ID
@@ -572,20 +593,18 @@ func (c *Core) RunAll() {
 }
 
 func (c *Core) SetAllEnabled(enabled bool) {
-	now := time.Now()
+	var failures []error
 	for _, p := range c.profileList() {
-		p.updateMeta(func(m *ProfileMeta) {
-			m.Enabled = enabled
-			if enabled {
-				n := addMinutes(now, 1)
-				m.NextRunAt = &n
-			} else {
-				m.NextRunAt = nil
-			}
-		})
+		if err := p.setEnabled(enabled, true); err != nil {
+			failures = append(failures, err)
+		}
 	}
 	c.broadcastProfiles()
-	c.notify("info", map[bool]string{true: "已恢复全部 profile", false: "已暂停全部 profile"}[enabled])
+	if err := errors.Join(failures...); err != nil {
+		c.notify("error", err.Error())
+		return
+	}
+	c.notify("info", map[bool]string{true: "已恢复托盘暂停的自动上传", false: "已暂停自动上传"}[enabled])
 }
 
 func (c *Core) SetNxapiConsent(id string) error {
@@ -661,14 +680,26 @@ func (c *Core) createWindow() {
 			return
 		}
 		e.PreventDefault()
-		if c.CloseAction() == closeActionQuit {
-			c.Quit()
-			return
-		}
-		win.Hide()
+		c.closeMainWindow(win)
 	})
 	c.win = win
 	c.ui.attach(win)
+}
+
+func (c *Core) closeMainWindow(win interface {
+	Hide()
+	Minimize()
+}) {
+	if c.CloseAction() == closeActionQuit {
+		c.Quit()
+		return
+	}
+	if c.tray.Load() == nil {
+		// A missing system tray must not strand the running app.
+		win.Minimize()
+		return
+	}
+	win.Hide()
 }
 
 // rebuildWindow recreates the main window so every label follows a newly
@@ -709,15 +740,14 @@ func (c *Core) createTray() {
 		return
 	}
 	tray.OnClick(c.ShowMain)
-	c.tray = tray
+	c.tray.Store(tray)
 }
 
 // rebuildTray recreates the tray menu so its labels follow the interface
 // language. Existing tray items cannot be renamed in place.
 func (c *Core) rebuildTray() {
-	if c.tray != nil {
-		c.tray.Destroy()
-		c.tray = nil
+	if tray := c.tray.Swap(nil); tray != nil {
+		tray.Destroy()
 	}
 	c.createTray()
 }
@@ -799,8 +829,11 @@ func (c *Core) Stop() {
 			c.ui.Stop()
 		}
 		_ = c.live.Stop()
-		if c.tray != nil {
-			c.tray.Destroy()
+		if c.replay != nil {
+			_ = c.replay.Stop()
+		}
+		if tray := c.tray.Swap(nil); tray != nil {
+			tray.Destroy()
 		}
 	})
 	c.wg.Wait()

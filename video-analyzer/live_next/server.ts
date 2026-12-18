@@ -1,9 +1,8 @@
 /**
  * OBS overlay server for the OCR/context/temporal live path.
  *
- * It serves the existing `live/overlay.html` unchanged and feeds it the same
- * `state` / `event` messages, but the counts now come from the context + OCR +
- * HMM decoder rather than the old scene/kill-card models.
+ * Live capture serves the OBS overlay at the configured address. File mode
+ * prints its own /player URL and serves only replay roles on the HUD socket.
  *
  *   deno run -A video-analyzer/live_next/server.ts --source "OBS Virtual Camera"
  *   deno run -A video-analyzer/live_next/server.ts --file "recordings/a.mkv" \
@@ -18,6 +17,8 @@ import {
   sanitizeOverlayLayout,
 } from "./overlay-layout.ts";
 import { LayoutFileCache } from "./layout_cache.ts";
+import { translationEndpoint, translationFailure } from "./llm-name.ts";
+import { entryDiagnostics, InputPreview } from "./input_preview.ts";
 import { ensureModels } from "./models.ts";
 import { parseUiLangOption, type UiLangOption } from "./ocr.ts";
 import { ffmpegCommand } from "./camera.ts";
@@ -33,6 +34,9 @@ import { evaluateLiveHealth } from "./health.ts";
 import {
   companionTokenFrom,
   decideAccess,
+  type OverlayClient,
+  overlayClient,
+  overlayClientCounts,
   resolveLiveRoute,
 } from "./companion.ts";
 import {
@@ -66,6 +70,7 @@ type Args = {
   /** Write every frame's sensor output as a versioned FrameObservation JSONL. */
   recordObservations?: string;
   noLlm: boolean;
+  allowRemoteLlm: boolean;
   uiLang: UiLangOption;
   llmUrl: string;
   llmModel: string;
@@ -88,6 +93,7 @@ function parseOffset(value: string): LayoutOffset {
 }
 
 function parseArgs(argv: string[]): Args {
+  let explicitPort = false;
   const args: Args = {
     host: "127.0.0.1",
     port: 8765,
@@ -98,15 +104,15 @@ function parseArgs(argv: string[]): Args {
     team: true,
     assist: true,
     noLlm: false,
+    allowRemoteLlm: false,
     // The game UI may be zh-Hans, zh-Hant, ja or en; the multilingual OCR head
     // reads all of them and the feed grammar is detected from the first rows.
     // Hard-coding zh-Hans silently mis-parsed every non-Chinese installation.
     uiLang: "auto",
-    llmUrl: "http://127.0.0.1:3425/v1/chat/completions",
+    llmUrl: "",
     llmModel: "auto/glm-5.3-flash",
     autoLayout: false,
-    layoutFile: Deno.env.get("S3SI_OVERLAY_LAYOUT") || undefined,
-    lan: Deno.env.get("S3SI_LAN_COMPANION") === "1",
+    lan: false,
   };
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i];
@@ -118,6 +124,7 @@ function parseArgs(argv: string[]): Args {
         break;
       case "--port":
         args.port = Number(value);
+        explicitPort = true;
         i++;
         break;
       case "--source":
@@ -171,6 +178,9 @@ function parseArgs(argv: string[]): Args {
       case "--no-llm":
         args.noLlm = true;
         break;
+      case "--allow-remote-llm":
+        args.allowRemoteLlm = true;
+        break;
       case "--ui-lang":
         args.uiLang = parseUiLangOption(value);
         i++;
@@ -206,12 +216,17 @@ function parseArgs(argv: string[]): Args {
         console.log(
           "deno run -A video-analyzer/live_next/server.ts " +
             '[--source "OBS Virtual Camera"] [--file path --start s --duration s --loop] ' +
-            "[--port 8765] [--match m1129] [--no-team] [--no-assist] [--no-llm] " +
+            "[--port n] [--match m1129] [--no-team] [--no-assist] [--no-llm] " +
             "[--ui-lang zh-Hans|zh-Hant|ja|en|auto] " +
             "[--offset dx,dy] [--auto-layout] [--max-buffer-sec 8] " +
             "[--layout-file path] [--lan] [--lan-token token] " +
             "[--record-observations obs.jsonl.gz] " +
-            "[--llm-url url] [--llm-model model]",
+            "[--llm-url url] [--llm-model model] [--allow-remote-llm]\n" +
+            "Live capture defaults to port 8765. File replay defaults to a " +
+            "temporary port and prints its /player URL.\n" +
+            "Translation is off by default. --llm-url sends cropped kill rows, " +
+            "OCR text and known names to a vision gateway. For a non-local " +
+            "gateway, explicitly opt in with --allow-remote-llm.",
         );
         Deno.exit(0);
         break;
@@ -222,10 +237,37 @@ function parseArgs(argv: string[]): Args {
   if (args.source && args.file) {
     throw new Error("use --source or --file, not both");
   }
+  // A recording must remain visible when all live modules are hidden. Only
+  // explicit CLI flags can opt it into a custom layout, fixed port or LAN.
+  if (args.file) {
+    if (!explicitPort) args.port = 0;
+  } else {
+    args.lan ||= Deno.env.get("S3SI_LAN_COMPANION") === "1";
+    args.layoutFile ??= Deno.env.get("S3SI_OVERLAY_LAYOUT") || undefined;
+  }
   return args;
 }
 
 const args = parseArgs(Deno.args);
+const llm = !args.noLlm && args.llmUrl
+  ? {
+    url: args.llmUrl,
+    model: args.llmModel,
+    allowRemote: args.allowRemoteLlm,
+  }
+  : undefined;
+if (llm) {
+  try {
+    translationEndpoint(llm);
+  } catch (error) {
+    console.error(
+      translationFailure(error) === "consent"
+        ? "Remote translation sends cropped kill rows, OCR text and known names. Use --allow-remote-llm to opt in."
+        : "Invalid --llm-url or --llm-model. Supply an HTTP(S) chat endpoint without embedded credentials.",
+    );
+    Deno.exit(2);
+  }
+}
 if (!args.source && !args.file) {
   console.error("use --source or --file (see --help)");
   Deno.exit(2);
@@ -289,7 +331,7 @@ async function writeLayoutFile(layout: OverlayLayout): Promise<boolean> {
 overlayLayout = (await readLayoutFile()) ?? overlayLayout;
 const LAYOUT_BODY_LIMIT = 64 * 1024;
 
-const clients = new Set<WebSocket>();
+const clients = new Map<WebSocket, OverlayClient>();
 /** Read-only companion viewers; never receive control and never write back. */
 const companionClients = new Set<WebSocket>();
 let state: PipelineState | null = null;
@@ -457,7 +499,7 @@ function renameVictim(
 
 function broadcast(message: unknown): void {
   const payload = JSON.stringify(message);
-  const send = (socket: WebSocket, group: Set<WebSocket>) => {
+  const send = (socket: WebSocket, group: Pick<Set<WebSocket>, "delete">) => {
     if (socket.readyState !== WebSocket.OPEN) {
       group.delete(socket);
       return;
@@ -468,7 +510,7 @@ function broadcast(message: unknown): void {
       group.delete(socket);
     }
   };
-  for (const socket of [...clients]) send(socket, clients);
+  for (const socket of clients.keys()) send(socket, clients);
   for (const socket of [...companionClients]) send(socket, companionClients);
 }
 
@@ -718,8 +760,12 @@ function transcodeResponse(
   return new Response(body, { headers });
 }
 
+const inputKey = Deno.env.get("S3SI_INPUT_KEY");
+if (inputKey) Deno.env.delete("S3SI_INPUT_KEY");
+const inputPreview = !args.file && inputKey ? new InputPreview(inputKey) : null;
 await ensureModels();
 const pipeline = await LivePipeline.create({
+  onInputFrame: inputPreview?.capture.bind(inputPreview),
   device: args.source,
   file: args.file,
   start: args.start,
@@ -753,7 +799,7 @@ const pipeline = await LivePipeline.create({
   recordObservations: args.recordObservations,
   layoutOffset: args.offset,
   autoLayout: args.autoLayout,
-  llm: args.noLlm ? undefined : { url: args.llmUrl, model: args.llmModel },
+  llm,
   onName: (update) => {
     renameVictim(update);
     broadcast({
@@ -802,7 +848,47 @@ async function handler(
       headers: { "cache-control": "no-store" },
     });
   }
+  if (url.pathname === "/input-frame") {
+    return inputPreview?.request(request, remoteHost) ??
+      new Response(null, { status: 404 });
+  }
+  if (url.pathname === "/obs-test") {
+    if (!inputPreview?.accepts(request, remoteHost, "POST")) {
+      return new Response(null, { status: 404 });
+    }
+    if (state?.active) return new Response(null, { status: 409 });
+    // Only existing OBS sockets receive this marker. Never put it in the
+    // event stream, saved layout, reconnect history or battle state.
+    const marker = JSON.stringify({
+      type: "obs-test",
+      until: Date.now() + 5000,
+    });
+    let sent = false;
+    for (const [socket, role] of clients) {
+      if (role !== "obs" || socket.readyState !== WebSocket.OPEN) continue;
+      try {
+        socket.send(marker);
+        sent = true;
+      } catch {
+        clients.delete(socket);
+      }
+    }
+    return new Response(null, { status: sent ? 204 : 409 });
+  }
   if (url.pathname === "/layout.json") {
+    // A replay gets one read-only layout snapshot. Concurrent live edits
+    // neither change the recording's HUD nor accept writes from the player.
+    if (args.file) {
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        return new Response("read-only replay layout", {
+          status: 405,
+          headers: { allow: "GET, HEAD" },
+        });
+      }
+      return Response.json(overlayLayout, {
+        headers: { "cache-control": "no-store" },
+      });
+    }
     if (request.method === "POST" || request.method === "PUT") {
       const body = await request.text();
       if (body.length > LAYOUT_BODY_LIMIT) {
@@ -842,10 +928,12 @@ async function handler(
     if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
       return new Response("expected websocket", { status: 426 });
     }
+    const role = overlayClient(url.searchParams.get("role"), !!args.file);
+    if (!role) return new Response("wrong source", { status: 409 });
     const { socket, response } = Deno.upgradeWebSocket(request);
     socket.onopen = () => {
-      clients.add(socket);
-      if (state) socket.send(JSON.stringify(state));
+      clients.set(socket, role);
+      if (state) socket.send(JSON.stringify(forGui(state)));
       // A Browser Source opened mid-battle otherwise starts with an empty
       // victim list and chart until the next event.  Replay the accumulated
       // battle history so a reload is visually identical to an uninterrupted
@@ -869,6 +957,10 @@ async function handler(
     return response;
   }
   if (url.pathname === "/" || url.pathname === "/overlay.html") {
+    if (!!args.file !== (url.searchParams.get("replay") === "1")) {
+      // Don't let an old OBS URL turn into a replay after a full page reload.
+      return new Response(null, { status: 404 });
+    }
     return new Response(overlayHtml, {
       headers: {
         "content-type": "text/html; charset=utf-8",
@@ -877,6 +969,7 @@ async function handler(
     });
   }
   if (url.pathname === "/player" || url.pathname === "/replay") {
+    if (!args.file) return new Response(null, { status: 404 });
     return new Response(replayHtml, {
       headers: {
         "content-type": "text/html; charset=utf-8",
@@ -1005,6 +1098,7 @@ async function handler(
       mode: args.file ? "file" : "live",
       realtime: args.realtime,
       clients: clients.size,
+      ...overlayClientCounts(clients.values()),
       companion_clients: companionClients.size,
       lan_companion: args.lan,
       replay_url: args.file
@@ -1025,8 +1119,15 @@ Deno.serve(
     hostname: args.host,
     port: args.port,
     onListen: ({ hostname, port }) => {
-      console.log(`OBS overlay: http://${hostname}:${port}/`);
-      console.log(`WebSocket:   ws://${hostname}:${port}/ws`);
+      args.port = port; // Keep /healthz.replay_url accurate for --port 0.
+      const host = `${hostname}:${port}`;
+      if (args.file) {
+        console.log(`replay HUD:  http://${host}/overlay.html?replay=1`);
+        console.log(`WebSocket:   ws://${host}/ws?role=replay`);
+      } else {
+        console.log(`OBS overlay: http://${host}/`);
+        console.log(`WebSocket:   ws://${host}/ws`);
+      }
       console.log(`source:      ${args.source ?? args.file}`);
       if (args.file) {
         console.log(`replay:      http://${hostname}:${port}/player`);
@@ -1053,6 +1154,7 @@ async function consumePipeline(): Promise<void> {
   // without re-running the match.
   let lastDiagAt = 0;
   for await (const update of pipeline.run()) {
+    inputPreview?.publish(update.state);
     // Pick up GUI edits without restarting the server; the overlay page polls
     // /layout.json, which also refreshes `overlayLayout` here.
     postMatchLinger.setSeconds(overlayLayout.postMatchLingerSec);
@@ -1065,7 +1167,7 @@ async function consumePipeline(): Promise<void> {
         );
         postMatchLinger.startBattle();
         resetBattleHistory();
-        broadcast({ type: "reset" });
+        broadcast({ type: "reset", t: event.t });
         continue;
       }
       if (event.type === "session_end") {
@@ -1142,7 +1244,8 @@ async function consumePipeline(): Promise<void> {
           `process_ms=${s.process_ms ?? 0} lag_ms=${s.lag_ms ?? 0} ` +
           `queue=${s.queue_depth ?? 0} drops_capture=${
             s.capture_dropped_frames ?? 0
-          } drops_pipeline=${s.dropped_frames ?? 0} active=${s.active}`,
+          } drops_pipeline=${s.dropped_frames ?? 0} active=${s.active} ` +
+          entryDiagnostics(s) + (args.file ? " mode=file" : " mode=live"),
       );
     }
   }

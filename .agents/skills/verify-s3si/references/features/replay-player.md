@@ -5,10 +5,11 @@ top, `/media` streaming/remuxing, and the GUI's embedded Recording Replay tab.
 
 ## Sub-features
 
-- player-page: `/player` / `/replay` serve `replay.html`: 16:9 stage with
-  `<video>` under the 1920x1080 overlay iframe, scaled via `ResizeObserver`;
-  play/pause, mute, overlay toggle, sync badge showing video time vs analyzer
-  `t` and K/D; nudges video back when drift > 1 s in file mode.
+- player-page: `/player` and `/replay` serve `replay.html`. Each viewer uses a
+  single `/ws?role=player` connection to update the badge and 1920x1080 HUD on
+  the 16:9 video. Pausing holds the HUD at that viewer's media time. Resuming
+  plays queued updates in order. Manual seeks and pauses disable automatic
+  alignment. A stale score disappears until the video and analysis agree.
 - media-stream: `/media` serves the recording — mp4/m4v/webm with byte ranges
   (206); mkv/mov/ts/avi probed once with ffmpeg; H.264/VP8/VP9/AV1 remuxed to
   fragmented MP4 (`-c:v copy -c:a aac`), HEVC/other browser-unsupported codecs
@@ -24,17 +25,19 @@ top, `/media` streaming/remuxing, and the GUI's embedded Recording Replay tab.
   environment/models, starts file-mode server, embeds `/player` in a 16:9
   WebView while running, shows missing-env/error/notice states, offers **Open
   player in browser**, and tears down WebView when stopping/leaving.
-- gui-preview: non-running card only shows the replay card while running; file
-  replay uses fallback port when configured port is busy; start kind file does
-  not overwrite persisted live `sourceKind`.
+- gui-preview: the player only appears while replay is running. The GUI starts a
+  separate process on a temporary loopback port, keeps the configured OBS port
+  free for live capture and preserves the saved live source. Replay uses a
+  separate read-only layout with the default modules visible, even if hidden in
+  OBS. It never creates live match records.
 
 ## How to get to it (user POV)
 
 Start `server.ts` with `--file "<recording>.mkv"` (or use GUI Live → Recording
-Replay → choose recording → **Analyze & play**). Open
-`http://127.0.0.1:<port>/player` to watch the recording with analysis overlay;
-use player controls for playback, mute, overlay toggle. The GUI embeds the same
-page in the 16:9 frame.
+Replay → choose recording → **Analyze & play**). Open the `/player` URL printed
+on startup to watch the recording with the HUD. Use the controls for playback,
+mute and overlay visibility. **对齐分析** jumps to the analyzer's current
+position when the media supports seeking.
 
 ## Driving it with verify-s3si
 
@@ -50,33 +53,39 @@ curl -sI -H 'Range: bytes=0-99' http://127.0.0.1:18766/media
 deno test --allow-read --allow-write --allow-run --allow-net=127.0.0.1 --allow-ffi --allow-env \
   video-analyzer/live_next/media.test.ts video-analyzer/live_next/replay_sync.test.ts
 
+# Real models and two Chromium viewers with a short recording excerpt
+deno run -A --config video-analyzer/deno.json verify/replay-journey.ts "$S3SI_GOLDEN_MEDIA_ROOT"
+
 # GUI replay tests
-cd gui && go test -run 'TestNativeReplay|TestNativeFileReplayHasNoNestedLabelsOrCards|TestFileReplayUsesFallbackPortWhenConfiguredPortBusy|TestStartKindFileDoesNotOverwritePersistedSourceKind|TestNativeLiveTabsSwitchWithoutMutatingSourceKind' ./...
+cd gui && go test -run 'TestNativeReplay|TestNativeFileReplay|TestFileReplay|TestStartKindFile|TestNativeLiveTabs|TestReplayPortExcludes|TestOnlyLiveOBSClients|TestLegacyReplay|TestLiveAndReplayProcesses|TestLiveStatusClearsDisconnected' ./...
 ```
 
 - Verify `/media` supports range (206), content type, and forced H.264 fallback
   (`?video=h264`); MKV path uses ffmpeg. Missing ffmpeg or recording is an
   explicit unreachable path; cover unit tests/native UI state instead.
-- For player UI, open `/player` in Chromium/CDP and drive play/pause/mute/
-  overlay toggle/sync badge; `verify:runtime` and `verify:ui` do not ship a
-  dedicated player scenario every time, so a targeted CDP or manual browser
-  check is appropriate evidence.
+- The two-viewer probe writes `artifacts/replay-journey/result.json`. One viewer
+  pauses in a battle and resumes without a jump after the other viewer reaches
+  the results screen. It also checks socket roles and layout isolation.
+- The Go process test starts two local fixture servers through the desktop
+  service. Stopping, restarting or crashing one must preserve the other process,
+  its port and its K/D. No camera or video is required for this test.
 - In GUI, use `ui.Tester`: file replay running shows the embedded WebView card;
   stopped replay hides it; starting replay must not mutate persisted
   `sourceKind`.
 
 ## Gotchas
 
-- File replay and live capture are mutually exclusive; Stop one before starting
-  the other. The GUI shows notices explaining who owns the analyzer.
+- Live capture and file replay can run together. Start and stop both in either
+  order. Check that the OBS URL, live K/D, and LAN companion stay independent.
 - Remux/transcode is CPU/IO heavy; use a short `--start/--duration` slice and
   clean up ffmpeg child processes. `doctor` can confirm no leftover port.
 - `--no-realtime` is for fast analysis; full 1x replay timing is not preserved
   in no-realtime mode.
 - `/media` remuxing requires ffmpeg on PATH or configured path; absence is a
   missing-dependency path, not a blank player bug.
-- The player iframe is a live overlay page (not the layout editor); embedded
-  layout editor messages/state don't apply.
+- The standalone replay HUD is `/overlay.html?replay=1`. The player drives its
+  own iframe, so it counts as one replay viewer. An old live URL or bare `/ws`
+  connection must fail on the replay server.
 - GUI WebView processes are torn down on leaving Live page/stopping; tests must
   account for async creation/cleanup and stale callbacks.
 - License/clean-room: replay/overlay borrows ideas from ikuto32/s3-analyzer; no
