@@ -294,8 +294,12 @@ export function cameraFilterGraph(
   offset?: LayoutOffset,
   includeHi = false,
 ): string {
+  // Convert the scaled full frame to BGR once before the split.  Converting
+  // each crop/pad branch separately created ~12 swscale instances (and
+  // converted the padded black bars too); one full-frame conversion is faster
+  // and produces byte-identical region pixels.
   const pad = (_w: number, h: number, label: string) =>
-    `pad=${FRAME_W}:${h}:0:0:black,format=bgr24[${label}1]`;
+    `pad=${FRAME_W}:${h}:0:0:black[${label}1]`;
   const dx = Math.round(offset?.dx ?? 0);
   const dy = Math.round(offset?.dy ?? 0);
   const crop = (
@@ -336,7 +340,7 @@ export function cameraFilterGraph(
   };
   if (!includeTeam) {
     return [
-      `[0:v]fps=${fps},scale=1920:1080,` +
+      `[0:v]fps=${fps},scale=1920:1080,format=bgr24,` +
       (includeHi
         ? "split=10[ctx][ti][re][de][fe][to][th][ob][ru][mk]"
         : "split=9[ctx][ti][re][de][fe][to][ob][ru][mk]"),
@@ -364,7 +368,7 @@ export function cameraFilterGraph(
     ].join(";");
   }
   return [
-    `[0:v]fps=${fps},scale=1920:1080,` +
+    `[0:v]fps=${fps},scale=1920:1080,format=bgr24,` +
     (includeHi
       ? "split=12[ctx][ti][re][de][fe][to][ma][en][th][ob][ru][mk]"
       : "split=11[ctx][ti][re][de][fe][to][ma][en][ob][ru][mk]"),
@@ -604,7 +608,10 @@ function region(
   return out;
 }
 
-function regionRgb(
+const LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
+
+/** Exported for deterministic BGR→RGB parity tests. */
+export function regionRgb(
   data: Uint8Array,
   row: number,
   width: number,
@@ -613,6 +620,44 @@ function regionRgb(
   const out = new Uint8Array(width * height * 3);
   const srcStride = FRAME_W * 3;
   const dstStride = width * 3;
+  // Every RGB region is a multiple of 4 pixels wide and row offsets are
+  // 4-byte multiples, so on little-endian hosts we can swap BGR->RGB four
+  // pixels at a time with 32-bit words instead of 12 byte loads/stores per
+  // pixel.
+  if (
+    LITTLE_ENDIAN && width % 4 === 0 && data.byteOffset % 4 === 0 &&
+    out.byteOffset % 4 === 0
+  ) {
+    const src = new Uint32Array(
+      data.buffer,
+      data.byteOffset,
+      Math.floor(data.byteLength / 4),
+    );
+    const dst = new Uint32Array(
+      out.buffer,
+      out.byteOffset,
+      (width * height * 3) / 4,
+    );
+    const srcRowWords = srcStride / 4;
+    const dstRowWords = dstStride / 4;
+    for (let y = 0; y < height; y++) {
+      let si = (row + y) * srcRowWords;
+      let di = y * dstRowWords;
+      const end = di + dstRowWords;
+      for (; di < end; si += 3, di += 3) {
+        const w0 = src[si];
+        const w1 = src[si + 1];
+        const w2 = src[si + 2];
+        dst[di] = ((w0 >>> 16) & 0xff) | (w0 & 0xff00) |
+          ((w0 & 0xff) << 16) | (((w1 >>> 8) & 0xff) << 24);
+        dst[di + 1] = (w1 & 0xff) | ((w0 >>> 24) << 8) |
+          ((w2 & 0xff) << 16) | ((w1 >>> 24) << 24);
+        dst[di + 2] = ((w1 >>> 16) & 0xff) | (((w2 >>> 24) & 0xff) << 8) |
+          (((w2 >>> 16) & 0xff) << 16) | (((w2 >>> 8) & 0xff) << 24);
+      }
+    }
+    return out;
+  }
   for (let y = 0; y < height; y++) {
     let s = (row + y) * srcStride;
     let d = y * dstStride;
@@ -626,64 +671,107 @@ function regionRgb(
   return out;
 }
 
-function decodeFrame(
+function lazy<T>(compute: () => T): () => T {
+  let value: T | undefined;
+  let ready = false;
+  return () => {
+    if (!ready) {
+      value = compute();
+      ready = true;
+    }
+    return value!;
+  };
+}
+
+/** Exported for deterministic lazy-crop and caching tests. */
+export function decodeFrame(
   data: Uint8Array,
   includeTeam: boolean,
   includeHi: boolean,
 ): Omit<CameraFrame, "t"> {
   const objectiveRow = rowObjective(includeTeam, includeHi);
   const markerRow = rowMarker(includeTeam, includeHi);
-  const base = {
-    context: region(data, ROW_CTX, CTX_W, CTX_H),
-    timer: new Crop(
-      region(data, ROW_TIMER, TIMER_W, TIMER_H),
-      TIMER_W,
-      TIMER_H,
-    ),
-    respawn: new Crop(
+  // Decode each region lazily: the pipeline reads every crop only on the
+  // frames that actually consume it (the X-map crop only on map frames, the
+  // assist marker only inside L2 windows, the rule strip only outside a
+  // battle, etc.).  The raw frame buffer is freshly allocated per frame and
+  // stays alive through the closures until the frame is released, so skipped
+  // crops cost neither a copy nor an allocation.
+  const context = lazy(() => region(data, ROW_CTX, CTX_W, CTX_H));
+  const timer = lazy(() =>
+    new Crop(region(data, ROW_TIMER, TIMER_W, TIMER_H), TIMER_W, TIMER_H)
+  );
+  const respawn = lazy(() =>
+    new Crop(
       region(data, ROW_RESPAWN, RESPAWN_W, RESPAWN_H),
       RESPAWN_W,
       RESPAWN_H,
-    ),
-    death: new Crop(
-      region(data, ROW_DEATH, DEATH_W, DEATH_H),
-      DEATH_W,
-      DEATH_H,
-    ),
-    feed: new Crop(region(data, ROW_FEED, FEED_W, FEED_H), FEED_W, FEED_H),
-    objective: new Crop(
-      region(data, objectiveRow, OBJ_W, OBJ_H),
-      OBJ_W,
-      OBJ_H,
-    ),
-    rule: new Crop(
+    )
+  );
+  const death = lazy(() =>
+    new Crop(region(data, ROW_DEATH, DEATH_W, DEATH_H), DEATH_W, DEATH_H)
+  );
+  const feed = lazy(() =>
+    new Crop(region(data, ROW_FEED, FEED_W, FEED_H), FEED_W, FEED_H)
+  );
+  const objective = lazy(() =>
+    new Crop(region(data, objectiveRow, OBJ_W, OBJ_H), OBJ_W, OBJ_H)
+  );
+  const rule = lazy(() =>
+    new Crop(
       region(data, objectiveRow + OBJ_H, RULE_W, RULE_H),
       RULE_W,
       RULE_H,
-    ),
-    marker: regionRgb(data, markerRow, MARKER_W, MARKER_H),
-  };
+    )
+  );
+  const top = lazy(() => regionRgb(data, ROW_TOP, TOP_W, TOP_H));
   const topHi = includeHi
-    ? regionRgb(data, rowTopHi(includeTeam), TOP_HI_W, TOP_HI_H)
-    : new Uint8Array(0);
-  if (!includeTeam) {
-    const empty = new Uint8Array(0);
-    return {
-      ...base,
-      // The no-team composite keeps the small top strip: the assist gate
-      // needs the four enemy icons even without the full ledger.
-      top: regionRgb(data, ROW_TOP, TOP_W, TOP_H),
-      topHi,
-      map: empty,
-      enemies: empty,
-    };
-  }
+    ? lazy(() => regionRgb(data, rowTopHi(includeTeam), TOP_HI_W, TOP_HI_H))
+    : lazy(() => new Uint8Array(0));
+  const map = includeTeam
+    ? lazy(() => regionRgb(data, ROW_MAP, MAP_W, MAP_H))
+    : lazy(() => new Uint8Array(0));
+  const enemies = includeTeam
+    ? lazy(() => regionRgb(data, ROW_ENEMY, ENEMY_W, ENEMY_H))
+    : lazy(() => new Uint8Array(0));
+  const marker = lazy(() => regionRgb(data, markerRow, MARKER_W, MARKER_H));
   return {
-    ...base,
-    top: regionRgb(data, ROW_TOP, TOP_W, TOP_H),
-    topHi,
-    map: regionRgb(data, ROW_MAP, MAP_W, MAP_H),
-    enemies: regionRgb(data, ROW_ENEMY, ENEMY_W, ENEMY_H),
+    get context() {
+      return context();
+    },
+    get timer() {
+      return timer();
+    },
+    get respawn() {
+      return respawn();
+    },
+    get death() {
+      return death();
+    },
+    get feed() {
+      return feed();
+    },
+    get objective() {
+      return objective();
+    },
+    get rule() {
+      return rule();
+    },
+    get marker() {
+      return marker();
+    },
+    get top() {
+      return top();
+    },
+    get topHi() {
+      return topHi();
+    },
+    get map() {
+      return map();
+    },
+    get enemies() {
+      return enemies();
+    },
   };
 }
 
