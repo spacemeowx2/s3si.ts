@@ -21,8 +21,7 @@ async function withRepo(
 
 Deno.test("goldenReplayStep: replay:golden is never called when no streams exist", async () => {
   const tasks = {
-    "replay:golden":
-      'sh -c \'for f in "$obs_dir"/*.jsonl; do set -- "$@" --input "$f"; done; exec deno run -A kernel_replay.ts "$@" --strict-freshness\'',
+    "replay:golden": "deno run -A ./video-analyzer/live_next/replay_golden.ts",
   };
   await withRepo(tasks, async (root, obsDir) => {
     // Missing observation directory: fall back to checked-in fixtures.
@@ -51,7 +50,10 @@ Deno.test("goldenReplayStep: replay:golden is never called when no streams exist
 
 Deno.test("goldenReplayStep: replay:golden is used only when streams exist", async () => {
   await withRepo(
-    { "replay:golden": "sh -c '...'" },
+    {
+      "replay:golden":
+        "deno run -A ./video-analyzer/live_next/replay_golden.ts",
+    },
     async (root, obsDir) => {
       await Deno.mkdir(obsDir, { recursive: true });
       await Deno.writeTextFile(join(obsDir, "a.jsonl"), "{}\n");
