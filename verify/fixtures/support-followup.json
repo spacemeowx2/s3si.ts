@@ -7,6 +7,7 @@
   "changedAt": "2025-01-02T12:00:00Z",
   "verification": {
     "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "installerSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
     "version": "1.2.4",
     "at": "2025-01-03T12:00:00Z",
     "checks": {

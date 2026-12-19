@@ -63,6 +63,11 @@ deno task worker:test
   report ID shape and an explicit submit to a loopback HTTP fake.
 - Never capture a real user's log containing live credentials in screenshots or
   committed artifacts; use synthetic log lines.
+- Run `deno task verify:support` after reviewing the public conversation and
+  private reports. Record only anonymous case state in
+  `verify/support-cases.json`. The acceptance report displays outstanding cases
+  even when the register is valid. Follow the six installer checks in
+  `multi-surface-journeys.md` and record a player's confirmation separately.
 
 ## Gotchas
 

@@ -191,8 +191,10 @@ Releases are built by `.github/workflows/gui.yaml`:
 
   The Nix check builds that exact `.deb`; no separate Nix PR is opened.
 - Merge the PR and push the `shell-v*` tag. The tag workflow builds the other
-  platforms, reuses the prepared `.deb` (verifying its SHA-256), and publishes
-  one GitHub release.
+  platforms and reuses the prepared `.deb` (verifying its SHA-256). Before
+  publishing, it runs `deno task verify:support` against the actual Windows
+  installer and tag commit. Open cases stay in the workflow summary. Record
+  player recovery only after publication and confirmation on that version.
 - Push an `s3si-bundle-*` tag to bundle and publish the uploader only.
 
 ### Writing user-facing `gui/CHANGELOG.md` entries

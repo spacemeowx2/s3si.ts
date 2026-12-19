@@ -43,7 +43,10 @@
         "verify/live-entry.ts",
         "verify/fixtures/live-camera.go",
         "verify/replay-journey.ts",
-        "verify/parallel-journey.ts"
+        "verify/parallel-journey.ts",
+        "verify/obs-host.ts",
+        "verify/obs-client.ts",
+        "verify/obs-pixels.ts"
       ],
       "description": "5-model ONNX + OCR + HMM Splatoon 3 live pipeline, on-demand model downloader with SHA-256 verification, ffmpeg frame reader, HTTP/WS server, and transparent 1920x1080 OBS overlay.html. Optional LAN companion: a token-gated, read-only /companion screen for phones and tablets while every write/control endpoint stays loopback-only.",
       "invariants": [
@@ -51,6 +54,7 @@
         "ensureModels verifies exact byte length and SHA-256 before atomic rename and emits throttled JSON progress ticks",
         "camera.ts honors S3SI_FFMPEG env override without breaking default PATH lookup",
         "overlay.html renders K/D, team status, victims, and timeline chart from WS messages with zero console errors",
+        "Real OBS acceptance checks the Browser Source and final program pixels across two battles, including a concurrent replay, its shutdown, and hidden scores between battles.",
         "overlay.html applies per-module offset/scale/visibility from /layout.json; ?edit=1 drags, scales, hides and persists the real panels",
         "LAN companion binds 0.0.0.0 only when enabled and exposes only GET /companion plus the read-only /companion/ws; layout writes, /ws, /media, /healthz and the overlay reject non-loopback peers",
         "The companion token is checked for non-loopback peers only, so the loopback OBS overlay URL keeps working unchanged",
@@ -233,6 +237,9 @@
         "gui/support.go",
         "gui/support_test.go",
         "gui/ui_support.go",
+        "verify/support-cases.json",
+        "verify/support-gate.ts",
+        "verify/support-followup.ts",
         "gui/ui_live.go",
         "gui/ui_diagnostics.go",
         "gui/live_feedback.go",
@@ -246,10 +253,12 @@
         "The client drops the oldest log lines until the body fits in 900 KB, and the receiver rejects any body over 1 MB",
         "The dialog shows the report id and copies it, so a user can quote it in a comment or issue",
         "The receiver stores the bundle at logs/YYYY-MM-DD/<report_id>.json and a retry stays a duplicate instead of rewriting it",
-        "The log tail distinguishes live and replay, identifies running vs saved settings, and omits input images, recording paths, translator endpoints and names."
+        "The log tail distinguishes live and replay, identifies running vs saved settings, and omits input images, recording paths, translator endpoints and names.",
+        "A valid support register may contain unresolved cases. The acceptance report keeps case status visible even when validation passes."
       ],
       "verifiers": [
         "static:gui-go-test-race",
+        "static:support-cases",
         "guardrail:I18N-PARITY",
         "runtime:gui-native-views"
       ]
@@ -391,11 +400,13 @@
         "verify/ passes deno fmt, deno lint, deno check, and deno task verify:self",
         "Every new bug class discovered in review is promoted into verify/",
         "When all replay traces match, the review page keeps one real event timeline inspectable without marking it as changed.",
-        "Support recovery claims require the same tested Windows build, both feedback sources revisited, and separate player confirmation for recovery."
+        "Fast, static and CI checks validate the anonymous support register. Windows release checks use the tag, commit and actual installer digest.",
+        "The same Windows build must pass clean install, upgrade, OBS output, concurrent replay, next match and translation fallback. Recovery additionally requires a published release, both feedback sources revisited and the player's confirmation."
       ],
       "verifiers": [
         "static:deno-fmt",
         "static:deno-lint",
+        "static:support-cases",
         "self:verify"
       ]
     },

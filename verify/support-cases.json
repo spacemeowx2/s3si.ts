@@ -1,0 +1,13 @@
+[
+  {
+    "id": "win-live-entry-0116",
+    "owner": "desktop-maintainer",
+    "state": "changed",
+    "lastFailure": { "version": "0.11.6", "at": "2026-12-18T14:00:00Z" },
+    "changedAt": "2026-12-18T20:00:00Z",
+    "commentsCheckedAt": "2026-12-19T04:00:00Z",
+    "feedbackCheckedAt": "2026-12-19T04:00:00Z",
+    "verification": null,
+    "playerConfirmation": null
+  }
+]

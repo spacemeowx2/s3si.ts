@@ -79,6 +79,43 @@ curl -s http://127.0.0.1:18765/healthz
   skips with a warning if no Chromium binary is found (set `CHROME_BIN`). Quote
   that skip reason if real browser verification is blocked.
 
+For a **real OBS host** check, launch a disposable portable OBS 31 instance
+offline with a private profile, an authenticated obs-websocket v5 listener and a
+new scene collection. Set `S3SI_OBS_QA` to the collection name (`s3si-qa-`
+followed by 16–64 random hex digits), `S3SI_OBS_PORT` and `S3SI_OBS_PASSWORD` in
+the test process. Use distinct loopback ports for OBS, live (`S3SI_LIVE_PORT`)
+and replay (`S3SI_REPLAY_PORT`). The verifier refuses ports 4455 and 8765,
+unauthenticated sockets, a different collection and active recording or
+streaming.
+
+Prepare one enabled Media Source (`ffmpeg_source`) in the current 1920×1080
+scene. Feed only that source into the analyzer, excluding the HUD from the
+camera input. Keep the default layout with `postMatchLingerSec` set to zero.
+Drive the stages below in order using the same private output directory. The
+launcher owns media playback, analyzer processes, OBS and any virtual camera.
+
+```bash
+deno task verify:obs-host <stage> <private-output-dir>
+```
+
+1. Start live capture on a looping result screen. Run `attach` to add the
+   Browser Source on the live URL, then `idle` to prove transparency.
+2. Play battle footage and run `battle`. Start replay on its own port and open
+   its player. Run `parallel` to verify that each service keeps receiving new
+   frames, with the player attached to replay and OBS attached to live. Stop
+   replay, then run `after-replay` while the same battle runs.
+3. Play the result screen for `after-battle`, a second battle for `next-battle`,
+   then the result screen for `end`. Each visual stage waits up to 12 seconds
+   for fresh live frames and verifies the OBS source and program scene PNGs.
+4. Run `cleanup` in a finally block to remove the test HUD by UUID. Stop the
+   launcher's processes and discard its portable profile.
+
+The launcher can import `runStage(stage, outDir)` and
+`withOBS(async (request, sceneName) => ...)` from `verify/obs-host.ts`. Keep the
+stage JSON and paired PNGs private. The score checks require matching orange and
+blue glyph pixels over game footage. They test visibility and isolation.
+Validate actual score accuracy separately against annotated clips.
+
 ## Gotchas
 
 - `overlay.html` is a real Web page, but the main GUI window is native Go; only
@@ -96,5 +133,8 @@ curl -s http://127.0.0.1:18765/healthz
 - Missing media/truth or missing models is an unreachable path for real
   inference; the fixture CDP check still proves rendering/wiring but not OCR
   accuracy.
+- A browser with an injected OBS marker and the simulated WebSocket in
+  `verify/obs-host.test.ts` only test their respective paths. Require the actual
+  OBS run for host acceptance and a separate player confirmation for recovery.
 - Do not leave `server.ts`/ffmpeg processes running; `doctor` reports whether
   port 8765 is occupied by a live server.

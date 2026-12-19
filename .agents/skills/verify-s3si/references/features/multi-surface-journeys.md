@@ -77,14 +77,20 @@ files; read those first, then sequence the journey. Baseline preconditions in
    `logs/YYYY-MM-DD/<report_id>.json` once (retry = duplicate) via
    `worker-r2-receiver.md` tests or local R2 emulation.
 
-3. Revisit both the public conversation and the latest support package after a
-   recurrence. Keep a private record outside Git using the fictional
-   `verify/fixtures/support-followup.json` schema. Run
-   `deno task support:followup <record>` to list missing evidence. Only use
-   `--claim verified --head <sha> --version <version>` for one tested Windows
-   build. A claim of `recovered` additionally requires confirmation from the
-   affected player on that version. Unanswered feedback can stay open across
-   releases.
+3. The case owner rechecks the public conversation and the latest private
+   feedback after a recurrence, a fix, installer testing or a player reply.
+   Update both review times in `verify/support-cases.json`. Keep names, links,
+   screenshots, logs and the original correspondence outside Git. Use an
+   anonymous case ID and a team role. Keep the case after recovery and update
+   `lastFailure` if the problem returns. Run `deno task verify:support` to see
+   outstanding checks.
+4. To review one private record, follow the shape of
+   `verify/fixtures/support-followup.json` and run
+   `deno task support:followup <record> --claim verified --head <sha> --version <version>`.
+   Record all six checks on the same Windows installer, including its SHA-256.
+   The command checks the published release, tag commit and installer digest.
+   Use `--claim recovered` only after the affected player confirms success on
+   that released version. Unanswered cases stay visible across releases.
 
 ## Recognition change: trace, kernel replay, golden and evidence
 
