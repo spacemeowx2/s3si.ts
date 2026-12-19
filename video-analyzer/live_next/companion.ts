@@ -24,6 +24,31 @@ export type LiveRoute =
   | "companion-ws"
   | null;
 
+// A role binds an overlay socket to its original input, even if a reconnect
+// finds a different kind of server listening at the same address. This is a
+// routing check, separate from the loopback/companion access policy below.
+export type OverlayClient = "obs" | "preview" | "replay";
+
+export function overlayClient(
+  role: string | null,
+  file: boolean,
+): OverlayClient | null {
+  if (file) return role === "player" || role === "replay" ? "replay" : null;
+  if (role === "obs") return "obs";
+  // Legacy /ws clients may watch live data, but do not prove that OBS loaded.
+  if (
+    role === null || role === "preview" || role === "overlay" ||
+    role === "editor"
+  ) return "preview";
+  return null;
+}
+
+export function overlayClientCounts(clients: Iterable<OverlayClient>) {
+  const counts = { obs_clients: 0, preview_clients: 0, replay_clients: 0 };
+  for (const role of clients) counts[`${role}_clients`]++;
+  return counts;
+}
+
 /** Read-only routes a LAN peer may reach once the companion is enabled. */
 const LAN_READONLY_ROUTES = new Set<LiveRoute>(["companion", "companion-ws"]);
 

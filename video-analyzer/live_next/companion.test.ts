@@ -5,6 +5,8 @@ import {
   decideAccess,
   isLoopbackHost,
   normalizeRemoteHost,
+  overlayClient,
+  overlayClientCounts,
   resolveLiveRoute,
   tokenMatches,
 } from "./companion.ts";
@@ -51,6 +53,25 @@ Deno.test("resolveLiveRoute maps every public endpoint", () => {
   assertEquals(resolveLiveRoute("/companion.html"), "companion");
   assertEquals(resolveLiveRoute("/companion/ws"), "companion-ws");
   assertEquals(resolveLiveRoute("/nope"), null);
+});
+
+Deno.test("file replay refuses live reconnects, including legacy clients without roles", () => {
+  for (const role of [null, "overlay", "editor", "preview", "obs"]) {
+    assertEquals(overlayClient(role, true), null);
+    assertEquals(
+      overlayClient(role, false),
+      role === "obs" ? "obs" : "preview",
+    );
+  }
+  for (const role of ["player", "replay"]) {
+    assertEquals(overlayClient(role, true), "replay");
+    assertEquals(overlayClient(role, false), null);
+  }
+  assertEquals(overlayClient("other", false), null);
+  const counts = overlayClientCounts(["preview", "obs", "preview", "replay"]);
+  assertEquals(counts.obs_clients, 1);
+  assertEquals(counts.preview_clients, 2);
+  assertEquals(counts.replay_clients, 1);
 });
 
 Deno.test("normalizeRemoteHost strips brackets, zones and proxies", () => {
@@ -539,7 +560,7 @@ type DrawnLine = {
 async function bootPageHarness(
   filename: "./companion.html" | "./overlay.html",
   size: { width: number; height: number },
-  opts?: { search?: string; language?: string },
+  opts?: { search?: string; language?: string; obs?: boolean },
 ) {
   const html = await Deno.readTextFile(new URL(filename, import.meta.url));
   const scriptMatch = html.match(/<script>([\s\S]*?)<\/script>/);
@@ -726,6 +747,7 @@ async function bootPageHarness(
   };
 
   let onMessageListeners: Array<(ev: { data: string }) => void> = [];
+  let socketURL = "";
   let wsInstance: {
     onmessage?: (ev: { data: string }) => void;
     onopen?: () => void;
@@ -738,7 +760,8 @@ async function bootPageHarness(
     onopen?: () => void;
     onclose?: () => void;
     onerror?: () => void;
-    constructor(_url: string) {
+    constructor(url: string) {
+      socketURL = url;
       wsInstance = this;
       onMessageListeners = [];
     }
@@ -772,6 +795,7 @@ async function bootPageHarness(
   };
 
   const mockWindow = {
+    obsstudio: opts?.obs ? { pluginVersion: "fixture" } : undefined,
     devicePixelRatio: 1,
     setTimeout: () => 1,
     clearTimeout: () => undefined,
@@ -835,6 +859,7 @@ async function bootPageHarness(
 
   return {
     send,
+    socketURL,
     arcs,
     polys,
     lines,
@@ -1178,6 +1203,40 @@ Deno.test("companion & overlay ignore stale historical event counters instead of
       `${file}: stale event appended a backward spike at lastChartT`,
     );
   }
+});
+
+Deno.test("overlay identifies OBS separately and clears score and victims on disconnection", async () => {
+  const size = { width: 1000, height: 520 };
+  for (
+    const [search, obs, role] of [
+      ["", true, "obs"],
+      ["", false, "overlay"],
+      ["?preview=1", true, "preview"],
+      ["?edit=1", true, "editor"],
+      ["?replay=1", true, "replay"],
+    ] as const
+  ) {
+    const h = await bootPageHarness("./overlay.html", size, { search, obs });
+    assertEquals(new URL(h.socketURL).searchParams.get("role"), role);
+  }
+  const h = await bootPageHarness("./overlay.html", size, { obs: true });
+  h.openSocket();
+  h.send({
+    type: "state",
+    live: true,
+    active: true,
+    battle_id: 8,
+    kills: 7,
+    deaths: 8,
+  });
+  h.send({ type: "hydrate", victims: [{ victim: "Fixture", count: 7 }] });
+  assertEquals(Number(h.getEl("kills").textContent), 7);
+  assert(h.getEl("victim-list").innerHTML.includes("Fixture"));
+  h.closeSocket();
+  assert(h.getEl("hud").classList.contains("idle"));
+  assertEquals(Number(h.getEl("kills").textContent), 0);
+  assertEquals(Number(h.getEl("deaths").textContent), 0);
+  assertFalse(h.getEl("victim-list").innerHTML.includes("Fixture"));
 });
 
 Deno.test("overlay.html: ?preview=1 shows an idle waiting hint and OBS stays untouched", async () => {

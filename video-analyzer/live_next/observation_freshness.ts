@@ -40,6 +40,7 @@ import { loadVerifiedModelManifest, sha256Hex } from "./model_manifest.ts";
 export const SENSOR_FINGERPRINT_FILES = [
   "assist_yolo.ts",
   "context.ts",
+  "entry_timer.ts",
   "ocr.ts",
   "feed_cards.ts",
   "feed_geometry.ts",

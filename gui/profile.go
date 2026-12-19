@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -43,6 +44,7 @@ type Profile struct {
 
 	runMu   sync.Mutex
 	running atomic.Bool
+	deleted atomic.Bool
 
 	// progress is the live phase parsed from this profile's s3si.ts output.
 	progress UploadProgressTracker
@@ -108,14 +110,22 @@ func (p *Profile) load() error {
 		n := time.Now().Add(30 * time.Second)
 		p.meta.NextRunAt = &n
 	}
-	return p.saveMeta()
+	// A readable account must remain visible when the directory is read-only.
+	// Defaults for legacy profiles are persisted on the next actual edit.
+	return nil
 }
 
 func (p *Profile) saveMeta() error {
 	p.metaMu.RLock()
-	m := p.meta
-	p.metaMu.RUnlock()
-	return writeJSONAtomic(p.metaPath(), m, 0o600)
+	defer p.metaMu.RUnlock()
+	return p.writeMetaLocked(p.meta)
+}
+
+func (p *Profile) writeMetaLocked(m ProfileMeta) error {
+	if p.deleted.Load() {
+		return os.ErrNotExist
+	}
+	return withRepairPermissionHint(writeJSONAtomic(p.metaPath(), m, 0o600))
 }
 
 func (p *Profile) snapshotMeta() ProfileMeta {
@@ -126,11 +136,48 @@ func (p *Profile) snapshotMeta() ProfileMeta {
 	return m
 }
 
+// User edits become visible to the scheduler only after a successful write.
+func (p *Profile) editMeta(fn func(*ProfileMeta) bool) error {
+	p.metaMu.Lock()
+	defer p.metaMu.Unlock()
+	next := p.meta
+	if !fn(&next) {
+		return nil
+	}
+	if err := p.writeMetaLocked(next); err != nil {
+		return err
+	}
+	p.meta = next
+	return nil
+}
+
+// The tray may resume only schedules it actually paused. A manual change
+// takes ownership again, including a manual pause while the tray is paused.
+func (p *Profile) setEnabled(enabled, tray bool) error {
+	return p.editMeta(func(m *ProfileMeta) bool {
+		if tray && ((!enabled && !m.Enabled) || (enabled && !m.PausedByTray)) {
+			return false
+		}
+		m.PausedByTray = tray && !enabled
+		m.Enabled = enabled
+		m.NextRunAt = nil
+		if enabled {
+			n := addMinutes(time.Now(), 1)
+			m.NextRunAt = &n
+		}
+		return true
+	})
+}
+
+// Keep run progress and the retry deadline in memory even on a full disk,
+// otherwise the scheduler would launch the same job every second.
 func (p *Profile) updateMeta(fn func(*ProfileMeta)) {
 	p.metaMu.Lock()
+	defer p.metaMu.Unlock()
 	fn(&p.meta)
-	p.metaMu.Unlock()
-	_ = p.saveMeta()
+	if err := p.writeMetaLocked(p.meta); err != nil {
+		log.Printf("保存账号运行状态失败: %v", err)
+	}
 }
 
 // readState reads profile.json, preserving every field s3si.ts owns.
@@ -142,6 +189,9 @@ func (p *Profile) readState() (map[string]any, error) {
 
 // readStateLocked is readState for callers already holding stateMu.
 func (p *Profile) readStateLocked() (map[string]any, error) {
+	if p.deleted.Load() {
+		return nil, os.ErrNotExist
+	}
 	m, err := readJSONMap(p.profilePath())
 	created := false
 	if errors.Is(err, os.ErrNotExist) {
@@ -175,6 +225,9 @@ func (p *Profile) writeState(m map[string]any) error {
 
 // writeStateLocked is writeState for callers already holding stateMu.
 func (p *Profile) writeStateLocked(m map[string]any) error {
+	if p.deleted.Load() {
+		return os.ErrNotExist
+	}
 	return writeJSONAtomic(p.profilePath(), m, 0o600)
 }
 
@@ -219,9 +272,44 @@ func setupError(state map[string]any, m ProfileMeta) string {
 func (p *Profile) setupError() string {
 	state, err := p.readState()
 	if err != nil {
-		return ""
+		return err.Error()
 	}
 	return setupError(state, p.snapshotMeta())
+}
+
+// Match ensureLogin in src/iksm.ts. An external file and a refreshable
+// session both allow the uploader to obtain fresh SplatNet tokens.
+func profileAuth(state map[string]any) ProfileView {
+	login := loginStateMap(state)
+	session := jsonString(login, "sessionToken")
+	return ProfileView{
+		TokenFile:       strings.TrimSpace(jsonString(state, "tokenFile")),
+		HasSessionToken: session != "" && session != "null",
+		HasGToken:       jsonString(login, "gToken") != "" && jsonString(login, "bulletToken") != "",
+		NxapiConsent:    jsonBool(state, "nxapiConsent"),
+	}
+}
+
+func profileHasCredentials(p ProfileView) bool {
+	// Refreshing a lone session requires the interactive nxapi consent first.
+	return (p.HasSessionToken && p.NxapiConsent) || p.HasGToken || p.TokenFile != ""
+}
+
+func profileUploadError(p ProfileView) string {
+	if p.SetupError != "" {
+		return p.SetupError
+	}
+	if !profileHasCredentials(p) {
+		if p.HasSessionToken {
+			return "请先阅读并同意 nxapi 登录说明"
+		}
+		return "请先登录 Nintendo 账号或设置外部令牌文件"
+	}
+	return ""
+}
+
+func (p *Profile) uploadError() string {
+	return profileUploadError(p.view())
 }
 
 // staleSetupError reports whether an old error came from an exporter prompt
@@ -239,7 +327,11 @@ func (p *Profile) view() ProfileView {
 	if err != nil {
 		state = map[string]any{}
 	}
-	login := loginStateMap(state)
+	auth := profileAuth(state)
+	reason := setupError(state, m)
+	if err != nil {
+		reason = err.Error()
+	}
 	exporters := m.Exporters
 	if len(exporters) == 0 {
 		exporters = []string{"stat.ink"}
@@ -260,17 +352,17 @@ func (p *Profile) view() ProfileView {
 		NxapiClientId:    jsonString(state, "nxapiClientId"),
 		StatInkApiKey:    jsonString(state, "statInkApiKey"),
 		SplashcatApiKey:  jsonString(state, "splashcatApiKey"),
-		TokenFile:        jsonString(state, "tokenFile"),
+		TokenFile:        auth.TokenFile,
 		FileExportPath:   jsonString(state, "fileExportPath"),
 		CacheDir:         jsonString(state, "cacheDir"),
-		HasSessionToken:  jsonString(login, "sessionToken") != "",
-		HasGToken:        jsonString(login, "gToken") != "",
-		NxapiConsent:     jsonBool(state, "nxapiConsent"),
+		HasSessionToken:  auth.HasSessionToken,
+		HasGToken:        auth.HasGToken,
+		NxapiConsent:     auth.NxapiConsent,
 		LastRunAt:        timeString(m.LastRunAt),
 		LastSuccessAt:    timeString(m.LastSuccessAt),
 		NextRunAt:        timeString(m.NextRunAt),
 		LastError:        m.LastError,
-		SetupError:       setupError(state, m),
+		SetupError:       reason,
 		LastUploaded:     m.LastUploaded,
 		Running:          p.running.Load(),
 		LogPath:          p.logPath(),
@@ -336,31 +428,34 @@ func (p *Profile) apply(in ProfileInput) error {
 	}
 
 	now := time.Now()
-	p.metaMu.Lock()
-	p.meta.Name = name
-	wasEnabled := p.meta.Enabled
-	oldInterval := p.meta.IntervalMinutes
-	p.meta.Enabled = in.Enabled
-	p.meta.IntervalMinutes = in.IntervalMinutes
-	p.meta.Exporters = exporters
-	if wasBlocked && !nowBlocked {
-		// The previous "API key missing" failure is no longer relevant.
-		p.meta.LastError = ""
-	} else if !nowBlocked && staleSetupError(p.meta.LastError) {
-		p.meta.LastError = ""
-	}
-	if !in.Enabled {
-		p.meta.NextRunAt = nil
-	} else if !wasEnabled || p.meta.NextRunAt == nil {
-		// A newly enabled or newly unblocked profile uploads soon.
-		n := now.Add(15 * time.Second)
-		p.meta.NextRunAt = &n
-	} else if oldInterval != in.IntervalMinutes {
-		n := now.Add(time.Duration(in.IntervalMinutes) * time.Minute)
-		p.meta.NextRunAt = &n
-	}
-	p.metaMu.Unlock()
-	return p.saveMeta()
+	return p.editMeta(func(m *ProfileMeta) bool {
+		m.Name = name
+		wasEnabled := m.Enabled
+		oldInterval := m.IntervalMinutes
+		m.Enabled = in.Enabled
+		if in.Enabled {
+			m.PausedByTray = false
+		}
+		m.IntervalMinutes = in.IntervalMinutes
+		m.Exporters = exporters
+		if wasBlocked && !nowBlocked {
+			// The previous "API key missing" failure is no longer relevant.
+			m.LastError = ""
+		} else if !nowBlocked && staleSetupError(m.LastError) {
+			m.LastError = ""
+		}
+		if !in.Enabled {
+			m.NextRunAt = nil
+		} else if !wasEnabled || m.NextRunAt == nil {
+			// A newly enabled or newly unblocked profile uploads soon.
+			n := now.Add(15 * time.Second)
+			m.NextRunAt = &n
+		} else if oldInterval != in.IntervalMinutes {
+			n := now.Add(time.Duration(in.IntervalMinutes) * time.Minute)
+			m.NextRunAt = &n
+		}
+		return true
+	})
 }
 
 func (p *Profile) mergePendingStatePatch(patch map[string]any) {
@@ -442,6 +537,10 @@ func (p *Profile) beginRun() (func(), bool) {
 	if !p.runMu.TryLock() {
 		return nil, false
 	}
+	if p.deleted.Load() {
+		p.runMu.Unlock()
+		return nil, false
+	}
 	p.running.Store(true)
 	return func() {
 		// Clear running before flushing so any concurrent SaveProfile either
@@ -472,13 +571,5 @@ func (p *Profile) cancelRun() {
 // SplatNet tokens, or an external token file.
 func (p *Profile) hasCredentials() bool {
 	state, err := p.readState()
-	if err != nil {
-		return true // let the run report the read error
-	}
-	if jsonString(state, "tokenFile") != "" {
-		return true
-	}
-	login := loginStateMap(state)
-	return jsonString(login, "sessionToken") != "" ||
-		jsonString(login, "gToken") != ""
+	return err == nil && profileHasCredentials(profileAuth(state))
 }

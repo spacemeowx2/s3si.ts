@@ -5,18 +5,28 @@ caps size, uploads to the share receiver `/v1/logs`, and shows the report id.
 
 ## Sub-features
 
-- entry-points: sidebar footer **Send logs** (live + profile logs? profile id
-  empty), Diagnostics dialog **Send logs** (includes that profile's log), Live
-  log dialog **Send logs**, and Live/Replay error cards that offer support.
+- entry-points: sidebar footer **Send logs**, Diagnostics dialog **Send logs**,
+  Live log dialog **Send logs**, and Live/Replay error cards. Both analyzers
+  contribute their recent logs. A selected profile adds its uploader log.
 - dialog: privacy note, optional note field, Send / Cancel; success state shows
   report id with Copy button, log line count, and a close action; errors surface
   as error toast/report.
-- payload-builder: `gui/support.go` collects app/shell/Deno/ffmpeg/OS/arch, live
-  capture settings (source kind/source, fps, port, toggles, offsets,
-  models_ready), and log tails; redacts iksm/session/gtoken/bullet/access/
-  refresh/authorization tokens, bearer tokens, LAN `?t=` tokens; replaces the
-  home directory with `~`; truncates long lines; caps body at 900 KB by dropping
-  oldest lines.
+- payload-builder: `gui/support.go` merges `[live]`, `[file]` and optional
+  `[profile]` lines by timestamp before trimming. The last three lines describe
+  the two sessions and the number of visible modules in the saved live layout.
+  Each running session reports its own port, total clients, OBS connections,
+  match entry, timer validity and translation status. A stopped session has
+  `mode=none`. Missing or stale health is never used as proof of recognition.
+- settings: the existing Worker object describes the live session if present,
+  otherwise the running replay. The final line uses `settings=saved` when
+  neither is active. The live source is reduced to a category. A file source has
+  no device name or recording path. The replay uses its own layout, so
+  `saved_live_visible_modules=0/5` only diagnoses the saved OBS layout.
+- privacy: redact credentials, home paths, media and screenshot references,
+  source/remux messages and legacy OCR/name traces. The report omits raw health
+  errors, gateway details and profile IDs. Each line is capped at 1,800 UTF-16
+  units including the prefix. Keep at most 2,000 lines and 900 KiB by dropping
+  the oldest first.
 - transport: POSTs JSON to the built-in share endpoint or `S3SI_SHARE_ENDPOINT`,
   with optional `S3SI_SHARE_TOKEN` header; generates a 16-hex `report_id`;
   `kind: "logs"`; receiver stores it at `logs/YYYY-MM-DD/<report_id>.json` (see
@@ -33,10 +43,10 @@ can quote that id in an issue/comment. Nothing uploads until the user clicks.
 ## Driving it with verify-s3si
 
 ```bash
-cd gui && go test ./...
+(cd gui && go test ./...)
 
 # targeted redaction / payload cap / report id / dialog tests
-cd gui && go test -run 'TestRedactSupportText|TestEncodeSupportPayloadStaysUnderLimit|TestSupportReportIDIsStableShape|TestNativeSidebarFooterSupportOpensDialog|TestNativeTabsAndDialogs' ./...
+(cd gui && go test -race -run 'TestRedactSupportText|TestEncodeSupportPayload|TestSupport|TestNativeSidebarFooterSupportOpensDialog|TestNativeTabsAndDialogs' ./...)
 
 # worker accepts / rejects the logs payload (in-memory R2 fake)
 deno task worker:test
@@ -48,10 +58,16 @@ deno task worker:test
   `S3SI_SHARE_TOKEN`), click Send logs, and inspect the received JSON, redacted
   values, size and the stored `logs/.../<report_id>.json` key. Keep the stub
   process cleaned up afterwards.
-- Unit tests must cover: secrets/home path redacted, body under 900 KB after
-  dropping older lines, report id shape, and nothing sent before submit.
+- Unit tests cover parallel, replay-only, stopped and absent managers, actual
+  ports, hidden layouts, redaction, timestamp ordering, line and byte caps,
+  report ID shape and an explicit submit to a loopback HTTP fake.
 - Never capture a real user's log containing live credentials in screenshots or
   committed artifacts; use synthetic log lines.
+- Run `deno task verify:support` after reviewing the public conversation and
+  private reports. Record only anonymous case state in
+  `verify/support-cases.json`. The acceptance report displays outstanding cases
+  even when the register is valid. Follow the six installer checks in
+  `multi-surface-journeys.md` and record a player's confirmation separately.
 
 ## Gotchas
 

@@ -28,9 +28,10 @@ quick setup and per-profile settings.
   `nxapiClientId`; editable while a run is active (saved patch flushes/flushes
   at run end); progressive disclosure for advanced fields.
 - scheduler-tray: per-profile interval scheduler, one Deno process per profile
-  per run (`--cached-only`), Run All / Pause All toggle with Undo toast,
-  close-to-tray (default) or quit action, single-instance lock, tray menu,
-  restores last view/tab/profile from `ui-state.json`.
+  per run (`--cached-only`), upload all configured accounts, pause automatic
+  uploads and resume the schedules paused through the tray. A manual pause
+  survives tray actions and restarts. If the tray is unavailable, closing
+  minimizes the window unless the user chose Quit.
 - language: app-wide interface language `system` / `简体中文` / `日本語` /
   `English` from Settings; separate from profile data language.
 
@@ -55,6 +56,9 @@ cd gui && go test ./...
 # targeted view / upload progress / quick setup tests
 cd gui && go test -run 'TestNativeProfilesViewRenders|TestNativeTabsAndDialogs|TestNativeQuickSetupDismissPersists|TestNativeUploadProgressShowsPhaseAndCount|TestNativeViewFuzz|TestNativeShortcutsWithoutPalette|TestNativeSettingsRowsStackAtStandardWindowSizes' ./...
 
+# Account and schedule safety with disposable profiles and no account login
+cd gui && go test -race -run 'TestProfileUploadEligibility|TestNativeFileOnlyUploadButtons|TestProfileLoadDoesNotRequireWriting|TestTrayResume|TestDeleteProfileOnlyUsesTrash' ./...
+
 # repository runtime gate writes native PNG screenshots
 deno task verify:runtime --out artifacts/e2e-runtime
 ```
@@ -78,7 +82,15 @@ deno task verify:runtime --out artifacts/e2e-runtime
 - Tests isolate `resourcesDir`; local `gui/resources/bundle` or `live` build
   outputs must not change test results.
 - New profiles default to `stat.ink` + `file`; older profiles with empty
-  exporters normalize to `stat.ink` on load. Setup errors block Upload now.
+  exporters normalize to `stat.ink` on load. File-only export needs no API key.
+  The header, quick setup and unattended uploads require credentials. A token
+  file or a complete SplatNet token pair can be used directly. Refreshing a
+  session token requires prior nxapi consent. The file is validated by the
+  uploader when it runs.
+- Account listing must work in a read-only directory. User edits that fail to
+  persist leave the previous schedule in effect and surface the write error. An
+  active account cannot be deleted. A failed move to the trash preserves both
+  the folder and the account entry.
 - Saving profile settings during an active run intentionally queues a patch;
   `profile.json` may not show the edit until the run ends.
 - Splashcat forces and repairs `userLang: en-US` when reading profiles; a

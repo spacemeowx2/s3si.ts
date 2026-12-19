@@ -8,6 +8,10 @@ on:
   pull_request:
     paths:
       - "gui/**"
+      - "verify/live-*.ts"
+      - "verify/replay-journey.ts"
+      - "verify/parallel-journey.ts"
+      - "verify/fixtures/live-camera.go"
       - "s3si.ts"
       - "src/**"
       - "video-analyzer/live_next/**"
@@ -66,6 +70,30 @@ jobs:
       - name: Vet Go and native UI
         working-directory: gui
         run: npx mygo vet
+
+  windows-recovery:
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.27.x"
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
+      - name: Bundle the runtime used by the translation probe
+        working-directory: gui
+        run: deno run -A ./scripts/build-live.ts
+      - name: Windows capture setup, upgrade, privacy and parallel processes
+        working-directory: gui
+        run: >-
+          go test -count=1 -timeout=180s -v
+          -run 'Test(WindowsDirectShow|LegacyLiveSettings|LiveSettingsNever|LiveInputOneShot|LiveMaintenance|LiveStatusClears|LiveRepairRefuses|LiveProgressEntry|LiveAndReplayProcesses|SecondLiveMatch|LiveNoMatch|ReplayRecognition|OnlyLiveOBS|LegacyReplay|TrayResume|ProfileUploadEligibility|NativeFileOnly|ChildExitCancels|NativeLive|NativeReplay|LiveTranslation|NativeTranslation|ReplayPort|Support)'
+          ./...
 
   bundle:
     if: startsWith(github.ref, 'refs/tags/s3si-bundle-')
@@ -218,10 +246,23 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          persist-credentials: false
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: ${{ env.DENO_VERSION }}
       - uses: actions/download-artifact@v4
         with:
           path: release
           merge-multiple: true
+      - name: Validate support claims against this Windows installer
+        shell: bash
+        working-directory: source
+        run: |
+          set -euo pipefail
+          deno task verify:support --tag "$GITHUB_REF_NAME" --head "$GITHUB_SHA" --release-dir "$GITHUB_WORKSPACE/release" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Publish the shell release
         uses: softprops/action-gh-release@v2
         with:

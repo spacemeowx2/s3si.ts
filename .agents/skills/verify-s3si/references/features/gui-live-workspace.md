@@ -1,99 +1,78 @@
-# GUI live overlay workspace
-
-Native Go **Live overlay / 实时识别** page: capture or replay a recording,
-prepare dependencies, monitor pipeline health, share a LAN companion link and
-launch embedded WebView surfaces (layout preview, replay player).
+# GUI live capture and recording review
 
 ## Sub-features
 
-- tabs: Live Dashboard, Matches (Recent Matches card), Overlay Layout, Recording
-  Replay; tab switches are pure navigation and never overwrite the persisted
-  `sourceKind`.
-- setup-wizard: 3-step guide (environment: Deno scripts, ffmpeg, models; pick
-  capture source and Start; add OBS Browser Source `http://127.0.0.1:<port>/` at
-  1920x1080), per-step status and combined environment pill.
-- capture-sources: platform enumeration — Windows DirectShow names, Linux V4L2
-  `/dev/video*` + X11 (`x11grab`) when ffmpeg supports it, macOS AVFoundation
-  devices with screen pseudo-device filtered out; canonical values
-  (`v4l2:/dev/video0`, `avfoundation:1`) persisted while human labels show;
-  macOS Camera permission preflight with open System Settings on denial.
-- environment-prepare: Prepare / force re-download models (verified by digest,
-  progress lines), download pinned ffmpeg-static build or pick an ffmpeg path,
-  runtime root/log path/script version; missing-ffmpeg banner with action.
-- dashboard-runtime: Start/Stop with lifecycle states (`stopped`, `preparing`,
-  `starting`, `running`, `reconnecting`, `error`), running console with 4
-  primary stat cards (K/D, alive, team, time) + collapsible health strip,
-  stopped card, replay/start notices and auto-restart/failure handling.
-- health-strip: uses `/healthz` verdict (`smooth`, `waiting`, `lagging`,
-  `dropping`, reasons/lag/process/fps/queue/capture drop counters) and labels
-  `OBS not connected` / `overlay not connected` / `OBS connected (N)`.
-- configuration-editor: source picker, game UI language (`auto`, `zh-Hans`,
-  `zh-Hant`, `ja`, `en`), OBS address/copy/open-preview, advanced dialog (port,
-  fps, auto-layout, team K/D, assist, LLM gateway/model, loop, auto restart,
-  start on launch, offsets, mirror URLs), changes auto-save.
-- replay-tab: choose an MKV/MP4 recording, prepare environment, **Analyze &
-  play**; embeds the server `/player` page in a 16:9 WebView while running,
-  shows replay errors/notices, missing environment state, and opens the player
-  in a browser; MKV is remuxed by ffmpeg.
-- lan-card: LAN companion toggle, token/link copy, QR code (local generation),
-  private IPv4 selection, Wi-Fi/firewall hints; changes take effect after a live
-  restart (see `lan-companion`).
-- live-logs: **More** menu opens Advanced, Live log and Refresh actions.
+- **Live overlay** and **Recording Replay** have separate sidebar entries. Each
+  owns its analyzer process, lifecycle, port, status, log and controls. Both can
+  run at once. Switching workspaces preserves the player's position.
+- The live guide prepares dependencies, selects a source and shows the OBS
+  browser address. Setup progress and errors appear in either workspace.
+  Repairing shared files requires idle analyzers.
+- DirectShow accepts section-based device lists and newer per-device labels.
+  Windows requires a listed video name. Linux uses V4L2 or X11. macOS uses
+  AVFoundation camera devices and checks camera permission.
+- Capture health distinguishes missing frames, waiting for the game HUD,
+  unreadable timer, confirmation and active play. The OBS client count excludes
+  previews and replay viewers. A one-shot local image shows the timer crop. The
+  app clears it after 30 seconds or on leaving the view.
+- **测试 OBS 显示** asks for confirmation outside a match. The marker appears on
+  connected OBS sources for up to five seconds. Stream viewers can see it. A
+  disconnected source, ordinary preview or replay cannot trigger the marker.
+- An all-hidden layout can be made visible without resetting module positions,
+  scale or style. Undo restores hidden modules. See
+  [layout](gui-live-layout.md).
+- Each mode has its own language, FPS, team counts, translation switch,
+  endpoint, model and consent. Remote translation requires explicit approval
+  bound to that destination and model. The connection test uses generated
+  pixels. A failure leaves the original names visible.
+- Live owns the OBS layout, offsets, startup and restart preferences,
+  [LAN companion](lan-companion.md) and [match history](gui-match-feedback.md).
+  The [replay player](replay-player.md) uses an ephemeral loopback address and
+  has its own playback clock and default layout.
 
 ## How to get to it (user POV)
 
-Click **Live overlay / 实时识别** in the sidebar (or ⌘/Ctrl+L). On Dashboard,
-follow the 3-step guide: Prepare → choose source → Start, then paste the listed
-OBS Browser Source URL. For recordings use **Recording Replay** tab: pick a
-file, **Analyze & play**. **Overlay Layout** opens the layout editor card and
-**Matches** opens Recent Matches. **More** holds Advanced and Live log.
+Open **实时识别** in the sidebar, prepare the environment, start a capture
+device and select its full name. For OBS Virtual Camera select the game source
+alone. Put the browser source above the game at 1920×1080. If the HUD stays
+blank during a match, use **查看输入画面** to check the clock and framing. Open
+**录像回放** in the sidebar and choose a recording. Use the **More** menu in
+each workspace to inspect the corresponding settings and log.
 
 ## Driving it with verify-s3si
 
+Run the following from the repository root. The short video probes require local
+models and `S3SI_GOLDEN_MEDIA_ROOT` pointing to the media mirror.
+
 ```bash
-# native UI tests cover tabs, isolation, lifecycle, layout, LAN card, env
-cd gui && go test ./...
-
-cd gui && go test -run 'TestNativeLive|TestLive|TestStartKindFileDoesNotOverwritePersistedSourceKind|TestStatusPreparingReportsRunSourceKind|TestFileReplayUsesFallbackPortWhenConfiguredPortBusy|TestLiveCaptureBusyPortErrorPointsToAdvancedSettings|TestNativeLanCompanion|TestNativeReplay' ./...
-
-# fixed native screenshots + runtime scenarios
+deno task doctor
+(cd gui && go test -race -count=1 ./...)
+deno task verify:live-entry
+deno task verify:live-journey
+deno task verify:replay-journey
+deno task verify:parallel-journey
 deno task verify:runtime --out artifacts/e2e-runtime
 deno task verify:ui
-
-# real analyzer backend path (no GUI window), then inspect /healthz
-deno run -A video-analyzer/live_next/server.ts --file \
-  "/Volumes/SSD/s3si-golden-media/2026-11-29 07-04-37.mkv" --start 60 --duration 40 --no-llm --port 18765
-curl -s http://127.0.0.1:18765/healthz
 ```
 
-- Run `deno task doctor` first: it checks whether a previous live server still
-  owns port 8765 and whether models/ffmpeg are present.
-- Use `ui.Tester` with the test Core seams (`resourcesDir`, `runtimeOverride`,
-  temp data dir) to verify state transitions, notices, settings persistence and
-  source-kind isolation without real hardware. For real capture hardware, a path
-  blocked by no camera/OBS Virtual Camera is an explicit unreachable path; cover
-  file replay instead.
-- For live backend behaviour, start `server.ts` on a free port with `--file` or
-  a synthetic camera (`verify:runtime` uses a synthetic ffmpeg fixture) and
-  assert `/healthz` + logs; stop the process afterward.
-- `verify:runtime` checks model downloader SHA-256 mirror + synthetic camera +
-  native views; quote its pass/fail per scenario.
+- `TestLiveAndReplayProcessesRunIndependently` launches two test executables and
+  checks both directions of stop, failure and restart.
+- `TestLiveSettingsNeverOverwriteExperienceOptOut` checks persistence after an
+  unrelated save and reload. `TestLiveTranslationReplayIsolation` checks that
+  recording review cannot inherit live gateway approval.
+- The short live probe substitutes only the camera and the OBS host marker. It
+  passes actual frames through the analyzer, protected preview endpoint and
+  browser HUD. The replay probe uses two real browser players.
 
 ## Gotchas
 
-- Live capture and file replay are mutually exclusive; notices explain who owns
-  the analyzer, and starting one stops/isolates the other. Do not expect live
-  capture while replay is running.
-- Tab selection does not change persisted `sourceKind`; only Start actions do.
-  Tests assert this explicitly
-  (`TestNativeLiveTabsSwitchWithoutMutatingSourceKind`).
-- `--no-team` does not remove the fixed-HUD top strip reading (special tiles
-  still need it); `--no-llm` only disables name cleanup.
-- macOS live capture needs Camera permission only (screen pseudo-device is
-  filtered); a denied permission path is an OS-manual path.
-- Missing ffmpeg/models is a setup state, not an error crash; `doctor` reports
-  absent build/runtime resources.
-- Embedded WebViews exist only for layout preview and replay player; leaving the
-  Live page destroys them. Don't assume a persistent WebView.
-- Manual native window launch needs `npm ci` (mygo) and Go 1.27.3; use `go test`
-  / `ui.Tester` for deterministic proof where possible.
+- Keep full video A/B runs on S8845Box. A simulated camera cannot establish the
+  framing, permissions or performance of a player's real OBS scene.
+- Keep existing user sessions running. Only stop processes started by a test.
+- A readable timer with borders does not imply that every other crop is aligned.
+  Check the team slots and kill feed as well as match entry.
+- GUI setup uses shared local binaries and model files. An in-progress download
+  has a cancel action and does not count as live capture.
+- A web layout editor is temporary. A running replay keeps its own player until
+  the replay stops. Neither starting nor navigating writes the old persisted
+  `sourceKind` preference.

@@ -8,11 +8,94 @@
  * counted by OCR: a slow or failed call only delays the name/meaning update.
  */
 
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { Readable } from "node:stream";
+
 export type LlmNameOptions = {
   url: string;
   model: string;
+  allowRemote?: boolean;
   timeoutMs?: number;
 };
+
+export type TranslationFailure =
+  | "config"
+  | "consent"
+  | "timeout"
+  | "unavailable"
+  | "auth"
+  | "busy"
+  | "rejected"
+  | "response";
+
+class TranslationError extends Error {
+  constructor(readonly code: TranslationFailure) {
+    super(code);
+  }
+}
+
+// Neither error.message nor error.cause is safe for the UI or a support
+// upload. Both can contain the gateway URL, credentials or response content.
+export function translationFailure(error: unknown): TranslationFailure {
+  if (error instanceof TranslationError) return error.code;
+  return "unavailable";
+}
+
+function loopback(host: string): boolean {
+  return host === "localhost" || host === "[::1]" ||
+    /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+export function translationEndpoint(opts: LlmNameOptions): URL {
+  const url = URL.parse(opts.url);
+  if (
+    !url || !["https:", "http:"].includes(url.protocol) ||
+    url.username || url.password || url.hash || !opts.model?.trim()
+  ) throw new TranslationError("config");
+  if (!loopback(url.hostname) && !opts.allowRemote) {
+    throw new TranslationError("consent");
+  }
+  return url;
+}
+
+// Deno fetch can send even 127.0.0.1 requests through HTTP_PROXY. A local
+// gateway never implies permission to share a kill card with a proxy.
+function postCard(
+  url: URL,
+  body: string,
+  signal: AbortSignal,
+): Promise<Response> {
+  const headers = { "content-type": "application/json" };
+  if (!loopback(url.hostname)) {
+    return fetch(url, {
+      method: "POST",
+      headers,
+      body,
+      signal,
+      redirect: "manual",
+    });
+  }
+  const request = url.protocol === "https:" ? httpsRequest : httpRequest;
+  return new Promise((resolve, reject) => {
+    const req = request(url, {
+      method: "POST",
+      headers,
+      signal,
+      agent: false,
+    }, (res) => {
+      const status = res.statusCode ?? 500;
+      if (status !== 200) {
+        res.resume();
+        resolve(new Response(null, { status }));
+        return;
+      }
+      resolve(new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>));
+    });
+    req.on("error", reject);
+    req.end(body);
+  });
+}
 
 /** What the row says.  `unknown` when the model cannot classify it. */
 export type FeedVerb = "kill" | "assist" | "death" | "unknown";
@@ -29,7 +112,8 @@ export async function recognizeName(
   opts: LlmNameOptions,
   ocrText?: string | null,
   knownNames?: string[] | null,
-): Promise<NameReading | null> {
+): Promise<NameReading> {
+  const endpoint = translationEndpoint(opts);
   const hints: string[] = [];
   if (ocrText) {
     hints.push(
@@ -76,18 +160,28 @@ export async function recognizeName(
     max_tokens: 1200,
     reasoning_effort: "low",
   };
-  const response = await fetch(opts.url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-    signal: AbortSignal.timeout(opts.timeoutMs ?? 20000),
-  });
-  if (!response.ok) {
-    throw new Error(`LLM HTTP ${response.status}`);
+  const signal = AbortSignal.timeout(opts.timeoutMs ?? 20000);
+  try {
+    const response = await postCard(endpoint, JSON.stringify(body), signal);
+    if (!response.ok) {
+      await response.body?.cancel();
+      const status = response.status;
+      if (status === 401 || status === 403) throw new TranslationError("auth");
+      if (status === 429) throw new TranslationError("busy");
+      if (status >= 500) throw new TranslationError("unavailable");
+      throw new TranslationError("rejected");
+    }
+    const data = await response.json();
+    const content = data?.choices?.[0]?.message?.content;
+    const reading = parseReading(typeof content === "string" ? content : "");
+    // Never replace a local OCR name with a refusal or a partial response.
+    if (!reading?.meaning) throw new TranslationError("response");
+    return reading;
+  } catch (error) {
+    if (signal.aborted) throw new TranslationError("timeout");
+    if (error instanceof SyntaxError) throw new TranslationError("response");
+    throw new TranslationError(translationFailure(error));
   }
-  const data = await response.json();
-  const content = data?.choices?.[0]?.message?.content;
-  return parseReading(typeof content === "string" ? content : "");
 }
 
 function parseVerb(raw: unknown): FeedVerb | null {
@@ -107,8 +201,11 @@ export function parseReading(raw: string): NameReading | null {
   if (jsonText) {
     try {
       const parsed = JSON.parse(jsonText);
-      const name = cleanName(String(parsed?.name ?? ""));
-      const meaning = cleanMeaning(String(parsed?.meaning ?? ""));
+      if (typeof parsed?.name !== "string") return null;
+      const name = cleanName(parsed.name);
+      const meaning = typeof parsed.meaning === "string"
+        ? cleanMeaning(parsed.meaning)
+        : null;
       const verb = parseVerb(parsed?.verb);
       if (name) {
         return verb ? { name, meaning, verb } : { name, meaning };

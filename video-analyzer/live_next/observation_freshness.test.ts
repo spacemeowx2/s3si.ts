@@ -174,12 +174,13 @@ Deno.test("stale output names both shas and the re-record command", () => {
   assert(text.includes("record it"));
 });
 
-Deno.test("activeObservationPins hashes the five sensor files", async () => {
+Deno.test("activeObservationPins includes the pre-session timer sensor", async () => {
   const dir = await sensorDir();
   try {
     const pins = await activeObservationPins(dir, `${dir}/assist-yolo.onnx`);
     assertEquals(pins.modelSha256, null);
     assertEquals(pins.sensorFiles, SENSOR_FINGERPRINT_FILES);
+    assert(pins.sensorFiles.includes("entry_timer.ts"));
     assertEquals(pins.sensorFingerprint.length, 64);
   } finally {
     await Deno.remove(dir, { recursive: true });

@@ -13,17 +13,18 @@ modules in a local WebView preview and persist `overlay-layout.json`.
   (`advantage` zero-axis vs `classic` lines).
 - interactions: **Edit layout** toggles edit mode; drag modules to move, wheel
   to scale, double-click reset a module, visibility toggles, **Compact** preset
-  (keeps modules visible, preserves preferences/chart style/layout behavior),
-  **Reset all**, collapse preview, open in browser (`?edit=1`).
+  (hides the chart and retains the other four modules), **Reset all**, collapse
+  preview, open in browser (`?edit=1`).
 - persistence: edits bridge through `LiveLayoutBridge` -> Go `SaveLiveLayout`
   (clamped, atomic write) to `<data dir>/overlay-layout.json`; the server's
   `/layout.json` is polled by OBS overlay pages so attached sources update
   without refresh; layout writes are serialized.
 - controls: layout controls stay on the card surface, never inside the 1920x1080
   preview canvas; chart style switch is a card control.
-- bridge contract: `mygo.BindAs("LiveLayoutBridge", ...)` with
-  `LiveLayoutBridge.Save`, matching `verify/feature-map.json` `gui.live-layout`
-  selectors `.live-layout-*`.
+- The native controls and the WebView use the same layout store. The dashboard
+  and editor warn when all five modules are hidden. **显示全部模块** restores
+  visibility in place and offers Undo. Recording review uses its own default
+  layout.
 
 ## How to get to it (user POV)
 
@@ -52,8 +53,8 @@ deno task verify:ui
   `overlay-layout.json`.
 - Check persistence through the file after editing (or `/layout.json` if a test
   server runs) and confirm a reload re-reads the same values.
-- `verify:ui` covers the `.live-layout-chart-style` scenario; use screenshots
-  plus file assertions, not pixels alone.
+- `verify:ui` covers the `gui.live-layout-chart` native scenario; use
+  screenshots plus file assertions, not pixels alone.
 
 ## Gotchas
 

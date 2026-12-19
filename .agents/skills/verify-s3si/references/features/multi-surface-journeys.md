@@ -50,19 +50,21 @@ files; read those first, then sequence the journey. Baseline preconditions in
 4. Restart live capture/reload the overlay and confirm the layout survives
    (persistence round-trip).
 
-## File replay to player and GUI replay tab
+## Live capture and recording review together
 
-1. Start
-   `server.ts --file <mkv> --start 60 --duration 20 --no-llm --port
-   <free>`
-   and open `/player` (`replay-player.md`); check 16:9 stage,
-   play/pause/mute/overlay toggle and sync badge, and that `/media` serves
-   ranges/remuxed MP4.
-2. In the GUI Recording Replay tab (`gui-live-workspace.md`), choose the same
-   recording, **Analyze & play**, confirm embedded player appears only while
-   running and stopping tears it down; persisted `sourceKind` must not flicker
-   when switching tabs.
-3. Kill processes and verify `doctor` shows the port free.
+1. Run `deno task verify:live-journey` with the local media root. Verify that
+   the result screen is transparent and the next battle shows counts. Check the
+   distinction between frames, clock and match.
+2. Open **Recording Replay** from the sidebar while live capture runs. Play a
+   recording with different counts. Confirm the OBS address, live counts, layout
+   and match history remain unchanged.
+3. Pause one of two players. The other must reach the end independently. Run
+   `deno task verify:replay-journey` to check real player clocks, restricted
+   routes and end-of-match clearing.
+4. Stop, restart and fail each side while the other runs. Check sibling PID,
+   counts and port with `TestLiveAndReplayProcessesRunIndependently`.
+5. Inspect a second live match and its saved record. File playback must neither
+   create an extra row nor trigger automatic feedback.
 
 ## Support logs across surfaces
 
@@ -74,6 +76,21 @@ files; read those first, then sequence the journey. Baseline preconditions in
    and the dialog shows/report-id copies. Check Worker stores
    `logs/YYYY-MM-DD/<report_id>.json` once (retry = duplicate) via
    `worker-r2-receiver.md` tests or local R2 emulation.
+
+3. The case owner rechecks the public conversation and the latest private
+   feedback after a recurrence, a fix, installer testing or a player reply.
+   Update both review times in `verify/support-cases.json`. Keep names, links,
+   screenshots, logs and the original correspondence outside Git. Use an
+   anonymous case ID and a team role. Keep the case after recovery and update
+   `lastFailure` if the problem returns. Run `deno task verify:support` to see
+   outstanding checks.
+4. To review one private record, follow the shape of
+   `verify/fixtures/support-followup.json` and run
+   `deno task support:followup <record> --claim verified --head <sha> --version <version>`.
+   Record all six checks on the same Windows installer, including its SHA-256.
+   The command checks the published release, tag commit and installer digest.
+   Use `--claim recovered` only after the affected player confirms success on
+   that released version. Unanswered cases stay visible across releases.
 
 ## Recognition change: trace, kernel replay, golden and evidence
 

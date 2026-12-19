@@ -539,7 +539,7 @@ export async function auditGoLiveManager(targetDir: string): Promise<{
     {
       file: "gui/live.go",
       source: liveGo,
-      name: "Prepare",
+      name: "prepareEnvironment",
       from: "stopped|error",
     },
     {
@@ -671,43 +671,45 @@ export async function auditGoLiveManager(targetDir: string): Promise<{
     }
   }
 
-  // Audit Prepare / PrepareFFmpeg defer cleanup discipline.
-  const prepFn = extractFunctionBody(
+  // Both setup actions own the same cancellation and cleanup lifecycle.
+  const shared = extractFunctionBody(
     liveGo,
-    /func\s+\(\w+\s+\*LiveManager\)\s+Prepare\s*\(/,
+    /func\s+\(\w+\s+\*LiveManager\)\s+prepareEnvironment\s*\(/,
   );
-  if (prepFn && !prepFn.body.includes("m.preparing = false")) {
-    findings.push({
-      ruleId: "MODEL-PREPARE-DEFER",
-      severity: "warn",
-      file: "gui/live.go",
-      line: prepFn.startLine,
-      message:
-        "Prepare() goroutine defer clears prepareCancel but does not defensively clear m.preparing = false.",
-      why:
-        "Currently every path calls resetToStopped/fail, but any future early return (or panic) would leave m.preparing stuck true until Stop().",
-      fix:
-        "Inside Prepare()'s defer (under `if m.prepareGen == gen`), also set `m.preparing = false` just like `start()` does.",
-    });
-  }
-
-  const prepFfmpegFn = extractFunctionBody(
-    ffmpegGo,
-    /func\s+\(\w+\s+\*LiveManager\)\s+PrepareFFmpeg\s*\(/,
-  );
-  if (prepFfmpegFn && !prepFfmpegFn.body.includes("m.preparing = false")) {
-    findings.push({
-      ruleId: "MODEL-PREPARE-DEFER",
-      severity: "warn",
-      file: "gui/ffmpeg.go",
-      line: prepFfmpegFn.startLine,
-      message:
-        "PrepareFFmpeg() goroutine defer clears prepareCancel but does not defensively clear m.preparing = false.",
-      why:
-        "Matching start()'s defer (`m.preparing = false` when `m.prepareGen == gen`) prevents m.preparing from ever wedging on future early returns.",
-      fix:
-        "Set `m.preparing = false` in PrepareFFmpeg()'s defer alongside `m.prepareCancel = nil`.",
-    });
+  for (
+    const [file, source, name] of [
+      ["gui/live.go", liveGo, "Prepare"],
+      ["gui/ffmpeg.go", ffmpegGo, "PrepareFFmpeg"],
+    ] as const
+  ) {
+    const action = extractFunctionBody(
+      source,
+      new RegExp("func\\s+\\(\\w+\\s+\\*LiveManager\\)\\s+" + name + "\\s*\\("),
+    );
+    const implementation = action?.body.includes("m.prepareEnvironment(")
+      ? shared
+      : action;
+    if (
+      !implementation ||
+      ![
+        "defer",
+        "m.prepareGen == gen",
+        "m.prepareCancel = nil",
+        "m.preparing = false",
+      ].every((part) => implementation.body.includes(part))
+    ) {
+      findings.push({
+        ruleId: "MODEL-PREPARE-DEFER",
+        severity: "error",
+        file: implementation === shared ? "gui/live.go" : file,
+        line: implementation?.startLine ?? 1,
+        message: name + "() lacks generation-checked cleanup.",
+        why:
+          "An early return can leave preparation stuck or clear a newer session.",
+        fix:
+          "Use prepareEnvironment and clear both preparing and prepareCancel in its guarded defer.",
+      });
+    }
   }
 
   // Audit startProcess() overlap window where m.session is set before start() defer clears m.preparing.

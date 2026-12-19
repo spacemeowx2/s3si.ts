@@ -1,6 +1,7 @@
 import { join, relative, resolve } from "node:path";
 import type { CommandCheckResult, Finding, GuardrailReport } from "./types.ts";
 import { checkLiveNextGuardrails } from "./live-next-lint.ts";
+import { summarizeSupportCases } from "./report.ts";
 import { runCmd } from "./worktree.ts";
 import { auditEvalReport } from "../video-analyzer/eval/eval_report.ts";
 
@@ -71,7 +72,11 @@ async function execCheck(
     durationMs,
     exitCode: res.code,
     summary,
-    outputTail: res.ok ? undefined : tailText(combined, 45),
+    outputTail: id === "support-cases"
+      ? (res.ok
+        ? summarizeSupportCases(res.stdout)
+        : "Support register check failed. Run deno task verify:support locally.")
+      : (res.ok ? undefined : tailText(combined, 45)),
   };
 }
 
@@ -82,6 +87,12 @@ export async function runToolchainChecks(
   const results: CommandCheckResult[] = [];
   const root = resolve(targetDir);
 
+  results.push(
+    await execCheck("support-cases", "Support register validation", "deno", [
+      "task",
+      "verify:support",
+    ], root),
+  );
   results.push(
     await execCheck("deno-fmt", "Deno fmt check", "deno", [
       "fmt",

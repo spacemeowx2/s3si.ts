@@ -8,9 +8,9 @@
  *   - `renderStateGraphPanel` draws one SVG from `KERNEL_STATE_GRAPH` and the
  *     baseline diff (added green, removed red, threshold changed amber with
  *     `old -> new`).
- *   - `renderTracePanels` renders one row per trace: identical traces collapse
- *     into a green bar, changed traces expand into three synchronised lanes
- *     (sensor input / baseline state / PR state) plus clickable event ticks.
+ *   - `renderLiveNextWorkbench` expands changed traces into three synchronised
+ *     lanes with clickable ticks. When all traces match, it keeps one real
+ *     example open with its green verdict.
  *   - `renderFuzzPanel` puts any minimal counterexample at the top, then the
  *     1 000+ stream pass count and the mounted `ab-eval` metrics.
  *
@@ -492,7 +492,7 @@ function traceTicks(
         t0,
         t1,
         `map @ ${clock(point.t)}`,
-        `map_open=1 · scene=${point.scene}`,
+        `map_open=1 @ ${clock(point.t)} · scene=${point.scene}`,
       ));
     }
     if (point.feedRows > 0 || point.feedCards > 0) {
@@ -502,7 +502,9 @@ function traceTicks(
         t0,
         t1,
         `feed @ ${clock(point.t)}`,
-        `rows=${point.feedRows} · cards=${point.feedCards}`,
+        `feed @ ${
+          clock(point.t)
+        } · rows=${point.feedRows} · cards=${point.feedCards}`,
       ));
     }
     if (point.assists > 0) {
@@ -783,11 +785,20 @@ export function renderAbCard(evidence: LiveNextEvidence): string {
 export function renderLiveNextWorkbench(evidence: LiveNextEvidence): string {
   const changedTraces = evidence.traces.filter((trace) => !trace.identical);
   const identical = evidence.traces.filter((trace) => trace.identical);
+  const example = changedTraces.length === 0
+    ? identical.find((trace) => trace.eventsAll.length > 0) ??
+      identical.find((trace) =>
+        trace.input.some((p) =>
+          p.death === 1 || p.map === 1 || p.feedRows > 0 ||
+          p.feedCards > 0 || p.assists > 0
+        )
+      )
+    : undefined;
   const traceHtml =
     changedTraces.map((trace) => traceArticle(trace, true)).join(
       "",
     ) +
-    identical.map((trace) => traceArticle(trace, false)).join("");
+    identical.map((trace) => traceArticle(trace, trace === example)).join("");
   return `<div class="ln-workbench" data-panel-group="live-next">
   ${renderStateGraphPanel(evidence)}
   <section class="card ln-panel" data-panel="live-next-trace">
@@ -815,13 +826,14 @@ function traceArticle(trace: LiveNextTraceEvidence, expanded: boolean): string {
     <span class="ln-stat">${num(trace.timing.msPerFrame, 4)} ms/frame</span>
     <span class="ln-stat">${trace.stateDivergences} state divergence(s)</span>
     <span class="ln-stat">+${trace.added.length} −${trace.removed.length} ~${trace.moved.length}</span>`;
-  if (!expanded) {
+  if (trace.identical) {
     return `<div class="ln-trace ln-trace-ok" data-trace="${
       escapeHtml(trace.id)
     }">
       <div class="ln-trace-head"><strong>${escapeHtml(trace.id)}</strong> ${
       pill("pass")
     } <span class="ln-green">identical to baseline</span> ${stats}</div>
+      ${expanded ? renderTraceTimeline(trace) : ""}
     </div>`;
   }
   return `<article class="ln-trace ln-trace-diff" data-trace="${

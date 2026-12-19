@@ -185,7 +185,7 @@ func (f *LoginFlow) run(ctx context.Context, a *loginAttempt) {
 		f.finish(a, "canceled", "已取消登录", "")
 		return
 	}
-	f.broadcast(a, "waiting", "正在验证登录…", "")
+	f.broadcast(a, "verifying", "正在验证登录…", "")
 
 	step2Ctx, cancel2 := context.WithTimeout(ctx, 120*time.Second)
 	var step2 struct {
@@ -221,11 +221,16 @@ func (f *LoginFlow) run(ctx context.Context, a *loginAttempt) {
 		return
 	}
 	f.core.logs.Append(p.ID, p.logPath(), "login", "已取得 session token，正在刷新游戏令牌…")
-	f.broadcast(a, "success", "登录成功，正在刷新令牌…", "")
+	f.verifySplatnet(a, func() error {
+		releaseOnce()
+		return f.core.runner.Run(p.ID, "login", true)
+	})
+}
 
-	releaseOnce()
-	if err := f.core.runner.Run(p.ID, "login", true); err != nil {
-		f.finish(a, "error", "登录成功，但验证 SplatNet 失败: "+err.Error(), "")
+func (f *LoginFlow) verifySplatnet(a *loginAttempt, verify func() error) {
+	f.broadcast(a, "verifying", "正在验证 SplatNet 令牌…", "")
+	if err := verify(); err != nil {
+		f.finish(a, "error", "验证 SplatNet 失败: "+err.Error(), "")
 		return
 	}
 	f.finish(a, "success", "登录成功", "")

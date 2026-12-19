@@ -118,10 +118,13 @@ func (a *AppUI) profileHead(id string) {
 				return T(a.lang, "profile.uploadNow", nil)
 			}).Style(styleButton).Disabled(func() bool {
 				p, _ := a.profileLive(id)
-				return !p.Running && p.SetupError != ""
+				return !p.Running && profileUploadError(p) != ""
 			}).Tooltip(func() string {
 				p, _ := a.profileLive(id)
-				return TB(a.lang, p.SetupError)
+				if p.Running {
+					return ""
+				}
+				return TB(a.lang, profileUploadError(p))
 			}).Style(s.Dynamic(func() s.Attr {
 				p, _ := a.profileLive(id)
 				if p.Running {
@@ -178,7 +181,7 @@ func (a *AppUI) profileHead(id string) {
 					a.runProfileAction(func() error { return a.svc.OpenProfileDir(id) }, "")
 				})
 				m.Separator()
-				m.Item(T(a.lang, "profile.deleteTitle", nil)).Danger().OnClick(func() {
+				m.Item(T(a.lang, "profile.deleteTitle", nil)).Danger().Disabled(p.Running).OnClick(func() {
 					if p, ok := a.profileLive(id); ok {
 						a.deleteFor = &p
 						a.deleteOpen.Set(true)
@@ -409,8 +412,8 @@ func (a *AppUI) statusConsole(id string) {
 				func() string { return a.nextRunText(id) },
 				func() string {
 					p, _ := a.profileLive(id)
-					if p.SetupError != "" {
-						return TB(a.lang, p.SetupError)
+					if reason := profileUploadError(p); reason != "" {
+						return TB(a.lang, reason)
 					}
 					if !p.Enabled {
 						return T(a.lang, "overview.stat.nextResume", nil)
@@ -473,7 +476,7 @@ func (a *AppUI) nextRunText(id string) string {
 	switch {
 	case !p.Enabled:
 		return T(a.lang, "overview.nextStatusPaused", nil)
-	case p.SetupError != "":
+	case profileUploadError(p) != "":
 		return T(a.lang, "overview.nextStatusSetup", nil)
 	}
 	next, ok := parseTime(p.NextRunAt)
@@ -509,6 +512,10 @@ func (a *AppUI) infoCard(id string) {
 		ui.Text(T(a.lang, "overview.accountExport", nil)).Style(styleH3)
 		infoRow(T(a.lang, "overview.nintendoLogin", nil), func() {
 			p, _ := a.profileLive(id)
+			if p.TokenFile != "" {
+				chipMuted(T(a.lang, "overview.externalTokenFile", nil))
+				return
+			}
 			if p.HasSessionToken {
 				chipOK(T(a.lang, "overview.sessionSaved", nil))
 			} else {
@@ -538,8 +545,6 @@ func (a *AppUI) infoCard(id string) {
 			text := T(a.lang, "overview.notFilled", nil)
 			if p.StatInkApiKey != "" {
 				text = maskKey(a.lang, p.StatInkApiKey)
-			} else if p.TokenFile != "" {
-				text = T(a.lang, "overview.externalTokenFile", nil)
 			}
 			ui.Text(text).Style(styleSmallMuted)
 		})
@@ -689,8 +694,13 @@ func (a *AppUI) quickSetupCard(id string) {
 	ui.DynamicOn(func() string {
 		p, _ := a.profileLive(id)
 		state := ""
-		if p.HasGToken {
+		if profileHasCredentials(p) {
 			state += "1"
+		}
+		if p.TokenFile != "" {
+			state += "file"
+		} else if p.HasGToken {
+			state += "verified"
 		}
 		state += "|" + p.SetupError + "|"
 		if p.Running {
@@ -714,11 +724,19 @@ func (a *AppUI) quickSetupCard(id string) {
 			})
 			quickStep(func() bool {
 				p, _ := a.profileLive(id)
-				return p.HasGToken
+				return profileHasCredentials(p)
 			}, "1", T(a.lang, "quickSetup.step1", nil), func() {
 				p, _ := a.profilePeek(id)
+				if p.TokenFile != "" {
+					ui.Text(T(a.lang, "overview.externalTokenFile", nil)).Style(styleSmallMuted)
+					return
+				}
 				if p.HasGToken {
 					ui.Text(T(a.lang, "quickSetup.step1Done", nil)).Style(styleSmallMuted)
+					return
+				}
+				if p.HasSessionToken && p.NxapiConsent {
+					ui.Text(T(a.lang, "overview.sessionSaved", nil)).Style(styleSmallMuted)
 					return
 				}
 				ui.Text(T(a.lang, "quickSetup.step1Hint", nil)).Style(styleSmallMuted)
@@ -781,10 +799,10 @@ func (a *AppUI) quickSetupCard(id string) {
 			})
 			quickStep(func() bool {
 				p, _ := a.profileLive(id)
-				return p.HasGToken && p.SetupError == ""
+				return profileUploadError(p) == ""
 			}, "3", T(a.lang, "quickSetup.step3", nil), func() {
 				p, _ := a.profilePeek(id)
-				ready := p.HasGToken && p.SetupError == ""
+				ready := profileUploadError(p) == ""
 				switch {
 				case p.Running:
 					ui.Text(T(a.lang, "quickSetup.step3Running", nil)).Style(styleSmallMuted)

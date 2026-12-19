@@ -83,7 +83,7 @@ Run the fast gate before/after a change or before writing the proof:
 deno task verify:fast
 ```
 
-It reuses existing gates only: Feature Map tree check, `verify:live-lint`, Deno
+It runs `verify:support`, the Feature Map tree check, `verify:live-lint`, Deno
 unit tests, analyzer tests, `go test ./...`, and strict golden-observation
 kernel replay (`replay:golden` when that task exists, otherwise the same
 `replay:kernel --strict-freshness` invocation over the observation directory or

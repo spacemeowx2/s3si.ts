@@ -189,15 +189,25 @@ func (s *Service) PrepareFFmpeg(force bool) error { return s.core.live.PrepareFF
 func (s *Service) PickFFmpegFile() (string, error) { return s.core.live.PickFFmpegFile() }
 
 func (s *Service) StartLive() error {
-	return s.StartLiveKind(s.core.live.Settings().SourceKind)
+	return s.StartLiveKind("live")
 }
 
 func (s *Service) StartLiveKind(kind string) error {
 	if s.beforeStartLive != nil {
 		s.beforeStartLive(kind)
 	}
-	return s.core.live.StartKind(kind)
+	switch kind {
+	case "file":
+		return s.core.replay.StartKind("file")
+	case "live":
+		return s.core.live.StartKind("live")
+	default:
+		return errors.New("unknown recording source")
+	}
 }
+
+func (s *Service) ReplayStatus() LiveStatus { return s.core.replay.Status() }
+func (s *Service) StopReplay() error        { return s.core.replay.Stop() }
 
 func (s *Service) StopLive() error { return s.core.live.Stop() }
 
@@ -209,7 +219,7 @@ func (s *Service) OpenLiveLog() error { return s.core.live.OpenLog() }
 
 func (s *Service) OpenLiveURL() error { return s.core.live.OpenURL() }
 
-func (s *Service) OpenReplayURL() error { return s.core.live.OpenReplayURL() }
+func (s *Service) OpenReplayURL() error { return s.core.replay.OpenReplayURL() }
 
 // OpenCameraSettings opens the macOS camera privacy pane so a denied grant
 // can be fixed without hunting through System Settings.

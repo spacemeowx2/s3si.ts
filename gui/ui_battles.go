@@ -440,6 +440,14 @@ func (a *AppUI) historyBody(p ProfileView) {
 		a.historyEmptyState(iconDownload, T(a.lang, "battles.exportOffTitle", nil),
 			T(a.lang, "battles.exportOffHint", nil),
 			T(a.lang, "battles.exportEnable", nil), false, func() { a.enableLocalExport(p) })
+	case len(items) == 0 && !profileHasCredentials(p):
+		a.historyEmptyState(iconLogin, T(a.lang, "battles.emptyTitle", nil),
+			T(a.lang, "setup.loginRequired", nil),
+			T(a.lang, "profile.loginNintendo", nil), false, func() { a.startLogin(p) })
+	case len(items) == 0 && p.SetupError != "":
+		a.historyEmptyState(iconAlert, T(a.lang, "battles.emptyTitle", nil),
+			TB(a.lang, p.SetupError),
+			T(a.lang, "tabs.settings", nil), false, func() { a.selectTab(tabSettings) })
 	case len(items) == 0:
 		a.historyEmptyState(iconTerminal, T(a.lang, "battles.emptyTitle", nil),
 			T(a.lang, "battles.emptyHint", nil),

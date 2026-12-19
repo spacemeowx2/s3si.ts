@@ -63,11 +63,9 @@ alive crossing used to close a real death on a junk X-map status frame and the
 next map snapshot re-counted it (BV1jVCSzfENg 131.7 s, two extra team kills).
 
 Victim identity is separate from counting. `names.ts` groups OCR spellings of
-one player with normalized edit distance, weighted by the recognizer score, and
-the vision LLM (default `auto/glm-5.3-flash` on `127.0.0.1:3425`) reads each
-kill card for the canonical name and a short Chinese meaning. The kill is
-counted immediately from the decoded row; the late LLM reading only renames the
-row. `--no-llm` disables the call.
+one player with normalized edit distance, weighted by the recognizer score. The
+kill is counted immediately from the decoded row. Optional translation can later
+update the name and add a short Chinese meaning.
 
 The OCR head is multilingual; only the feed/death grammar is localized. Use
 `--ui-lang zh-Hans`, `zh-Hant`, `ja`, `en`, or `auto` (the default) to let the
@@ -215,17 +213,40 @@ deno run --allow-read --allow-run --allow-write --allow-ffi \
   --file "recordings/2026-12-09 13-42-11.mkv" --ui-lang auto
 
 # OBS Browser Source, 1920x1080, transparent
-# (team K/D uses the 8-slot ledger; --no-team disables it;
-#  the vision LLM name/meaning is on by default, --no-llm disables it)
+# Team K/D uses the 8-slot ledger. Name translation is off by default.
 deno run -A video-analyzer/live_next/server.ts --source "OBS Virtual Camera"
 
-# same overlay on a recording
+# Recording playback on a separate local port. Open the printed /player URL.
 deno run -A video-analyzer/live_next/server.ts \
-  --file "recordings/2026-11-29 07-04-37.mkv" --start 60 --no-realtime
-
-# same recording as video + overlay in one page (/player, or /replay)
-# http://127.0.0.1:8765/player
+  --file "recordings/2026-11-29 07-04-37.mkv" --start 60 --port 0
 ```
+
+### Optional name translation
+
+The desktop app and `server.ts` leave translation off unless you enable it.
+Local recognition and kill counts work without a gateway. To add Chinese
+meanings, supply your own OpenAI-compatible chat completions endpoint with image
+input. Configure credentials at the gateway. The app ships no service or API key
+and sends no authorization header.
+
+```sh
+deno run -A video-analyzer/live_next/server.ts --source "OBS Virtual Camera" \
+  --llm-url http://127.0.0.1:3425/v1/chat/completions --llm-model my-vision-model
+```
+
+Enabling translation sends cropped kill rows, OCR text and previously recognized
+names to this gateway. A local gateway may itself forward data. For any
+non-loopback destination, including a LAN machine, the CLI requires
+`--allow-remote-llm`. The GUI asks for approval for the specific URL and model,
+including on upgrades. Redirects are rejected. `--no-llm` overrides translation
+flags.
+
+In the Live workspace, open **More → Translate Japanese IDs into Chinese**.
+**Test translation** sends a generated image with no gameplay data through the
+same request and parser. Gateway charges may apply. A failed request leaves the
+recognized name in place. The dashboard and replay tab show the failure category
+reported by `/healthz` in `state.translation`. Stop both recognition and replay
+before editing these shared settings.
 
 ### LAN companion (phone / tablet K/D screen)
 
@@ -247,12 +268,30 @@ The OBS overlay stays loopback-only. Non-loopback peers may request only
 `/ws`, `/media`, `/healthz` and `/overlay.html` return 403. Turning `--lan` off
 keeps the historical `127.0.0.1` bind and needs no token.
 
-File mode also serves the recording itself:
+### Recording playback and connection status
+
+The desktop app runs live capture and recording playback in separate processes.
+The OBS address stays on the configured live port. Each replay gets a temporary
+loopback port and a separate read-only layout with all modules visible by
+default. You can stop either process while the other continues. Playback never
+adds a live match or sends its score to the desktop app's LAN companion.
+
+The CLI also chooses a temporary port for `--file` and ignores the live
+`S3SI_LAN_COMPANION` and `S3SI_OVERLAY_LAYOUT` environment variables. Standalone
+CLI users can explicitly set `--port`, `--lan` or a separate read-only
+`--layout-file` for a recording.
 
 - `/player` / `/replay` – `replay.html`: a 16:9 stage with the `<video>` under
   the 1920x1080 overlay iframe, scaled with a `ResizeObserver` transform, plus
   play/pause, mute, overlay toggle and a sync badge (video time vs analyzer `t`
-  and K/D). In file mode the video is nudged back when it drifts > 1 s.
+  and K/D). Each player has one `/ws?role=player` socket and updates its HUD
+  according to video time. Pausing one viewer holds its score while other
+  viewers keep playing. After a pause or manual seek, the video stays under
+  viewer control. If analysis falls more than two seconds behind, the player
+  hides the stale score. **对齐分析** jumps to the latest analysis when seeking
+  is available.
+- `/overlay.html?replay=1` shows a standalone replay HUD via `/ws?role=replay`.
+  The live OBS address and bare `/ws` are unavailable on a replay server.
 - `/media` – the recording. mp4/m4v/webm stream directly with byte ranges (206).
   mkv/mov/ts/avi are probed once with `ffmpeg -i`: H.264/VP8/VP9/AV1 are remuxed
   to fragmented MP4 with `-c:v copy -c:a aac`, while HEVC and other
@@ -260,12 +299,16 @@ File mode also serves the recording itself:
   transcode path (the player retries with it on a media error). The child
   process is killed when the client disconnects.
 - `/healthz` – mode, client count, `replay_url`, media codec/duration, the
-  resolved `ui_lang`, and the current state. `health` is the pipeline verdict
-  the GUI paints: `status` (`smooth` | `waiting` | `lagging` | `dropping`),
-  `reason`, `lag_ms` (age of the analysed picture), `process_ms` (smoothed
-  per-frame wall time), `frame_budget_ms` (`1000 / target fps`), `target_fps`,
-  `fps_actual` (measured, never the configured rate), `frames_total` (0 until
-  the first frame), `last_frame_age_ms` (time since the last frame finished),
+  resolved `ui_lang`, and the current state. `clients` totals `obs_clients`,
+  `preview_clients` and `replay_clients`. OBS browser sources signal their role
+  using the OBS browser API. Browser previews, editors and older live clients
+  using bare `/ws` count as previews. Phone viewers use `companion_clients`.
+  `health` is the pipeline verdict the GUI paints: `status` (`smooth` |
+  `waiting` | `lagging` | `dropping`), `reason`, `lag_ms` (age of the analysed
+  picture), `process_ms` (smoothed per-frame wall time), `frame_budget_ms`
+  (`1000 / target fps`), `target_fps`, `fps_actual` (measured, never the
+  configured rate), `frames_total` (0 until the first frame),
+  `last_frame_age_ms` (time since the last frame finished),
   `capture_dropped_frames` / `capture_drops_recent` (frames ffmpeg/dshow threw
   away upstream, session and last 5 s) and the queue/drop counters.
   - `waiting` before the first analysed frame, so a freshly bound server never

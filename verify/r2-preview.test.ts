@@ -32,6 +32,7 @@ import {
   KERNEL_STATE_GRAPH,
 } from "../video-analyzer/live_next/kernel/graph.ts";
 import type { LiveNextEvidence } from "./live-next-types.ts";
+import { renderLiveNextWorkbench } from "./live-next-charts.ts";
 import { parseEvidenceComments } from "./proof/evidence.ts";
 
 function assert(cond: boolean, msg?: string): void {
@@ -861,6 +862,61 @@ Deno.test("live_next PR renders the workbench and real kernel throughput", () =>
   );
 });
 
+function matchingTraces(): LiveNextEvidence {
+  const e = liveNextFixture();
+  const same = {
+    ...e.traces[0],
+    identical: true,
+    events: { baseline: 1, current: 1 },
+    stateDivergences: 0,
+  };
+  e.traces = [
+    {
+      ...same,
+      id: "idle",
+      eventsAll: [],
+      events: { baseline: 0, current: 0 },
+      input: [],
+    },
+    same,
+    { ...same, id: "another-match" },
+  ];
+  return e;
+}
+
+Deno.test("matching traces keep one inspectable timeline without reporting a change", () => {
+  const e = matchingTraces();
+  const html = renderLiveNextWorkbench(e);
+  assertEquals(html.match(/data-timeline /g)?.length, 1);
+  assert(html.includes('data-trace-id="plain-assist"'));
+  assert(html.includes('data-kind="common"'));
+  assert(html.includes("0 changed · 3 identical"));
+  assert(!html.includes("behaviour changed"));
+  e.traces.unshift({ ...liveNextFixture().traces[0], id: "changed" });
+  const mixed = renderLiveNextWorkbench(e);
+  assertEquals(mixed.match(/data-timeline /g)?.length, 1);
+  assert(mixed.includes('data-trace-id="changed"'));
+  assert(mixed.includes("1 changed · 3 identical"));
+});
+
+Deno.test("matching traces use sensor evidence only when there are no kernel events", () => {
+  const e = matchingTraces();
+  const [idle, match] = e.traces;
+  const feed = {
+    ...idle,
+    id: "feed-only",
+    input: [{ ...match.input[0], assists: 0, feedRows: 1 }],
+  };
+  e.traces = [idle, feed, match];
+  assert(renderLiveNextWorkbench(e).includes('data-trace-id="plain-assist"'));
+  e.traces = [idle, feed];
+  const html = renderLiveNextWorkbench(e);
+  assert(html.includes('data-trace-id="feed-only"'));
+  assert(html.includes('data-kind="input-feed"'));
+  e.traces = [idle];
+  assert(!renderLiveNextWorkbench(e).includes("data-tick"));
+});
+
 Deno.test("local repro command is the documented one-liner", () => {
   assertEquals(
     localReproCommand(123),
@@ -921,6 +977,17 @@ Deno.test({
       assert(result.checks.includes("mobile-scroll-to-footer"));
       assert(result.checks.includes("mode:side"));
       assert(result.checks.includes("mode:diff"));
+
+      const identicalPage = renderReviewPage({
+        ...model,
+        liveNext: matchingTraces(),
+      });
+      await Deno.writeTextFile(htmlPath, identicalPage);
+      const matching = await runPreviewRuntimeCheck(htmlPath, {
+        executablePath: chrome ?? undefined,
+      });
+      assertEquals(matching.errors, []);
+      assert(matching.checks.includes("live-next-tick-detail"));
     } finally {
       await Deno.remove(dir, { recursive: true });
     }

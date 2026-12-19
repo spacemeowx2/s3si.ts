@@ -1,7 +1,7 @@
 import { join, resolve } from "node:path";
 import { findChromiumBinary } from "./cdp.ts";
 import { runStaticGuardrails } from "./guardrails.ts";
-import { buildArtifactPaths, writeArtifacts } from "./report.ts";
+import { buildArtifactPaths, supportNotice, writeArtifacts } from "./report.ts";
 import { runNativeUIRuntime } from "./runtime-native.ts";
 import {
   verifyCameraSyntheticFfmpeg,
@@ -230,6 +230,15 @@ function computeVerdict(
   return "PASS";
 }
 
+export function acceptanceHeader(report: AcceptanceReport): string {
+  return [
+    "=== s3si.ts Automated Acceptance ===",
+    `Verdict:  ${report.verdict}`,
+    `Summary:  ${report.summary}`,
+    supportNotice(report.staticReport?.commands ?? []),
+  ].join("\n");
+}
+
 async function main(): Promise<void> {
   const args = parseCliArgs(Deno.args);
 
@@ -310,6 +319,7 @@ async function main(): Promise<void> {
       console.log(
         `STATIC: ${rep.status.toUpperCase()} (${rep.durationMs}ms) — ${rep.commands.length} commands, ${rep.findings.length} guardrail findings`,
       );
+      console.log(supportNotice(rep.commands));
       for (const c of rep.commands) {
         console.log(
           `  [${c.status.toUpperCase()}] ${c.name} (${c.durationMs}ms)`,
@@ -451,9 +461,7 @@ async function main(): Promise<void> {
     if (args.json) {
       console.log(JSON.stringify(report, null, 2));
     } else {
-      console.log(`=== s3si.ts Automated Acceptance ===`);
-      console.log(`Verdict:  ${verdict}`);
-      console.log(`Summary:  ${summary}`);
+      console.log(acceptanceHeader(report));
       console.log(`Features: ${ctx.affectedFeatures.join(", ") || "(none)"}`);
       console.log(
         `Static:   ${staticReport.status.toUpperCase()} (${staticReport.commands.length} toolchains, ${staticReport.findings.length} findings)`,
