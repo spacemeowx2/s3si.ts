@@ -60,16 +60,48 @@ Deno.test("OBS rejects a covered source, hidden game, stale program score and co
   const hud = image(true, false), game = image(false, true);
   const blank = image(false, false), both = image(true, true);
   assert(inspectShots(hud, both).visible);
-  assert(inspectShots(blank, game).hidden);
+  assert(inspectShots(blank, game, game).hidden);
+  assert(!inspectShots(blank, game).hidden);
   assert(!inspectShots(hud, game).visible);
   assert(!inspectShots(both, both).visible);
   assert(!inspectShots(hud, hud).visible);
-  assert(!inspectShots(blank, both).hidden);
-  assert(!inspectShots(blank, blank).hidden);
+  assert(!inspectShots(blank, both, game).hidden);
+  assert(!inspectShots(blank, blank, blank).hidden);
+  assert.throws(
+    () => inspectShots(blank, game, game.subarray(1)),
+    /dimensions/,
+  );
   const bytes = png(hud);
   assert.deepEqual(decodeShot(bytes), hud);
   bytes[50] ^= 1;
   assert.throws(() => decodeShot(bytes), /Corrupt/);
+});
+
+Deno.test("OBS settlement colours may overlap the score but an added digit must be rejected", () => {
+  const blank = image(false, false);
+  const game = image(false, true);
+  function patch(target: Uint8Array, start: number, n: number, rgb: number[]) {
+    for (let i = 0; i < n; i++) {
+      const y = 26 + Math.floor(i / 54);
+      target.set([...rgb, 255], (y * width + start + i % 54) * 4);
+    }
+  }
+  // Counts seen in the held results frame on Windows with OBS 31.1.2.
+  const orange = [255, 138, 0];
+  patch(game, 37, 341, orange);
+  patch(game, 117, 254, [122, 167, 255]);
+  const program = game.slice();
+  patch(program, 37, 348, orange);
+  const result = inspectShots(blank, program, game);
+  assert(result.hidden);
+  assert.equal(result.extraDigits, 7);
+  patch(program, 37, 356, orange);
+  assert(inspectShots(blank, program, game).hidden);
+  patch(program, 37, 357, orange);
+  assert(!inspectShots(blank, program, game).hidden);
+  patch(program, 37, 341 + 72, orange);
+  assert(!inspectShots(blank, program, game).hidden);
+  assert(!inspectShots(image(true, false), game, game).hidden);
 });
 
 Deno.test("the same live battle must advance through replay and a different battle must follow", () => {
@@ -174,6 +206,7 @@ Deno.test("disposable obs-websocket handshake, source lifetime and staged eviden
       const { requestType, requestId, requestData } = d;
       const sceneItems: unknown[] = [{
         inputKind: "ffmpeg_source",
+        sourceName: nonce + "-game",
         sceneItemEnabled: true,
         sceneItemIndex: 0,
       }];
@@ -201,11 +234,11 @@ Deno.test("disposable obs-websocket handshake, source lifetime and staged eviden
         GetSourceActive: { videoShowing: true, videoActive: true },
       };
       if (requestType === "GetSourceScreenshot") {
+        const game = requestData.sourceName === nonce + "-game";
+        const program = requestData.sourceName === "test";
         responses[requestType] = {
           imageData: "data:image/png;base64," +
-            png(image(active, requestData.sourceName === "test")).toString(
-              "base64",
-            ),
+            png(image(active && !game, program || game)).toString("base64"),
         };
       }
       if (requestType === "CreateInput") {

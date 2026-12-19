@@ -82,10 +82,17 @@ function digit(frame: Uint8Array, i: number, kills: boolean) {
     : b > 190 && g > 100 && r > 60 && b > r + 65 && b > g + 30;
 }
 
-export function inspectShots(overlay: Uint8Array, program: Uint8Array) {
+export function inspectShots(
+  overlay: Uint8Array,
+  program: Uint8Array,
+  media?: Uint8Array,
+) {
   if (
     overlay.length !== width * height * 4 || program.length !== overlay.length
   ) {
+    throw new Error("Mismatched OBS screenshot dimensions");
+  }
+  if (media && media.length !== program.length) {
     throw new Error("Mismatched OBS screenshot dimensions");
   }
   let opaque = 0, game = 0, clearCenter = 0;
@@ -107,13 +114,19 @@ export function inspectShots(overlay: Uint8Array, program: Uint8Array) {
   }
   // Check opaque glyphs, away from the module labels, border and accent bars.
   // A source can itself render fine but be obscured on the actual program.
+  // The results screen itself can have orange and blue in the score boxes.
+  // Compare to the media source so only newly composited pixels count.
+  let extraDigits = 0;
   function digits(x0: number, kills: boolean) {
     let source = 0, both = 0, inProgram = 0;
     for (let y = 26; y < 53; y++) {
       for (let x = x0; x < x0 + 54; x++) {
         const i = (y * width + x) * 4;
         const shown = digit(program, i, kills);
-        if (shown) inProgram++;
+        if (shown) {
+          inProgram++;
+          if (media && !digit(media, i, kills)) extraDigits++;
+        }
         if (digit(overlay, i, kills)) {
           source++;
           if (shown) both++;
@@ -136,8 +149,11 @@ export function inspectShots(overlay: Uint8Array, program: Uint8Array) {
     clearCenter,
     kills,
     deaths,
+    ...(media ? { extraDigits } : {}),
     visible: gameVisible && kills.visible && deaths.visible,
-    hidden: gameVisible && opaque === 0 &&
-      (kills.inProgram < 35 || deaths.inProgram < 35),
+    // A real OBS 31.1.2 capture showed seven isolated differences on the
+    // held results frame. Allow fewer than half a minimum 35-pixel glyph.
+    // Without a media reference only positive visibility can be established.
+    hidden: gameVisible && opaque === 0 && !!media && extraDigits <= 15,
   };
 }

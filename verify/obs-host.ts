@@ -159,6 +159,7 @@ async function verifyStage(
   request: ObsRequest,
   sceneName: string,
   browser: string,
+  gameName: string,
   prior: StageResult,
   stage: Stage,
   livePort: number,
@@ -191,7 +192,13 @@ async function verifyStage(
     );
     const overlay = await screenshot(request, browser);
     const program = await screenshot(request, sceneName);
-    const pixels = inspectShots(decodeShot(overlay), decodeShot(program));
+    // Keep the media reference in memory only.
+    const gameShot = await screenshot(request, gameName);
+    const pixels = inspectShots(
+      decodeShot(overlay),
+      decodeShot(program),
+      decodeShot(gameShot),
+    );
     check(
       visible ? pixels.visible : pixels.hidden,
       `${stage}: OBS pixels ${JSON.stringify(pixels)}`,
@@ -270,7 +277,7 @@ export async function runStage(stage: Stage, outDir: string) {
       i.inputKind === "ffmpeg_source" && i.sceneItemEnabled
     );
     check(
-      game && sceneItems.length === (stage === "attach" ? 1 : 2),
+      game?.sourceName && sceneItems.length === (stage === "attach" ? 1 : 2),
       "Use an isolated scene containing one enabled Media Source and the test HUD",
     );
     const video = await request("GetVideoSettings");
@@ -328,6 +335,7 @@ export async function runStage(stage: Stage, outDir: string) {
       request,
       sceneName,
       browser,
+      game.sourceName,
       prior,
       stage,
       livePort,

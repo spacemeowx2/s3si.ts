@@ -106,7 +106,10 @@ deno task verify:obs-host <stage> <private-output-dir>
    replay, then run `after-replay` while the same battle runs.
 3. Play the result screen for `after-battle`, a second battle for `next-battle`,
    then the result screen for `end`. Each visual stage waits up to 12 seconds
-   for fresh live frames and verifies the OBS source and program scene PNGs.
+   for fresh live frames and compares the Browser Source, program and Media
+   Source PNGs. During a result screen the Browser Source must be transparent.
+   Check for score digits added to the game image since the game itself can
+   contain both score colours. The Media Source reference stays in memory.
 4. Run `cleanup` in a finally block to remove the test HUD by UUID. Stop the
    launcher's processes and discard its portable profile.
 

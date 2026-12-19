@@ -54,7 +54,7 @@
         "ensureModels verifies exact byte length and SHA-256 before atomic rename and emits throttled JSON progress ticks",
         "camera.ts honors S3SI_FFMPEG env override without breaking default PATH lookup",
         "overlay.html renders K/D, team status, victims, and timeline chart from WS messages with zero console errors",
-        "Real OBS acceptance checks the Browser Source and final program pixels across two battles, including a concurrent replay, its shutdown, and hidden scores between battles.",
+        "Real OBS acceptance checks the Browser Source and final program pixels across two battles, including a concurrent replay and its shutdown. Compare against the game source to distinguish settlement colours from a stale score.",
         "overlay.html applies per-module offset/scale/visibility from /layout.json; ?edit=1 drags, scales, hides and persists the real panels",
         "LAN companion binds 0.0.0.0 only when enabled and exposes only GET /companion plus the read-only /companion/ws; layout writes, /ws, /media, /healthz and the overlay reject non-loopback peers",
         "The companion token is checked for non-loopback peers only, so the loopback OBS overlay URL keeps working unchanged",
