@@ -45,6 +45,7 @@
         "verify/replay-journey.ts",
         "verify/parallel-journey.ts",
         "verify/obs-host.ts",
+        "verify/windows-journey.ts",
         "verify/obs-client.ts",
         "verify/obs-pixels.ts"
       ],
@@ -54,6 +55,7 @@
         "ensureModels verifies exact byte length and SHA-256 before atomic rename and emits throttled JSON progress ticks",
         "camera.ts honors S3SI_FFMPEG env override without breaking default PATH lookup",
         "overlay.html renders K/D, team status, victims, and timeline chart from WS messages with zero console errors",
+        "The Windows 0.11.6 upgrade regression must launch from the retained profile after model preparation. A separate app copy or a short clip cannot satisfy the installed OBS journey.",
         "Real OBS acceptance checks the Browser Source and final program pixels across two battles, including a concurrent replay and its shutdown. Compare against the game source to distinguish settlement colours from a stale score.",
         "overlay.html applies per-module offset/scale/visibility from /layout.json; ?edit=1 drags, scales, hides and persists the real panels",
         "LAN companion binds 0.0.0.0 only when enabled and exposes only GET /companion plus the read-only /companion/ws; layout writes, /ws, /media, /healthz and the overlay reject non-loopback peers",

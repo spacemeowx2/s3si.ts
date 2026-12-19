@@ -79,14 +79,14 @@ curl -s http://127.0.0.1:18765/healthz
   skips with a warning if no Chromium binary is found (set `CHROME_BIN`). Quote
   that skip reason if real browser verification is blocked.
 
-For a **real OBS host** check, launch a disposable portable OBS 31 instance
-offline with a private profile, an authenticated obs-websocket v5 listener and a
-new scene collection. Set `S3SI_OBS_QA` to the collection name (`s3si-qa-`
-followed by 16–64 random hex digits), `S3SI_OBS_PORT` and `S3SI_OBS_PASSWORD` in
-the test process. Use distinct loopback ports for OBS, live (`S3SI_LIVE_PORT`)
-and replay (`S3SI_REPLAY_PORT`). The verifier refuses ports 4455 and 8765,
-unauthenticated sockets, a different collection and active recording or
-streaming.
+For a **real OBS host** check, launch a disposable portable OBS 31 or 33
+instance offline with a private profile, an authenticated obs-websocket v5
+listener and a new scene collection. Set `S3SI_OBS_QA` to the collection name
+(`s3si-qa-` followed by 16–64 random hex digits), `S3SI_OBS_PORT` and
+`S3SI_OBS_PASSWORD` in the test process. Use distinct loopback ports for OBS,
+live (`S3SI_LIVE_PORT`) and replay (`S3SI_REPLAY_PORT`). The verifier refuses
+ports 4455 and 8765, unauthenticated sockets, a different collection and active
+recording or streaming.
 
 Prepare one enabled Media Source (`ffmpeg_source`) in the current 1920×1080
 scene. Feed only that source into the analyzer, excluding the HUD from the
@@ -118,6 +118,34 @@ The launcher can import `runStage(stage, outDir)` and
 stage JSON and paired PNGs private. The score checks require matching orange and
 blue glyph pixels over game footage. They test visibility and isolation.
 Validate actual score accuracy separately against annotated clips.
+
+### Windows upgrade and live match regression
+
+For `win-live-entry-0116` on S8845Box, install 0.11.6 in an isolated profile.
+Retain its file replay preference, OBS Virtual Camera selection, existing FFmpeg
+and empty model cache across the upgrade. In the upgraded window select live
+capture, click **一键准备**, wait for the nine models and the Windows runtime to
+verify, then click **启动**. A click on a disabled button provides no evidence
+of capture.
+
+Use portable OBS 33.0.3 with the media source above. Play the complete
+`2026-12-01 08-07-44.mkv` as the first match (4 kills, 8 deaths, 2 assists). Run
+the parallel replay steps during play. Sample live health once a second through
+results. Check the score glyph changes in the program after a kill in each
+match. Restart with the 58-second sample starting at 90% scale. Use the local
+test translation gateway for success, then HTTP 503.
+
+Audit one private run with the original NSIS report, the stage files and
+launcher summary in the proof directory, and the installer alongside its
+build-time `installer-digests.json`.
+
+```bash
+deno task verify:windows-journey <native-result.json> <proof-directory> <installer.exe>
+```
+
+The audit reads existing evidence. Preserve failed launches and keep any
+fallback copy in a separate directory. Record released builds and player
+confirmation separately as described in `multi-surface-journeys.md`.
 
 ## Gotchas
 
