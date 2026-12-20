@@ -226,12 +226,20 @@ deno run -A video-analyzer/live_next/server.ts \
 The desktop app and `server.ts` leave translation off unless you enable it.
 Local recognition and kill counts work without a gateway. To add Chinese
 meanings, supply your own OpenAI-compatible chat completions endpoint with image
-input. Configure credentials at the gateway. The app ships no service or API key
-and sends no authorization header.
+input. The GUI accepts an API key and sends it as `Authorization: Bearer`
+without putting it in the URL. The CLI reads `S3SI_LLM_API_KEY`; keep that
+variable out of shell history. A local gateway such as Magpie or local Ollama
+may not need a key.
 
 ```sh
 deno run -A video-analyzer/live_next/server.ts --source "OBS Virtual Camera" \
-  --llm-url http://127.0.0.1:3425/v1/chat/completions --llm-model my-vision-model
+  --llm-url https://api.openai.com/v1/chat/completions --llm-model gpt-4.1-mini
+
+# For a provider that requires authentication, set the key only in the process
+# environment. The request adds Authorization: Bearer automatically.
+S3SI_LLM_API_KEY="$OPENAI_API_KEY" deno run -A \
+  video-analyzer/live_next/server.ts --source "OBS Virtual Camera" \
+  --llm-url https://api.openai.com/v1/chat/completions --llm-model gpt-4.1-mini
 ```
 
 Enabling translation sends cropped kill rows, OCR text and previously recognized

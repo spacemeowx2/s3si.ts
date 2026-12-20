@@ -324,7 +324,7 @@
         "Receiving frames, detecting a match and an OBS source being connected are independent states. A user-requested preview shows one fresh frame locally and never enters the support bundle.",
         "Outside a match, a confirmed five-second display test targets only connected OBS browser sources. It produces no score or history and disappears when a match starts.",
         "Replay uses a different loopback port and its own language, rate, team stats and translation approval. It never publishes to live OBS, writes the live layout or creates battle history.",
-        "Remote translation requires consent for this mode, gateway and model. Test sends only a generated image. Translation failure keeps original names visible. The in-app guide documents the real OpenAI-compatible setup for OpenAI, OpenRouter, Ollama and Magpie, including the current no-Authorization-header limitation."
+        "Remote translation requires consent for this mode, gateway and model. The GUI stores an optional API key locally and sends it as an Authorization Bearer header. Test sends only a generated image. Translation failure keeps original names visible. The in-app guide documents direct OpenAI, OpenRouter, Ollama and Magpie setup."
       ],
       "states": [
         "stopped",

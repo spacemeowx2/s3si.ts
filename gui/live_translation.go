@@ -26,6 +26,7 @@ const replayConsentPrefix = "file:"
 func normalizeReplayTranslation(s *LiveSettings) {
 	s.ReplayLLMUrl = strings.TrimSpace(s.ReplayLLMUrl)
 	s.ReplayLLMModel = strings.TrimSpace(s.ReplayLLMModel)
+	s.ReplayLLMAPIKey = strings.TrimSpace(s.ReplayLLMAPIKey)
 	if !s.ReplayLLM {
 		defaults := defaultLiveSettings()
 		if s.ReplayLLMUrl == "" {
@@ -46,6 +47,7 @@ func normalizeReplayTranslation(s *LiveSettings) {
 // second time when it reads settings from the live manager.
 func applyReplayTranslation(s *LiveSettings) {
 	s.LLM, s.LLMUrl, s.LLMModel = s.ReplayLLM, s.ReplayLLMUrl, s.ReplayLLMModel
+	s.LLMAPIKey = s.ReplayLLMAPIKey
 	s.LLMConsent = ""
 	if approval, ok := strings.CutPrefix(s.ReplayLLMConsent, replayConsentPrefix); ok {
 		s.LLMConsent = approval
@@ -106,7 +108,7 @@ func (m *LiveManager) probeTranslation(s LiveSettings) string {
 	}
 	script := filepath.Join(root, "live", "video-analyzer", "live_next", "llm-probe.ts")
 	args := []string{
-		"run", "--no-prompt", "--no-config", "--no-lock", "--allow-net",
+		"run", "--no-prompt", "--no-config", "--no-lock", "--allow-net", "--allow-env",
 		script, strings.TrimSpace(s.LLMUrl), strings.TrimSpace(s.LLMModel),
 	}
 	if remote {
@@ -115,7 +117,7 @@ func (m *LiveManager) probeTranslation(s LiveSettings) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, deno, args...)
-	cmd.Env = m.childEnv("", false)
+	cmd.Env = m.childEnv("", false, s.LLMAPIKey)
 	hideWindow(cmd)
 	out, err := cmd.Output()
 	if ctx.Err() != nil {

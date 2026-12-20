@@ -753,6 +753,27 @@ func TestLiveChildEnvSetsSystemCAStore(t *testing.T) {
 	}
 }
 
+func TestLiveChildEnvScopesTranslationKey(t *testing.T) {
+	t.Setenv("S3SI_LLM_API_KEY", "parent-key")
+	m := &LiveManager{core: &Core{dataDir: t.TempDir()}}
+	env := m.childEnv("", false, "child-key")
+	keys := 0
+	for _, item := range env {
+		if strings.HasPrefix(item, "S3SI_LLM_API_KEY=") {
+			keys++
+			if item != "S3SI_LLM_API_KEY=child-key" {
+				t.Fatalf("child environment leaked a different translation key: %q", item)
+			}
+		}
+	}
+	if keys != 1 {
+		t.Fatalf("expected one scoped translation key, got %d in %q", keys, env)
+	}
+	if args := liveServerArgs(defaultLiveSettings(), "server.ts", ""); slices.Contains(args, "child-key") {
+		t.Fatalf("translation key entered the server command line: %q", args)
+	}
+}
+
 func TestSaveLayoutConcurrentSerialized(t *testing.T) {
 	m := &LiveManager{core: &Core{dataDir: t.TempDir()}}
 	const workers = 12

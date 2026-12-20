@@ -5,57 +5,52 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
-// These are the provider paths that the shipped analyzer actually accepts.
-// OpenAI and OpenRouter are shown as upstream providers because this build does
-// not send an Authorization header. They must therefore be configured behind a
-// local OpenAI-compatible gateway such as Magpie.
+// These are the provider paths that the shipped analyzer accepts. All four
+// providers expose an OpenAI-compatible chat-completions endpoint. Providers
+// that require authentication receive the key as an Authorization Bearer
+// header, while local Ollama and Magpie setups can normally leave it blank.
 type translationGuideProvider struct {
-	title          string
-	steps          string
-	note           string
-	endpoint       string
-	model          string
-	directEndpoint string
-	docsURL        string
+	title    string
+	steps    string
+	note     string
+	endpoint string
+	model    string
+	docsURL  string
 }
 
 func translationGuideProviders(lang string) []translationGuideProvider {
 	return []translationGuideProvider{
 		{
-			title:          T(lang, "live.translation.guide.openai.title", nil),
-			steps:          T(lang, "live.translation.guide.openai.steps", nil),
-			note:           T(lang, "live.translation.guide.openai.note", nil),
-			endpoint:       "http://127.0.0.1:3425/v1/chat/completions",
-			model:          T(lang, "live.translation.guide.openai.model", nil),
-			directEndpoint: "https://api.openai.com/v1/chat/completions",
-			docsURL:        "https://developers.openai.com/api/docs/guides/images-vision",
+			title:    T(lang, "live.translation.guide.openai.title", nil),
+			steps:    T(lang, "live.translation.guide.openai.steps", nil),
+			note:     T(lang, "live.translation.guide.openai.note", nil),
+			endpoint: "https://api.openai.com/v1/chat/completions",
+			model:    T(lang, "live.translation.guide.openai.model", nil),
+			docsURL:  "https://developers.openai.com/api/docs/guides/images-vision",
 		},
 		{
-			title:          T(lang, "live.translation.guide.openrouter.title", nil),
-			steps:          T(lang, "live.translation.guide.openrouter.steps", nil),
-			note:           T(lang, "live.translation.guide.openrouter.note", nil),
-			endpoint:       "http://127.0.0.1:3425/v1/chat/completions",
-			model:          T(lang, "live.translation.guide.openrouter.model", nil),
-			directEndpoint: "https://openrouter.ai/api/v1/chat/completions",
-			docsURL:        "https://openrouter.ai/blog/tutorials/send-image-to-llm/",
+			title:    T(lang, "live.translation.guide.openrouter.title", nil),
+			steps:    T(lang, "live.translation.guide.openrouter.steps", nil),
+			note:     T(lang, "live.translation.guide.openrouter.note", nil),
+			endpoint: "https://openrouter.ai/api/v1/chat/completions",
+			model:    T(lang, "live.translation.guide.openrouter.model", nil),
+			docsURL:  "https://openrouter.ai/blog/tutorials/send-image-to-llm/",
 		},
 		{
-			title:          T(lang, "live.translation.guide.ollama.title", nil),
-			steps:          T(lang, "live.translation.guide.ollama.steps", nil),
-			note:           T(lang, "live.translation.guide.ollama.note", nil),
-			endpoint:       "http://127.0.0.1:11434/v1/chat/completions",
-			model:          T(lang, "live.translation.guide.ollama.model", nil),
-			directEndpoint: "http://127.0.0.1:11434/v1/chat/completions",
-			docsURL:        "https://docs.ollama.com/api/openai-chat-completions",
+			title:    T(lang, "live.translation.guide.ollama.title", nil),
+			steps:    T(lang, "live.translation.guide.ollama.steps", nil),
+			note:     T(lang, "live.translation.guide.ollama.note", nil),
+			endpoint: "http://127.0.0.1:11434/v1/chat/completions",
+			model:    T(lang, "live.translation.guide.ollama.model", nil),
+			docsURL:  "https://docs.ollama.com/api/openai-chat-completions",
 		},
 		{
-			title:          T(lang, "live.translation.guide.magpie.title", nil),
-			steps:          T(lang, "live.translation.guide.magpie.steps", nil),
-			note:           T(lang, "live.translation.guide.magpie.note", nil),
-			endpoint:       "http://127.0.0.1:3425/v1/chat/completions",
-			model:          T(lang, "live.translation.guide.magpie.model", nil),
-			directEndpoint: "http://127.0.0.1:3425/v1/chat/completions",
-			docsURL:        "https://usemagpie.ai/docs/integrate",
+			title:    T(lang, "live.translation.guide.magpie.title", nil),
+			steps:    T(lang, "live.translation.guide.magpie.steps", nil),
+			note:     T(lang, "live.translation.guide.magpie.note", nil),
+			endpoint: "http://127.0.0.1:3425/v1/chat/completions",
+			model:    T(lang, "live.translation.guide.magpie.model", nil),
+			docsURL:  "https://usemagpie.ai/docs/integrate",
 		},
 	}
 }
@@ -118,9 +113,6 @@ func (a *AppUI) translationGuideProviderCard(provider translationGuideProvider) 
 		translationGuideValue(T(a.lang, "live.translation.guideEndpoint", nil), provider.endpoint, a)
 		translationGuideValue(T(a.lang, "live.translation.guideModel", nil), provider.model, a)
 		ui.Text(provider.note).Style(styleSmallMuted, style.Wrap(true))
-		if provider.directEndpoint != provider.endpoint {
-			ui.Text(T(a.lang, "live.translation.guide.direct", map[string]any{"url": provider.directEndpoint})).Style(styleTiny, style.Wrap(true))
-		}
 	})
 }
 

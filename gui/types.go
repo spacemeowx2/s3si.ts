@@ -243,10 +243,12 @@ type LiveSettings struct {
 	LLM              bool   `json:"llm"`
 	LLMUrl           string `json:"llmUrl"`
 	LLMModel         string `json:"llmModel"`
+	LLMAPIKey        string `json:"llmApiKey,omitempty"`
 	LLMConsent       string `json:"llmConsent,omitempty"` // approval bound to the selected remote endpoint and model
 	ReplayLLM        bool   `json:"replayLlm"`
 	ReplayLLMUrl     string `json:"replayLlmUrl"`
 	ReplayLLMModel   string `json:"replayLlmModel"`
+	ReplayLLMAPIKey  string `json:"replayLlmApiKey,omitempty"`
 	ReplayLLMConsent string `json:"replayLlmConsent,omitempty"`
 	OffsetX          int    `json:"offsetX"`
 	OffsetY          int    `json:"offsetY"`

@@ -38,10 +38,13 @@ export async function testTranslation(
 
 if (import.meta.main) {
   const [url, model, flag] = Deno.args;
+  const apiKey = Deno.env.get("S3SI_LLM_API_KEY")?.trim() || undefined;
+  Deno.env.delete("S3SI_LLM_API_KEY");
   console.log(
     await testTranslation({
       url,
       model,
+      apiKey,
       allowRemote: flag === "--allow-remote-llm",
     }),
   );

@@ -142,7 +142,8 @@ transparent. The overlay panels stay left of x=560; the feed reader uses the
 bottom-centre kill feed at x=686..1285, y=790..1068 (four stacked cards).
 
 Optional name translation is off by default. Setting `--llm-url` sends cropped
-kill rows, recognized text and known names to your vision gateway. Remote
+kill rows, recognized text and known names to your vision gateway. Set
+`S3SI_LLM_API_KEY` for providers that require Bearer authentication. Remote
 destinations additionally require `--allow-remote-llm`. See the
 [translation settings and privacy notes](live_next/README.md#optional-name-translation).
 

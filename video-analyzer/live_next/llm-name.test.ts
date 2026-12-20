@@ -58,6 +58,12 @@ Deno.test("translation probe sends only synthetic data and checks the reply", as
       assert(!text.text.includes("OCR 初步读作"));
       assert(!text.text.includes("已确认的对手名字"));
       assert(image.image_url.url.startsWith("data:image/png;base64,"));
+      assertEquals(req.headers.get("authorization"), null);
+    }
+    if (path === "/auth-header") {
+      assertEquals(req.headers.get("authorization"), "Bearer test-key");
+      assert(!req.url.includes("test-key"));
+      assert(!JSON.stringify(body).includes("test-key"));
     }
     const content = path === "/partial" ? "I cannot help" : JSON.stringify({
       name: path === "/wrong" ? "dog" : "CAT",
@@ -92,6 +98,14 @@ Deno.test("translation probe sends only synthetic data and checks the reply", as
         path,
       );
     }
+    assertEquals(
+      await testTranslation({
+        url: `${base}/auth-header`,
+        model,
+        apiKey: "test-key",
+      }),
+      "ok",
+    );
     assert(!seen.includes("/leak"));
     assertEquals(
       await recognizeName(

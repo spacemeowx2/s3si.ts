@@ -249,13 +249,18 @@ function parseArgs(argv: string[]): Args {
 }
 
 const args = parseArgs(Deno.args);
+const configuredLLMKey = Deno.env.get("S3SI_LLM_API_KEY")?.trim() || undefined;
 const llm = !args.noLlm && args.llmUrl
   ? {
     url: args.llmUrl,
     model: args.llmModel,
+    apiKey: configuredLLMKey,
     allowRemote: args.allowRemoteLlm,
   }
   : undefined;
+// Keep the credential in the in-memory options object only. This prevents
+// unrelated child processes started by the analyzer from inheriting it.
+Deno.env.delete("S3SI_LLM_API_KEY");
 if (llm) {
   try {
     translationEndpoint(llm);
