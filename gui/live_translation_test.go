@@ -95,6 +95,13 @@ func TestLiveTranslationSyntheticProbe(t *testing.T) {
 	var calls atomic.Int32
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		wantKey := "probe-key"
+		if r.URL.Path == "/auth" {
+			wantKey = "replay-key"
+		}
+		if r.Header.Get("Authorization") != "Bearer "+wantKey {
+			t.Error("translation probe did not forward the configured API key")
+		}
 		payload, err := io.ReadAll(r.Body)
 		if err != nil || !json.Valid(payload) || !strings.Contains(string(payload), "data:image/png;base64,") ||
 			strings.Contains(string(payload), "private-recording") || strings.Contains(string(payload), "CAT") {
@@ -114,10 +121,12 @@ func TestLiveTranslationSyntheticProbe(t *testing.T) {
 		t.Fatal("a disabled probe sent a request")
 	}
 	s.LLM = true
+	s.LLMAPIKey = "probe-key"
 	if got := c.live.probeTranslation(s); got != "ok" {
 		t.Fatalf("synthetic check failed, got %q", got)
 	}
 	s.ReplayLLM, s.ReplayLLMUrl, s.ReplayLLMModel = true, gateway.URL+"/auth", "replay"
+	s.ReplayLLMAPIKey = "replay-key"
 	if got := c.replay.probeTranslation(*translationForMode(&s, "file")); got != "auth" || calls.Load() != 2 {
 		t.Fatalf("wrong replay gateway or status %q, calls %d", got, calls.Load())
 	}
@@ -181,11 +190,45 @@ func TestNativeTranslationConsentAndFailure(t *testing.T) {
 	assertNoSignalWarnings(t, tt)
 }
 
+func TestNativeTranslationProviderGuide(t *testing.T) {
+	c := testCore(t)
+	settings := defaultLiveSettings()
+	c.ui.liveSettings.Set(&settings)
+	c.ui.liveStatus.Set(&LiveStatus{State: liveStopped})
+	c.ui.view.Set(viewLive)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("日文 ID 中文翻译"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(T(LanguageZhCN, "live.translation.guide", nil)); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		T(LanguageZhCN, "live.translation.guideTitle", nil),
+		T(LanguageZhCN, "live.translation.guideAuth", nil),
+		T(LanguageZhCN, "live.translation.guide.openai.title", nil),
+		T(LanguageZhCN, "live.translation.guide.openrouter.title", nil),
+		T(LanguageZhCN, "live.translation.guide.ollama.title", nil),
+		T(LanguageZhCN, "live.translation.guide.magpie.title", nil),
+		"http://127.0.0.1:11434/v1/chat/completions",
+		"http://127.0.0.1:3425/v1/chat/completions",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("translation guide missing %q: %q", want, tt.Texts())
+		}
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
 func TestLiveTranslationReplayIsolation(t *testing.T) {
 	c := testCore(t)
 	s := defaultLiveSettings()
 	s.SourceKind = "file" // an old saved tab was never consent to upload a recording
 	s.LLM, s.LLMUrl, s.LLMModel = true, "https://live.example/chat", "vision"
+	s.LLMAPIKey = "live-key"
 	s.LLMConsent = translationConsent(s)
 	save := func(config LiveSettings) LiveSettings {
 		t.Helper()
@@ -213,10 +256,14 @@ func TestLiveTranslationReplayIsolation(t *testing.T) {
 	s = save(s)
 	check("live", s.LLMUrl, s.LLMModel)
 	check("file", "", "")
+	if c.live.startSettings("live").LLMAPIKey != "live-key" || c.replay.startSettings("file").LLMAPIKey != "" {
+		t.Fatal("live API key leaked into the replay lane or was not retained")
+	}
 	if s.ReplayLLM || s.ReplayLLMUrl == s.LLMUrl || s.ReplayLLMConsent != "" {
 		t.Fatal("replay inherited a live setting from a legacy install")
 	}
 	s.ReplayLLM, s.ReplayLLMUrl, s.ReplayLLMModel = true, s.LLMUrl, s.LLMModel
+	s.ReplayLLMAPIKey = "replay-key"
 	s.ReplayLLMConsent = s.LLMConsent
 	s = save(s)
 	if s.ReplayLLMConsent != "" {
@@ -228,6 +275,9 @@ func TestLiveTranslationReplayIsolation(t *testing.T) {
 	s = save(s)
 	check("file", s.ReplayLLMUrl, s.ReplayLLMModel)
 	check("live", s.LLMUrl, s.LLMModel)
+	if c.live.startSettings("live").LLMAPIKey != "live-key" || c.replay.startSettings("file").LLMAPIKey != "replay-key" {
+		t.Fatal("live and replay did not retain independent API keys")
+	}
 	for _, change := range []func(*LiveSettings){
 		func(v *LiveSettings) { v.ReplayLLMUrl += "/other" },
 		func(v *LiveSettings) { v.ReplayLLMModel += "-other" },

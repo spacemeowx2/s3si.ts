@@ -24,7 +24,11 @@
 - Each mode has its own language, FPS, team counts, translation switch,
   endpoint, model and consent. Remote translation requires explicit approval
   bound to that destination and model. The connection test uses generated
-  pixels. A failure leaves the original names visible.
+  pixels. A failure leaves the original names visible. The translation guide
+  explains the supported OpenAI-compatible request shape and gives provider
+  setup paths for OpenAI, OpenRouter, Ollama and Magpie. An optional API key is
+  stored locally and sent as a Bearer header, never in the URL or support
+  report.
 - Live owns the OBS layout, offsets, startup and restart preferences,
   [LAN companion](lan-companion.md) and [match history](gui-match-feedback.md).
   The [replay player](replay-player.md) uses an ephemeral loopback address and

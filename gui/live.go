@@ -145,6 +145,7 @@ func normalizeLiveSettings(in LiveSettings) LiveSettings {
 	if !in.LLM && in.LLMModel == "" {
 		in.LLMModel = d.LLMModel
 	}
+	in.LLMAPIKey = strings.TrimSpace(in.LLMAPIKey)
 	if remote, issue := translationAccess(in); !remote || issue != "" {
 		in.LLMConsent = ""
 	}
@@ -1783,7 +1784,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		liveServerArgs(s, script, m.layoutPath())...,
 	)
 	cmd.Dir = m.liveWorkingDir()
-	cmd.Env = m.childEnv(ff, true)
+	cmd.Env = m.childEnv(ff, true, s.LLMAPIKey)
 	inputKey := ""
 	if s.SourceKind == "live" {
 		inputKey = rand.Text()
@@ -2036,8 +2037,17 @@ func (m *LiveManager) scheduleAutoRestart(delay time.Duration, sessionGen int) b
 	return true
 }
 
-func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool) []string {
-	env := append(os.Environ(),
+func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool, llmAPIKey ...string) []string {
+	env := make([]string, 0, len(os.Environ())+8)
+	for _, item := range os.Environ() {
+		// Never let a parent process credential silently select a gateway key.
+		// The GUI passes the key for this specific live/replay run below.
+		if strings.HasPrefix(strings.ToUpper(item), "S3SI_LLM_API_KEY=") {
+			continue
+		}
+		env = append(env, item)
+	}
+	env = append(env,
 		"DENO_DIR="+filepath.Join(m.core.DataDir(), "deno-cache"),
 		"DENO_NO_UPDATE_CHECK=1",
 		"NO_COLOR=1",
@@ -2056,6 +2066,9 @@ func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool) []string {
 	}
 	if modelsProgress {
 		env = append(env, "S3SI_MODELS_PROGRESS=1")
+	}
+	if len(llmAPIKey) > 0 && strings.TrimSpace(llmAPIKey[0]) != "" {
+		env = append(env, "S3SI_LLM_API_KEY="+strings.TrimSpace(llmAPIKey[0]))
 	}
 	return appendSystemProxyEnv(env)
 }

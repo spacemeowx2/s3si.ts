@@ -48,7 +48,7 @@ func (a *AppUI) editTranslation(kind string, change func(*LiveSettings)) bool {
 	if kind == "file" {
 		replay := translationForMode(stored, kind)
 		change(replay)
-		next.ReplayLLM, next.ReplayLLMUrl, next.ReplayLLMModel = replay.LLM, replay.LLMUrl, replay.LLMModel
+		next.ReplayLLM, next.ReplayLLMUrl, next.ReplayLLMModel, next.ReplayLLMAPIKey = replay.LLM, replay.LLMUrl, replay.LLMModel, replay.LLMAPIKey
 		next.ReplayLLMConsent = ""
 		if replay.LLMConsent != "" {
 			next.ReplayLLMConsent = replayConsentPrefix + replay.LLMConsent
@@ -75,6 +75,9 @@ func (a *AppUI) translationNotice() {
 			}).Style(s.FontSize(12.5), s.Grow(1), s.Basis(230), s.Wrap(true))
 			ui.Button(T(a.lang, "live.config.llm", nil)).Style(styleToolbarButton).
 				OnClick(func() { a.liveAdvOpen.Set(true) })
+			textButton(T(a.lang, "live.translation.guide", nil), func() {
+				a.translationGuideOpen.Set(true)
+			})
 		})
 	})
 }
@@ -91,6 +94,7 @@ func (a *AppUI) translationPanel(kind string) {
 	enabled := ui.NewSignal(current.LLM)
 	endpoint := ui.NewSignal(current.LLMUrl)
 	model := ui.NewSignal(current.LLMModel)
+	apiKey := ui.NewSignal(current.LLMAPIKey)
 	remote, issue := translationAccess(*current)
 	approved := ui.NewSignal(remote && issue == "")
 	testing := ui.NewSignal(false)
@@ -123,6 +127,7 @@ func (a *AppUI) translationPanel(kind string) {
 			enabled.Set(saved.LLM)
 			endpoint.Set(saved.LLMUrl)
 			model.Set(saved.LLMModel)
+			apiKey.Set(saved.LLMAPIKey)
 			remote, issue := translationAccess(*saved)
 			approved.Set(remote && issue == "")
 		}
@@ -134,6 +139,7 @@ func (a *AppUI) translationPanel(kind string) {
 			next.LLM = enabled.Peek()
 			next.LLMUrl = endpoint.Peek()
 			next.LLMModel = model.Peek()
+			next.LLMAPIKey = apiKey.Peek()
 			next.LLMConsent = ""
 		})
 	}
@@ -141,6 +147,9 @@ func (a *AppUI) translationPanel(kind string) {
 		ui.Text(scope).Style(styleFieldLabel, s.Wrap(true))
 		ui.Switch(enabled, T(a.lang, "live.config.llm", nil)).Disabled(locked).OnChange(change)
 		ui.Text(T(a.lang, "live.config.llmHint", nil)).Style(styleSmallMuted, s.Wrap(true))
+		textButton(T(a.lang, "live.translation.guide", nil), func() {
+			a.translationGuideOpen.Set(true)
+		})
 		ui.Show(running, func() {
 			ui.Text(stop).Style(styleTiny, s.Wrap(true))
 		})
@@ -153,6 +162,10 @@ func (a *AppUI) translationPanel(kind string) {
 					ui.TextInput(model).Disabled(locked).OnChange(change)
 				})
 			})
+			formField(T(a.lang, "live.config.llmApiKey", nil), 0, func() {
+				ui.TextInput(apiKey).Password(true).Disabled(locked).OnChange(change)
+			})
+			ui.Text(T(a.lang, "live.config.llmApiKeyHint", nil)).Style(styleSmallMuted, s.Wrap(true))
 			ui.Text(T(a.lang, "live.translation.privacy", nil)).Style(styleSmallMuted, s.Wrap(true))
 			ui.Show(func() bool {
 				settings := translationForMode(a.liveSettings.Get(), kind)

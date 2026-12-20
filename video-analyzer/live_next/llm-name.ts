@@ -15,6 +15,8 @@ import { Readable } from "node:stream";
 export type LlmNameOptions = {
   url: string;
   model: string;
+  /** Optional Bearer token. Never put credentials in the URL. */
+  apiKey?: string;
   allowRemote?: boolean;
   timeoutMs?: number;
 };
@@ -65,8 +67,12 @@ function postCard(
   url: URL,
   body: string,
   signal: AbortSignal,
+  apiKey?: string,
 ): Promise<Response> {
-  const headers = { "content-type": "application/json" };
+  const headers: Record<string, string> = {
+    "content-type": "application/json",
+  };
+  if (apiKey?.trim()) headers.authorization = `Bearer ${apiKey.trim()}`;
   if (!loopback(url.hostname)) {
     return fetch(url, {
       method: "POST",
@@ -157,12 +163,19 @@ export async function recognizeName(
         ],
       },
     ],
+    // Keep the request within the common OpenAI-compatible Chat Completions
+    // shape. Some vision models reject reasoning-only parameters even though
+    // they accept image_url content.
     max_tokens: 1200,
-    reasoning_effort: "low",
   };
   const signal = AbortSignal.timeout(opts.timeoutMs ?? 20000);
   try {
-    const response = await postCard(endpoint, JSON.stringify(body), signal);
+    const response = await postCard(
+      endpoint,
+      JSON.stringify(body),
+      signal,
+      opts.apiKey,
+    );
     if (!response.ok) {
       await response.body?.cancel();
       const status = response.status;

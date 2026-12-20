@@ -20,6 +20,7 @@ func (a *AppUI) dialogs() {
 	a.battleDetailDialog()
 	a.shortcutsDialog()
 	a.liveAdvancedDialog()
+	a.translationGuideDialog()
 	a.liveLogsDialog()
 }
 
