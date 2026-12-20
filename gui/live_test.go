@@ -70,6 +70,9 @@ func TestLiveServerArgsFile(t *testing.T) {
 	if slices.Contains(args, "--auto-layout") {
 		t.Fatalf("auto-layout should be off: %q", args)
 	}
+	if slices.Contains(args, "--layout-file") {
+		t.Fatalf("replay inherited OBS layout: %q", args)
+	}
 	if slices.Contains(args, "--no-realtime") {
 		t.Fatalf("replay must never pass --no-realtime: %q", args)
 	}
@@ -578,7 +581,7 @@ func TestStopWaitsForSessionDone(t *testing.T) {
 
 func TestStopCancelsAutoRestartTimer(t *testing.T) {
 	m := &LiveManager{}
-	m.scheduleAutoRestart(time.Hour)
+	m.scheduleAutoRestart(time.Hour, m.prepareGen)
 	if m.restartTimer == nil {
 		t.Fatal("restart timer was not scheduled")
 	}
@@ -601,12 +604,21 @@ func TestLiveStatusReplayURL(t *testing.T) {
 
 	m := &LiveManager{state: liveStopped}
 	st := m.statusLocked(s)
-	want := "http://127.0.0.1:8765/player"
+	if st.ReplayURL != "" {
+		t.Fatalf("no player is listening at the saved OBS port: %s", st.ReplayURL)
+	}
+	m.session = &liveSession{sourceKind: "file", port: 31989}
+	st = m.statusLocked(s)
+	want := "http://127.0.0.1:31989/player"
 	if st.ReplayURL != want {
 		t.Fatalf("file replay URL = %q, want %q", st.ReplayURL, want)
 	}
+	if st.URL != "http://127.0.0.1:8765/" {
+		t.Fatalf("OBS URL changed during replay: %q", st.URL)
+	}
 
 	s.SourceKind = "live"
+	m.session = &liveSession{sourceKind: "live", port: s.Port}
 	st = m.statusLocked(s)
 	if st.ReplayURL != "" {
 		t.Fatalf("live capture should not expose a replay URL: %q", st.ReplayURL)

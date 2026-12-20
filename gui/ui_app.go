@@ -85,6 +85,9 @@ type AppUI struct {
 
 	// live state shared by the Live page and the sidebar entry
 	liveStatus   *ui.Signal[*LiveStatus]
+	replayStatus *ui.Signal[*LiveStatus]
+	replayBusy   *ui.Signal[string]
+	replayLogs   *ui.Signal[[]LogEntry]
 	liveInfo     *ui.Signal[*LiveInfo]
 	liveSettings *ui.Signal[*LiveSettings]
 	liveSources  *ui.Signal[[]LiveSource]
@@ -108,6 +111,7 @@ type AppUI struct {
 	offsetXDraft *ui.Signal[string]
 	offsetYDraft *ui.Signal[string]
 	saveGen      int
+	sourcesGen   int
 
 	// dialogs
 	createOpen  *ui.Signal[bool]
@@ -175,6 +179,9 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 		dismissVersion: ui.NewSignal(0),
 
 		liveStatus:   ui.NewSignalFunc[*LiveStatus](nil, nil),
+		replayStatus: ui.NewSignalFunc[*LiveStatus](nil, nil),
+		replayLogs:   ui.NewSignalFunc[[]LogEntry](nil, nil),
+		replayBusy:   ui.NewSignal(""),
 		liveInfo:     ui.NewSignalFunc[*LiveInfo](nil, nil),
 		liveSettings: ui.NewSignalFunc[*LiveSettings](nil, nil),
 		liveSources:  ui.NewSignalFunc[[]LiveSource](nil, nil),
@@ -255,8 +262,10 @@ func (a *AppUI) Start() {
 	a.started = true
 	status := a.svc.LiveStatus()
 	a.liveStatus.Set(&status)
+	replay := a.svc.ReplayStatus()
+	a.replayStatus.Set(&replay)
 	a.refreshLiveSettings()
-	go a.loadLiveState()
+	go a.loadLiveState(a.sourcesGen)
 	go a.loadRecentMatches()
 	go a.loadMatchData(true)
 	go a.tick()
@@ -286,10 +295,10 @@ func (a *AppUI) tick() {
 	}
 }
 
-func (a *AppUI) loadLiveState() {
-	settings := a.svc.LiveSettings()
+func (a *AppUI) loadLiveState(sourcesGen int) {
 	info := a.svc.LiveInfo()
 	logs := a.svc.LiveLogs(600)
+	replayLogs := a.core.replay.Logs(600)
 	layout := a.svc.LiveLayout()
 	html, _ := a.svc.LiveOverlayHTML()
 	var sources []LiveSource
@@ -299,16 +308,16 @@ func (a *AppUI) loadLiveState() {
 		}
 	}
 	a.post(func() {
-		a.liveSettings.Set(&settings)
-		a.liveInfo.Set(&info)
+		if sourcesGen == a.sourcesGen {
+			a.liveInfo.Set(&info)
+			a.liveSources.Set(sources)
+		}
 		a.liveLogs.Set(logs)
+		a.replayLogs.Set(replayLogs)
 		a.layout.Set(normalizeLayout(layout))
 		a.overlayHTML = html
 		a.layoutGen.Set(a.layoutGen.Peek() + 1)
-		a.liveSources.Set(sources)
-		a.portDraft.Set(intString(settings.Port))
-		a.offsetXDraft.Set(intString(settings.OffsetX))
-		a.offsetYDraft.Set(intString(settings.OffsetY))
+
 	})
 }
 
@@ -369,34 +378,49 @@ func (a *AppUI) applyEvent(kind string, payload any) {
 	case "live":
 		if status, ok := payload.(LiveStatus); ok {
 			prev := a.liveStatus.Peek()
-			prevActive := prev != nil && prev.Health != nil && prev.Health.Active
+			prevActive := prev != nil && prev.SourceKind != "file" && prev.Health != nil && prev.Health.Active
 			nextActive := status.Health != nil && status.Health.Active
-			if prevActive && !nextActive {
+			newBattle := prevActive && nextActive && prev.Health.BattleID != 0 && status.Health.BattleID != 0 && prev.Health.BattleID != status.Health.BattleID
+			if prevActive && !nextActive || newBattle {
 				// The analyzer stops emitting at the result screen; give the
 				// exporter and aligner a moment before reading the match list.
 				a.after(1200*time.Millisecond, a.loadRecentMatches)
 			}
 			a.liveStatus.Set(&status)
+			if status.EnvironmentOnly && prev != nil && prev.Running && !status.Running {
+				// Preserve edits made while downloads were in progress.
+				if cur := a.liveSettings.Peek(); cur != nil {
+					next := *cur
+					next.FFmpegPath = a.svc.LiveSettings().FFmpegPath
+					a.liveSettings.Set(&next)
+				}
+				a.loadLiveSources(true)
+			}
 			if prev == nil || prev.State != status.State {
 				go a.refreshLiveInfo()
 			}
-			if status.State == liveRunning && status.Running && status.SourceKind == "file" {
-				a.syncReplayWeb()
+		}
+	case "replay":
+		if status, ok := payload.(LiveStatus); ok {
+			if status.State == liveRunning && status.Running {
+				// The native view must exist before the signal mounts its surface.
+				a.syncReplayWeb(status)
 			} else {
-				// Preparing, starting, stopped, errored or live capture all
-				// show either a spinner or nothing: an embedded replay player
-				// would keep decoding behind it, so tear it down and let a
-				// running file replay make a new one.
 				a.destroyReplayWeb()
 			}
+			a.replayStatus.Set(&status)
 		}
-	case "liveLog":
+	case "liveLog", "replayLog":
 		if entry, ok := payload.(LogEntry); ok {
-			ls := a.liveLogs.Peek()
+			logs := a.liveLogs
+			if kind == "replayLog" {
+				logs = a.replayLogs
+			}
+			ls := logs.Peek()
 			if len(ls) >= 600 {
 				ls = ls[len(ls)-599:]
 			}
-			a.liveLogs.Set(append(ls[:len(ls):len(ls)], entry))
+			logs.Set(append(ls[:len(ls):len(ls)], entry))
 		}
 	case "login":
 		if update, ok := payload.(LoginUpdate); ok {
@@ -437,7 +461,7 @@ func (a *AppUI) applyProfiles(views []ProfileView) {
 func (a *AppUI) applyLogin(update LoginUpdate) {
 	a.loginState.Set(&update)
 	switch update.State {
-	case "waiting":
+	case "waiting", "verifying":
 		a.loginFor = update.ProfileID
 		a.loginOpen.Set(true)
 	case "success":
@@ -701,7 +725,7 @@ func (a *AppUI) quickSetupVisible(p ProfileView) bool {
 	if a.dismissed[p.ID] {
 		return false
 	}
-	return !p.HasGToken || p.SetupError != ""
+	return (!p.HasGToken && p.TokenFile == "") || p.SetupError != ""
 }
 
 // profileStatus is the web UI's status ladder, in Go.
@@ -833,9 +857,9 @@ func (a *AppUI) profileStatus(p ProfileView) profileStatusInfo {
 		return profileStatusInfo{"run", T(a.lang, "status.uploading.label", nil), detail}
 	case !p.Enabled:
 		return profileStatusInfo{"idle", T(a.lang, "status.paused.label", nil), T(a.lang, "status.paused.detail", nil)}
-	case !p.HasGToken && !p.HasSessionToken:
+	case !profileHasCredentials(p):
 		return profileStatusInfo{"warn", T(a.lang, "status.notLoggedIn.label", nil), T(a.lang, "status.notLoggedIn.detail", nil)}
-	case !p.HasGToken:
+	case !p.HasGToken && p.TokenFile == "":
 		return profileStatusInfo{"warn", T(a.lang, "status.waitingToken.label", nil), T(a.lang, "status.waitingToken.detail", nil)}
 	case p.SetupError != "":
 		return profileStatusInfo{"warn", T(a.lang, "status.waitingSetup.label", nil), TB(a.lang, p.SetupError)}
@@ -871,7 +895,7 @@ func (a *AppUI) liveNavSubtitle() string {
 	if status == nil {
 		return T(a.lang, "live.navSubtitleIdle", nil)
 	}
-	if status.Health != nil && status.Health.Active {
+	if status.SourceKind != "file" && status.State == liveRunning && status.Health != nil && status.Health.Active {
 		return T(a.lang, "live.navSubtitleActive", map[string]any{"kills": status.Health.Kills, "deaths": status.Health.Deaths})
 	}
 	if status.State == livePreparing || status.State == liveStarting {
@@ -1006,7 +1030,8 @@ func (a *AppUI) sidebar() {
 		// live tools section
 		ui.Column().Style(s.Width(s.Fill), s.Gap(6)).Children(func() {
 			sidebarSectionLabel(T(a.lang, "nav.sectionLive", nil))
-			a.liveNavEntry()
+			a.analyzerNavEntry(false)
+			a.analyzerNavEntry(true)
 		})
 
 		// accounts section: count and import, then the profile list
@@ -1087,20 +1112,36 @@ func sidebarSectionLabel(label string) ui.Element {
 }
 
 func (a *AppUI) liveNavActive() bool {
-	return a.view.Get() == viewLive
+	return a.view.Get() == viewLive && a.liveTab.Get() != liveTabReplay
 }
 
 func (a *AppUI) profileRowActive(id string) bool {
 	return a.view.Get() == viewProfiles && a.selected.Get() == id
 }
 
-func (a *AppUI) liveNavEntry() {
+func (a *AppUI) analyzerNavEntry(replay bool) {
+	title, glyph, status := "live.navTitle", iconBroadcast, a.liveStatus
+	selectPage, subtitle := a.selectLive, a.liveNavSubtitle
+	if replay {
+		title, glyph, status = "live.tabs.replay", iconPlay, a.replayStatus
+		selectPage = func() { a.selectLiveTab(liveTabReplay); a.view.Set(viewLive); a.rememberNav(); go a.refreshLiveInfo() }
+		subtitle = func() string {
+			st := status.Get()
+			if st == nil {
+				return a.liveStateLabel(liveStopped)
+			}
+			if st.Running && st.State == liveRunning {
+				return T(a.lang, "live.navSubtitleRunning", map[string]any{"time": fmtLiveDuration(float64(st.UptimeSeconds))})
+			}
+			return a.liveStateLabel(st.State)
+		}
+	}
 	ui.Row().Style(
 		s.Width(s.Fill), s.Padding(9, 10), s.Radius(12), s.Gap(11),
 		s.Direction(s.Horizontal), s.Align(s.Center), s.Cursor(s.CursorPointer),
 		s.Overflow(s.Clip),
 		s.Dynamic(func() s.Attr {
-			if a.liveNavActive() {
+			if a.view.Get() == viewLive && (a.liveTab.Get() == liveTabReplay) == replay {
 				return s.Of(
 					s.Background(s.Palette.Surface),
 					s.BorderWidth(1), s.BorderColor(s.Palette.BorderStrong),
@@ -1110,21 +1151,21 @@ func (a *AppUI) liveNavEntry() {
 			return s.Of(s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(s.Transparent))
 		}),
 		s.Hover(s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.65), s.RGBA(255, 255, 255, 0.06)))),
-	).OnClick(a.selectLive).Children(func() {
+	).OnClick(selectPage).Children(func() {
 		ui.Box().Style(
 			s.Width(34), s.Height(34), s.Radius(10), s.Align(s.Center), s.Justify(s.Center),
 			s.NoShrink(true), s.Background(accentSoft()),
 		).Children(func() {
-			ui.Icon(iconBroadcast).Style(icon16, s.TextColor(accentInk()))
+			ui.Icon(glyph).Style(icon16, s.TextColor(accentInk()))
 		})
 		ui.Column().Style(s.Gap(2), s.Grow(1), s.MinWidth(0)).Children(func() {
-			ui.Text(T(a.lang, "live.navTitle", nil)).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.NoWrap(true))
-			ui.Text(func() string { return a.liveNavSubtitle() }).Style(
+			ui.Text(T(a.lang, title, nil)).Style(s.FontSize(13), s.FontWeight(s.Semibold), s.NoWrap(true))
+			ui.Text(subtitle).Style(
 				s.FontSize(11), s.TextColor(dimText()), s.NoWrap(true), s.Ellipsis("…"),
 			)
 		})
 		statusDotFunc(func() string {
-			st := a.liveStatus.Peek()
+			st := status.Get()
 			if st == nil {
 				return "idle"
 			}
@@ -1179,6 +1220,9 @@ func (a *AppUI) mainPane() {
 }
 
 func (a *AppUI) selectLive() {
+	if a.liveTab.Peek() == liveTabReplay {
+		a.selectLiveTab(liveTabDashboard)
+	}
 	a.view.Set(viewLive)
 	a.rememberNav()
 	go a.refreshLiveInfo()
@@ -1506,7 +1550,7 @@ func (a *AppUI) installShortcuts() {
 		}
 		if p.Running {
 			a.runProfileAction(func() error { return a.svc.CancelRun(p.ID) }, T(a.lang, "profile.canceledToast", nil))
-		} else if p.SetupError == "" {
+		} else if p.SetupError == "" && profileHasCredentials(p) {
 			a.runProfileAction(func() error { return a.svc.RunNow(p.ID) }, "")
 		}
 	})

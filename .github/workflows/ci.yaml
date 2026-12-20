@@ -10,6 +10,8 @@ jobs:
   # `ci-macos.yaml`, which only runs on pushes to `main` and release tags, so
   # PRs never get a macOS check run at all.
   build:
+    permissions:
+      contents: read
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -40,6 +42,15 @@ jobs:
         run: deno check ${{ steps.entries.outputs.paths }}
       - name: Run tests
         run: deno test
+      - name: Check tracked support claims and list unresolved cases
+        if: matrix.os == 'ubuntu-latest' && matrix.deno == '2.x'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          deno task verify:support | tee -a "$GITHUB_STEP_SUMMARY"
+          deno test --allow-read --allow-write --allow-run verify/support-followup.test.ts verify/support-gate.test.ts
+        shell: bash
       - name: Verify Feature Map tree
         run: deno task verify:features
         if: ${{ matrix.deno == '2.x' }}

@@ -50,8 +50,12 @@ doctor/fast entries.
 - verify-skill-tools: `deno task verify:features` checks the verify-s3si Feature
   Map tree (README index ↔ leaves 1-to-1, four H2s, AGENTS.md entry);
   `deno task doctor` checks environment/build freshness/golden assets/live port;
-  `deno task verify:fast` chains tree check + live lint + Deno tests + analyzer
-  tests + Go tests + strict golden-observation replay.
+  `deno task verify:fast` chains support checks + tree check + live lint + Deno
+  tests + analyzer tests + Go tests + strict golden-observation replay.
+- support follow-up: `deno task verify:support` validates the anonymous case
+  register in `verify:fast`, `verify:static` and CI. The shell release workflow
+  checks same-version claims against the downloaded Windows installer before
+  publishing. See `multi-surface-journeys.md` for the review procedure.
 - pr-acceptance-skill: `.agents/skills/pr-acceptance/SKILL.md` defines the
   review loop over acceptance artifacts and semantic audit; this `verify-s3si`
   skill defines feature-level driving and proof.
@@ -71,6 +75,7 @@ check.
 
 ```bash
 deno task doctor
+deno task verify:support
 deno task verify:features
 deno task verify:fast
 
@@ -118,6 +123,10 @@ deno task accept cleanup --pr <N>
   (see `verify/test-weakening.ts`). Prefer adding checks over loosening.
 - `verify:fast` is a fast pre-PR subset, not a replacement for `verify:static`
   or `verify:runtime` when the change touches those boundaries.
+- `open` and `changed` support cases list missing evidence without blocking
+  unrelated releases. In ordinary CI, `verified` and `recovered` claims require
+  the matching public GitHub release. Only `recovered` requires confirmation
+  from the affected player. The owner records replies and review times manually.
 - Acceptance runs create `.accept/worktrees`; always clean up with
   `accept cleanup` or `git worktree remove` so doctor/next runs aren't confused.
 - macOS is post-merge/release signal only; PR workflows intentionally exclude

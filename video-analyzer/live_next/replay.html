@@ -210,7 +210,7 @@
       ></video>
       <iframe
         id="replay-overlay"
-        src="/overlay.html"
+        src="/overlay.html?replay=1&amp;player=1"
         title="S3 overlay"
         allow="autoplay"
       ></iframe>
@@ -228,6 +228,8 @@
         👁 Overlay
       </button>
       <span id="sync" title="视频时间 / 分析器时钟 / 战况">waiting…</span>
+      <button id="align" hidden type="button"
+        title="将视频跳到当前分析位置">对齐分析</button>
     </div>
     <button id="reveal" type="button" title="显示 / 隐藏控制栏">☰</button>
     <script>
@@ -241,6 +243,7 @@
       const muteBtn = document.getElementById("mute");
       const overlayBtn = document.getElementById("overlay-toggle");
       const syncBadge = document.getElementById("sync");
+      const alignBtn = document.getElementById("align");
 
       // The overlay document is a fixed 1920x1080 canvas; one transform keeps
       // it aligned with the video at every window size.
@@ -308,6 +311,14 @@
       let streamStart = 0;
       let aligned = false;
       let triedH264 = false;
+      let programmaticSeek = null;
+      // A manual seek or pause transfers control to the viewer. Keep the HUD
+      // on the media clock until they explicitly ask to follow analysis again.
+      let followAnalysis = true;
+      const seekVideo = (target) => {
+        programmaticSeek = target;
+        video.currentTime = target;
+      };
 
       const statusBox = document.getElementById("player-status");
       const statusTitle = document.getElementById("player-status-title");
@@ -385,7 +396,7 @@
         if (video.readyState < 1) return;
         aligned = true;
         if (video.seekable.length) {
-          video.currentTime = startOffset;
+          seekVideo(startOffset);
           return;
         }
         mediaOffset = startOffset;
@@ -464,14 +475,34 @@
           playStartedAt = performance.now();
         }
       });
+      video.addEventListener("waiting", () => {
+        // Buffering after playback starts must not skip the missing segment
+        // when the media resumes. The analyzer can continue filling the queue.
+        if (playStartedAt !== null && programmaticSeek === null) {
+          followAnalysis = false;
+          finishPlayClock();
+          setPlaybackRate(1);
+        }
+      });
       video.addEventListener("seeking", () => {
+        if (
+          programmaticSeek === null ||
+          Math.abs(programmaticSeek - video.currentTime) > 0.25
+        ) followAnalysis = false;
         metrics.seekingCount++;
         if (playbackElapsedMs() >= 2000) metrics.steadySeekingCount++;
         seekingUntil = Math.max(seekingUntil, performance.now() + 1500);
         startupAligned = true;
         setPlaybackRate(1);
       });
+      video.addEventListener("seeked", () => {
+        programmaticSeek = null;
+        // Explicit seeks change the frame even on a paused player.
+        present(true);
+        render();
+      });
       video.addEventListener("pause", () => {
+        if (!video.ended) followAnalysis = false;
         finishPlayClock();
         setPlaybackRate(1);
       });
@@ -530,33 +561,81 @@
         return video.currentTime + mediaOffset - t;
       };
 
+      // One subscription owns both the badge and the embedded HUD. While
+      // paused, hold all messages (including names, events and resets) until
+      // their media timestamp. A long pause must not grow memory indefinitely.
+      const pending = [];
+      let displayed = null;
+      const clearHud = () => {
+        displayed = null;
+        pending.length = 0;
+        overlay.style.visibility = "hidden";
+        overlay.contentWindow?.__s3siReplayDisplay?.({ type: "disconnect" });
+      };
+      const present = (seeked = false) => {
+        const display = overlay.contentWindow?.__s3siReplayDisplay;
+        const position = video.currentTime + mediaOffset;
+        if (
+          display && (!video.paused || seeked) &&
+          !video.seeking && video.readyState >= 2
+        ) {
+          while (pending.length && pending[0].at <= position + 0.1) {
+            const { message } = pending.shift();
+            if (message.type === "state") displayed = message;
+            if (message.type === "reset") displayed = null;
+            display(message);
+          }
+        }
+        // Analysis can fall behind on a slow machine. Never project an old
+        // match over another part of the file or jump backwards to catch up.
+        const gap = position - displayed?.t;
+        const visible = gap >= -0.1 && gap <= 2;
+        overlay.style.visibility = visible ? "visible" : "hidden";
+        return visible ? displayed : null;
+      };
+
       const render = () => {
         if (!analyzer) {
           syncBadge.textContent = "waiting…";
           syncBadge.className = "";
+          alignBtn.hidden = true;
           return;
         }
-        const kills = Number(analyzer.kills ?? 0);
-        const deaths = Number(analyzer.deaths ?? 0);
+        const shown = present();
+        const score = shown
+          ? `K/D ${shown.kills ?? 0}/${shown.deaths ?? 0}`
+          : "等待同步";
         syncBadge.textContent = fileMode
           ? `视频 ${clock(video.currentTime + mediaOffset)} · 分析 ${
             clock(analyzerNow())
-          } · K/D ${kills}/${deaths}`
-          : `实时 · K/D ${kills}/${deaths}`;
+          } · ${score}`
+          : `实时 · ${score}`;
         if (!fileMode) {
           syncBadge.className = "";
           return;
         }
         const gap = Math.abs(drift());
-        syncBadge.className = gap <= 1 ? "good" : gap <= 3 ? "" : "warn";
+        alignBtn.hidden = !realtime || !video.seekable.length || gap <= 2;
+        syncBadge.className = shown ? "good" : gap > 2 ? "warn" : "";
       };
+      alignBtn.addEventListener("click", () => {
+        if (!analyzer || !video.seekable.length) return;
+        const target = analyzer.t - mediaOffset;
+        if (!Number.isFinite(target) || target < 0 || target >= video.duration) {
+          return;
+        }
+        followAnalysis = true;
+        seekVideo(target);
+      });
 
       // A/V sync policy for file replay:
       //   |delta| <= 0.35 s  -> hold native 1.0x (deadband, no rate thrash)
       //   |delta| <= 4.0 s   -> gentle playbackRate glide, never seek
-      //   |delta| >  4.0 s   -> hard seek for true jumps (startup / loop wrap)
+      //   delta >  4.0 s     -> hard seek forward while following analysis
+      //   delta < -4.0 s     -> leave the video alone, never force a rewind
       const planSync = (delta) => {
         const abs = Math.abs(delta);
+        if (delta < -4) return { mode: "detach", rate: 1 };
         if (abs <= 0.35) return { mode: "hold", rate: 1 };
         if (abs <= 4.0) {
           return {
@@ -576,7 +655,7 @@
         if (now < seekingUntil) return;
         // CLI `--no-realtime` runs analysis faster than 1x. The player must
         // stay at native 1.0x and never chase (or seek toward) the analyzer.
-        if (!realtime) {
+        if (!realtime || !followAnalysis) {
           setPlaybackRate(1);
           return;
         }
@@ -588,12 +667,18 @@
           return;
         }
         const delta = target - video.currentTime;
+        const plan = planSync(delta);
+        if (plan.mode === "detach") {
+          followAnalysis = false;
+          setPlaybackRate(1);
+          return;
+        }
         // Browser/remux startup can leave the video seconds behind the
         // analyzer before the first frame is playable. Align once up front
         // (inside the first 2 s, never during steady playback), then let the
         // controller hold/glide from there.
         if (!startupAligned) {
-          if (Math.abs(delta) <= 0.35) {
+          if (delta <= 0.35) {
             startupAligned = true;
             setPlaybackRate(1);
             return;
@@ -602,14 +687,13 @@
           // alignment done before that skips the initial offset forever.
           if (video.seekable.length > 0) {
             startupAligned = true;
-            video.currentTime = target;
+            seekVideo(target);
             setPlaybackRate(1);
             seekingUntil = performance.now() + 2500;
             metrics.hardSyncCount++;
           }
           return;
         }
-        const plan = planSync(delta);
         if (plan.mode === "hold") {
           setPlaybackRate(1);
           return;
@@ -625,7 +709,7 @@
           setPlaybackRate(delta > 0 ? 1.08 : 0.92);
           return;
         }
-        video.currentTime = target;
+        seekVideo(target);
         setPlaybackRate(1);
         seekingUntil = performance.now() + 2500;
         metrics.hardSyncCount++;
@@ -633,7 +717,7 @@
 
       const connect = () => {
         const proto = location.protocol === "https:" ? "wss" : "ws";
-        const socket = new WebSocket(`${proto}://${location.host}/ws`);
+        const socket = new WebSocket(`${proto}://${location.host}/ws?role=player`);
         socket.addEventListener("message", (event) => {
           let message;
           try {
@@ -641,7 +725,14 @@
           } catch {
             return;
           }
-          if (message.type !== "state") return;
+          if (!message) return;
+          if (pending.length >= 2048) clearHud();
+          const at = Number.isFinite(message.t) ? message.t : (analyzer?.t ?? 0);
+          pending.push({ at, message });
+          if (message.type !== "state") {
+            present();
+            return;
+          }
           const now = performance.now();
           analyzer = message;
           if (Number.isFinite(message.t)) {
@@ -653,7 +744,13 @@
           render();
           sync(analyzerNow(now));
         });
-        socket.addEventListener("close", () => setTimeout(connect, 1500));
+        socket.addEventListener("close", () => {
+          analyzer = null;
+          clearHud();
+          setPlaybackRate(1);
+          render();
+          setTimeout(connect, 1500);
+        });
       };
       connect();
       video.addEventListener("timeupdate", render);

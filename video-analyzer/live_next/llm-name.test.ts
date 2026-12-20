@@ -1,5 +1,116 @@
-import { assertEquals } from "../../dev_deps.ts";
-import { cleanMeaning, cleanName, parseReading } from "./llm-name.ts";
+import { assert, assertEquals } from "../../dev_deps.ts";
+import {
+  cleanMeaning,
+  cleanName,
+  parseReading,
+  recognizeName,
+  translationEndpoint,
+  translationFailure,
+} from "./llm-name.ts";
+import { testTranslation } from "./llm-probe.ts";
+
+const model = "test-vision";
+
+Deno.test("translation requires opt-in for every non-loopback gateway", () => {
+  for (const host of ["127.0.0.1", "127.0.0.2", "[::1]", "localhost"]) {
+    const url = `http://${host}:3425/v1/chat/completions`;
+    assertEquals(translationEndpoint({ url, model }).href, url);
+  }
+  for (const host of ["example.org", "127.0.0.1.example.org", "192.168.0.1"]) {
+    const url = `https://${host}/v1/chat/completions`;
+    let issue = "";
+    try {
+      translationEndpoint({ url, model });
+    } catch (error) {
+      issue = translationFailure(error);
+    }
+    assertEquals(issue, "consent");
+    assertEquals(
+      translationEndpoint({ url, model, allowRemote: true }).href,
+      url,
+    );
+  }
+});
+
+Deno.test("translation probe sends only synthetic data and checks the reply", async () => {
+  const seen: string[] = [];
+  const server = Deno.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    onListen() {},
+  }, async (req) => {
+    const path = new URL(req.url).pathname;
+    seen.push(path);
+    const body = await req.json();
+    if (path === "/redirect") {
+      return Response.redirect(new URL("/leak", req.url), 307);
+    }
+    if (path === "/timeout") await new Promise((done) => setTimeout(done, 120));
+    if (/^\/\d+$/.test(path)) {
+      return new Response("secret", { status: Number(path.slice(1)) });
+    }
+    if (path === "/malformed") return new Response("invalid");
+    if (path === "/probe") {
+      const [text, image] = body.messages[0].content;
+      assertEquals(body.model, model);
+      assertEquals(body.messages.length, 1);
+      assert(!text.text.includes("CAT"));
+      assert(!text.text.includes("OCR 初步读作"));
+      assert(!text.text.includes("已确认的对手名字"));
+      assert(image.image_url.url.startsWith("data:image/png;base64,"));
+    }
+    const content = path === "/partial" ? "I cannot help" : JSON.stringify({
+      name: path === "/wrong" ? "dog" : "CAT",
+      meaning: "猫",
+    });
+    return Response.json({ choices: [{ message: { content } }] });
+  });
+  const base = `http://127.0.0.1:${server.addr.port}`;
+  try {
+    for (
+      const [path, expected] of Object.entries({
+        probe: "ok",
+        wrong: "response",
+        partial: "response",
+        malformed: "response",
+        401: "auth",
+        403: "auth",
+        404: "rejected",
+        429: "busy",
+        503: "unavailable",
+        redirect: "rejected",
+        timeout: "timeout",
+      })
+    ) {
+      assertEquals(
+        await testTranslation({
+          url: `${base}/${path}?token=secret`,
+          model,
+          timeoutMs: path === "timeout" ? 25 : 2000,
+        }),
+        expected,
+        path,
+      );
+    }
+    assert(!seen.includes("/leak"));
+    assertEquals(
+      await recognizeName(
+        "data:image/png;base64,AA==",
+        {
+          url: base + "/normal",
+          model,
+        },
+        "example",
+        ["sample"],
+      ),
+      { name: "CAT", meaning: "猫" },
+    );
+  } finally {
+    await server.shutdown();
+  }
+  assertEquals(await testTranslation({ url: base, model }), "unavailable");
+  assertEquals(await testTranslation({ url: "file:///tmp", model }), "config");
+});
 
 Deno.test("cleanName: strips quotes, prefix and bang", () => {
   assertEquals(cleanName("击倒了 あずみ！"), "あずみ");

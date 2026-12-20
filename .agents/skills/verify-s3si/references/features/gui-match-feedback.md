@@ -70,6 +70,11 @@ deno test src/ground_truth/
 
 ## Gotchas
 
+- Recording review never creates live history or automatic uploads. Legacy
+  replay rows are preserved locally and excluded from pairing and reporting.
+- Opt out in Settings, edit the live port, start recording review and reload.
+  Consent must remain declined and the recording directory must be unchanged.
+
 - Never use real user names/account data in fixtures; tests assert payloads
   contain no player-identifying fields
   (`TestPayloadWhitelistHasNoIdentityFields`).

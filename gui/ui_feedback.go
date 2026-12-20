@@ -493,7 +493,7 @@ func (a *AppUI) matchDataSection() {
 								a.report(err)
 								return
 							}
-							a.matchData.Set(saved)
+							a.syncMatchPreferences(saved)
 							a.toast("success", T(a.lang, "update.settingsSaved", nil), "")
 						})
 					}()
@@ -510,4 +510,14 @@ func (a *AppUI) matchDataSection() {
 			})
 		})
 	})
+}
+
+func (a *AppUI) syncMatchPreferences(saved MatchDataSettings) {
+	a.matchData.Set(saved)
+	if current := a.liveSettings.Peek(); current != nil {
+		next := *current
+		next.ExperienceProgramConsent = saved.ExperienceProgramConsent
+		next.RecordingDir = saved.RecordingDir
+		a.liveSettings.Set(&next)
+	}
 }

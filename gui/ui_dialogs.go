@@ -218,7 +218,7 @@ func (a *AppUI) loginDialog() {
 					s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 				).Children(func() {
 					switch state.State {
-					case "waiting":
+					case "waiting", "verifying":
 						spinner(20)
 					case "success":
 						ui.Icon(iconCheck).Style(icon18, s.TextColor(s.Palette.Success))
@@ -427,29 +427,24 @@ func (a *AppUI) updateDialog() {
 		consent := ui.NewSignal(settings.ExperienceProgramConsent)
 		accepted := ui.NewSignal(settings.ExperienceProgramConsent == "accepted")
 		recordingDir := ui.NewSignal(settings.RecordingDir)
-		busy := ui.NewSignal(false)
 		repairBusy := ui.NewSignal(false)
 		saveMatchData := func() {
-			if busy.Peek() {
-				return
-			}
-			busy.Set(true)
-			input := MatchDataSettings{
+			// Serialize these small local writes in click order, including
+			// blur of the directory field followed immediately by a toggle.
+			saved, err := a.svc.SaveMatchDataSettings(MatchDataSettings{
 				ExperienceProgramConsent: consent.Peek(),
 				RecordingDir:             strings.TrimSpace(recordingDir.Peek()),
+			})
+			if err != nil {
+				prev := a.svc.MatchDataSettings()
+				accepted.Set(prev.ExperienceProgramConsent == experienceConsentAccepted)
+				consent.Set(prev.ExperienceProgramConsent)
+				recordingDir.Set(prev.RecordingDir)
+				a.report(err)
+				return
 			}
-			go func() {
-				saved, err := a.svc.SaveMatchDataSettings(input)
-				a.post(func() {
-					busy.Set(false)
-					if err != nil {
-						a.report(err)
-						return
-					}
-					a.matchData.Set(saved)
-					a.toast("success", T(a.lang, "update.settingsSaved", nil), "")
-				})
-			}()
+			a.syncMatchPreferences(saved)
+			a.toast("success", T(a.lang, "update.settingsSaved", nil), "")
 		}
 		commitRecordingDir := func() {
 			if a.matchData.Peek().RecordingDir == strings.TrimSpace(recordingDir.Peek()) {
@@ -597,7 +592,7 @@ func (a *AppUI) updateDialog() {
 							}).Style(styleSmallMuted)
 						})
 						ui.Row().Style(styleRow).Children(func() {
-							ui.Show(func() bool { return busy.Get() }, func() { spinner(14) })
+
 							ui.Text(T(a.lang, "settings.matchData.autoSave", nil)).Style(styleTiny)
 						})
 					})
@@ -645,9 +640,14 @@ func (a *AppUI) updateDialog() {
 					).Children(func() {
 						ui.Column().Style(s.Gap(2), s.Grow(1), s.Basis(260)).Children(func() {
 							ui.Text(T(a.lang, "update.repairTitle", nil)).Style(s.FontSize(12.5), s.FontWeight(s.Semibold))
-							ui.Text(T(a.lang, "update.repairHint", nil)).Style(styleSmallMuted, s.Wrap(true))
+							ui.Text(func() string {
+								if a.liveRunning() {
+									return T(a.lang, "update.repairActive", nil)
+								}
+								return T(a.lang, "update.repairHint", nil)
+							}).Style(styleSmallMuted, s.Wrap(true))
 						})
-						appGhost("").Label(T(a.lang, "update.repairButton", nil)).Disabled(repairBusy).OnClick(func() {
+						appGhost("").Label(T(a.lang, "update.repairButton", nil)).Disabled(func() bool { return repairBusy.Get() || a.liveRunning() }).OnClick(func() {
 							if repairBusy.Peek() {
 								return
 							}

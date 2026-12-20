@@ -78,8 +78,8 @@ var uiTexts = map[string]map[string]string{
 		"window.splatnetTitle":      "鱿鱼圈 - ",
 		"tray.show":                 "显示 s3si",
 		"tray.runAll":               "立即上传全部",
-		"tray.pauseAll":             "暂停全部",
-		"tray.resumeAll":            "恢复全部",
+		"tray.pauseAll":             "暂停自动上传",
+		"tray.resumeAll":            "恢复托盘暂停的自动上传",
 	},
 	LanguageJa: {
 		"dialog.importProfileTitle": "profile.json を選択",
@@ -92,8 +92,8 @@ var uiTexts = map[string]map[string]string{
 		"window.splatnetTitle":      "イカリング3 - ",
 		"tray.show":                 "s3si を表示",
 		"tray.runAll":               "すべて今すぐアップロード",
-		"tray.pauseAll":             "すべて一時停止",
-		"tray.resumeAll":            "すべて再開",
+		"tray.pauseAll":             "自動アップロードを一時停止",
+		"tray.resumeAll":            "トレイで一時停止した自動アップロードを再開",
 	},
 	LanguageEn: {
 		"dialog.importProfileTitle": "Choose profile.json",
@@ -106,8 +106,8 @@ var uiTexts = map[string]map[string]string{
 		"window.splatnetTitle":      "SplatNet 3 - ",
 		"tray.show":                 "Show s3si",
 		"tray.runAll":               "Upload all now",
-		"tray.pauseAll":             "Pause all",
-		"tray.resumeAll":            "Resume all",
+		"tray.pauseAll":             "Pause automatic uploads",
+		"tray.resumeAll":            "Resume uploads paused from the tray",
 	},
 }
 

@@ -2,12 +2,13 @@
  * `deno task verify:fast` — the fast pre-PR gate for the verify-s3si loop.
  *
  * It composes existing repository gates instead of reimplementing them:
- *   1. Feature Map tree drift check (`verify:features`)
- *   2. live_next static lint (`verify:live-lint`)
- *   3. root Deno tests (`deno test`: src/, worker, proof + skill tests)
- *   4. verify:self + video-analyzer tests (`deno task test`)
- *   5. native GUI Go tests (`go test -count=1 ./...` in gui/)
- *   6. strict golden-observation kernel replay:
+ *   1. Tracked support claims (`verify:support`)
+ *   2. Feature Map tree drift check (`verify:features`)
+ *   3. live_next static lint (`verify:live-lint`)
+ *   4. root Deno tests (`deno test`: src/, worker, proof + skill tests)
+ *   5. verify:self + video-analyzer tests (`deno task test`)
+ *   6. native GUI Go tests (`go test -count=1 ./...` in gui/)
+ *   7. strict golden-observation kernel replay:
  *      - first check the observation directory (`S3SI_GOLDEN_OBS_DIR`, default
  *        /Volumes/SSD/s3si-golden-observations) for real `*.jsonl` streams;
  *      - when streams exist, use `replay:golden` if that task exists (PR #192
@@ -25,6 +26,7 @@ export interface Step {
   cmd: string;
   args: string[];
   cwd: string;
+  showOutput?: boolean;
 }
 
 export interface GoldenReplayOptions {
@@ -111,6 +113,13 @@ export async function runFastGate(root: string = REPO_ROOT): Promise<boolean> {
   const repo = resolve(root);
   const steps: Step[] = [
     {
+      name: "Support case evidence (open cases stay open)",
+      cmd: Deno.execPath(),
+      args: ["task", "verify:support"],
+      cwd: repo,
+      showOutput: true,
+    },
+    {
       name: "Feature Map tree drift check",
       cmd: Deno.execPath(),
       args: ["task", "verify:features"],
@@ -152,6 +161,7 @@ export async function runFastGate(root: string = REPO_ROOT): Promise<boolean> {
     const ms = Math.round(performance.now() - started);
     if (res.ok) {
       passed++;
+      if (step.showOutput) console.log(res.stdout.trim());
       console.log(
         `[PASS] ${step.name} (${ms}ms)`,
       );
@@ -186,7 +196,7 @@ async function main(): Promise<void> {
   for (const arg of Deno.args) {
     if (arg === "--help" || arg === "-h") {
       console.log(
-        "Usage: deno task verify:fast [--root=<path>]\nRuns tree check, live lint, Deno tests, analyzer tests, Go tests and strict golden-observation replay.",
+        "Usage: deno task verify:fast [--root=<path>]\nRuns support checks, tree check, live lint, Deno tests, analyzer tests, Go tests and strict golden-observation replay.",
       );
       return;
     } else if (arg.startsWith("--root=")) {

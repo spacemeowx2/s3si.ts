@@ -38,6 +38,21 @@
     #hud.idle {
       opacity: 0;
     }
+    #obs-test {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      padding: 18px 44px;
+      border-radius: 48px;
+      background: var(--ink);
+      color: var(--green);
+      border: 4px solid var(--green);
+      font-size: 42px;
+      font-weight: 800;
+      pointer-events: none;
+      z-index: 100;
+    }
 
     .panel {
       background: rgba(15, 13, 22, .84);
@@ -571,6 +586,7 @@
     </style>
   </head>
   <body>
+    <div id="obs-test" hidden>s3si · OBS TEST</div>
     <div id="lag"></div>
     <div id="hud" class="idle">
       <div id="score">
@@ -720,14 +736,14 @@
         };
       })();
       // When embedded in the GUI layout editor the parent owns persistence and
-      // live data is irrelevant: behave as a local editor preview, never dial
-      // /ws.  The replay player's overlay iframe is not the editor: it must
-      // keep the normal live overlay path (websocket + layout polling) so
-      // kills, the K/D chart and the multi-kill banner update over the video.
+      // live data is irrelevant. The replay player supplies time-aligned
+      // messages to its iframe; a standalone replay HUD connects directly.
       const embedded = window.__S3SI_LAYOUT_EDIT__ === true;
       const previewMode = embedded;
       const urlParams = new URLSearchParams(location.search);
-      const editMode = urlParams.get("edit") === "1" || embedded;
+      const replay = !embedded && urlParams.get("replay") === "1";
+      const playerFrame = replay && urlParams.get("player") === "1";
+      const editMode = !replay && (urlParams.get("edit") === "1" || embedded);
       const browserPreview = !embedded && !editMode &&
         urlParams.get("preview") === "1";
       const PREVIEW_TEXT = (() => {
@@ -2131,6 +2147,8 @@
       }
 
       function resetOverlay() {
+        clearTimeout(multiTimer);
+        $("multi").classList.remove("show");
         setCounts(0, 0);
         setTeam({
           alive_self: 4,
@@ -2152,14 +2170,24 @@
       }
 
       function connect() {
-        const proto = location.protocol === "https:" ? "wss" : "ws";
-        const ws = new WebSocket(`${proto}://${location.host}/ws`);
-        ws.onmessage = (e) => {
+        const test = $("obs-test");
+        let hideTest;
+        const clearTest = () => {
+          clearTimeout(hideTest);
+          test.hidden = true;
+        };
+        const disconnect = () => {
+          clearTest();
+          battleId = 0;
+          pipelineLag = 0;
+          previewConnected = false;
+          setVisible(false);
+          resetOverlay();
+        };
+        const display = (msg) => {
           lastMsgAt = Date.now();
-          let msg;
-          try {
-            msg = JSON.parse(e.data);
-          } catch {
+          if (msg.type === "disconnect") {
+            disconnect();
             return;
           }
           if (msg.type === "reset") {
@@ -2230,9 +2258,10 @@
             return;
           }
           if (msg.type === "state") {
+            if (msg.active) clearTest();
             const live = msg.live === true;
             pipelineLag = Number(msg.lag_ms) || 0;
-            setVisible(!live || msg.active === true);
+            setVisible(!msg.error && (!live || msg.active === true));
             // The analyzer increments battle_id when a battle starts. That is
             // the authoritative reset signal, not a 0/0 count heuristic.
             if (typeof msg.battle_id === "number" && msg.battle_id !== battleId) {
@@ -2290,6 +2319,41 @@
             }
           }
         };
+        if (playerFrame) {
+          // Same-origin callback only. An independent socket here would
+          // continue to advance the score while the video was paused.
+          window.__s3siReplayDisplay = display;
+          return;
+        }
+        const role = replay
+          ? "replay"
+          : editMode
+          ? "editor"
+          : browserPreview
+          ? "preview"
+          : window.obsstudio
+          ? "obs"
+          : "overlay";
+        const proto = location.protocol === "https:" ? "wss" : "ws";
+        const ws = new WebSocket(`${proto}://${location.host}/ws?role=${role}`);
+        ws.onmessage = (e) => {
+          let msg;
+          try {
+            msg = JSON.parse(e.data);
+          } catch {
+            return;
+          }
+          if (msg?.type === "obs-test") {
+            const duration = Math.min(5000, msg.until - Date.now());
+            if (role === "obs" && duration > 0) {
+              clearTest();
+              test.hidden = false;
+              hideTest = setTimeout(clearTest, duration);
+            }
+            return;
+          }
+          if (msg) display(msg);
+        };
         ws.onopen = () => {
           failures = 0;
           lastMsgAt = Date.now();
@@ -2297,8 +2361,7 @@
           renderPreviewWait();
         };
         ws.onclose = () => {
-          previewConnected = false;
-          renderPreviewWait();
+          disconnect();
           failures++;
           // Chromium throttles timers in hidden browser sources, so a dead
           // socket can stay dead for minutes.  After a long outage reload the
@@ -2315,7 +2378,7 @@
       // Surface a stalled pipeline or a dead socket on the page itself; a
       // silent overlay would otherwise look like "the analyser is just slow".
       // The embedded editor has no live data by design, so skip it there.
-      if (!previewMode) {
+      if (!previewMode && !playerFrame) {
         setInterval(() => {
           const silence = Date.now() - lastMsgAt;
           const lag = Math.max(pipelineLag, silence - 1500);
@@ -2345,13 +2408,15 @@
       buildEditor();
       if (!previewMode) {
         void loadLayout();
-        setInterval(() => {
-          // While the user is dragging or a save is in flight, a poll could
-          // overwrite the edit with the previous server copy.
-          if (dragging || saveTimer != null) return;
-          if (editMode && Date.now() - lastLocalEditAt < 1500) return;
-          void loadLayout();
-        }, 1500);
+        if (!replay) {
+          setInterval(() => {
+            // While the user is dragging or a save is in flight, a poll could
+            // overwrite the edit with the previous server copy.
+            if (dragging || saveTimer != null) return;
+            if (editMode && Date.now() - lastLocalEditAt < 1500) return;
+            void loadLayout();
+          }, 1500);
+        }
         connect();
       }
     })();

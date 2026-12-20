@@ -24,9 +24,11 @@ import {
   readCameraFrames,
 } from "./camera.ts";
 import { detectFeedCards, type FeedCard } from "./feed_cards.ts";
+import { type EntryState, entryState, timerWindow } from "./entry_timer.ts";
 import { HudOffsetAggregator, type LayoutOffset } from "./layout.ts";
 import { type Observation, OnlineFusion, type StepEvent } from "./temporal.ts";
 import {
+  type Box,
   Crop,
   findTextLines,
   hasDeathText,
@@ -72,7 +74,12 @@ import {
 import { CaptureDropCounter } from "./capture_drops.ts";
 import { Ewma, FrameRateMeter } from "./health.ts";
 import { NameBook } from "./names.ts";
-import { type LlmNameOptions, recognizeName } from "./llm-name.ts";
+import {
+  type LlmNameOptions,
+  recognizeName,
+  type TranslationFailure,
+  translationFailure,
+} from "./llm-name.ts";
 import {
   ObjectiveScoreReader,
   type ObjectiveState,
@@ -158,6 +165,8 @@ export type PipelineOptions = CameraOptions & {
   contextCalibration?: string;
   log?: (line: string) => void;
   trace?: boolean;
+  /** Optional synchronous local preview. Borrowed input, never included in state. */
+  onInputFrame?: (frame: CameraFrame) => void;
   onObservation?: (observation: Observation) => void;
   /**
    * Write every frame's sensor output as a versioned `FrameObservation` JSONL
@@ -341,6 +350,8 @@ export type PipelineState = {
   scene?: string;
   kills_matched: number;
   kills_unmatched: number;
+  /** No gateway URL, names or server error text in the translation status. */
+  translation?: "waiting" | "ok" | TranslationFailure;
   slots?: string[];
   ledger_deaths?: number;
   /** Live diagnostics: what the screen context and temporal FSM saw last frame. */
@@ -348,6 +359,12 @@ export type PipelineState = {
   confidence?: number;
   signals?: Signals;
   timer?: number | null;
+  timer_box?: Box;
+  timer_source?: "nominal" | "inset";
+  timer_confidence?: number;
+  timer_valid?: boolean;
+  entry_state?: EntryState;
+  entry_suppressed?: boolean;
   hmm?: string;
   /** How far the analysis clock trails the wall clock, in ms. */
   lag_ms?: number;
@@ -502,7 +519,7 @@ export class LivePipeline {
   #names = new NameBook();
   #llmQueue: Array<() => Promise<void>> = [];
   #llmInFlight = 0;
-  #llmFailed = false;
+  #translation: PipelineState["translation"] = "waiting";
   #kills = 0;
   #deaths = 0;
   #assists = 0;
@@ -548,6 +565,8 @@ export class LivePipeline {
   #lastScene = "";
   #menuScore = 0;
   #suppressed = false;
+  #timerBox?: Box;
+  #timerSource?: "nominal" | "inset";
   #lastT = 0;
   /** Wall clock of the first frame and the t it carried. */
   #startWall = 0;
@@ -767,6 +786,7 @@ export class LivePipeline {
 
   /** Feed one camera frame; returns events that became final on this frame. */
   async process(frame: CameraFrame): Promise<PipelineEvent[]> {
+    this.#opts.onInputFrame?.(frame);
     this.#frames++;
     this.#lastT = frame.t;
     if (frame.capturedAtMs !== undefined) {
@@ -854,7 +874,15 @@ export class LivePipeline {
       (signals.hud === true && this.#cache.timer.seconds === null &&
         frame.t - this.#cache.timer.t >= 0.2)
     ) {
-      const reading = await this.#ocr.timerCrop(frame.timer);
+      const window = timerWindow(
+        frame,
+        prediction,
+        this.#autoLayout,
+        this.#opts.layoutOffset,
+      );
+      this.#timerBox = window.box;
+      this.#timerSource = window.source;
+      const reading = await this.#ocr.timerCrop(window.crop);
       this.#cache.timer = {
         t: frame.t,
         seconds: reading.rejected ? null : reading.seconds,
@@ -1095,14 +1123,6 @@ export class LivePipeline {
           }`,
       );
     }
-    if (this.#suppressed) {
-      const timer = this.#cache.timer;
-      const fresh = timer.seconds !== null &&
-        timer.confidence >= MIN_TIMER_CONFIDENCE &&
-        frame.t - timer.t <= 0.6;
-      if (fresh && signals.hud === true) this.#suppressed = false;
-    }
-
     if (teamPromise) {
       this.#teamState = await teamPromise;
       if (this.#fusion.sessionOpen) {
@@ -1379,6 +1399,22 @@ export class LivePipeline {
     return this.#clock.battleTime(t, session, active);
   }
 
+  #entryTimerValid(): boolean {
+    const timer = this.#cache.timer;
+    return timer.seconds !== null && timer.seconds > 0 &&
+      timer.seconds <= 300 &&
+      timer.confidence >= MIN_TIMER_CONFIDENCE && this.#lastT - timer.t <= 0.6;
+  }
+
+  #entryState(): EntryState {
+    return entryState(
+      this.#lastCtx?.cls,
+      this.#entryTimerValid(),
+      this.#suppressed,
+      this.#fusion.sessionOpen,
+    );
+  }
+
   #observation(t: number, signals: Signals, active: boolean): Observation {
     const timer = this.#cache.timer;
     const timerValid = timer.seconds !== null &&
@@ -1401,12 +1437,11 @@ export class LivePipeline {
       ? { visible: true, seconds: timer.seconds }
       : null;
 
-    if (
-      this.#suppressed || (!sessionOpen && !timerValid && signals.hud !== true)
-    ) {
-      // Before the first readable HUD/timer frame there is no battle.  The
-      // pre-battle loading map and VS screen otherwise open phantom FSM
-      // sessions.  This gate is released by HUD evidence, not by a timer.
+    const entry = this.#entryState();
+    if (entry === "confirming") this.#suppressed = false;
+    if (entry === "waiting_timer" || entry === "waiting_hud") {
+      // Keep menu/VS/map/finish frames out of the opening evidence. After
+      // a confirmed menu or result, require the real HUD and a fresh clock.
       map = false;
       hud = false;
       menu = true;
@@ -1979,16 +2014,12 @@ export class LivePipeline {
           ocrText,
           this.#names.knownNames(),
         );
-        // A later success re-enables logging so a transient outage does not
-        // silence the next, different failure for the rest of the stream.
-        this.#llmFailed = false;
-        if (!reading || generation !== this.#battleId) return;
+        if (generation !== this.#battleId) return;
+        this.#translation = "ok";
         const applied = this.#names.applyLlm(id, reading.name, reading.meaning);
         if (!applied) return;
         if (reading.verb && reading.verb !== "kill") {
-          this.#log(
-            `llm: ${reading.name} read as ${reading.verb}, kill-feed marker was kill`,
-          );
+          this.#log(`llm: ${reading.verb} disagrees with kill-feed marker`);
         }
         this.#opts.onName?.({
           id: applied.id,
@@ -1997,13 +2028,11 @@ export class LivePipeline {
           merged: applied.merged,
         });
       } catch (error) {
-        if (!this.#llmFailed) {
-          this.#llmFailed = true;
-          this.#log(
-            `llm name failed: ${
-              error instanceof Error ? error.message : error
-            }`,
-          );
+        if (generation !== this.#battleId) return;
+        const reason = translationFailure(error);
+        if (this.#translation !== reason) {
+          this.#translation = reason;
+          this.#log(`llm name failed: ${reason}`);
         }
       }
     });
@@ -2078,12 +2107,19 @@ export class LivePipeline {
       scene,
       kills_matched: this.#kills,
       kills_unmatched: 0,
+      translation: this.#opts.llm ? this.#translation : undefined,
       slots: this.#teamState?.slots,
       ledger_deaths: this.#teamState?.personalDeaths,
       context: this.#lastCtx?.cls,
       confidence: this.#lastCtx?.confidence,
       signals: this.#lastCtx?.signals,
       timer: this.#cache.timer.seconds,
+      timer_box: this.#timerBox,
+      timer_source: this.#timerSource,
+      timer_confidence: this.#cache.timer.confidence,
+      timer_valid: this.#entryTimerValid(),
+      entry_state: this.#entryState(),
+      entry_suppressed: this.#suppressed,
       hmm: this.#lastScene,
       lag_ms: this.#lagMs(),
       process_ms: Math.round(this.#processMs.value),

@@ -17,9 +17,9 @@ the golden-observation replay gate.
   best-effort in `run_file.ts` / `server.ts` (`--record-observations`).
 - freshness: `observation_freshness.ts` compares header to active model SHA-256
   and SHA-256 over sensor source files (`assist_yolo.ts`, `context.ts`,
-  `ocr.ts`, `feed_cards.ts`, `feed_geometry.ts`); statuses `fresh` / `stale` /
-  `unpinned` (no header or no active model); `--strict-freshness` exits 1 only
-  on stale.
+  `entry_timer.ts`, `ocr.ts`, `feed_cards.ts`, `feed_geometry.ts`); statuses
+  `fresh` / `stale` / `unpinned` (no header or no active model).
+  `--strict-freshness` exits 1 only on stale.
 - replay-cli: `deno task replay:kernel` accepts `.json` trace fixtures and
   `.jsonl[.gz]` streams (`--input` repeatable), `--baseline-ref`/`--baseline`,
   `--out`, `--samples`, `--strict-freshness`, `--json`; reports events added/
@@ -39,7 +39,8 @@ the golden-observation replay gate.
 - workbench: `deno task evidence:live-next` writes
   `artifacts/live-next-evidence.json` with graph diff, trace replay diff vs a
   real baseline worktree, fuzz report, invariants, freshness and mounted
-  `ab-eval` metrics.
+  `ab-eval` metrics. When every trace matches, the review page keeps one
+  matching timeline with real events open for inspection.
 
 ## How to get to it (user POV)
 

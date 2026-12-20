@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,6 +96,7 @@ func defaultLiveSettings() LiveSettings {
 		Source:        defaultLiveSource(),
 		Port:          liveDefaultPort,
 		FPS:           liveDefaultFPS,
+		ReplayFPS:     liveDefaultFPS,
 		AutoLayout:    true,
 		Team:          true,
 		LLM:           false,
@@ -104,7 +106,7 @@ func defaultLiveSettings() LiveSettings {
 		// The game may run in any of the four supported UI languages. "auto"
 		// detects the feed grammar from the first readable rows instead of
 		// forcing Chinese, which mis-parsed every other installation.
-		UILang: overlayLangAuto,
+		UILang: overlayLangAuto, ReplayUILang: overlayLangAuto,
 		// New installs and upgrades start "unset": the GUI asks once before
 		// any automatic accuracy report. A decline keeps automatic uploads off
 		// while explicit single-match feedback stays available.
@@ -136,14 +138,22 @@ func normalizeLiveSettings(in LiveSettings) LiveSettings {
 		in.FPS = d.FPS
 	}
 	in.LLMUrl = strings.TrimSpace(in.LLMUrl)
-	if in.LLMUrl == "" {
+	if !in.LLM && in.LLMUrl == "" {
 		in.LLMUrl = d.LLMUrl
 	}
 	in.LLMModel = strings.TrimSpace(in.LLMModel)
-	if in.LLMModel == "" {
+	if !in.LLM && in.LLMModel == "" {
 		in.LLMModel = d.LLMModel
 	}
+	if remote, issue := translationAccess(in); !remote || issue != "" {
+		in.LLMConsent = ""
+	}
 	in.UILang = normalizeLiveUILang(in.UILang)
+	in.ReplayUILang = normalizeLiveUILang(in.ReplayUILang)
+	if in.ReplayFPS < 1 || in.ReplayFPS > 30 {
+		in.ReplayFPS = liveDefaultFPS
+	}
+	normalizeReplayTranslation(&in)
 	in.ModelsBaseURL = strings.TrimSpace(in.ModelsBaseURL)
 	in.FFmpegPath = strings.Trim(strings.TrimSpace(in.FFmpegPath), "\"")
 	in.FFmpegBaseURL = strings.TrimSpace(in.FFmpegBaseURL)
@@ -181,22 +191,27 @@ type liveModelAsset struct {
 }
 
 type liveSession struct {
-	cmd        *exec.Cmd
-	cancel     context.CancelFunc
-	port       int
-	sourceKind string
-	source     string
-	lan        bool
-	startedAt  time.Time
-	stopping   atomic.Bool
-	readers    sync.WaitGroup
-	done       chan struct{}
+	startConfig LiveSettings
+	inputKey    string
+	cmd         *exec.Cmd
+	cancel      context.CancelFunc
+	port        int
+	sourceKind  string
+	source      string
+	lan         bool
+	startedAt   time.Time
+	stopping    atomic.Bool
+	readers     sync.WaitGroup
+	done        chan struct{}
 }
 
-// LiveManager owns the one live overlay server process, its downloadable
-// models, its log and its settings.
+// Each manager owns one child, cancellation scope, health stream and log.
+// The replay manager reads preferences from the live manager. No process
+// state, sockets or restart timers flow through that link.
 type LiveManager struct {
-	core *Core
+	cameraPermissionOverride func(bool) error
+	preferences              *LiveManager
+	core                     *Core
 
 	settingsMu sync.RWMutex
 	settings   LiveSettings
@@ -210,6 +225,7 @@ type LiveManager struct {
 	startedAt       time.Time
 	session         *liveSession
 	preparing       bool
+	environmentOnly bool
 	prepareCancel   context.CancelFunc
 	prepareGen      int
 	restartTimer    *time.Timer
@@ -218,6 +234,7 @@ type LiveManager struct {
 	shortCrashes    int
 	health          *LiveHealth
 	clients         int
+	obsClients      int
 	mode            string
 	healthFails     int
 	modelsReady     bool
@@ -256,6 +273,13 @@ func NewLiveManager(c *Core) *LiveManager {
 		settings: defaultLiveSettings(),
 		logPath:  filepath.Join(c.DataDir(), "live", "live.log"),
 	}
+}
+
+func newReplayManager(c *Core) *LiveManager {
+	m := NewLiveManager(c)
+	m.preferences = c.live
+	m.logPath = filepath.Join(c.DataDir(), "live", "replay.log")
+	return m
 }
 
 func (m *LiveManager) settingsPath() string {
@@ -544,19 +568,37 @@ func (m *LiveManager) loadSettings() {
 }
 
 func (m *LiveManager) Settings() LiveSettings {
+	if m.preferences != nil {
+		return m.preferences.startSettings("file")
+	}
 	m.settingsMu.RLock()
 	defer m.settingsMu.RUnlock()
 	return m.settings
 }
 
 func (m *LiveManager) SaveSettings(in LiveSettings) (LiveSettings, error) {
-	s := normalizeLiveSettings(in)
+	// A live/replay form may have been open before a privacy decision.
+	// Only the match-data controls may write those preferences.
+	return m.updateSettings(func(current *LiveSettings) {
+		in.ExperienceProgramConsent = current.ExperienceProgramConsent
+		in.RecordingDir = current.RecordingDir
+		*current = in
+	})
+}
+
+// Merge under the write lock. A failed write leaves the authoritative copy intact.
+func (m *LiveManager) updateSettings(edit func(*LiveSettings)) (LiveSettings, error) {
 	m.settingsMu.Lock()
+	s := m.settings
+	edit(&s)
+	s = normalizeLiveSettings(s)
+	if err := writeJSONAtomic(m.settingsPath(), s, 0o600); err != nil {
+		prev := m.settings
+		m.settingsMu.Unlock()
+		return prev, err
+	}
 	m.settings = s
 	m.settingsMu.Unlock()
-	if err := writeJSONAtomic(m.settingsPath(), s, 0o600); err != nil {
-		return s, err
-	}
 	m.broadcast()
 	return s, nil
 }
@@ -564,6 +606,10 @@ func (m *LiveManager) SaveSettings(in LiveSettings) (LiveSettings, error) {
 // ------------------------------------------------------------------ status
 
 func (m *LiveManager) broadcast() {
+	if m.preferences != nil {
+		m.core.emit("replay", m.Status())
+		return
+	}
 	m.core.emit("live", m.Status())
 }
 
@@ -572,11 +618,14 @@ func (m *LiveManager) Status() LiveStatus {
 	m.mu.Lock()
 	active := m.session != nil || m.preparing
 	m.mu.Unlock()
-	obs := active && detectOBS()
+	if m.preferences == nil {
+		s.SourceKind = "live"
+	}
+	obs := m.preferences == nil && active && detectOBS()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	st := m.statusLocked(s)
-	st.OBSRunning = obs
+	st.OBSRunning = obs && st.SourceKind != "file"
 	return st
 }
 
@@ -607,24 +656,33 @@ func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
 			source = s.Source
 		}
 	}
-	if port > 0 {
-		url = fmt.Sprintf("http://127.0.0.1:%d/", port)
-		if sourceKind == "file" {
-			// File replay also exposes a scrub-able player view.
+	// Only advertise a player after the child owns its own port. A saved file
+	// preference or a preparation step has no address that a browser can use.
+	obsPort := port
+	if sourceKind == "file" {
+		obsPort = s.Port
+		if m.session != nil && port > 0 {
 			replayURL = fmt.Sprintf("http://127.0.0.1:%d/player", port)
 		}
+	}
+	if obsPort > 0 {
+		url = fmt.Sprintf("http://127.0.0.1:%d/", obsPort)
 	}
 	companionURLValue := ""
 	if s.LanCompanion {
 		companionURLValue = companionURL(
 			lanIPFor(m.lanIPs(), s.LanIP),
-			port,
+			obsPort,
 			s.LanToken,
 		)
 	}
 	var health *LiveHealth
-	if m.health != nil {
+	if m.health != nil && m.state != liveReconnecting {
 		cp := *m.health
+		if cp.Error != "" {
+			cp.Active = false
+			cp.Kills, cp.Deaths, cp.Assists, cp.TeamKills, cp.TeamDeaths = 0, 0, 0, 0, 0
+		}
 		health = &cp
 	}
 	var progress *LiveProgress
@@ -637,6 +695,7 @@ func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
 		Message:         m.message,
 		Error:           m.lastError,
 		Running:         m.session != nil || m.preparing,
+		EnvironmentOnly: m.environmentOnly,
 		URL:             url,
 		ReplayURL:       replayURL,
 		Port:            port,
@@ -644,6 +703,7 @@ func (m *LiveManager) statusLocked(s LiveSettings) LiveStatus {
 		Source:          source,
 		StartedAt:       timeString(timePtr(startedAt)),
 		Clients:         m.clients,
+		OBSClients:      m.obsClients,
 		Mode:            m.mode,
 		Health:          health,
 		Progress:        progress,
@@ -738,34 +798,38 @@ func (m *LiveManager) setState(state, message string) {
 	m.broadcast()
 }
 
-func (m *LiveManager) fail(err error) {
+// Check the generation and update state under one lock. Stop and a new
+// Start may have run while the old installer or child was exiting.
+func (m *LiveManager) fail(gen int, err error) {
 	msg := err.Error()
-	m.appendLog("err", msg)
 	m.mu.Lock()
+	if m.prepareGen != gen {
+		m.mu.Unlock()
+		return
+	}
 	m.state = liveError
 	m.lastError = msg
 	m.message = ""
 	m.health = nil
-	m.clients = 0
+	m.clients, m.obsClients = 0, 0
 	m.progress = nil
 	m.preparing = false
 	m.mu.Unlock()
+	m.appendLog("err", msg)
 	m.broadcast()
 }
 
-func (m *LiveManager) prepareGenAt(gen int) bool {
+func (m *LiveManager) resetToStopped(gen int, message string) {
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	return m.prepareGen == gen
-}
-
-func (m *LiveManager) resetToStopped(message string) {
-	m.mu.Lock()
+	if m.prepareGen != gen {
+		m.mu.Unlock()
+		return
+	}
 	m.state = liveStopped
 	m.message = message
 	m.lastError = ""
 	m.health = nil
-	m.clients = 0
+	m.clients, m.obsClients = 0, 0
 	m.progress = nil
 	m.startedAt = time.Time{}
 	m.preparing = false
@@ -929,10 +993,32 @@ func windowsCaptureSources(ctx context.Context, ff string) ([]LiveSource, error)
 	if strings.Contains(text, "Unknown input format") || strings.Contains(text, "Unknown input device") {
 		return nil, errors.New("ffmpeg 不支持 dshow，请使用带 DirectShow 的 Windows 版本")
 	}
-	re := regexp.MustCompile(`"([^"]+)"\s*\(video\)`)
+	return parseDirectShowSources(text), nil
+}
+
+// Older builds print device names under a section heading without "(video)".
+// Never accept an audio device or DirectShow alternative name as a camera.
+func parseDirectShowSources(text string) []LiveSource {
+	re := regexp.MustCompile(`"([^"]+)"\s*(?:\((video|audio)\))?`)
 	seen := map[string]bool{}
+	video := false
 	var sources []LiveSource
-	for _, match := range re.FindAllStringSubmatch(text, -1) {
+	for _, line := range strings.Split(text, "\n") {
+		lower := strings.ToLower(line)
+		switch {
+		case strings.Contains(lower, "directshow video devices"):
+			video = true
+			continue
+		case strings.Contains(lower, "directshow audio devices"):
+			video = false
+			continue
+		case strings.Contains(lower, "alternative name"):
+			continue
+		}
+		match := re.FindStringSubmatch(line)
+		if len(match) == 0 || (match[2] != "video" && (!video || match[2] != "")) {
+			continue
+		}
 		name := strings.TrimSpace(match[1])
 		if name == "" || seen[name] {
 			continue
@@ -940,7 +1026,7 @@ func windowsCaptureSources(ctx context.Context, ff string) ([]LiveSource, error)
 		seen[name] = true
 		sources = append(sources, LiveSource{Name: name, Label: name, Kind: "video"})
 	}
-	return sources, nil
+	return sources
 }
 
 // linuxCaptureSources lists V4L2 devices (capture cards, OBS Virtual Camera,
@@ -1094,6 +1180,9 @@ func sourceUnavailableError(sources []LiveSource) error {
 // asks the user (an explicit Start); StartOnLaunch and auto-restart only
 // report the state so they cannot pop a prompt at launch.
 func (m *LiveManager) checkCameraPermission(request bool) error {
+	if m.cameraPermissionOverride != nil {
+		return m.cameraPermissionOverride(request)
+	}
 	if runtime.GOOS != "darwin" {
 		return nil
 	}
@@ -1257,13 +1346,50 @@ func (m *LiveManager) refreshModels() (bool, int64, int64) {
 // ---------------------------------------------------------------- lifecycle
 
 func (m *LiveManager) Prepare(force bool) error {
-	sourceKind := m.Settings().SourceKind
+	return m.prepareEnvironment(func(ctx context.Context) error {
+		if !force {
+			if _, _, err := m.resolveFFmpeg(); err != nil {
+				if err := m.downloadFFmpeg(ctx, false); err != nil {
+					return err
+				}
+			}
+		}
+		if err := m.prepareFiles(ctx, force); err != nil {
+			return err
+		}
+		if force {
+			return nil
+		} // The advanced action reinstalls models only.
+		// Warm the normal server dependency graph separately from models.ts.
+		// Caching the server never executes it or opens the camera.
+		deno, _, err := resolveDenoFor(m.core)
+		if err != nil {
+			return err
+		}
+		m.setLiveProgress("运行时组件", 0, 0)
+		if err := m.runDependencyCommand(ctx, deno, []string{"cache", m.liveScript()}, "运行时组件"); err != nil {
+			return err
+		}
+		return nil
+	})
+}
+
+func (m *LiveManager) prepareEnvironment(prepare func(context.Context) error) error {
+	// Reserve maintenance exclusively before checking either manager.
+	// Normal live and replay starts take shared locks and remain concurrent.
+	m.core.liveStartMu.Lock()
+	defer m.core.liveStartMu.Unlock()
+	if m.core.replay != nil && m.core.replay.Status().Running {
+		return errors.New("请在录像回放结束后再更新识别组件")
+	}
+	sourceKind := "live"
 	m.mu.Lock()
 	if m.preparing || m.session != nil {
 		m.mu.Unlock()
 		return errors.New("实时识别正在运行或准备中")
 	}
 	m.preparing = true
+	m.environmentOnly = true
 	m.prepareGen++
 	gen := m.prepareGen
 	m.state = livePreparing
@@ -1285,26 +1411,25 @@ func (m *LiveManager) Prepare(force bool) error {
 			}
 			m.mu.Unlock()
 		}()
-		if err := m.prepareFiles(ctx, force); err != nil {
-			if !m.prepareGenAt(gen) {
-				return
-			}
+		if err := prepare(ctx); err != nil {
 			if errors.Is(err, context.Canceled) {
-				m.resetToStopped("已取消")
+				m.resetToStopped(gen, "已取消")
 				return
 			}
-			m.fail(err)
+			m.fail(gen, err)
 			return
 		}
-		if !m.prepareGenAt(gen) {
-			return
-		}
-		m.resetToStopped("模型已就绪")
+		m.resetToStopped(gen, "准备完成")
 	}()
 	return nil
 }
 
 func (m *LiveManager) prepareFiles(ctx context.Context, force bool) error {
+	m.core.liveInstallMu.Lock()
+	defer m.core.liveInstallMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if _, err := m.ensureScripts(true); err != nil {
 		return withRepairPermissionHint(err)
 	}
@@ -1364,6 +1489,9 @@ func (m *LiveManager) runModels(ctx context.Context, force bool) error {
 }
 
 func (m *LiveManager) runModelsOnce(ctx context.Context, deno string, args []string) error {
+	return m.runDependencyCommand(ctx, deno, args, "模型")
+}
+func (m *LiveManager) runDependencyCommand(ctx context.Context, deno string, args []string, component string) error {
 	cmd := exec.CommandContext(ctx, deno, args...)
 	cmd.Dir = m.liveWorkingDir()
 	cmd.Env = m.childEnv("", true)
@@ -1378,6 +1506,9 @@ func (m *LiveManager) runModelsOnce(ctx context.Context, deno string, args []str
 		return err
 	}
 	if err := cmd.Start(); err != nil {
+		if component == "运行时组件" {
+			return fmt.Errorf("无法启动运行时组件下载: %w", err)
+		}
 		return fmt.Errorf("无法启动模型下载: %w", err)
 	}
 	var linesMu sync.Mutex
@@ -1403,6 +1534,9 @@ func (m *LiveManager) runModelsOnce(ctx context.Context, deno string, args []str
 		linesMu.Lock()
 		summary := errorSummary(err, lines)
 		linesMu.Unlock()
+		if component == "运行时组件" {
+			return fmt.Errorf("运行时组件下载失败: %s", summary)
+		}
 		return fmt.Errorf("模型下载失败: %s", summary)
 	}
 	return nil
@@ -1427,8 +1561,8 @@ func (m *LiveManager) preflightStart(s LiveSettings, requestCamera bool) error {
 			return err
 		}
 	}
-	if _, err := effectiveLivePort(s); err != nil {
-		return err
+	if s.SourceKind == "live" && !livePortAvailableOn(bindHostFor(s), s.Port) {
+		return livePortBusyError(s.Port)
 	}
 	if _, _, err := m.resolveFFmpeg(); err != nil {
 		return err
@@ -1444,56 +1578,45 @@ func (m *LiveManager) preflightStart(s LiveSettings, requestCamera bool) error {
 	return nil
 }
 
-// pickFreeLivePort asks the OS for an unused loopback port. File replay plays
-// inside the app's own WebView, so it does not need the user's fixed OBS port
-// and can fall back to a free one when that port is busy.
-func pickFreeLivePort(host string) (int, error) {
-	ln, err := net.Listen("tcp", net.JoinHostPort(host, "0"))
+// Keep the configured OBS port free even when it is in the ephemeral range.
+// Reconnecting browser sources must never see the local player's statistics.
+func pickReplayPort(obsPort int) (int, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return 0, err
 	}
 	defer ln.Close()
-	addr, ok := ln.Addr().(*net.TCPAddr)
-	if !ok || addr.Port <= 0 {
-		return 0, errors.New("没有可用的本地端口")
+	if ln.Addr().(*net.TCPAddr).Port == obsPort {
+		// Keep the first listener open so the second cannot get the same port.
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return 0, err
+		}
+		defer ln.Close()
 	}
-	return addr.Port, nil
+	return ln.Addr().(*net.TCPAddr).Port, nil
 }
 
 func livePortBusyError(port int) error {
 	return fmt.Errorf("端口 %d 已被占用，请在右上角「··· → 高级设置」中更换端口", port)
 }
 
-// effectiveLivePort returns the port a run should bind without mutating the
-// saved settings. Live capture must keep the configured OBS port because the
-// user's OBS browser source points at it; file replay can use an ephemeral
-// port and never yanks the saved OBS setting away.
-func effectiveLivePort(s LiveSettings) (int, error) {
-	host := bindHostFor(s)
-	if livePortAvailableOn(host, s.Port) {
-		return s.Port, nil
-	}
-	if s.SourceKind == "file" {
-		port, err := pickFreeLivePort(host)
-		if err != nil {
-			return 0, fmt.Errorf("没有可用的本地端口: %w", err)
-		}
-		return port, nil
-	}
-	return 0, livePortBusyError(s.Port)
-}
-
-func (m *LiveManager) startSettings(kind string) (LiveSettings, error) {
+func (m *LiveManager) startSettings(kind string) LiveSettings {
 	s := m.Settings()
 	// The run kind is in-memory only: starting a replay must not overwrite the
 	// persisted SourceKind that Start() and the settings UI rely on.
 	s.SourceKind = kind
-	port, err := effectiveLivePort(s)
-	if err != nil {
-		return s, err
+	if kind == "file" {
+		// The LAN companion setting is a live output, not replay permission.
+		s.LanCompanion = false
+		s.LanToken = ""
+		s.UILang = normalizeLiveUILang(s.ReplayUILang)
+		s.FPS, s.Team = s.ReplayFPS, !s.ReplayNoTeam
+		applyReplayTranslation(&s)
+		s.AutoRestart, s.StartOnLaunch = false, false
+		s.OffsetX, s.OffsetY, s.AutoLayout = 0, 0, true
 	}
-	s.Port = port
-	return s, nil
+	return s
 }
 
 func (m *LiveManager) Start() error {
@@ -1503,18 +1626,30 @@ func (m *LiveManager) Start() error {
 // StartKind starts an explicit source kind ("live" or "file") for this run
 // without mutating the persisted SourceKind in live.json.
 func (m *LiveManager) StartKind(kind string) error {
-	return m.start(kind, false)
+	return m.start(kind, 0)
 }
 
-func (m *LiveManager) start(kind string, auto bool) error {
-	s, err := m.startSettings(kind)
-	if err != nil {
-		return err
+func (m *LiveManager) start(kind string, restartGen int) error {
+	m.core.liveStartMu.RLock()
+	defer m.core.liveStartMu.RUnlock()
+	if live := m.preferences; live != nil {
+		live.mu.Lock()
+		updating := live.preparing && live.environmentOnly
+		live.mu.Unlock()
+		if updating {
+			return errors.New("识别组件正在更新，请稍后再开始录像回放")
+		}
 	}
+	auto := restartGen != 0
+	s := m.startSettings(kind)
 	if err := m.preflightStart(s, !auto); err != nil {
 		return err
 	}
 	m.mu.Lock()
+	if auto && m.restartGen != restartGen {
+		m.mu.Unlock()
+		return nil
+	}
 	if m.preparing {
 		m.mu.Unlock()
 		return errors.New("实时识别正在准备中")
@@ -1533,6 +1668,7 @@ func (m *LiveManager) start(kind string, auto bool) error {
 		m.shortCrashes = 0
 	}
 	m.preparing = true
+	m.environmentOnly = false
 	m.prepareGen++
 	gen := m.prepareGen
 	m.state = livePreparing
@@ -1555,14 +1691,11 @@ func (m *LiveManager) start(kind string, auto bool) error {
 			m.mu.Unlock()
 		}()
 		if err := m.prepareFiles(ctx, false); err != nil {
-			if !m.prepareGenAt(gen) {
-				return
-			}
 			if errors.Is(err, context.Canceled) {
-				m.resetToStopped("已取消")
+				m.resetToStopped(gen, "已取消")
 				return
 			}
-			m.fail(err)
+			m.fail(gen, err)
 			return
 		}
 		m.mu.Lock()
@@ -1575,10 +1708,10 @@ func (m *LiveManager) start(kind string, auto bool) error {
 		m.mu.Unlock()
 		m.broadcast()
 		if err := m.startProcess(s, gen); err != nil {
-			if errors.Is(err, errLiveCanceled) || !m.prepareGenAt(gen) {
+			if errors.Is(err, errLiveCanceled) {
 				return
 			}
-			m.fail(err)
+			m.fail(gen, err)
 		}
 	}()
 	return nil
@@ -1604,11 +1737,10 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		}
 	}
 	if s.SourceKind == "file" {
-		// The port chosen at preflight may have been taken while models were
-		// preparing; pick a fresh free loopback port for the session.
-		port, err := effectiveLivePort(s)
+		// Choose once, after model preparation, leaving the OBS port untouched.
+		port, err := pickReplayPort(s.Port)
 		if err != nil {
-			return err
+			return fmt.Errorf("没有可用的本地端口: %w", err)
 		}
 		s.Port = port
 	} else if !livePortAvailableOn(bindHostFor(s), s.Port) {
@@ -1652,6 +1784,11 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 	)
 	cmd.Dir = m.liveWorkingDir()
 	cmd.Env = m.childEnv(ff, true)
+	inputKey := ""
+	if s.SourceKind == "live" {
+		inputKey = rand.Text()
+		cmd.Env = append(cmd.Env, "S3SI_INPUT_KEY="+inputKey)
+	}
 	configureChildProcess(cmd)
 
 	stdout, err := cmd.StdoutPipe()
@@ -1674,14 +1811,16 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		source = s.File
 	}
 	sess := &liveSession{
-		cmd:        cmd,
-		cancel:     cancel,
-		port:       s.Port,
-		sourceKind: s.SourceKind,
-		source:     source,
-		lan:        s.LanCompanion,
-		startedAt:  time.Now(),
-		done:       make(chan struct{}),
+		inputKey:    inputKey,
+		startConfig: s,
+		cmd:         cmd,
+		cancel:      cancel,
+		port:        s.Port,
+		sourceKind:  s.SourceKind,
+		source:      source,
+		lan:         s.LanCompanion,
+		startedAt:   time.Now(),
+		done:        make(chan struct{}),
 	}
 	sess.readers.Add(2)
 	go m.scanPipe(stdout, "out", &sess.readers)
@@ -1693,6 +1832,8 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		sess.stopping.Store(true)
 		cancel()
 		killProcessTree(cmd)
+		_ = cmd.Wait()
+		sess.readers.Wait()
 		return errLiveCanceled
 	}
 	m.session = sess
@@ -1702,8 +1843,10 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 	m.message = "正在启动实时识别"
 	m.lastError = ""
 	m.startedAt = sess.startedAt
+	m.matchActive = false
+	m.matchEvents = nil
 	m.health = nil
-	m.clients = 0
+	m.clients, m.obsClients = 0, 0
 	m.healthFails = 0
 	m.mu.Unlock()
 	m.broadcast()
@@ -1736,6 +1879,7 @@ func (m *LiveManager) Stop() error {
 	m.restartAttempts = 0
 	m.shortCrashes = 0
 	m.prepareGen++
+	gen := m.prepareGen
 	m.preparing = false
 	sess := m.session
 	if sess != nil {
@@ -1769,6 +1913,10 @@ func (m *LiveManager) Stop() error {
 		}
 	}
 	m.mu.Lock()
+	if m.prepareGen != gen {
+		m.mu.Unlock()
+		return nil
+	}
 	if m.session == sess {
 		m.session = nil
 	}
@@ -1776,7 +1924,7 @@ func (m *LiveManager) Stop() error {
 	m.message = "已停止"
 	m.lastError = ""
 	m.health = nil
-	m.clients = 0
+	m.clients, m.obsClients = 0, 0
 	m.mode = ""
 	m.progress = nil
 	m.startedAt = time.Time{}
@@ -1788,6 +1936,9 @@ func (m *LiveManager) Stop() error {
 func (m *LiveManager) monitor(sess *liveSession) {
 	defer close(sess.done)
 	err := sess.cmd.Wait()
+	if sess.cancel != nil {
+		sess.cancel()
+	}
 	sess.readers.Wait()
 
 	s := m.Settings()
@@ -1798,23 +1949,28 @@ func (m *LiveManager) monitor(sess *liveSession) {
 	}
 	m.session = nil
 	m.health = nil
-	m.clients = 0
+	m.clients, m.obsClients = 0, 0
 	m.mode = ""
+	gen := m.prepareGen
 	stopping := sess.stopping.Load()
 	m.mu.Unlock()
 
 	if stopping {
-		m.resetToStopped("已停止")
+		m.resetToStopped(gen, "已停止")
 		return
 	}
 	if err != nil {
-		m.fail(fmt.Errorf("实时识别已退出: %w", err))
+		m.fail(gen, fmt.Errorf("实时识别已退出: %w", err))
 	} else {
-		m.resetToStopped("进程已结束")
+		m.resetToStopped(gen, "进程已结束")
 	}
 	if !stopping && s.AutoRestart && sess.sourceKind == "live" && !quitting.Load() {
 		lifetime := time.Since(sess.startedAt)
 		m.mu.Lock()
+		if m.prepareGen != gen {
+			m.mu.Unlock()
+			return
+		}
 		if lifetime < 30*time.Second {
 			m.shortCrashes++
 		} else {
@@ -1836,16 +1992,19 @@ func (m *LiveManager) monitor(sess *liveSession) {
 		if delay > 30*time.Second {
 			delay = 30 * time.Second
 		}
-		m.mu.Lock()
-		m.restartAttempts++
-		m.mu.Unlock()
-		m.appendLog("run", fmt.Sprintf("%s 后自动重启实时识别（短时崩溃 %d/5）", delay, crashes))
-		m.scheduleAutoRestart(delay)
+		if m.scheduleAutoRestart(delay, gen) {
+			m.appendLog("run", fmt.Sprintf("%s 后自动重启实时识别（短时崩溃 %d/5）", delay, crashes))
+		}
 	}
 }
 
-func (m *LiveManager) scheduleAutoRestart(delay time.Duration) {
+func (m *LiveManager) scheduleAutoRestart(delay time.Duration, sessionGen int) bool {
 	m.mu.Lock()
+	if m.prepareGen != sessionGen {
+		m.mu.Unlock()
+		return false
+	}
+	m.restartAttempts++
 	if m.restartTimer != nil {
 		m.restartTimer.Stop()
 	}
@@ -1869,11 +2028,12 @@ func (m *LiveManager) scheduleAutoRestart(delay time.Duration) {
 		}
 		// Auto-restart only ever belongs to live capture, regardless of the
 		// persisted SourceKind selected in the settings UI.
-		if err := m.start("live", true); err != nil {
+		if err := m.start("live", gen); err != nil {
 			m.appendLog("err", "自动重启失败: "+err.Error())
 		}
 	})
 	m.mu.Unlock()
+	return true
 }
 
 func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool) []string {
@@ -1913,7 +2073,7 @@ func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
 			args = append(args, "--lan-token", s.LanToken)
 		}
 	}
-	if layoutFile != "" {
+	if s.SourceKind != "file" && layoutFile != "" {
 		args = append(args, "--layout-file", layoutFile)
 	}
 	if s.SourceKind == "file" {
@@ -1938,8 +2098,11 @@ func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
 	// choice and a streamer-corrected language must reach the OCR head.
 	lang := normalizeLiveUILang(s.UILang)
 	args = append(args, "--ui-lang", lang)
-	if s.LLM {
+	if remote, issue := translationAccess(s); s.LLM && issue == "" {
 		args = append(args, "--llm-url", s.LLMUrl, "--llm-model", s.LLMModel)
+		if remote {
+			args = append(args, "--allow-remote-llm")
+		}
 	} else {
 		args = append(args, "--no-llm")
 	}
@@ -1951,6 +2114,7 @@ func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
 type liveHealthzWire struct {
 	Mode       string  `json:"mode"`
 	Clients    int     `json:"clients"`
+	OBSClients int     `json:"obs_clients"`
 	QueueDepth int     `json:"queue_depth"`
 	QueueMs    float64 `json:"queue_ms"`
 	// Health is the server's own verdict (video-analyzer/live_next/health.ts).
@@ -1971,10 +2135,14 @@ type liveHealthzWire struct {
 		DroppedFrames        int     `json:"dropped_frames"`
 	} `json:"health"`
 	State *struct {
+		EntryState    string   `json:"entry_state"`
+		TimerValid    bool     `json:"timer_valid"`
+		TimerSource   string   `json:"timer_source"`
 		Active        bool     `json:"active"`
 		Error         string   `json:"error"`
 		BattleID      int      `json:"battle_id"`
 		Kills         int      `json:"kills"`
+		Translation   string   `json:"translation"`
 		Deaths        int      `json:"deaths"`
 		Assists       int      `json:"assists"`
 		AliveSelf     int      `json:"alive_self"`
@@ -2001,7 +2169,7 @@ type liveHealthzWire struct {
 }
 
 func (m *LiveManager) pollHealth(ctx context.Context, sess *liveSession) {
-	client := &http.Client{Timeout: 900 * time.Millisecond}
+	client := &http.Client{Timeout: 900 * time.Millisecond, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	url := fmt.Sprintf("http://127.0.0.1:%d/healthz", sess.port)
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
@@ -2011,7 +2179,11 @@ func (m *LiveManager) pollHealth(ctx context.Context, sess *liveSession) {
 			return
 		case <-ticker.C:
 		}
-		resp, err := client.Get(url)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			m.healthFailed(sess)
 			continue
@@ -2040,6 +2212,7 @@ func (m *LiveManager) healthFailed(sess *liveSession) {
 	// a dead startup is handled by monitor().
 	if m.healthFails >= 3 && m.state == liveRunning {
 		m.state = liveReconnecting
+		m.clients, m.obsClients = 0, 0
 		m.message = "暂无响应，正在重连"
 		changed = true
 	}
@@ -2050,6 +2223,10 @@ func (m *LiveManager) healthFailed(sess *liveSession) {
 }
 
 func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
+	if wire.Mode != "" && sess.sourceKind != "" && wire.Mode != sess.sourceKind {
+		m.healthFailed(sess)
+		return
+	}
 	h := &LiveHealth{
 		QueueDepth: wire.QueueDepth,
 		QueueMs:    wire.QueueMs,
@@ -2057,9 +2234,13 @@ func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
 	if wire.State != nil {
 		s := wire.State
 		h.Active = s.Active
+		h.EntryState = s.EntryState
+		h.TimerValid = s.TimerValid
+		h.TimerSource = s.TimerSource
 		h.Error = s.Error
 		h.BattleID = s.BattleID
 		h.Kills = s.Kills
+		h.Translation = translationCode(s.Translation)
 		h.Deaths = s.Deaths
 		h.Assists = s.Assists
 		h.AliveSelf = s.AliveSelf
@@ -2116,10 +2297,19 @@ func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
 		return
 	}
 	prev := m.health
-	started := prev != nil && !prev.Active && h.Active
-	ended := prev != nil && prev.Active && !h.Active
+	// After a reconnect, two consecutive polls may belong to different
+	// battles even though both report active. Finish the old one before
+	// trackMatchLocked replaces its counts and start time.
+	changedBattle := prev != nil && prev.Active && h.Active && prev.BattleID != 0 && h.BattleID != 0 && prev.BattleID != h.BattleID
+	started := prev != nil && !prev.Active && h.Active || changedBattle
+	ended := prev != nil && prev.Active && !h.Active || changedBattle
 	m.health = h
 	m.clients = wire.Clients
+	m.obsClients = wire.OBSClients
+	replay := sess.sourceKind == "file" || wire.Mode == "file"
+	if replay {
+		m.obsClients = 0
+	}
 	m.mode = wire.Mode
 	m.healthFails = 0
 	m.progress = nil
@@ -2127,14 +2317,16 @@ func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
 		m.state = liveRunning
 		m.message = ""
 	}
-	if h.Active {
-		m.trackMatchLocked(h, started)
-	}
+	// Replaying a past battle has no relationship to wall-clock SplatNet
+	// exports or live telemetry. Keep the player's stats in this session.
 	var finished *RecentMatch
-	if ended {
+	if !replay && ended {
 		// Use the last active snapshot: the payload that turned Active off is
 		// usually the idle reset (all counters zero).
 		finished = m.finishMatchLocked(*prev)
+	}
+	if !replay && h.Active {
+		m.trackMatchLocked(h, started)
 	}
 	m.mu.Unlock()
 	if finished != nil {
@@ -2153,8 +2345,23 @@ func (m *LiveManager) scanPipeWithHook(r interface{ Read([]byte) (int, error) },
 	defer wg.Done()
 	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	// Some DirectShow builds flood stderr with the same message, evicting
+	// session starts and the only copy of the original error within seconds.
+	repeated := 0
+	flush := func() {
+		if repeated > 0 {
+			m.appendLog(stream, fmt.Sprintf("[ffmpeg] suppressed %d repeat notices", repeated))
+			repeated = 0
+		}
+	}
+	defer flush()
 	for sc.Scan() {
 		text := sc.Text()
+		if strings.HasPrefix(strings.TrimSpace(text), "Last message repeated ") {
+			repeated++
+			continue
+		}
+		flush()
 		if onLine != nil {
 			onLine(text)
 		}
@@ -2174,7 +2381,10 @@ func (m *LiveManager) appendLog(stream, text string) {
 		Text:      text,
 	}
 	m.logMu.Lock()
-	m.logs = append(m.logs, entry)
+	// Byte-level ticks already update LiveProgress. They need no history.
+	if !strings.HasPrefix(text, "[models] progress ") {
+		m.logs = append(m.logs, entry)
+	}
 	if len(m.logs) > liveLogLimit {
 		m.logs = m.logs[len(m.logs)-liveLogLimit:]
 	}
@@ -2192,6 +2402,10 @@ func (m *LiveManager) appendLog(stream, text string) {
 		}
 	}
 	m.handleProgress(text)
+	if m.preferences != nil {
+		m.core.emit("replayLog", entry)
+		return
+	}
 	m.core.emit("liveLog", entry)
 }
 
@@ -2251,7 +2465,7 @@ func (m *LiveManager) handleProgress(line string) {
 
 func (m *LiveManager) Logs(limit int) []LogEntry {
 	m.logMu.Lock()
-	b := m.logs
+	b := append([]LogEntry(nil), m.logs...)
 	m.logMu.Unlock()
 	if len(b) == 0 {
 		b = readLogFile("live", m.logPath, limit)
@@ -2259,9 +2473,7 @@ func (m *LiveManager) Logs(limit int) []LogEntry {
 	if limit > 0 && len(b) > limit {
 		b = b[len(b)-limit:]
 	}
-	out := make([]LogEntry, len(b))
-	copy(out, b)
-	return out
+	return b
 }
 
 func (m *LiveManager) ClearLogs() error {
@@ -2300,7 +2512,7 @@ func livePreviewURL(raw string) string {
 
 func (m *LiveManager) OpenURL() error {
 	st := m.Status()
-	if !st.Running || st.URL == "" {
+	if !st.Running || st.SourceKind == "file" || st.URL == "" {
 		return errors.New("实时识别地址不可用")
 	}
 	return mygo.Shell.OpenExternal(livePreviewURL(st.URL))

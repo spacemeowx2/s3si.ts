@@ -1,5 +1,53 @@
 import { basename, join } from "node:path";
-import type { AcceptanceReport, Finding } from "./types.ts";
+import type { AcceptanceReport, CommandCheckResult, Finding } from "./types.ts";
+
+// Preserve only anonymous case IDs and states from the successful gate.
+// Do not copy owner names, review times, paths or diagnostic output into reports.
+export function summarizeSupportCases(stdout: string): string {
+  const cases: string[] = [];
+  for (const line of stdout.trim().split(/\r?\n/)) {
+    const match = line.match(
+      /^- ([a-z][a-z0-9-]{1,63}) \[[a-z][a-z0-9-]{1,63}\] (open|changed|verified|recovered) (?:\(|— )/,
+    );
+    if (!match) return "";
+    cases.push(`${match[1]} ${match[2]}`);
+  }
+  return cases.join("\n");
+}
+
+const caseMeaning = {
+  open: "fix unverified, player recovery unconfirmed",
+  changed: "installer verification incomplete, player recovery unconfirmed",
+  verified: "installer verified, awaiting player confirmation",
+  recovered: "player confirmed recovery on the verified version",
+};
+
+export function supportNotice(commands: CommandCheckResult[]): string {
+  const check = commands.find((c) => c.id === "support-cases");
+  if (!check || check.status === "skip") {
+    return "Support register was not checked. Player recovery is unknown.";
+  }
+  if (check.status !== "pass") {
+    return "Support register check failed. Review the case evidence with deno task verify:support.";
+  }
+  const cases = check.outputTail?.split("\n") ?? [];
+  const details: string[] = [];
+  let unresolved = 0;
+  for (const line of cases) {
+    const row = /^([a-z][a-z0-9-]{1,63}) (open|changed|verified|recovered)$/
+      .exec(line);
+    if (!row) break;
+    const state = row[2] as keyof typeof caseMeaning;
+    if (state !== "recovered") unresolved++;
+    details.push(`${row[1]} (${state}) — ${caseMeaning[state]}.`);
+  }
+  if (!details.length || details.length !== cases.length) {
+    return "Support register checked. Case status unavailable. Player recovery is unknown.";
+  }
+  return `Support check validates recorded claims only. ${unresolved} unresolved of ${cases.length}. ${
+    details.join(" ")
+  }`;
+}
 
 function escHtml(s: string): string {
   return s
@@ -63,6 +111,7 @@ export function renderMarkdownReport(report: AcceptanceReport): string {
   // Layer 1 & 2: Static & Toolchain Checks
   if (report.staticReport) {
     const sr = report.staticReport;
+    lines.push(`> **${supportNotice(sr.commands)}**`, "");
     lines.push(
       `## 1. Deterministic Layer — Toolchains & Guardrails (${
         badge(sr.status)
@@ -83,7 +132,11 @@ export function renderMarkdownReport(report: AcceptanceReport): string {
       for (const c of sr.commands.filter((x) => x.status === "fail")) {
         lines.push(`### Failed Command: ${c.name}`);
         lines.push("```text");
-        lines.push(c.outputTail ?? c.summary);
+        lines.push(
+          c.id === "support-cases"
+            ? supportNotice([c])
+            : c.outputTail ?? c.summary,
+        );
         lines.push("```");
         lines.push("");
       }
@@ -361,6 +414,13 @@ export function renderHtmlViewer(report: AcceptanceReport): string {
   }</span>
     </div>
     <p>${escHtml(report.summary)}</p>
+    ${
+    report.staticReport
+      ? `<p><strong>${
+        escHtml(supportNotice(report.staticReport.commands))
+      }</strong></p>`
+      : ""
+  }
   </section>
 
   <section class="card">
