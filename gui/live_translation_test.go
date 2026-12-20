@@ -181,6 +181,39 @@ func TestNativeTranslationConsentAndFailure(t *testing.T) {
 	assertNoSignalWarnings(t, tt)
 }
 
+func TestNativeTranslationProviderGuide(t *testing.T) {
+	c := testCore(t)
+	settings := defaultLiveSettings()
+	c.ui.liveSettings.Set(&settings)
+	c.ui.liveStatus.Set(&LiveStatus{State: liveStopped})
+	c.ui.view.Set(viewLive)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 900)
+	if err := tt.Click("更多"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.ChooseMenuItem("日文 ID 中文翻译"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tt.Click(T(LanguageZhCN, "live.translation.guide", nil)); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		T(LanguageZhCN, "live.translation.guideTitle", nil),
+		T(LanguageZhCN, "live.translation.guideAuth", nil),
+		T(LanguageZhCN, "live.translation.guide.openai.title", nil),
+		T(LanguageZhCN, "live.translation.guide.openrouter.title", nil),
+		T(LanguageZhCN, "live.translation.guide.ollama.title", nil),
+		T(LanguageZhCN, "live.translation.guide.magpie.title", nil),
+		"http://127.0.0.1:11434/v1/chat/completions",
+		"http://127.0.0.1:3425/v1/chat/completions",
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("translation guide missing %q: %q", want, tt.Texts())
+		}
+	}
+	assertNoSignalWarnings(t, tt)
+}
+
 func TestLiveTranslationReplayIsolation(t *testing.T) {
 	c := testCore(t)
 	s := defaultLiveSettings()

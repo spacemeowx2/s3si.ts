@@ -75,6 +75,9 @@ func (a *AppUI) translationNotice() {
 			}).Style(s.FontSize(12.5), s.Grow(1), s.Basis(230), s.Wrap(true))
 			ui.Button(T(a.lang, "live.config.llm", nil)).Style(styleToolbarButton).
 				OnClick(func() { a.liveAdvOpen.Set(true) })
+			textButton(T(a.lang, "live.translation.guide", nil), func() {
+				a.translationGuideOpen.Set(true)
+			})
 		})
 	})
 }
@@ -141,6 +144,9 @@ func (a *AppUI) translationPanel(kind string) {
 		ui.Text(scope).Style(styleFieldLabel, s.Wrap(true))
 		ui.Switch(enabled, T(a.lang, "live.config.llm", nil)).Disabled(locked).OnChange(change)
 		ui.Text(T(a.lang, "live.config.llmHint", nil)).Style(styleSmallMuted, s.Wrap(true))
+		textButton(T(a.lang, "live.translation.guide", nil), func() {
+			a.translationGuideOpen.Set(true)
+		})
 		ui.Show(running, func() {
 			ui.Text(stop).Style(styleTiny, s.Wrap(true))
 		})

@@ -84,34 +84,35 @@ type AppUI struct {
 	nav            uiState
 
 	// live state shared by the Live page and the sidebar entry
-	liveStatus   *ui.Signal[*LiveStatus]
-	replayStatus *ui.Signal[*LiveStatus]
-	replayBusy   *ui.Signal[string]
-	replayLogs   *ui.Signal[[]LogEntry]
-	liveInfo     *ui.Signal[*LiveInfo]
-	liveSettings *ui.Signal[*LiveSettings]
-	liveSources  *ui.Signal[[]LiveSource]
-	liveLogs     *ui.Signal[[]LogEntry]
-	liveBusy     *ui.Signal[string]
-	sourcesBusy  *ui.Signal[bool]
-	layout       *ui.Signal[OverlayLayout]
-	overlayHTML  string
-	layoutEdit   *ui.Signal[bool]
-	liveTab      *ui.Signal[string]
-	editLiveConf *ui.Signal[bool]
-	liveAdvOpen  *ui.Signal[bool]
-	liveLogsOpen *ui.Signal[bool]
-	updateReady  *ui.Signal[bool]
-	layoutGen    *ui.Signal[int]
-	layoutTries  int
-	layoutWeb    *mygo.WebView
-	replayWeb    *mygo.WebView
-	replayURL    string
-	portDraft    *ui.Signal[string]
-	offsetXDraft *ui.Signal[string]
-	offsetYDraft *ui.Signal[string]
-	saveGen      int
-	sourcesGen   int
+	liveStatus           *ui.Signal[*LiveStatus]
+	replayStatus         *ui.Signal[*LiveStatus]
+	replayBusy           *ui.Signal[string]
+	replayLogs           *ui.Signal[[]LogEntry]
+	liveInfo             *ui.Signal[*LiveInfo]
+	liveSettings         *ui.Signal[*LiveSettings]
+	liveSources          *ui.Signal[[]LiveSource]
+	liveLogs             *ui.Signal[[]LogEntry]
+	liveBusy             *ui.Signal[string]
+	sourcesBusy          *ui.Signal[bool]
+	layout               *ui.Signal[OverlayLayout]
+	overlayHTML          string
+	layoutEdit           *ui.Signal[bool]
+	liveTab              *ui.Signal[string]
+	editLiveConf         *ui.Signal[bool]
+	liveAdvOpen          *ui.Signal[bool]
+	translationGuideOpen *ui.Signal[bool]
+	liveLogsOpen         *ui.Signal[bool]
+	updateReady          *ui.Signal[bool]
+	layoutGen            *ui.Signal[int]
+	layoutTries          int
+	layoutWeb            *mygo.WebView
+	replayWeb            *mygo.WebView
+	replayURL            string
+	portDraft            *ui.Signal[string]
+	offsetXDraft         *ui.Signal[string]
+	offsetYDraft         *ui.Signal[string]
+	saveGen              int
+	sourcesGen           int
 
 	// dialogs
 	createOpen  *ui.Signal[bool]
@@ -178,27 +179,28 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 		dismissed:      map[string]bool{},
 		dismissVersion: ui.NewSignal(0),
 
-		liveStatus:   ui.NewSignalFunc[*LiveStatus](nil, nil),
-		replayStatus: ui.NewSignalFunc[*LiveStatus](nil, nil),
-		replayLogs:   ui.NewSignalFunc[[]LogEntry](nil, nil),
-		replayBusy:   ui.NewSignal(""),
-		liveInfo:     ui.NewSignalFunc[*LiveInfo](nil, nil),
-		liveSettings: ui.NewSignalFunc[*LiveSettings](nil, nil),
-		liveSources:  ui.NewSignalFunc[[]LiveSource](nil, nil),
-		liveLogs:     ui.NewSignalFunc[[]LogEntry](nil, nil),
-		liveBusy:     ui.NewSignal(""),
-		sourcesBusy:  ui.NewSignal(false),
-		layout:       ui.NewSignal(OverlayLayout{Version: 1}),
-		layoutEdit:   ui.NewSignal(false),
-		layoutGen:    ui.NewSignal(0),
-		liveTab:      ui.NewSignal(liveTabDashboard),
-		editLiveConf: ui.NewSignal(false),
-		liveAdvOpen:  ui.NewSignal(false),
-		liveLogsOpen: ui.NewSignal(false),
-		updateReady:  ui.NewSignal(false),
-		portDraft:    ui.NewSignal("8765"),
-		offsetXDraft: ui.NewSignal("0"),
-		offsetYDraft: ui.NewSignal("0"),
+		liveStatus:           ui.NewSignalFunc[*LiveStatus](nil, nil),
+		replayStatus:         ui.NewSignalFunc[*LiveStatus](nil, nil),
+		replayLogs:           ui.NewSignalFunc[[]LogEntry](nil, nil),
+		replayBusy:           ui.NewSignal(""),
+		liveInfo:             ui.NewSignalFunc[*LiveInfo](nil, nil),
+		liveSettings:         ui.NewSignalFunc[*LiveSettings](nil, nil),
+		liveSources:          ui.NewSignalFunc[[]LiveSource](nil, nil),
+		liveLogs:             ui.NewSignalFunc[[]LogEntry](nil, nil),
+		liveBusy:             ui.NewSignal(""),
+		sourcesBusy:          ui.NewSignal(false),
+		layout:               ui.NewSignal(OverlayLayout{Version: 1}),
+		layoutEdit:           ui.NewSignal(false),
+		layoutGen:            ui.NewSignal(0),
+		liveTab:              ui.NewSignal(liveTabDashboard),
+		editLiveConf:         ui.NewSignal(false),
+		liveAdvOpen:          ui.NewSignal(false),
+		translationGuideOpen: ui.NewSignal(false),
+		liveLogsOpen:         ui.NewSignal(false),
+		updateReady:          ui.NewSignal(false),
+		portDraft:            ui.NewSignal("8765"),
+		offsetXDraft:         ui.NewSignal("0"),
+		offsetYDraft:         ui.NewSignal("0"),
 
 		createOpen:  ui.NewSignal(false),
 		newName:     ui.NewSignal(""),
