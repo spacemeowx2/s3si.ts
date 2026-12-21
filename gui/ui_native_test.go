@@ -77,6 +77,20 @@ func TestNativeProfilesViewRenders(t *testing.T) {
 	}
 }
 
+func TestNativeEmptyStateCentersAgainstWindow(t *testing.T) {
+	c := testCore(t)
+	tt := ui.NewTester(c.ui.viewRoot, 1120, 760)
+	heading, ok := tt.AccessNamed("开始自动上传战绩")
+	if !ok {
+		t.Fatal("empty-state heading is missing")
+	}
+	center := heading.Bounds.Center().X
+	want := float32(1120) / 2
+	if delta := center - want; delta < -2 || delta > 2 {
+		t.Fatalf("empty-state center = %.1f, want %.1f", center, want)
+	}
+}
+
 func TestNativeLiveViewRenders(t *testing.T) {
 	c := testCore(t)
 	c.ui.view.Set(viewLive)

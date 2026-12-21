@@ -124,6 +124,8 @@ var primaryShadow = s.Shadow(
 
 // ---------------------------------------------------------------- styles
 
+const sidebarWidth = 272
+
 var (
 	stylePage = s.Of(
 		s.Width(s.Fill), s.Height(s.Fill),
@@ -131,7 +133,7 @@ var (
 		s.Background(s.Palette.Background),
 	)
 	styleSidebar = s.Of(
-		s.Width(272), s.Height(s.Fill), s.Padding(18, 14, 12, 14), s.Gap(10),
+		s.Width(sidebarWidth), s.Height(s.Fill), s.Padding(18, 14, 12, 14), s.Gap(10),
 		s.Background(s.LightDark(s.RGBA(255, 255, 255, 0.72), s.RGBA(17, 21, 29, 0.74))),
 		s.BorderWidth(0, 1, 0, 0), s.BorderColor(s.Palette.Border),
 	)

@@ -9,6 +9,9 @@ quick setup and per-profile settings.
   overlay entry and live status subtitle; **Accounts** list with per-profile
   status subtitles, import-config button, **New Profile**; footer with **Send
   logs** and app version.
+- empty-state: on a fresh launch with no profiles, the illustration, heading,
+  hint and actions stay centered against the full window after compensating for
+  the sidebar width.
 - profile-header: avatar, name, summary (`every N minutes · exporters`), **Sign
   in to Nintendo / Sign in again**, **Upload now / Cancel upload**, overflow
   menu (**Diagnostics & logs**, **SplatNet 3**, **Open profile folder**,

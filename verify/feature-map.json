@@ -154,6 +154,7 @@
       "invariants": [
         "The main window is native Go UI: no React, JSX, Vite, mygo-runtime or S3SI TypeScript client remains under gui/",
         "The profile home leads with a status console and one primary upload action; raw logs live in the diagnostics dialog",
+        "The fresh empty-state landing page is visually centered against the full window, with the sidebar offset compensated consistently",
         "The profile header exposes SplatNet, folder, diagnostics and delete from one overflow menu",
         "ui.Tester renders profiles, battles and live, switches tabs, opens every dialog, follows a status update and fuzzes the views without a window",
         "Upload actions share credential and exporter checks across the header, quick setup, shortcuts and scheduler. External token files skip browser login and local export needs no stat.ink key.",

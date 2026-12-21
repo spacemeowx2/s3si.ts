@@ -1233,7 +1233,10 @@ func (a *AppUI) selectLive() {
 func (a *AppUI) emptyState() {
 	ui.Column().Style(
 		styleScroll, s.Align(s.Center), s.Justify(s.Center), s.Gap(2),
-		s.Padding(32), s.MaxWidth(480),
+		s.Padding(32), s.MaxWidth(480), s.AlignSelf(s.Center),
+		// The landing page is centered against the full window. The main pane
+		// starts after the sidebar, so shift its painted center back by half that width.
+		s.Translate(-sidebarWidth/2, 0),
 	).Children(func() {
 		emptyIllustration()
 		ui.Text(T(a.lang, "nav.emptyTitle", nil)).Style(styleH1, s.MarginTop(22))
