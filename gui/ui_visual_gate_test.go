@@ -137,6 +137,14 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 	t.Helper()
 	c.ui.appInfo.Version = "0.11.2"
 	c.ui.runtime.Set(gateRuntimeView())
+	if scenario.State == "profile:empty" {
+		// Render the initial view before seeding any profile or history.
+		tt := ui.NewTester(c.ui.viewRoot, float32(scenario.Width), float32(scenario.Height))
+		if !tt.HasText(T(c.ui.lang, "nav.emptyTitle", nil)) {
+			t.Fatal("first launch did not show the empty profiles pane")
+		}
+		return tt
+	}
 	settings := defaultLiveSettings()
 	c.ui.liveSettings.Set(&settings)
 	profile := gateProfile()
@@ -410,6 +418,7 @@ func TestVisualGateIsolationIgnoresWorkspaceResources(t *testing.T) {
 	}
 
 	scenarios := []nativeVisualScenario{
+		{ID: "gui.first-launch", State: "profile:empty", Width: 1120, Height: 760, Feature: "gui.profiles"},
 		{ID: "gui.live-layout-chart", State: "live:layout", Width: 1280, Height: 860, Feature: "gui.live-layout"},
 		{ID: "gui.live-recent", State: "live:recent", Width: 1280, Height: 860, Feature: "gui.live-workspace"},
 		{ID: "gui.live-capture-drops", State: "live:capture", Width: 1280, Height: 860, Feature: "gui.live-workspace"},

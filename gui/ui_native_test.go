@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/png"
 	"math/rand"
@@ -77,17 +78,47 @@ func TestNativeProfilesViewRenders(t *testing.T) {
 	}
 }
 
-func TestNativeEmptyStateCentersAgainstWindow(t *testing.T) {
-	c := testCore(t)
-	tt := ui.NewTester(c.ui.viewRoot, 1120, 760)
-	heading, ok := tt.AccessNamed("开始自动上传战绩")
-	if !ok {
-		t.Fatal("empty-state heading is missing")
-	}
-	center := heading.Bounds.Center().X
-	want := float32(1120) / 2
-	if delta := center - want; delta < -2 || delta > 2 {
-		t.Fatalf("empty-state center = %.1f, want %.1f", center, want)
+func TestNativeEmptyStateCentersInMainPane(t *testing.T) {
+	for _, size := range []struct{ width, height float32 }{{880, 600}, {1120, 760}, {1440, 900}} {
+		t.Run(fmt.Sprintf("%.0fx%.0f", size.width, size.height), func(t *testing.T) {
+			c := testCore(t)
+			tt := ui.NewTester(c.ui.viewRoot, size.width, size.height)
+			nodes := tt.AccessAll()
+			bounds := func(role ui.AccessRole, key string) ui.Rect {
+				t.Helper()
+				name := T(c.ui.lang, key, nil)
+				for _, n := range nodes {
+					r := n.Bounds
+					// The sidebar also has a New Profile button.
+					if n.Role != role || n.Name != name || r.Center().X < sidebarWidth {
+						continue
+					}
+					if n.Offscreen || r.Empty() || r.X < sidebarWidth || r.X+r.W > size.width ||
+						r.Y < 0 || r.Y+r.H > size.height {
+						t.Errorf("%s outside main pane: %+v", key, r)
+					}
+					return r
+				}
+				t.Fatalf("missing %s in main pane", key)
+				return ui.Rect{}
+			}
+			checkCenter := func(label string, x float32) {
+				t.Helper()
+				want := (sidebarWidth + size.width) / 2
+				if delta := x - want; delta < -2 || delta > 2 {
+					t.Errorf("%s center = %.1f, want %.1f", label, x, want)
+				}
+			}
+			checkCenter("title", bounds(ui.RoleText, "nav.emptyTitle").Center().X)
+			checkCenter("hint", bounds(ui.RoleText, "nav.emptyHint").Center().X)
+			create := bounds(ui.RoleButton, "nav.newProfile")
+			load := bounds(ui.RoleButton, "nav.importConfig")
+			checkCenter("actions", (create.X+load.X+load.W)/2)
+			tt.ClickAt(create.Center())
+			if !tt.HasText(T(c.ui.lang, "modal.createHint", nil)) {
+				t.Fatal("main pane New Profile button did not open the dialog")
+			}
+		})
 	}
 }
 

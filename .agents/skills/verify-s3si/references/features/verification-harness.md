@@ -135,3 +135,6 @@ deno task accept cleanup --pr <N>
 - Screenshot capture freezes clocks/timers/canvas text to avoid false diffs;
   don't add nondeterministic animations/text to visual scenarios without
   handling that harness.
+- Capture `profile:empty` before adding any fixture accounts. Compare both
+  revisions at 880 × 600, 1120 × 760 and 1440 × 900 so the first-launch layout
+  stays visible in the PR review.
