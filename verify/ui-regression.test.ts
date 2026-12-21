@@ -12,6 +12,7 @@
  */
 import { assert, assertEquals } from "../dev_deps.ts";
 import { join } from "node:path";
+import { loadFeatureMap } from "./worktree.ts";
 import {
   baselineMode,
   copyVerifySupport,
@@ -88,8 +89,42 @@ Deno.test("stable main scenarios are not marked optional", async () => {
   );
 });
 
+Deno.test("first launch compares the empty profiles pane at three window sizes", async () => {
+  const { visualGate } = await loadFeatureMap();
+  assert(visualGate);
+  for (
+    const [id, width, height] of [
+      ["gui.first-launch", 1120, 760],
+      ["gui.first-launch-min", 880, 600],
+      ["gui.first-launch-wide", 1440, 900],
+    ] as const
+  ) {
+    const scenario = visualGate.scenarios.find((s) => s.id === id);
+    assert(scenario, `missing scenario ${id}`);
+    assertEquals(scenario.kind, "native");
+    assertEquals(scenario.featureId, "gui.profiles");
+    assertEquals(scenario.state, "profile:empty");
+    assertEquals(scenario.viewport, { width, height });
+    assert(scenario.baseline !== "optional", `${id} needs a baseline`);
+  }
+});
+
 Deno.test("a new native scenario is optional, a failed base capture is not", () => {
   const nativeBase = { captureOnly: false, baseNativeUI: true };
+  // A fresh install can be rendered even before the base map names it.
+  const firstLaunch = {
+    ...nativeBase,
+    state: "profile:empty",
+    baseListsScenario: false,
+  };
+  assertEquals(
+    nativeBaselinePlan({ ...firstLaunch, hasBefore: false }),
+    "missing",
+  );
+  assertEquals(
+    nativeBaselinePlan({ ...firstLaunch, hasBefore: true }),
+    "compare",
+  );
   // The PR adds a state origin/main has never rendered: capture it, do not
   // fail the gate on the missing baseline.
   assertEquals(

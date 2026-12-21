@@ -9,6 +9,9 @@ quick setup and per-profile settings.
   overlay entry and live status subtitle; **Accounts** list with per-profile
   status subtitles, import-config button, **New Profile**; footer with **Send
   logs** and app version.
+- empty-state: on a fresh launch with no profiles, the illustration, heading,
+  hint and action group stay centered in the main pane to the right of the
+  sidebar, even at the minimum window size.
 - profile-header: avatar, name, summary (`every N minutes · exporters`), **Sign
   in to Nintendo / Sign in again**, **Upload now / Cancel upload**, overflow
   menu (**Diagnostics & logs**, **SplatNet 3**, **Open profile folder**,
@@ -53,6 +56,9 @@ cd gui && npm ci && npm run bundle:s3si && npm run bundle:live
 # headless native view + behaviour tests (ui.Tester, fuzz, dialogs)
 cd gui && go test ./...
 
+# first launch at minimum, default and wide sizes, including New Profile
+cd gui && go test -run '^TestNativeEmptyStateCentersInMainPane$' ./...
+
 # targeted view / upload progress / quick setup tests
 cd gui && go test -run 'TestNativeProfilesViewRenders|TestNativeTabsAndDialogs|TestNativeQuickSetupDismissPersists|TestNativeUploadProgressShowsPhaseAndCount|TestNativeViewFuzz|TestNativeShortcutsWithoutPalette|TestNativeSettingsRowsStackAtStandardWindowSizes' ./...
 
@@ -79,6 +85,9 @@ deno task verify:runtime --out artifacts/e2e-runtime
 
 - The main window has no DOM/CDP: do not automate it with Chromium/WebView
   tools. Only the layout preview and replay player embed a `ui.WebView`.
+- Both the sidebar and the empty main pane contain **New Profile**. Check the
+  button inside the main pane and measure it together with **Import
+  configuration**. The three `gui.first-launch` screenshots use no profiles.
 - Tests isolate `resourcesDir`; local `gui/resources/bundle` or `live` build
   outputs must not change test results.
 - New profiles default to `stat.ink` + `file`; older profiles with empty

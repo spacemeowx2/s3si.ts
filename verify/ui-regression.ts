@@ -866,18 +866,22 @@ export type NativeBaselinePlan =
  * knows.  The base checkout keeps its own FeatureMap for exactly that reason:
  * a scenario this branch adds is a new optional capture, while a scenario the
  * base map *does* list but did not render means the baseline pass itself
- * failed and must stay red instead of silently passing.
+ * failed and must stay red instead of silently passing. First launch is
+ * renderable without any profile fixture, even on older native checkouts.
  */
 export function nativeBaselinePlan(opts: {
   hasBefore: boolean;
   captureOnly: boolean;
   baseNativeUI: boolean;
   baseListsScenario: boolean;
+  state?: string;
 }): NativeBaselinePlan {
   if (opts.captureOnly) return "captured";
   if (opts.hasBefore) return "compare";
   if (!opts.baseNativeUI) return "no-native-ui";
-  if (opts.baseListsScenario) return "missing";
+  if (opts.baseListsScenario || opts.state === "profile:empty") {
+    return "missing";
+  }
   return "new-scenario";
 }
 
@@ -1264,6 +1268,7 @@ async function captureBaseRef(
   targetDir: string,
   outDir: string,
   baseRef: string,
+  scenarios: VisualScenario[],
 ): Promise<BaseCapture> {
   const unchanged: BaseCapture = {
     screenshots: null,
@@ -1316,6 +1321,22 @@ async function captureBaseRef(
         }`,
       );
     }
+    // Older native checkouts have the empty view but their test driver always
+    // seeds a profile. Capture just these missing sizes with the new test file.
+    // The base product, FeatureMap and existing captures stay untouched.
+    const firstLaunch = scenarios.filter((s) =>
+      s.kind === "native" && s.state === "profile:empty" &&
+      !base.scenarioIds.has(s.id)
+    );
+    if (base.nativeUI && firstLaunch.length) {
+      const result = await captureNativeScenarios(
+        workDir,
+        baseOut,
+        firstLaunch,
+        targetDir,
+      );
+      if (!result.ok) console.error(result.error);
+    }
     for await (const entry of Deno.readDir(screenshotsDir)) {
       if (entry.isFile && entry.name.endsWith(".after.png")) {
         await Deno.copyFile(
@@ -1350,10 +1371,26 @@ async function captureNativeScenarios(
   targetDir: string,
   outDir: string,
   scenarios: VisualScenario[],
+  driverDir?: string,
 ): Promise<{ ok: boolean; error?: string }> {
   const screenshots = join(outDir, "screenshots");
   await Deno.mkdir(screenshots, { recursive: true });
-  const manifest = join(outDir, "native-visual-scenarios.json");
+  const manifest = join(
+    outDir,
+    driverDir ? "first-launch-scenarios.json" : "native-visual-scenarios.json",
+  );
+  const flags: string[] = [];
+  if (driverDir) {
+    const overlay = join(outDir, "first-launch-overlay.json");
+    const driver = "gui/ui_visual_gate_test.go";
+    await Deno.writeTextFile(
+      overlay,
+      JSON.stringify({
+        Replace: { [join(targetDir, driver)]: join(driverDir, driver) },
+      }),
+    );
+    flags.push(`-overlay=${overlay}`);
+  }
   await Deno.writeTextFile(
     manifest,
     JSON.stringify(
@@ -1372,7 +1409,7 @@ async function captureNativeScenarios(
   );
   const res = await runCmd(
     "go",
-    ["test", "-count=1", "-run", "^TestNativeVisualGate$", "./..."],
+    ["test", ...flags, "-count=1", "-run", "^TestNativeVisualGate$", "./..."],
     join(targetDir, "gui"),
     {
       S3SI_NATIVE_SHOT: screenshots,
@@ -1445,7 +1482,8 @@ export async function runUiRegression(
       const base = await captureBaseRef(
         targetDir,
         outDir,
-        options.baseRef ?? "origin/main",
+        baseRef,
+        gate.scenarios,
       );
       beforeSourceDir = base.screenshots ?? undefined;
       baseNativeUI = base.nativeUI;
@@ -1543,6 +1581,7 @@ export async function runUiRegression(
           captureOnly,
           baseNativeUI,
           baseListsScenario: baseScenarioIds.has(scenario.id),
+          state: scenario.state,
         });
         if (plan === "captured") {
           scenarios.push({
@@ -1596,7 +1635,7 @@ export async function runUiRegression(
             status: "fail",
             durationMs: 0,
             details:
-              `${baseRef} lists ${scenario.id} but the baseline capture produced no screenshot for it.`,
+              `The ${baseRef} baseline capture produced no screenshot for ${scenario.id}.`,
             afterPath,
             threshold: gate.threshold,
             caption: scenario.caption,

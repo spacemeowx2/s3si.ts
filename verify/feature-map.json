@@ -154,6 +154,7 @@
       "invariants": [
         "The main window is native Go UI: no React, JSX, Vite, mygo-runtime or S3SI TypeScript client remains under gui/",
         "The profile home leads with a status console and one primary upload action; raw logs live in the diagnostics dialog",
+        "On first launch with no profiles, the heading, hint and action group stay centered in the main pane to the right of the sidebar at minimum, default and wide window sizes",
         "The profile header exposes SplatNet, folder, diagnostics and delete from one overflow menu",
         "ui.Tester renders profiles, battles and live, switches tabs, opens every dialog, follows a status update and fuzzes the views without a window",
         "Upload actions share credential and exporter checks across the header, quick setup, shortcuts and scheduler. External token files skip browser login and local export needs no stat.ink key.",
@@ -461,6 +462,42 @@
     "threshold": 0.0015,
     "channelTolerance": 12,
     "scenarios": [
+      {
+        "id": "gui.first-launch",
+        "title": "首次启动 · 默认窗口 1120 × 760",
+        "featureId": "gui.profiles",
+        "kind": "native",
+        "viewport": {
+          "width": 1120,
+          "height": 760
+        },
+        "state": "profile:empty",
+        "caption": "尚未添加账号时，标题、说明和两个操作按钮在侧栏右侧的内容区居中。"
+      },
+      {
+        "id": "gui.first-launch-min",
+        "title": "首次启动 · 最小窗口 880 × 600",
+        "featureId": "gui.profiles",
+        "kind": "native",
+        "viewport": {
+          "width": 880,
+          "height": 600
+        },
+        "state": "profile:empty",
+        "caption": "窗口缩至最小时，说明文字和按钮仍完整显示在内容区内。"
+      },
+      {
+        "id": "gui.first-launch-wide",
+        "title": "首次启动 · 宽屏窗口 1440 × 900",
+        "featureId": "gui.profiles",
+        "kind": "native",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "state": "profile:empty",
+        "caption": "窗口加宽后，新建和导入按钮随标题一起保持在内容区中央。"
+      },
       {
         "id": "gui.upload.auth",
         "title": "Upload · Nintendo auth",
