@@ -13,7 +13,13 @@ import (
 
 func TestNativeReplayTimelineControls(t *testing.T) {
 	for _, lang := range []string{LanguageZhCN, LanguageJa, LanguageEn} {
-		for _, size := range []ui.Size{{Width: 880, Height: 600}, {Width: 1120, Height: 760}, {Width: 1440, Height: 900}} {
+		for _, size := range []ui.Size{
+			{Width: 880, Height: 600},
+			{Width: 959, Height: 600}, {Width: 960, Height: 600},
+			{Width: 1049, Height: 600}, {Width: 1050, Height: 600},
+			{Width: 1119, Height: 600}, {Width: 1120, Height: 600},
+			{Width: 1120, Height: 760}, {Width: 1440, Height: 900},
+		} {
 			t.Run(fmt.Sprintf("%s-%.0fx%.0f", lang, size.Width, size.Height), func(t *testing.T) {
 				c := testCore(t)
 				c.settings.Language = lang

@@ -470,7 +470,8 @@ func (a *AppUI) liveHead() {
 	ui.Row().Style(
 		s.Width(s.Fill), s.Padding(22, 28, 14, 28),
 		s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(18),
-		s.Justify(s.SpaceBetween), s.Wrap(true),
+		s.Justify(s.SpaceBetween),
+		s.Dynamic(func() s.Attr { return s.Wrap(a.liveTab.Get() != liveTabReplay) }),
 	).Children(func() {
 		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(14),
 			s.Dynamic(func() s.Attr {
@@ -501,7 +502,12 @@ func (a *AppUI) liveHead() {
 						return T(a.lang, "live.tabs.replay", nil)
 					}
 					return T(a.lang, "live.navTitle", nil)
-				}).Style(styleH2)
+				}).Style(styleH2, s.Dynamic(func() s.Attr {
+					if a.liveTab.Get() == liveTabReplay {
+						return s.Of(s.NoWrap(true), s.Ellipsis("…"))
+					}
+					return s.Of()
+				}))
 				ui.Text(func() string { return a.liveHeadSubtitle() }).Style(
 					s.FontSize(12.5), s.TextColor(s.Palette.TextMuted),
 					s.Dynamic(func() s.Attr {
@@ -521,13 +527,22 @@ func (a *AppUI) liveHead() {
 						a.liveStopButton("live.setup.cancel")
 					} else if a.replayRunning() {
 						ui.Show(func() bool { return replayPlayerReady(a.replayStatus.Get()) }, func() {
-							ui.Button(T(a.lang, "live.replay.change", nil)).Style(styleToolbarButton).
-								Disabled(func() bool { return a.replayBusy.Get() != "" }).
-								OnClick(func() { a.pickReplayFile(true) })
+							// Reserve one line for the heading even with wider system
+							// fonts. A second line pushes the timeline below a 600px window.
+							size := ui.Current().Size()
+							change := func() { a.pickReplayFile(true) }
+							fileLabel := T(a.lang, "live.replay.change", nil)
+							busy := func() bool { return a.replayBusy.Get() != "" }
+							ui.DynamicOn(func() bool { return size.Get().Width < 960 }, func(compact bool) {
+								if compact {
+									iconButton(fileLabel, iconFolder, change).Disabled(busy)
+									return
+								}
+								ui.Button(fileLabel).Style(styleToolbarButton).Disabled(busy).OnClick(change)
+							})
 							open := func() { a.runProfileAction(func() error { return a.svc.OpenReplayURL() }, "") }
 							label := T(a.lang, "live.replay.openInBrowser", nil)
-							size := ui.Current().Size()
-							ui.DynamicOn(func() bool { return size.Get().Width < 1050 }, func(compact bool) {
+							ui.DynamicOn(func() bool { return size.Get().Width < 1120 }, func(compact bool) {
 								if compact {
 									iconButton(label, iconExternal, open)
 									return
@@ -1830,7 +1845,14 @@ func (a *AppUI) liveURL() string {
 
 func (a *AppUI) liveReplayTab() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-		ui.Column().Style(s.Padding(20, 28, 32, 28), s.Gap(16)).Children(func() {
+		ui.Column().Style(s.Gap(16), s.Dynamic(func() s.Attr {
+			if replayPlayerReady(a.replayStatus.Get()) {
+				// The header already pads the player. Leave space below the
+				// time labels even when the system font has tall line boxes.
+				return s.Padding(6, 28, 8, 28)
+			}
+			return s.Padding(20, 28, 32, 28)
+		})).Children(func() {
 			a.liveProgressCard()
 			a.liveReplayEnvNotice()
 			a.replayCard()
