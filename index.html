@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#faf9f5">
+  <title>s3si — 斯普拉遁 3 桌面战绩助手</title>
+  <meta name="description" content="用 s3si 自动同步斯普拉遁 3 战绩，在 OBS 和手机副屏查看实时战况，赛后回看本地录像。免费开源，支持 Windows、macOS 与 Linux。">
+  <meta property="og:title" content="s3si · 斯普拉遁 3 桌面战绩助手">
+  <meta property="og:description" content="自动同步战绩、实时识别对局、分析本地录像。">
+  <meta property="og:type" content="website">
+  <meta property="og:image" content="https://spacemeowx2.github.io/s3si.ts/assets/battles.webp">
+  <link rel="canonical" href="https://spacemeowx2.github.io/s3si.ts/">
+  <link rel="icon" href="assets/icon.webp">
+  <link rel="stylesheet" href="style.css">
+  <script defer src="app.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" class="symbols" aria-hidden="true">
+ <symbol id="git" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M12 .7a11.65 11.65 0 0 0-3.69 22.7c.58.11.8-.25.8-.56v-2.16c-3.26.7-3.94-1.38-3.94-1.38-.54-1.36-1.31-1.72-1.31-1.72-1.07-.73.08-.72.08-.72 1.18.08 1.8 1.21 1.8 1.21 1.04 1.79 2.73 1.28 3.4.99.1-.76.41-1.28.74-1.57-2.6-.29-5.34-1.3-5.34-5.8 0-1.28.46-2.33 1.21-3.15-.12-.3-.53-1.5.12-3.11 0 0 .99-.32 3.2 1.2a11 11 0 0 1 5.85 0c2.22-1.52 3.2-1.2 3.2-1.2.65 1.61.24 2.81.12 3.11.76.82 1.21 1.87 1.21 3.16 0 4.5-2.75 5.49-5.36 5.78.43.36.8 1.07.8 2.17v3.19c0 .31.22.68.81.56A11.65 11.65 0 0 0 12 .7Z"/></symbol>
+ <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+ <symbol id="out" viewBox="0 0 24 24"><path d="M6 18 18 6M6.8 6H18v11.2"/></symbol>
+ <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4"/></symbol>
+ <symbol id="expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+ <symbol id="spark" viewBox="0 0 24 32"><path fill="currentColor" stroke="none" d="M0 16Q11 14 12 0q1 14 12 16-11 2-12 16Q11 18 0 16"/></symbol>
+ <symbol id="close" viewBox="0 0 24 24"><path d="M5 5l14 14M5 19 19 5"/></symbol>
+</svg>
+<a class="skip" href="#main">跳到正文</a>
+<header class="wrap">
+ <nav aria-label="主导航">
+  <a class="brand" href="./" aria-label="s3si 首页">s3si</a>
+  <a class="nav-feature" href="#features">功能</a>
+  <a href="#download-app">下载</a>
+  <a class="guide" href="https://github.com/spacemeowx2/s3si.ts/blob/shell-v0.11.8/gui/README.md#how-it-works">使用文档 <svg><use href="#out"/></svg></a>
+  <a class="github" href="https://github.com/spacemeowx2/s3si.ts"><svg><use href="#git"/></svg> GitHub</a>
+ </nav>
+</header>
+<main id="main" class="wrap">
+ <div class="hero">
+  <div class="intro">
+   <img class="icon" src="assets/icon.webp" width="90" height="90" alt="">
+   <h1>s3si<svg aria-hidden="true" viewBox="0 0 46 46" class="splash"><path d="M5 33C6 16 10 1 19 4 29 8 17 22 5 33Z"/><path d="M13 37C24 25 39 19 41 26 43 34 28 37 13 37Z"/><circle cx="35" cy="11" r="4.5"/></svg></h1>
+   <p class="tagline">斯普拉遁 3 的桌面战绩助手</p>
+   <p class="summary">自动上传战绩，实时查看战况，<br>赛后回看你的对战录像。</p>
+   <div class="actions">
+    <a class="primary" href="#download-app"><svg><use href="#download"/></svg>下载 s3si <span>0.11.8</span></a>
+    <a class="release" href="https://github.com/spacemeowx2/s3si.ts/releases/tag/shell-v0.11.8">更新说明 <svg><use href="#out"/></svg></a>
+   </div>
+   <div class="platforms">Windows <i>·</i> macOS <i>·</i> Linux</div>
+  </div>
+  <section class="preview" aria-label="桌面界面预览">
+   <div class="glow"></div>
+   <a href="assets/battles.webp" class="screen" data-zoom aria-label="放大战绩记录截图">
+    <img id="screen" fetchpriority="high" src="assets/battles.webp" alt="桌面端战绩页，包含两个示例账号、最近胜率、K/D 和每场胜负" width="2240" height="1520">
+    <span class="expand"><svg><use href="#expand"/></svg></span>
+   </a>
+   <div class="tabs" role="group" aria-label="切换截图">
+    <button type="button" data-screen="battles" aria-pressed="true" data-alt="桌面端战绩页，包含两个示例账号、最近胜率、K/D 和每场胜负">战绩记录</button>
+    <button type="button" data-screen="upload" aria-pressed="false" data-alt="桌面端概览页，显示上传目标、进度与最近战绩">自动上传</button>
+    <button type="button" data-screen="live" aria-pressed="false" data-alt="实时识别面板，显示 OBS 连接状态和个人与队伍数据">实时识别</button>
+    <button type="button" data-screen="replay" aria-pressed="false" data-alt="录像回放入口，可选择本地文件、识别语言和是否循环">录像回放</button>
+   </div>
+  </section>
+ </div>
+ <section id="features" class="live">
+  <div class="halftone"></div>
+  <div class="live-intro">
+   <h2><svg class="star left"><use href="#spark"/></svg>对局中，战况一目了然<svg class="star right"><use href="#spark"/></svg></h2>
+   <p>接入采集卡或 OBS 虚拟摄像头，在本机识别击杀、助攻和阵亡。</p>
+  </div>
+  <div class="live-content">
+   <div class="live-copy">
+    <h3><svg viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M8 21h8m-4-4v4"/></svg>OBS 悬浮层</h3>
+    <p>把个人 K/D、击杀名单和局势曲线加到直播画面上。每块信息都能单独拖动、缩放或隐藏。</p>
+    <h3><svg viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18.5h2"/></svg>手机副屏</h3>
+    <p>手机连上同一 Wi-Fi，扫码就能看双方存活人数和局势变化。主屏留给比赛。</p>
+    <a href="assets/live.webp" data-zoom data-alt="桌面端实时识别控制面板">查看实时识别界面 <svg><use href="#arrow"/></svg></a>
+   </div>
+   <div class="devices">
+    <div class="widgets" aria-label="OBS 悬浮层示例">
+     <img src="assets/score.webp" alt="OBS 个人击杀、死亡和击杀名单示例" loading="lazy" width="1048" height="766">
+     <img src="assets/chart.webp" alt="OBS 队伍优势曲线" loading="lazy" width="1008" height="612">
+    </div>
+    <a class="phone" href="assets/companion.webp" data-zoom><img loading="lazy" src="assets/companion.webp" width="780" height="1688" alt="手机副屏中的实时优势曲线、个人数据和双方存活人数"></a>
+   </div>
+  </div>
+ </section>
+ <section class="feature sync">
+  <div class="copy">
+   <h2>每个账号，<br>各有一份战绩。</h2>
+   <p>从鱿鱼圈自动同步对战和打工记录。每个账号都能单独设置上传间隔和目标，也可以只导出到本地。</p>
+   <p class="note">stat.ink 支持对战和打工，Splashcat 支持对战。</p>
+   <a data-zoom href="assets/upload.webp" data-alt="上传状态与多账号切换">查看上传界面 <svg><use href="#arrow"/></svg></a>
+  </div>
+  <a class="detail" href="assets/upload.webp" data-zoom><img src="assets/upload.webp" width="2240" height="1520" alt="两个账号分别设置上传计划，当前账号正在向 stat.ink 上传第 3 场对战" loading="lazy"></a>
+ </section>
+ <section class="feature replay">
+  <div class="copy">
+   <h2>一边直播，<br>一边回看上一局。</h2>
+   <p>打开本地 MP4 或 MKV 录像，边播放边分析。回放和实时识别独立运行，暂停录像不影响直播。</p>
+   <a data-zoom href="assets/replay.webp" data-alt="选择本地录像与识别语言">查看回放界面 <svg><use href="#arrow"/></svg></a>
+  </div>
+  <a class="detail" href="assets/replay.webp" data-zoom><img src="assets/replay.webp" width="2240" height="1520" alt="录像回放页的文件、识别语言和循环选项" loading="lazy"></a>
+ </section>
+ <section id="download-app" class="downloads">
+  <img src="assets/icon.webp" alt="" width="74" height="74" loading="lazy">
+  <h2>下载 s3si</h2>
+  <p>免费开源 <i>·</i> 桌面版 0.11.8</p>
+  <div class="systems">
+   <section>
+    <h3><svg viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M2 4 11 2.8v8.5H2zm10.3-1.4L22 1.3v10h-9.7zM2 12.6h9v8.6L2 20zm10.3 0H22v10.1l-9.7-1.3z"/></svg>Windows</h3>
+    <p>64 位 · x64</p>
+    <a data-asset="win" href="https://github.com/spacemeowx2/s3si.ts/releases/download/shell-v0.11.8/s3si-setup-0.11.8-amd64.exe">安装程序 <small>.exe</small><svg><use href="#download"/></svg></a>
+   </section>
+   <section>
+    <h3><svg viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M17.1 1c.2 1.2-.5 2.7-1.2 3.5-.8.9-2 1.6-3.2 1.5-.2-1.2.4-2.5 1.2-3.4.8-.9 2.1-1.5 3.2-1.6ZM20.9 16.8a5.1 5.1 0 0 1-2.2-8.9 5.8 5.8 0 0 0-4.3-2.1c-1.6 0-2.7 1-3.6 1-.8 0-2.1-.9-3.4-.9C4.7 5.9 2 8.3 2 12c0 2.8 1.1 6.2 2.9 8.6 1 1.3 1.7 2.3 3 2.3 1.2 0 1.7-.8 3.5-.8 1.6 0 2.1.8 3.4.8 1.4 0 2.2-1.1 3-2.1a14.8 14.8 0 0 0 3.1-4Z"/></svg>macOS</h3>
+    <p>macOS 12 及以上</p>
+    <a data-asset="apple" href="https://github.com/spacemeowx2/s3si.ts/releases/download/shell-v0.11.8/s3si-0.11.8-arm64.dmg">Apple 芯片 <small>.dmg</small><svg><use href="#download"/></svg></a>
+    <a data-asset="intel" href="https://github.com/spacemeowx2/s3si.ts/releases/download/shell-v0.11.8/s3si-0.11.8-amd64.dmg">Intel 芯片 <small>.dmg</small><svg><use href="#download"/></svg></a>
+   </section>
+   <section>
+    <h3><svg viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="18" rx="3"/><path d="m6 8 4 4-4 4m7 0h5"/></svg>Linux</h3>
+    <p>x64 · GTK 4.14+ 和 WebKitGTK 6.0</p>
+    <a data-asset="deb" href="https://github.com/spacemeowx2/s3si.ts/releases/download/shell-v0.11.8/s3si_0.11.8_amd64.deb">Debian / Ubuntu <small>.deb</small><svg><use href="#download"/></svg></a>
+    <a data-asset="rpm" href="https://github.com/spacemeowx2/s3si.ts/releases/download/shell-v0.11.8/s3si-0.11.8-1.x86_64.rpm">Fedora <small>.rpm</small><svg><use href="#download"/></svg></a>
+   </section>
+  </div>
+  <a class="all" href="https://github.com/spacemeowx2/s3si.ts/releases">在 GitHub 查看所有版本 <svg><use href="#out"/></svg></a>
+ </section>
+ <section class="questions">
+  <h2>第一次使用</h2>
+  <details><summary>怎么开始实时识别？</summary><p>打开「实时识别」，点「一键准备」下载模型和运行组件。选好采集卡或 OBS 虚拟摄像头后启动识别。如需在直播里显示数据，把应用给出的地址添加为 OBS 浏览器源。</p></details>
+  <details><summary>需要登录 Nintendo 账号吗？</summary><p>实时识别和本地回放不需要登录。自动同步鱿鱼圈战绩需要登录 Nintendo 账号。上传到 stat.ink 或 Splashcat 还需要填写对应网站的 API Key。<a href="https://github.com/spacemeowx2/s3si.ts/blob/shell-v0.11.8/README.md#authentication">了解登录流程 <svg><use href="#out"/></svg></a></p></details>
+  <details><summary>为什么开了玩家名翻译，仍然显示原名？</summary><p>翻译需要自行配置支持图片的语言模型接口。打开对应的实时识别或录像设置，填写接口地址、模型名和服务所需的 API Key，再测试连接。启用后会向你选择的服务发送击杀行截图和玩家名，连接失败会保留原名。</p></details>
+ </section>
+</main>
+<footer class="wrap">
+ <p><strong>s3si</strong> 独立开源项目，与任天堂无隶属关系。界面使用示例数据。</p>
+ <div><a href="https://github.com/spacemeowx2/s3si.ts">GitHub</a><a href="https://github.com/spacemeowx2/s3si.ts/issues">反馈问题</a><a href="https://github.com/spacemeowx2/s3si.ts/blob/main/LICENSE">GPL-3.0</a></div>
+</footer>
+<dialog id="zoom" aria-label="查看界面大图">
+ <form method="dialog"><button autofocus aria-label="关闭大图"><svg><use href="#close"/></svg></button></form>
+ <img alt="">
+</dialog>
+</body></html>
