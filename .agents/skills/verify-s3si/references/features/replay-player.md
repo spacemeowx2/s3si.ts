@@ -43,6 +43,7 @@ deno test -A --config video-analyzer/deno.json video-analyzer/live_next/{media,r
 (cd gui && go test -run 'TestNativeReplay|TestReplayTimelineHealth|TestNativeLayoutBridgeAcceptsOnlyLiveEditor|TestLiveAndReplayProcesses' ./...)
 deno run -A verify/replay-sync-journey.ts
 deno task verify:replay-journey
+deno task verify:replay-journey --mkv
 deno task verify:parallel-journey
 deno task verify:ui
 ```
@@ -60,6 +61,9 @@ deno task verify:ui
 
 ## Gotchas
 
+- A native ONNX crash can appear as a media format error in both windows. On
+  Apple Silicon, check the session options and repeat the MKV probe. It verifies
+  that both viewers share a seekable remux and decode the selected frames.
 - Desktop playback uses `--no-realtime`. It scans as fast as possible without
   changing the video speed. The CLI defaults to paced analysis. `--start` and
   `--duration` bound the scan. Event times always refer to the original file.

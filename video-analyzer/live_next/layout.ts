@@ -17,6 +17,7 @@
  */
 
 import * as ort from "onnxruntime-node";
+import { ortOptions } from "./ort_options.ts";
 
 /** Pixel offset in nominal 1920x1080 space. */
 export type LayoutOffset = { dx: number; dy: number };
@@ -426,8 +427,7 @@ export class HudLayoutCalibrator {
 
   static async create(modelPath: string): Promise<HudLayoutCalibrator> {
     const session = await ort.InferenceSession.create(modelPath, {
-      intraOpNumThreads: 1,
-      interOpNumThreads: 1,
+      ...ortOptions(),
       graphOptimizationLevel: "all",
     });
     return new HudLayoutCalibrator(

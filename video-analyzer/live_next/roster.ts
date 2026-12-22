@@ -37,6 +37,7 @@
 
 import { dirname, join } from "node:path";
 import * as ort from "onnxruntime-node";
+import { ortOptions } from "./ort_options.ts";
 
 export type Probs3 = {
   alive: number;
@@ -766,7 +767,7 @@ export class RosterTracker {
   static async create(model: string): Promise<RosterTracker> {
     // These icon heads are tiny; one intra-op thread avoids the thread-pool
     // overhead that otherwise starves the OCR/context models in the live mix.
-    const options = { intraOpNumThreads: 1, interOpNumThreads: 1 };
+    const options = ortOptions();
     const [session, text] = await Promise.all([
       ort.InferenceSession.create(model, options),
       Deno.readTextFile(join(dirname(model), "realtime.json")),

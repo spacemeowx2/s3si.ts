@@ -1,7 +1,7 @@
 /**
- * Local probe of the actual /player, overlay, analyzer and two independent
+ * Local probe of the actual /player, timeline, analyzer and two independent
  * viewers. One pauses while analysis indexes personal events for both.
- * deno run -A --config video-analyzer/deno.json verify/replay-journey.ts <media-dir>
+ * deno run -A --config video-analyzer/deno.json verify/replay-journey.ts [--mkv] <media-dir>
  */
 import { join, resolve } from "node:path";
 import { ffmpegCommand } from "../video-analyzer/live_next/camera.ts";
@@ -10,6 +10,7 @@ import { CdpPage } from "./cdp.ts";
 import { checkModels, sourceName } from "./live-entry.ts";
 
 const root = resolve(import.meta.dirname!, "..");
+type Container = "mp4" | "mkv";
 
 function check(value: unknown, detail: string): asserts value {
   if (!value) throw new Error(detail);
@@ -59,7 +60,7 @@ async function sample(media: string, file: string) {
   check((await command.output()).success, "Could not prepare replay fixture");
 }
 
-function playerURL(server: Deno.ChildProcess) {
+function playerURL(server: Deno.ChildProcess, exited: Promise<never>) {
   const ready = Promise.withResolvers<string>();
   let log = "";
   const drain = server.stdout.pipeThrough(new TextDecoderStream()).pipeTo(
@@ -69,9 +70,6 @@ function playerURL(server: Deno.ChildProcess) {
         const m = log.match(/replay:\s+(http:\/\/127\.0\.0\.1:\d+\/player)/);
         if (m) ready.resolve(m[1]);
       },
-      close() {
-        ready.reject(new Error("Replay exited before listening"));
-      },
     }),
   );
   drain.catch(ready.reject);
@@ -79,7 +77,43 @@ function playerURL(server: Deno.ChildProcess) {
     () => ready.reject(new Error("Replay startup timed out")),
     30_000,
   );
-  return ready.promise.finally(() => clearTimeout(timer));
+  return Promise.race([ready.promise, exited]).finally(() =>
+    clearTimeout(timer)
+  );
+}
+
+async function verifyRemux(tmp: string, player: string, viewers: CdpPage[]) {
+  // Confirm that the players created one shared faststart file before this
+  // test makes any /media request of its own.
+  const cache = [];
+  for await (const entry of Deno.readDir(tmp)) {
+    if (entry.isDirectory && entry.name.startsWith("s3si-remux-")) {
+      cache.push(join(tmp, entry.name, "replay.mp4"));
+    }
+  }
+  check(
+    cache.length === 1,
+    "Expected one shared MKV remux, got " + cache.length,
+  );
+  const { size } = await Deno.stat(cache[0]);
+  const media = new URL("/media", player);
+  for (const page of viewers) {
+    check(
+      await page.eval(`${video}.currentSrc`) === media.href,
+      "Player fell back to an offset or transcoded stream",
+    );
+  }
+  const range = await fetch(media, {
+    method: "HEAD",
+    headers: { range: "bytes=0-15" },
+  });
+  check(
+    size > 16 && range.status === 206 &&
+      range.headers.get("content-type") === "video/mp4" &&
+      range.headers.get("content-range") === "bytes 0-15/" + size,
+    "MKV playback did not serve byte ranges from the cached MP4",
+  );
+  return size;
 }
 
 async function rejectLiveSocket(base: string, query: string) {
@@ -204,18 +238,36 @@ async function verifyPlayer(
     after.replay_analysis?.status === "complete" && !after.state.active,
     "Replay did not finish at results",
   );
+  // Check the actual frame submitted to the compositor. A successful seek
+  // on the element alone can still display the wrong frame after a remux.
+  const decodedFrames = [];
+  await a.eval(`(() => {
+    const video = ${video};
+    function presented(_, metadata) {
+      window.decodedTime = metadata.mediaTime;
+      video.requestVideoFrameCallback(presented);
+    }
+    video.requestVideoFrameCallback(presented);
+  })()`);
   for (const [kind, expected] of [["kill", 6.7], ["death", 9.7]] as const) {
     const t = events.find(([k]) => k === kind)?.[1];
     check(
       t !== undefined && Math.abs(t - expected) < 1,
       "Missing/mistimed personal " + kind + ": " + JSON.stringify(events),
     );
+    await a.eval("window.decodedTime = null");
     await a.click('#timeline button[data-kind="' + kind + '"]');
     await a.waitFor(
-      `${video}.paused && !${video}.seeking && Math.abs(${video}.currentTime - ${t}) < 0.1`,
+      `${video}.paused && !${video}.seeking && Math.abs(${video}.currentTime - ${t}) < 0.1 &&
+       Number.isFinite(window.decodedTime) && Math.abs(window.decodedTime - ${t}) <= 0.100001`,
       3000,
-      "seek to " + kind,
+      "decoded 10 fps frame for " + kind + " at " + t + "s",
     );
+    decodedFrames.push({
+      kind,
+      target: t,
+      decoded: await a.eval<number>("window.decodedTime"),
+    });
   }
   const held = await a.eval<number>(`${video}.currentTime`);
   await b.navigate(player);
@@ -242,6 +294,7 @@ async function verifyPlayer(
     resumedWithoutJump: true,
     eventsSeekable: true,
     events,
+    decodedFrames,
     lateViewerRestored: true,
     layoutReadOnly: true,
     cleanVideo: true,
@@ -252,10 +305,11 @@ async function journey(
   tmp: string,
   media: string,
   dir: string,
+  container: Container,
   onPause?: OnPause,
 ) {
   await checkModels();
-  const file = join(tmp, "fixture.mp4");
+  const file = join(tmp, "fixture." + container);
   const layout = join(tmp, "overlay-layout.json");
   await sample(media, file);
   const hidden = defaultOverlayLayout();
@@ -287,18 +341,38 @@ async function journey(
         "10",
       ],
       // Live output settings inherited from the shell must not affect replay.
-      env: { S3SI_LAN_COMPANION: "1", S3SI_OVERLAY_LAYOUT: layout },
+      env: {
+        TMPDIR: tmp,
+        TMP: tmp,
+        TEMP: tmp,
+        S3SI_LAN_COMPANION: "1",
+        S3SI_OVERLAY_LAYOUT: layout,
+      },
       stdin: "null",
       stdout: "piped",
       stderr: "inherit",
     }).spawn();
-    const result = await verifyPlayer(
-      pages[0],
-      pages[1],
-      await playerURL(server),
-      layout,
-      onPause,
-    );
+    // A native analyzer crash otherwise looks like a browser timeout.
+    const exited = server.status.then(({ code, signal }) => {
+      throw new Error(
+        `Replay backend exited early (code=${code}, signal=${
+          signal ?? "none"
+        })`,
+      );
+    });
+    const player = await playerURL(server, exited);
+    const result = await Promise.race([
+      exited,
+      verifyPlayer(pages[0], pages[1], player, layout, onPause).then(
+        async (proof) => ({
+          ...proof,
+          container,
+          remuxBytes: container === "mkv"
+            ? await verifyRemux(tmp, player, pages)
+            : undefined,
+        }),
+      ),
+    ]);
     await Deno.mkdir(dir, { recursive: true });
     await Deno.writeTextFile(
       join(dir, "result.json"),
@@ -320,19 +394,28 @@ export async function runReplayJourney(
   media: string,
   out: string,
   onPause?: OnPause,
+  container: Container = "mp4",
 ) {
   const temp = await Deno.makeTempDir({ prefix: "s3si-replay-journey-" });
   try {
-    await journey(temp, media, out, onPause);
+    await journey(temp, media, out, container, onPause);
   } finally {
     await Deno.remove(temp, { recursive: true });
   }
 }
 
 if (import.meta.main) {
-  const media = Deno.args[0] ?? Deno.env.get("S3SI_GOLDEN_MEDIA_ROOT");
+  const container = Deno.args.includes("--mkv") ? "mkv" : "mp4";
+  const media = Deno.args.find((arg) => arg !== "--mkv") ??
+    Deno.env.get("S3SI_GOLDEN_MEDIA_ROOT");
   check(media, "Pass the local golden media directory");
-  await runReplayJourney(media, join(root, "artifacts", "replay-journey"));
+  const out = container === "mkv" ? "replay-journey-mkv" : "replay-journey";
+  await runReplayJourney(
+    media,
+    join(root, "artifacts", out),
+    undefined,
+    container,
+  );
   // Chromium's updater can inherit the CDP stderr pipe after both browsers
   // have exited. All our child processes and temporary files are gone.
   Deno.exit(0);

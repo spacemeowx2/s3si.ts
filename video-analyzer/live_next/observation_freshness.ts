@@ -42,6 +42,7 @@ export const SENSOR_FINGERPRINT_FILES = [
   "context.ts",
   "entry_timer.ts",
   "ocr.ts",
+  "ort_options.ts",
   "feed_cards.ts",
   "feed_geometry.ts",
 ] as const;

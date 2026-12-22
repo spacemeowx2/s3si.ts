@@ -29,6 +29,7 @@
  */
 
 import type * as ort from "onnxruntime-node";
+import { ortOptions } from "./ort_options.ts";
 import { join } from "node:path";
 import {
   assertFiniteTensor,
@@ -789,10 +790,10 @@ export class AssistYoloDetector {
     // pulling the native binding into the test process.
     const ort = await import("onnxruntime-node");
     const intraOpThreads = threads(1);
-    const session = await ort.InferenceSession.create(path, {
-      intraOpNumThreads: intraOpThreads,
-      interOpNumThreads: 1,
-    });
+    const session = await ort.InferenceSession.create(
+      path,
+      ortOptions(intraOpThreads),
+    );
     const inputName = session.inputNames[0];
     if (!inputName) {
       options.log?.(`assist model ${path} exposes no input; disabled`);

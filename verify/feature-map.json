@@ -55,6 +55,7 @@
         "video-analyzer/live_next/ must not import from gui/ or src/",
         "ensureModels verifies exact byte length and SHA-256 before atomic rename and emits throttled JSON progress ticks",
         "camera.ts honors S3SI_FFMPEG env override without breaking default PATH lookup",
+        "All ONNX sessions use the Apple Silicon CPU fallback on macOS arm64 to avoid a native KleidiAI crash. Other platforms retain their execution providers and thread settings.",
         "overlay.html renders K/D, team status, victims, and timeline chart from WS messages with zero console errors",
         "The Windows 0.11.6 upgrade regression must launch from the retained profile after model preparation. A separate app copy or a short clip cannot satisfy the installed OBS journey.",
         "Real OBS acceptance checks the Browser Source and final program pixels across two battles, including a concurrent replay and its shutdown. Compare against the game source to distinguish settlement colours from a stale score.",
