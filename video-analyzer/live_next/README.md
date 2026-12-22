@@ -303,15 +303,15 @@ adds a live match or sends scores to the desktop app's LAN companion.
 
 Open **录像回放 → 选择文件 → 开始分析并播放**. The video plays at your chosen
 speed while the analyzer scans the recording in the background. The timeline
-below the picture marks playback with a white cursor. Click **已分析到** to
-jump to the latest analyzed frame. The highlighted seekable range grows
-while analysis runs. Dragging and keyboard seeks stop at its edge. Normal
-playback can continue ahead. Click a kill, death or assist or use the previous
-and next buttons to navigate personal markers. The right-hand **事件列表**
-also shows battle boundaries, specials, deaths with a charged special, death
-episode ends and wipeouts. Every row is clickable. Opening another player,
-pausing, changing speed or seeking affects only that viewer. The picture stays
-clear of OBS graphics.
+below the picture marks playback with a white cursor. Click **已分析到** to jump
+to the latest analyzed frame. The highlighted seekable range grows while
+analysis runs. Dragging and keyboard seeks stop at its edge. Normal playback can
+continue ahead. Click a kill, death or assist or use the previous and next
+buttons to navigate personal markers. The right-hand **事件列表** also shows
+battle boundaries, specials, deaths with a charged special, death episode ends
+and wipeouts. Every row is clickable. Opening another player, pausing, changing
+speed or seeking affects only that viewer. The picture stays clear of OBS
+graphics.
 
 The desktop app passes `--no-realtime` for unpaced analysis. CLI file analysis
 defaults to 1×. `--start` specifies a non-negative offset in seconds and
@@ -334,10 +334,10 @@ snapshot for the legacy standalone HUD.
   four times a second. Each event carries `id`, `kind`, `t` and `battle`. With
   translation enabled for this file, kills can carry a plain-text `label`. A
   later message with the same ID updates just the label within its battle. The
-  player sorts events by file time and ID. Tactical events identify the
-  affected side and, where available, the zero-based HUD slot. Only personal
-  kills, deaths and assists affect the timeline totals. An optional `limit`
-  is the absolute end of a duration-limited scan. Completion or a scan error leaves
+  player sorts events by file time and ID. Tactical events identify the affected
+  side and, where available, the zero-based HUD slot. Only personal kills,
+  deaths and assists affect the timeline totals. An optional `limit` is the
+  absolute end of a duration-limited scan. Completion or a scan error leaves
   indexed events available until shutdown.
 - `/overlay.html?replay=1` shows a standalone replay HUD via `/ws?role=replay`.
   The live OBS address and bare `/ws` are unavailable on a replay server.
