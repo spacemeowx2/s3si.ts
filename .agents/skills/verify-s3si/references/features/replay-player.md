@@ -11,7 +11,8 @@ top, `/media` streaming/remuxing, and the GUI's embedded Recording Replay tab.
   plays queued updates in order. Manual seeks and pauses disable automatic
   skips. When analysis is slow, playback follows its measured speed. A stall can
   hold a frame for up to five seconds. Scores older than two seconds remain
-  hidden.
+  hidden. After a longer outage, the video slows down when analysis resumes so
+  the HUD can catch up without rewinding.
 - media-stream: `/media` serves the recording — mp4/m4v/webm with byte ranges
   (206); mkv/mov/ts/avi probed once with ffmpeg; H.264/VP8/VP9/AV1 remuxed to
   fragmented MP4 (`-c:v copy -c:a aac`), HEVC/other browser-unsupported codecs
@@ -56,7 +57,7 @@ curl -sI -H 'Range: bytes=0-99' http://127.0.0.1:18766/media
 deno test --allow-read --allow-write --allow-run --allow-net=127.0.0.1 --allow-ffi --allow-env \
   video-analyzer/live_next/media.test.ts video-analyzer/live_next/replay_sync.test.ts
 
-# Chromium at sub-realtime analysis speed, including a stall and a pause
+# Chromium at sub-realtime analysis speed, a stall, pause and 512px controls
 deno run -A verify/replay-sync-journey.ts
 
 # Real models and two Chromium viewers with a short recording excerpt

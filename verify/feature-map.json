@@ -357,6 +357,8 @@
       "userFacingName": "Overlay Layout Card",
       "area": "gui",
       "ownerPaths": [
+        "verify/layout-preload.test.ts",
+        "gui/ui_replay_layout_test.go",
         "gui/ui_live.go",
         "gui/ui_live_input.go",
         "gui/ui_native_test.go",
@@ -375,6 +377,7 @@
         "Module offsets, scale and visibility are clamped in both Go and TypeScript and saved atomically",
         "An attached OBS browser source picks up GUI writes through GET /layout.json without a refresh",
         "Only the corresponding editor may save overlay-layout.json or replay-layout.json. Replay viewers refresh their own layout while paused or playing, with HTTP writes rejected.",
+        "A pending drag or wheel save cannot overwrite a newer native layout reset.",
         "When every module is hidden the dashboard and editor offer reversible visibility recovery without changing positions, scales, chart style or linger time."
       ],
       "uiSelectors": {

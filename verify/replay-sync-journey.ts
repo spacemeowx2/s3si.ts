@@ -104,7 +104,26 @@ async function drive(page: CdpPage, url: string) {
   await page.click("#play");
   const paused = await page.eval<number>("probe.video.currentTime");
   const held = await page.eval<number>("probe.kills");
+  // The desktop's minimum window leaves roughly 512 px for the player.
+  await page.setViewport(512, 288);
   await new Promise((resolve) => setTimeout(resolve, 2600));
+  await page.waitFor(
+    '!document.querySelector("#align").hidden',
+    3500,
+    "manual alignment offered while paused",
+  );
+  if (
+    !await page.eval(`(() => {
+    window.dispatchEvent(new Event("pointermove"));
+    const menu = document.querySelector("#reveal").getBoundingClientRect();
+    return [...document.querySelectorAll("#bar button, #sync")].every(el => {
+      const rect = el.getBoundingClientRect();
+      return rect.width > 0 && rect.left >= 0 && rect.right <= menu.left &&
+        el.scrollWidth <= el.clientWidth + 1;
+    });
+  })()`)
+  ) throw new Error("Playback controls clipped or covered by the menu");
+  await page.setViewport(960, 540);
   if (
     !await page.eval(
       `probe.video.paused && probe.video.currentTime === ${paused} && probe.kills === ${held}`,

@@ -36,6 +36,9 @@ apply presets. Changes persist and reach an attached OBS Browser Source.
 ## Driving it with verify-s3si
 
 ```bash
+# A native reset supersedes any older wheel edit queued by its WebView
+deno test --allow-read verify/layout-preload.test.ts
+
 # native layout tests (normalize, clamp, compact/reset, persistence, linger)
 cd gui && go test -run 'TestNativeLayout|TestNormalizeOverlayLayout|TestDefaultOverlayLayoutShowsAllModules|TestCompactLayoutKeepsModulesVisibleAndPreferences|TestReadOverlayLayout|TestSaveLayoutConcurrentSerialized|TestOverlayPostMatchLinger' ./...
 

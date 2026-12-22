@@ -284,10 +284,14 @@ Deno.test("sustained slow replay follows analysis without flashing or manual ali
   assertEquals(h.video.playbackRate, 1);
 });
 
-async function stalledReplay() {
+async function stalledReplay(afterPause = false) {
   const h = await createHarness({ mode: "file", realtime: true });
   await h.video.play();
   h.sendState({ t: 0, kills: 0 });
+  if (afterPause) {
+    h.video.pause();
+    await h.video.play();
+  }
   h.setNow(1750);
   h.video.currentTime = 1.75;
   h.video.currentTimeWrites = [];
@@ -330,6 +334,37 @@ Deno.test("a dead analyzer cannot keep pausing video at the same timestamp", asy
   assertEquals(h.overlay.style.visibility, "hidden");
   assertEquals(h.badge.textContent.includes("K/D"), false);
 });
+
+// The analyzer resumes after ten seconds, at 0.8x and at 0.5x after a
+// manual pause. One simulation step is 250 ms.
+for (const stepsPerState of [5, 8]) {
+  Deno.test(`recover after a long outage at ${4 / stepsPerState}x, without manual alignment`, async () => {
+    const h = await stalledReplay(stepsPerState === 8);
+    h.setNow(6750);
+    h.expireWait();
+    let recovered = false;
+    for (let step = 28; step <= 320; step++) {
+      h.setNow(step * 250);
+      if (!h.video.paused) {
+        h.video.currentTime += h.video.playbackRate / 4;
+        h.video.currentTimeWrites = [];
+      }
+      if (step > 40 && (step - 40) % stepsPerState === 0) {
+        h.sendState({ t: (step - 40) / stepsPerState, kills: 2 });
+      }
+      h.tick();
+      assertEquals(h.video.currentTimeWrites, []);
+      const visible = h.overlay.style.visibility === "visible";
+      if (step === 40) assertEquals(visible, false);
+      if (step > 40 && visible) recovered = true;
+      if (recovered) assertEquals(visible, true);
+    }
+    assertEquals(recovered, true);
+    assertEquals(h.video.paused, false);
+    assertEquals(h.align.hidden, true);
+    assertEquals(h.snapshot().hardSyncCount, 0);
+  });
+}
 
 Deno.test("player pause freezes score, events and resets without jumping on resume", async () => {
   const h = await createHarness({ mode: "file", realtime: true });

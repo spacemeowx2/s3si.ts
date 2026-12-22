@@ -18,14 +18,17 @@ window.__S3SI_LAYOUT_EDIT__ = true;
 (function () {
   var pending = null;
   var timer = null;
-  function flush() {
+  function cancelPending() {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
-    if (!pending) return;
-    var layout = pending;
     pending = null;
+  }
+  function flush() {
+    var layout = pending;
+    cancelPending();
+    if (!layout) return;
     try {
       if (window.mygo && window.mygo.call) {
         window.mygo.call("LiveLayoutBridge.Save", layout).catch(function () {});
@@ -35,7 +38,10 @@ window.__S3SI_LAYOUT_EDIT__ = true;
   window.addEventListener("message", function (event) {
     if (event.source !== window) return;
     var data = event.data;
-    if (!data || data.type !== "s3si-overlay-layout" || !data.layout) return;
+    if (!data || !data.layout) return;
+    // A newer native reset or toggle supersedes any queued wheel/key edit.
+    if (data.type === "s3si-layout-set") return cancelPending();
+    if (data.type !== "s3si-overlay-layout") return;
     pending = data.layout;
     if (data.immediate) return flush();
     if (timer !== null) clearTimeout(timer);
