@@ -1025,6 +1025,43 @@ async function captureScenario(
   let url = "";
 
   try {
+    if (scenario.kind === "replay") {
+      // A native screenshot cannot see the WebView. Drive the actual player
+      // to a paused decoded frame after analysis, then compare that capture.
+      const { runReplaySyncJourney } = await import("./replay-sync-journey.ts");
+      const dir = join(opts.outDir, "replay");
+      await runReplaySyncJourney(
+        join(opts.targetDir, "video-analyzer", "live_next"),
+        dir,
+        opts.browserPath,
+      );
+      await Deno.mkdir(join(opts.outDir, "screenshots"), { recursive: true });
+      await Deno.copyFile(join(dir, "timeline-complete.png"), afterPath);
+      page = await CdpPage.launch({
+        executablePath: opts.browserPath,
+        ...scenario.viewport,
+      });
+      const comparison = await compareOrRecord(
+        page,
+        scenario,
+        afterPath,
+        opts.outDir,
+        opts.beforeSourcePath,
+        opts.threshold,
+        opts.tolerance,
+        opts.captureOnly,
+      );
+      return {
+        id: scenario.id,
+        title: scenario.title,
+        featureId: scenario.featureId,
+        durationMs: Math.round(performance.now() - t0),
+        afterPath,
+        threshold: opts.threshold,
+        caption: scenario.caption,
+        ...comparison,
+      };
+    }
     if (scenario.kind === "gui") {
       if (!opts.guiUrl) throw new Error("GUI bundle is unavailable");
       url = opts.guiUrl;

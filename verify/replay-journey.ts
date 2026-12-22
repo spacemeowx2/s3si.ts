@@ -1,6 +1,6 @@
 /**
  * Local probe of the actual /player, overlay, analyzer and two independent
- * viewers. One pauses in battle while the other reaches the result screen.
+ * viewers. One pauses while analysis indexes personal events for both.
  * deno run -A --config video-analyzer/deno.json verify/replay-journey.ts <media-dir>
  */
 import { join, resolve } from "node:path";
@@ -17,9 +17,10 @@ function check(value: unknown, detail: string): asserts value {
 
 async function sample(media: string, file: string) {
   const src = join(media, sourceName);
-  // End on a result screen long enough for the two viewers to diverge.
+  // The source includes a personal kill at ~236.7s and death at ~239.7s.
+  // Keep the result screen to prove both markers survive the match boundary.
   const filter = [
-    "[0:v]fps=10,trim=end_frame=50,setpts=PTS-STARTPTS[battle]",
+    "[0:v]fps=10,trim=end_frame=150,setpts=PTS-STARTPTS[battle]",
     "[1:v]fps=10,trim=end_frame=8,setpts=PTS-STARTPTS," +
     "tpad=stop_mode=clone:stop_duration=20[result]",
     "[battle][result]concat=n=2:v=1:a=0[out]",
@@ -30,9 +31,9 @@ async function sample(media: string, file: string) {
       "-v",
       "error",
       "-ss",
-      "80",
+      "230",
       "-t",
-      "5.5",
+      "15.5",
       "-i",
       src,
       "-ss",
@@ -96,11 +97,13 @@ async function rejectLiveSocket(base: string, query: string) {
 }
 
 const video = 'document.querySelector("#replay-video")';
-const frame = 'document.querySelector("#replay-overlay")';
-const active = `(${frame}.style.visibility === "visible" &&
-  ${frame}.contentDocument.querySelector("#hud:not(.idle) #score")
-    ?.checkVisibility({ opacityProperty: true, visibilityProperty: true }))`;
-const metrics = "window.__replayMetrics.snapshot()";
+const ready = `document.querySelector("#timeline") &&
+  !document.querySelector("iframe, #replay-overlay, #hud, #align") &&
+  document.querySelector("#analysis-status")?.dataset.status !== "connecting"`;
+const finished =
+  'document.querySelector("#analysis-status")?.dataset.status === "complete"';
+const markers =
+  '[...document.querySelectorAll("#timeline [data-event-id]")].map(b=>[b.dataset.kind,Number(b.dataset.time)])';
 
 export type PausedReplay = {
   base: string;
@@ -115,20 +118,24 @@ async function verifyPlayer(
   b: CdpPage,
   player: string,
   layout: string,
-  replayLayout: string,
   onPause?: OnPause,
 ) {
   const base = new URL(player).origin;
   await Promise.all([a.navigate(player), b.navigate(player)]);
   await Promise.all(
     [a, b].map((p) =>
-      p.waitFor(`${video}.currentTime > 0.3 && ${active}`, 6500, "battle HUD")
+      p.waitFor(
+        `${video}.currentTime > 0.3 && ${ready}`,
+        9000,
+        "recording and timeline",
+      )
     ),
   );
   await a.click("#play");
   await a.waitFor(`${video}.paused`, 1000, "first viewer paused");
   const pausedAt = await a.eval<number>(`${video}.currentTime`);
-  const initialJumps = await a.eval<number>(`${metrics}.hardSyncCount`);
+  await a.eval(`window.unexpectedSeeks = 0;
+    ${video}.addEventListener("seeking", () => window.unexpectedSeeks++);`);
 
   const health = await (await fetch(base + "/healthz")).json();
   check(
@@ -163,42 +170,19 @@ async function verifyPlayer(
   );
   await onPause?.({ base, a, b, pausedAt });
 
-  // Emulate the desktop editor's atomic save. Both views must refresh the
-  // replay layout, even while one is paused, without reloading either video.
-  const edited = defaultOverlayLayout();
-  edited.modules.score = { x: 41, y: -19, scale: 0.85, visible: true };
-  edited.chartStyle = "classic";
-  const changeLayout = async (doc: typeof edited) => {
-    await Deno.writeTextFile(replayLayout + ".tmp", JSON.stringify(doc));
-    await Deno.rename(replayLayout + ".tmp", replayLayout);
-    const mod = doc.modules.score;
-    const transform = `translate(${mod.x}px, ${mod.y}px) scale(${mod.scale})`;
-    const hud = `${frame}.contentDocument`;
-    await Promise.all([a, b].map((page) =>
-      page.waitFor(
-        `${hud}.querySelector("#score").style.transform === ${
-          JSON.stringify(transform)
-        }
-          && ${hud}.querySelector("#chart-panel").dataset.chartStyle === "${doc.chartStyle}"`,
-        5000,
-        "replay layout updated on both players",
-      )
-    ));
-    check(
-      await Deno.readTextFile(layout) === liveLayout,
-      "Live layout changed",
-    );
-  };
-  await changeLayout(edited);
-  await changeLayout(defaultOverlayLayout());
-
-  const idle =
-    `${video}.currentTime >= 7 && ${frame}.style.visibility === "visible" &&
-    ${frame}.contentDocument.querySelector("#hud.idle") !== null`;
-  await b.waitFor(idle, 26000, "second viewer reached results");
+  // A completed analysis stays addressable even after the last session has
+  // closed. Neither the independent viewer nor analysis can move a paused clip.
+  await Promise.all(
+    [a, b].map((page) => page.waitFor(finished, 65_000, "timeline finished")),
+  );
+  const events = await a.eval<[string, number][]>(markers);
+  check(
+    JSON.stringify(events) === JSON.stringify(await b.eval(markers)),
+    "Viewers disagree on events",
+  );
   check(
     await a.eval(
-      `${video}.paused && ${video}.currentTime === ${pausedAt} && ${active}`,
+      `${video}.paused && ${video}.currentTime === ${pausedAt} && ${ready}`,
     ),
     "Paused player advanced",
   );
@@ -209,13 +193,40 @@ async function verifyPlayer(
     "play resumed",
   );
   check(
-    await a.eval(`${video}.currentTime < ${pausedAt + 2} && ${active}`),
-    "Skipped past paused HUD",
+    await a.eval(
+      `${video}.currentTime < ${pausedAt + 2} && window.unexpectedSeeks === 0`,
+    ),
+    "Analysis skipped past paused footage",
   );
-  await a.waitFor(idle, 26000, "first viewer reached results");
+  await a.click("#play");
+  const after = await (await fetch(base + "/healthz")).json();
   check(
-    await a.eval(`${metrics}.hardSyncCount === ${initialJumps}`),
-    "Unexpected jump after pause",
+    after.replay_analysis?.status === "complete" && !after.state.active,
+    "Replay did not finish at results",
+  );
+  for (const [kind, expected] of [["kill", 6.7], ["death", 9.7]] as const) {
+    const t = events.find(([k]) => k === kind)?.[1];
+    check(
+      t !== undefined && Math.abs(t - expected) < 1,
+      "Missing/mistimed personal " + kind + ": " + JSON.stringify(events),
+    );
+    await a.click('#timeline button[data-kind="' + kind + '"]');
+    await a.waitFor(
+      `${video}.paused && !${video}.seeking && Math.abs(${video}.currentTime - ${t}) < 0.1`,
+      3000,
+      "seek to " + kind,
+    );
+  }
+  const held = await a.eval<number>(`${video}.currentTime`);
+  await b.navigate(player);
+  await b.waitFor(finished, 5000, "late viewer receives completed timeline");
+  check(
+    JSON.stringify(events) === JSON.stringify(await b.eval(markers)),
+    "Late viewer lost events",
+  );
+  check(
+    await a.eval(`${video}.paused && ${video}.currentTime === ${held}`),
+    "Second viewer moved first viewer",
   );
   for (const page of [a, b]) {
     check(
@@ -229,10 +240,11 @@ async function verifyPlayer(
     pausedAt,
     isolated: true,
     resumedWithoutJump: true,
-    resultsHidden: true,
+    eventsSeekable: true,
+    events,
+    lateViewerRestored: true,
     layoutReadOnly: true,
-    independentLayout: true,
-    layoutUpdatedWhilePaused: true,
+    cleanVideo: true,
   };
 }
 
@@ -245,7 +257,6 @@ async function journey(
   await checkModels();
   const file = join(tmp, "fixture.mp4");
   const layout = join(tmp, "overlay-layout.json");
-  const replayLayout = join(tmp, "replay-layout.json");
   await sample(media, file);
   const hidden = defaultOverlayLayout();
   for (const mod of Object.values(hidden.modules)) mod.visible = false;
@@ -268,8 +279,9 @@ async function journey(
         "--host",
         "127.0.0.1",
         "--no-llm",
-        "--replay-layout-file",
-        replayLayout,
+        // The overlap probe deliberately paces frames so both servers can
+        // be observed in the same match. Desktop analysis runs unpaced.
+        ...(onPause ? [] : ["--no-realtime"]),
         "--auto-layout",
         "--fps",
         "10",
@@ -285,7 +297,6 @@ async function journey(
       pages[1],
       await playerURL(server),
       layout,
-      replayLayout,
       onPause,
     );
     await Deno.mkdir(dir, { recursive: true });

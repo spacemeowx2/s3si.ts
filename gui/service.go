@@ -170,12 +170,6 @@ func (s *Service) SaveLiveLayout(in OverlayLayout) (OverlayLayout, error) {
 	return s.core.live.SaveLayout(in)
 }
 
-func (s *Service) ReplayLayout() OverlayLayout { return s.core.replay.Layout() }
-
-func (s *Service) SaveReplayLayout(in OverlayLayout) (OverlayLayout, error) {
-	return s.core.replay.SaveLayout(in)
-}
-
 func (s *Service) LiveOverlayHTML() (string, error) {
 	return s.core.live.OverlayHTML()
 }
@@ -214,6 +208,18 @@ func (s *Service) StartLiveKind(kind string) error {
 
 func (s *Service) ReplayStatus() LiveStatus { return s.core.replay.Status() }
 func (s *Service) StopReplay() error        { return s.core.replay.Stop() }
+
+// Check the selected file and runtime before interrupting the current player.
+func (s *Service) replaceReplay() error {
+	m := s.core.replay
+	if err := m.preflightStart(m.startSettings("file"), false); err != nil {
+		return err
+	}
+	if err := s.StopReplay(); err != nil {
+		return err
+	}
+	return s.StartLiveKind("file")
+}
 
 func (s *Service) StopLive() error { return s.core.live.Stop() }
 

@@ -82,8 +82,8 @@
         "deno task replay:kernel replays .jsonl/.jsonl.gz or the checked-in traces at >1,000 frames/s and reports events added/removed/moved plus state-track divergence against a baseline worktree.",
         "kernel/fuzz.test.ts drives 1,000+ seeded adversarial streams (frame drops, 2 s blackouts, duplicate/backwards timestamps, one-frame noise, scene cuts, resolution scaling) and shrinks any failure to a minimal frame sequence.",
         "A real HUD with a readable clock inside a centered inset can open a match after a result screen. Results alone remain suppressed.",
-        "A replay HUD needs a replay connection and draws against its own playhead. Pausing one player cannot pause the other player or live capture.",
-        "At sustained sub-realtime analysis speed the player follows measured progress without rewinding or flashing the HUD. Stalled analysis cannot show stale scores or repeatedly pause the same frame."
+        "File playback uses its own player connection and a cumulative timeline of personal kills, deaths and assists in absolute media seconds. No live overlay is embedded.",
+        "Analysis progress, completion and reconnects never change playback position or speed. Markers and list entries seek to the decoded event frame even after EOF. Multiple viewers can pause and seek independently."
       ],
       "uiSelectors": {
         "hud": "#hud",
@@ -300,6 +300,7 @@
         "gui/ui_translation_guide.go",
         "gui/live_translation.go",
         "gui/live_recovery_test.go",
+        "gui/ui_replay_test.go",
         "gui/live_parallel_test.go",
         "gui/live_isolation_test.go",
         "gui/live_translation_test.go"
@@ -313,8 +314,8 @@
         "All Live UI states (stopped, preparing, starting, running, reconnecting, error) render cleanly in zh-CN, en, and ja with zero leaked placeholders or console errors",
         "Native view tests cover navigation, configuration, multiple viewports and rapid status changes.",
         "Live page renders exactly 4 plain-language primary stat cards plus a compact health strip; technical metrics and logs stay collapsed until opened",
-        "File replay mode embeds the /player view in a 16:9 frame, presents an actionable pick/start card before running, and never shows the detached OBS Browser Source URL card",
-        "Recording Replay exposes its own layout editor before and during playback. Closing the editor keeps the same player and playhead.",
+        "Recording Replay offers a file picker and start action, then embeds a clean video with transport and event timeline below it. OBS settings and layout controls stay in Live.",
+        "A recording is analyzed once independently of playback. The player survives navigation, reconnects and analysis completion. Looping the video does not duplicate events.",
         "MKV recordings are remuxed to fragmented MP4 by the bundled ffmpeg (with an H.264 transcode fallback) before the /player video element plays them",
         "OBS running with zero browser-source clients is labelled as an unattached overlay and shows how to refresh the OBS Browser source",
         "Setup prepares ffmpeg, models and runtime dependencies, reports progress and errors on either page and refreshes sources on completion.",
@@ -353,12 +354,11 @@
     },
     {
       "id": "gui.live-layout",
-      "title": "MyGo Desktop GUI — Live and Replay Layout Editors",
+      "title": "MyGo Desktop GUI — Live Overlay Layout Editor",
       "userFacingName": "Overlay Layout Card",
       "area": "gui",
       "ownerPaths": [
         "verify/layout-preload.test.ts",
-        "gui/ui_replay_layout_test.go",
         "gui/ui_live.go",
         "gui/ui_live_input.go",
         "gui/ui_native_test.go",
@@ -370,13 +370,13 @@
         "video-analyzer/live_next/overlay-layout.test.ts",
         "video-analyzer/live_next/server.ts"
       ],
-      "description": "Independent desktop editors for the OBS overlay and recording player. Drag, resize, hide, compact and reset modules in each workspace.",
+      "description": "Drag, resize, hide, compact and reset OBS overlay modules in the Live workspace.",
       "invariants": [
         "Editing works with the live server stopped: overlay.html runs in a local srcDoc preview and the GUI persists through Go",
         "Layout controls live on the card surface, never inside the 1920x1080 preview canvas",
         "Module offsets, scale and visibility are clamped in both Go and TypeScript and saved atomically",
         "An attached OBS browser source picks up GUI writes through GET /layout.json without a refresh",
-        "Only the corresponding editor may save overlay-layout.json or replay-layout.json. Replay viewers refresh their own layout while paused or playing, with HTTP writes rejected.",
+        "Only the live layout editor may use the layout bridge. Recording viewers cannot change the OBS layout.",
         "A pending drag or wheel save cannot overwrite a newer native layout reset.",
         "When every module is hidden the dashboard and editor offer reversible visibility recovery without changing positions, scales, chart style or linger time."
       ],
@@ -698,19 +698,32 @@
           "height": 860
         },
         "state": "live:replay",
-        "caption": "The live analyzer stays active while a recording is selected. Replay has its own layout button."
+        "caption": "The live analyzer stays active while a recording is selected. The player has no OBS controls."
       },
       {
-        "id": "gui.replay-layout",
-        "title": "Replay · Independent layout editor",
-        "featureId": "gui.live-layout",
+        "id": "replay.timeline",
+        "title": "录像复盘 · 击杀、死亡和助攻",
+        "featureId": "analyzer.live-server",
+        "kind": "replay",
+        "viewport": {
+          "width": 960,
+          "height": 660
+        },
+        "state": "complete",
+        "baseline": "optional",
+        "caption": "合成短片与 9 个测试事件。分析完成后点击击杀图标，核对解码帧和播放位置。"
+      },
+      {
+        "id": "gui.replay-timeline",
+        "title": "Replay · Analysis in progress",
+        "featureId": "gui.live-workspace",
         "kind": "native",
         "viewport": {
           "width": 1120,
-          "height": 980
+          "height": 760
         },
-        "state": "live:replay-layout",
-        "caption": "The recording has its own edit, visibility and reset controls. Changes leave the live overlay alone."
+        "state": "live:replay-running",
+        "caption": "The native shell reports progress and reserves space for the player. Browser tests verify the video, timeline and clickable markers inside the WebView."
       },
       {
         "id": "gui.live-entry",

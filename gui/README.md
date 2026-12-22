@@ -72,9 +72,12 @@ recording replay works everywhere.
   **测试 OBS 显示** asks before showing a five-second marker on connected OBS
   sources. Viewers can see it. Check the source order if the marker is hidden.
 - **Recording replay.** **录像回放 / Recording replay** starts another
-  analyzer on its own temporary loopback port. Each player follows its own
-  playback clock. Starting, pausing or stopping a recording leaves live capture,
-  its layout, LAN companion and battle history alone. The two analyzers share
+  analyzer on its own temporary loopback port. It scans the file once as
+  fast as possible. A timeline below the unobstructed video shows progress,
+  kills and deaths. Select a marker to jump to that moment. Each player has
+  its own clock, so pausing, seeking or looping never restarts analysis.
+  Choosing another file replaces the recording only after selection. Capture,
+  its OBS layout, LAN companion and battle history stay independent. The two analyzers share
   installed files and have separate language, frame rate, team counts,
   translation preferences and logs.
 - **Name translation.** Each workspace has its own optional image-capable
@@ -92,10 +95,7 @@ recording replay works everywhere.
   locally in edit mode, so panels can be dragged, scaled, hidden, compacted or
   reset even while the live server is stopped. Layouts live in
   `<user data>/overlay-layout.json`; an attached OBS browser source polls them,
-  so changes apply without refreshing OBS. In **录像回放**, use **录像布局**
-  at the top right to edit the recording player's panels without starting
-  live capture. The player stays open. These changes are saved automatically
-  in `<user data>/replay-layout.json` and never modify the OBS layout.
+  so changes apply without refreshing OBS.
 - **One process per profile per run.** Each upload is
   `deno run -A --cached-only s3si.js -p <profile>/profile.json -e …`.
   A profile is never uploaded by two processes at once.

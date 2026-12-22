@@ -127,9 +127,8 @@ func normalizeLiveSettings(in LiveSettings) LiveSettings {
 		in.Source = d.Source
 	}
 	in.File = strings.TrimSpace(in.File)
-	// Replay playback is always native 1x speed. Older builds could persist
-	// realtime=false in live.json; normalize it so legacy settings keep
-	// working and the GUI server never emits --no-realtime.
+	// Keep the legacy playback preference compatible with older builds.
+	// File analysis has its own clock and never throttles the player.
 	in.Realtime = true
 	if in.Port < 1024 || in.Port > 65535 {
 		in.Port = d.Port
@@ -291,17 +290,11 @@ func (m *LiveManager) runtimeRoot() string {
 	return filepath.Join(m.core.DataDir(), "runtime", "live")
 }
 
-// The manager owns the layout even when the user last ran the other source.
-// The child process gets the path for its actual run kind, never a saved preference.
-func overlayLayoutPath(dir string, replay bool) string {
-	if replay {
-		return filepath.Join(dir, "replay-layout.json")
-	}
-	return filepath.Join(dir, "overlay-layout.json")
-}
-
+// layoutPath is the shared overlay layout document edited from the GUI. The
+// GUI owns writes so editing works while the live server is stopped; an
+// attached server re-reads the file on every GET /layout.json.
 func (m *LiveManager) layoutPath() string {
-	return overlayLayoutPath(m.core.DataDir(), m.preferences != nil)
+	return filepath.Join(m.core.DataDir(), "overlay-layout.json")
 }
 
 const (
@@ -1787,7 +1780,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 	cmd := exec.CommandContext(
 		ctx,
 		deno,
-		liveServerArgs(s, script, m.core.DataDir())...,
+		liveServerArgs(s, script, m.layoutPath())...,
 	)
 	cmd.Dir = m.liveWorkingDir()
 	cmd.Env = m.translationEnv(s, ff, true)
@@ -2079,7 +2072,7 @@ func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool, llmAPIKey ...
 	return appendSystemProxyEnv(env)
 }
 
-func liveServerArgs(s LiveSettings, script, dataDir string) []string {
+func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
 	args := []string{
 		"run", "-A", script,
 		"--host", bindHostFor(s),
@@ -2092,21 +2085,16 @@ func liveServerArgs(s LiveSettings, script, dataDir string) []string {
 			args = append(args, "--lan-token", s.LanToken)
 		}
 	}
-	if dataDir != "" {
-		replay := s.SourceKind == "file"
-		flag := "--layout-file"
-		if replay {
-			flag = "--replay-layout-file"
-		}
-		args = append(args, flag, overlayLayoutPath(dataDir, replay))
+	if s.SourceKind != "file" && layoutFile != "" {
+		args = append(args, "--layout-file", layoutFile)
 	}
 	if s.SourceKind == "file" {
-		args = append(args, "--file", s.File)
+		// Build the event timeline once, as fast as the analyzer can read.
+		// The player alone owns seeking, playback speed and looping.
+		args = append(args, "--file", s.File, "--no-realtime")
 		if s.Loop {
-			args = append(args, "--loop")
+			args = append(args, "--loop-playback")
 		}
-		// Replay is always native 1x speed; never pass --no-realtime even if an
-		// older live.json still carries realtime:false.
 	} else {
 		args = append(args, "--source", s.Source)
 	}
@@ -2136,11 +2124,19 @@ func liveServerArgs(s LiveSettings, script, dataDir string) []string {
 // ------------------------------------------------------------------ health
 
 type liveHealthzWire struct {
-	Mode       string  `json:"mode"`
-	Clients    int     `json:"clients"`
-	OBSClients int     `json:"obs_clients"`
-	QueueDepth int     `json:"queue_depth"`
-	QueueMs    float64 `json:"queue_ms"`
+	Mode           string  `json:"mode"`
+	Clients        int     `json:"clients"`
+	OBSClients     int     `json:"obs_clients"`
+	QueueDepth     int     `json:"queue_depth"`
+	QueueMs        float64 `json:"queue_ms"`
+	ReplayAnalysis *struct {
+		Status  string  `json:"status"`
+		Start   float64 `json:"start"`
+		Through float64 `json:"through"`
+	} `json:"replay_analysis"`
+	Media *struct {
+		Duration float64 `json:"duration"`
+	} `json:"media"`
 	// Health is the server's own verdict (video-analyzer/live_next/health.ts).
 	// Absent on older servers, which the UI treats as "unknown, use the numbers".
 	Health *struct {
@@ -2333,6 +2329,18 @@ func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
 	replay := sess.sourceKind == "file" || wire.Mode == "file"
 	if replay {
 		m.obsClients = 0
+		// EOF closes the analysis pass, but the same player keeps serving
+		// the video and its timeline until the user stops or changes files.
+		if pass := wire.ReplayAnalysis; pass != nil {
+			h.ReplayAnalysis = pass.Status
+			if media := wire.Media; media != nil && media.Duration > pass.Start {
+				fraction := (pass.Through - pass.Start) / (media.Duration - pass.Start)
+				h.ReplayPercent = int(min(99, max(0, fraction*100)))
+			}
+			if pass.Status == "complete" {
+				h.ReplayPercent = 100
+			}
+		}
 	}
 	m.mode = wire.Mode
 	m.healthFails = 0

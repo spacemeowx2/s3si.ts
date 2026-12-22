@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -94,15 +95,19 @@ type AppUI struct {
 	liveLogs             *ui.Signal[[]LogEntry]
 	liveBusy             *ui.Signal[string]
 	sourcesBusy          *ui.Signal[bool]
-	liveEditor           *layoutEditor
-	replayEditor         *layoutEditor
+	layout               *ui.Signal[OverlayLayout]
 	overlayHTML          string
+	layoutEdit           *ui.Signal[bool]
 	liveTab              *ui.Signal[string]
 	editLiveConf         *ui.Signal[bool]
 	liveAdvOpen          *ui.Signal[bool]
 	translationGuideOpen *ui.Signal[bool]
 	liveLogsOpen         *ui.Signal[bool]
 	updateReady          *ui.Signal[bool]
+	layoutGen            *ui.Signal[int]
+	layoutTries          int
+	layoutWeb            *mygo.WebView
+	layoutPage           atomic.Pointer[mygo.Page]
 	replayWeb            *mygo.WebView
 	replayURL            string
 	portDraft            *ui.Signal[string]
@@ -186,6 +191,9 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 		liveLogs:             ui.NewSignalFunc[[]LogEntry](nil, nil),
 		liveBusy:             ui.NewSignal(""),
 		sourcesBusy:          ui.NewSignal(false),
+		layout:               ui.NewSignalFunc(OverlayLayout{Version: 1}, nil),
+		layoutEdit:           ui.NewSignal(false),
+		layoutGen:            ui.NewSignal(0),
 		liveTab:              ui.NewSignal(liveTabDashboard),
 		editLiveConf:         ui.NewSignal(false),
 		liveAdvOpen:          ui.NewSignal(false),
@@ -215,8 +223,8 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 
 	a.loadUIState()
 	a.SyncLiveSettings()
-	a.liveEditor = newLayoutEditor(a, svc.LiveLayout, svc.SaveLiveLayout)
-	a.replayEditor = newLayoutEditor(a, svc.ReplayLayout, svc.SaveReplayLayout)
+	layout := svc.LiveLayout()
+	a.layout.Set(normalizeLayout(layout))
 	a.overlayHTML, _ = svc.LiveOverlayHTML()
 
 	views := svc.Profiles()
@@ -295,6 +303,7 @@ func (a *AppUI) loadLiveState(sourcesGen int) {
 	info := a.svc.LiveInfo()
 	logs := a.svc.LiveLogs(600)
 	replayLogs := a.core.replay.Logs(600)
+	layout := a.svc.LiveLayout()
 	html, _ := a.svc.LiveOverlayHTML()
 	var sources []LiveSource
 	if info.Supported && info.FFmpegPath != "" {
@@ -309,10 +318,10 @@ func (a *AppUI) loadLiveState(sourcesGen int) {
 		}
 		a.liveLogs.Set(logs)
 		a.replayLogs.Set(replayLogs)
+		a.layout.Set(normalizeLayout(layout))
 		a.overlayHTML = html
-		for _, editor := range []*layoutEditor{a.liveEditor, a.replayEditor} {
-			editor.gen.Set(editor.gen.Peek() + 1)
-		}
+		a.layoutGen.Set(a.layoutGen.Peek() + 1)
+
 	})
 }
 
@@ -397,10 +406,11 @@ func (a *AppUI) applyEvent(kind string, payload any) {
 		}
 	case "replay":
 		if status, ok := payload.(LiveStatus); ok {
-			if status.State == liveRunning && status.Running {
-				// The native view must exist before the signal mounts its surface.
+			if replayPlayerReady(&status) {
+				// Reuse the page, including its pause/seek position, across
+				// health retries, analysis completion and sidebar changes.
 				a.syncReplayWeb(status)
-			} else {
+			} else if !status.Running {
 				a.destroyReplayWeb()
 			}
 			a.replayStatus.Set(&status)
@@ -1125,10 +1135,7 @@ func (a *AppUI) analyzerNavEntry(replay bool) {
 			if st == nil {
 				return a.liveStateLabel(liveStopped)
 			}
-			if st.Running && st.State == liveRunning {
-				return T(a.lang, "live.navSubtitleRunning", map[string]any{"time": fmtLiveDuration(float64(st.UptimeSeconds))})
-			}
-			return a.liveStateLabel(st.State)
+			return a.replayStateLabel(st)
 		}
 	}
 	ui.Row().Style(
@@ -1163,6 +1170,9 @@ func (a *AppUI) analyzerNavEntry(replay bool) {
 			st := status.Get()
 			if st == nil {
 				return "idle"
+			}
+			if replay && st.Health != nil && st.Health.ReplayAnalysis == "error" {
+				return "error"
 			}
 			return a.liveTone(st.State)
 		})

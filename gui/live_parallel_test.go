@@ -44,7 +44,8 @@ func runFixtureAnalyzer(args []string) error {
 	file := arg("--file") != ""
 	if arg("--host") != "127.0.0.1" || arg("--port") == "" || arg("--port") == strconv.Itoa(liveDefaultPort) ||
 		file == (arg("--source") != "") || file == (arg("--layout-file") != "") ||
-		file != (arg("--replay-layout-file") != "") || slices.Contains(args, "--lan") {
+		file != slices.Contains(args, "--no-realtime") || slices.Contains(args, "--loop") ||
+		slices.Contains(args, "--replay-layout-file") || slices.Contains(args, "--lan") {
 		return fmt.Errorf("incorrect test analyzer arguments %q", args)
 	}
 	mode, score, obs := "live", 3, 1
@@ -252,7 +253,31 @@ func TestLiveAndReplayProcessesRunIndependently(t *testing.T) {
 	if first, second := <-started, <-started; first != nil || second != nil {
 		t.Fatalf("concurrent startup: %v, %v", first, second)
 	}
-	live, _ := checkBoth()
+	live, first := checkBoth()
+
+	// The file picker can return a path that disappeared while the dialog
+	// was open. Keep both children intact until the replacement is usable.
+	settings.File = filepath.Join(svc.core.dataDir, "next.mkv")
+	if _, err := svc.SaveLiveSettings(settings); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.replaceReplay(); err == nil {
+		t.Fatal("accepted a missing replacement")
+	}
+	unchanged(first, svc.ReplayStatus())
+	unchanged(live, svc.LiveStatus())
+	if err := os.WriteFile(settings.File, []byte("second recording"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.replaceReplay(); err != nil {
+		t.Fatal(err)
+	}
+	_, next := checkBoth()
+	if first.Health.BattleID == next.Health.BattleID {
+		t.Fatal("file change kept the old analyzer")
+	}
+	unchanged(live, svc.LiveStatus())
+
 	if err := svc.StopReplay(); err != nil {
 		t.Fatal(err)
 	}

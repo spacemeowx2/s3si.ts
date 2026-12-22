@@ -3,900 +3,1071 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>S3 Replay Player</title>
+    <title>录像复盘 · s3si</title>
     <style>
     :root {
       color-scheme: dark;
-      --ink: #08070b;
-      --paper: #f4f0e6;
-      --orange: #ffb347;
-      --green: #b6ff3b;
-      --red: #ff5c7a;
+      font: 13px/1.4 "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+      color: #f1f3f9;
+      background: #080a10;
+      --muted: #a8afc0;
+      --line: #343a4a;
+      --panel: #171a24;
+      --accent: #a4c5ff;
+      --kill: #adf26f;
+      --death: #ff8295;
+      --assist: #72d8eb;
     }
     * {
       box-sizing: border-box;
+    }
+    [hidden] {
+      display: none !important;
     }
     html,
     body {
       margin: 0;
       height: 100%;
-      overflow: hidden;
-      background: var(--ink);
-      color: var(--paper);
-      font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
     }
     body {
       display: flex;
+      flex-direction: column;
+    }
+    button,
+    select {
+      color: inherit;
+      font: inherit;
+      border: 0;
+      border-radius: 6px;
+      background: transparent;
+      cursor: pointer;
+    }
+    button {
+      display: inline-flex;
       align-items: center;
       justify-content: center;
+      gap: 5px;
+      min-height: 26px;
+      padding: 3px 7px;
     }
-
-    /* Full-bleed 16:9 stage: the video fills it and the 1920x1080 overlay is
-       scaled on top with a transform, so both stay pixel-aligned. */
+    button:hover,
+    select:hover,
+    button[aria-expanded="true"] {
+      background: #303747;
+    }
+    button:disabled {
+      opacity: .37;
+      cursor: default;
+    }
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+    svg {
+      width: 17px;
+      height: 17px;
+      fill: none;
+      stroke: currentColor;
+      stroke-linecap: round;
+      stroke-linejoin: round;
+      stroke-width: 1.9;
+      flex: none;
+    }
     #stage {
+      flex: 1 1 auto;
+      min-height: 110px;
+      background: #07080b;
+      display: grid;
+      place-items: center;
       position: relative;
-      width: 100%;
-      max-width: calc(100vh * 16 / 9);
-      aspect-ratio: 16 / 9;
-      background: #000;
-      overflow: hidden;
-      box-shadow: 0 0 60px rgba(0, 0, 0, .8);
     }
-    #replay-video {
+    video {
       position: absolute;
       inset: 0;
       width: 100%;
       height: 100%;
       object-fit: contain;
-      background: #000;
+      cursor: pointer;
     }
-    #replay-overlay {
-      position: absolute;
-      top: 0;
-      left: 0;
-      width: 1920px;
-      height: 1080px;
-      border: 0;
-      pointer-events: none;
-      background: transparent;
-      /* The page opts into `color-scheme: dark` for the video controls, but a
-         dark-scheme iframe paints an opaque canvas over the video.  Giving the
-         frame its own normal scheme keeps the live overlay transparent. */
-      color-scheme: normal;
-      transform-origin: top left;
+    #player-status {
+      position: relative;
+      max-width: 95%;
+      border-radius: 8px;
+      text-align: center;
+      padding: 10px 16px;
+      background: #10131cef;
     }
-
-    #bar {
-      position: fixed;
-      top: 12px;
-      left: 50%;
-      transform: translateX(-50%);
-      z-index: 4;
+    #status-detail {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    #player-retry {
+      background: #33405b;
+      margin-top: 6px;
+    }
+    #deck {
+      flex: none;
+      background: var(--panel);
+      border-top: 1px solid #2b3040;
+      padding: 6px 14px 7px;
+      user-select: none;
+    }
+    .row {
       display: flex;
-      flex-wrap: wrap;
-      justify-content: center;
       align-items: center;
       gap: 6px;
-      padding: 6px 10px;
-      border-radius: 20px;
-      background: rgba(16, 14, 22, .82);
-      border: 1px solid rgba(255, 255, 255, .14);
-      box-shadow: 0 8px 24px rgba(0, 0, 0, .5);
-      backdrop-filter: blur(6px);
-      font-size: 13px;
-      transition: opacity .2s ease, transform .2s ease;
-      width: max-content;
-      max-width: calc(100vw - 116px);
     }
-    #bar.collapsed {
-      opacity: 0;
-      transform: translateX(-50%) translateY(-160%);
-      pointer-events: none;
+    #transport {
+      min-height: 31px;
     }
-    #bar button {
+    #play {
+      width: 30px;
+      color: #fff;
+    }
+    #play svg {
+      fill: currentColor;
+    }
+    #clock {
+      min-width: max-content;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    #elapsed {
+      color: #fff;
+      font-weight: 600;
+    }
+    #rate {
+      font-weight: 600;
+      font-size: 12px;
+      padding: 3px;
+    }
+    #rate option {
+      background: var(--panel);
+    }
+    #event-list-toggle {
+      margin-left: 4px;
+      font-size: 12px;
+      background: #282e3e;
+      padding-inline: 10px;
+    }
+    #event-list-toggle:hover,
+    #event-list-toggle[aria-expanded="true"] {
+      color: var(--accent);
+      background: #33405b;
+    }
+    #selection {
+      flex: 1;
+      min-width: 0;
+      font-size: 12px;
+      color: var(--accent);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      text-align: center;
+    }
+    #info {
+      gap: 10px;
+      min-height: 28px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    #analysis-status {
+      white-space: nowrap;
+      color: var(--accent);
+    }
+    #analysis-status[data-status="complete"] {
+      color: #9adcc5;
+    }
+    #analysis-status[data-status="error"] {
+      color: var(--death);
+    }
+    #analysis-progress {
+      flex: 0 1 90px;
+      width: 15%;
+      min-width: 22px;
+      height: 4px;
       appearance: none;
       border: 0;
-      border-radius: 999px;
-      padding: 5px 12px;
-      background: rgba(255, 255, 255, .1);
-      color: var(--paper);
-      font: inherit;
-      cursor: pointer;
+      overflow: hidden;
+      border-radius: 3px;
+      background: var(--line);
+      accent-color: var(--accent);
+    }
+    progress::-webkit-progress-bar {
+      background: var(--line);
+    }
+    progress::-webkit-progress-value {
+      background: var(--accent);
+    }
+    #legend {
+      margin-left: auto;
+      gap: 14px;
+    }
+    #legend span {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
       white-space: nowrap;
     }
-    #bar button:hover {
-      background: rgba(255, 255, 255, .2);
+    #legend b {
+      color: #fff;
+      font-size: 13px;
     }
-    #sync {
-      padding: 0 8px;
-      font-variant-numeric: tabular-nums;
-      text-align: center;
-      color: var(--orange);
+    [data-kind="kill"] {
+      --kind: var(--kill);
     }
-    @media (max-width: 860px) {
-      #bar {
-        /* Leave the independent menu button reachable even at 512px. */
-        left: calc(50% - 22px);
-        max-width: calc(100vw - 68px);
-      }
-      #sync {
-        flex: 1 0 100%;
-        order: 1;
-      }
+    [data-kind="death"] {
+      --kind: var(--death);
     }
-    #sync.good {
-      color: var(--green);
+    [data-kind="assist"] {
+      --kind: var(--assist);
     }
-    #sync.warn {
-      color: var(--red);
+    [data-kind] svg {
+      color: var(--kind);
     }
-    #reveal {
-      position: fixed;
-      top: 12px;
-      right: 12px;
-      z-index: 4;
-      width: 34px;
-      height: 34px;
-      border-radius: 50%;
-      border: 1px solid rgba(255, 255, 255, .14);
-      background: rgba(16, 14, 22, .82);
-      color: var(--paper);
-      font: inherit;
+    #timeline {
+      touch-action: none;
+      position: relative;
+      margin: 0 12px;
+      height: 75px;
       cursor: pointer;
-      opacity: .45;
-      transition: opacity .2s ease;
     }
-    #reveal:hover {
-      opacity: 1;
-    }
-
-    /* Remux/transcode feedback: a 1.5 GB MKV can take a moment before the
-       first frame, and a silent black stage looked like a dead click. */
-    #player-status {
+    #rail {
       position: absolute;
-      inset: 0;
-      z-index: 3;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      justify-content: center;
-      gap: 8px;
-      padding: 28px;
-      background: rgba(8, 7, 11, .72);
-      text-align: center;
-      transition: opacity .2s ease;
+      top: 45px;
+      left: 0;
+      right: 0;
+      height: 5px;
+      border-radius: 5px;
+      background: #383e4d;
     }
-    #player-status.hide {
-      opacity: 0;
+    #analyzed,
+    #played {
+      position: absolute;
+      height: 100%;
+      border-radius: inherit;
+      width: 0;
+    }
+    #analyzed {
+      background: #637796;
+    }
+    #played {
+      background: var(--accent);
+    }
+    #cursor {
+      pointer-events: none;
+      position: absolute;
+      height: 49px;
+      top: 3px;
+      width: 1px;
+      left: 0;
+      background: #fff9;
+    }
+    #cursor::after {
+      content: "";
+      position: absolute;
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      background: white;
+      bottom: -1px;
+      left: -5px;
+      box-shadow: 0 1px 6px #0008;
+    }
+    #ticks {
+      position: absolute;
+      inset: 55px 0 0;
+      color: var(--muted);
+      font-size: 10px;
+      display: flex;
+      justify-content: space-between;
+    }
+    #ticks span {
+      text-align: center;
+    }
+    #pins {
+      position: absolute;
+      inset: 0 0 30px;
       pointer-events: none;
     }
-    #player-status .spinner {
-      width: 30px;
-      height: 30px;
-      border: 3px solid rgba(244, 240, 230, .22);
-      border-top-color: var(--green);
+    .pin {
+      position: absolute;
+      z-index: 1;
+      pointer-events: auto;
+      width: 21px;
+      height: 21px;
+      min-height: 0;
+      padding: 0;
       border-radius: 50%;
-      animation: spin .9s linear infinite;
+      transform: translateX(-50%);
+      color: var(--kind);
+      background: #202634;
+      border: 1px solid currentColor;
     }
-    #player-status.error .spinner {
-      display: none;
+    .pin svg {
+      width: 15px;
+      height: 15px;
+      stroke-width: 2.3;
     }
-    #player-status strong {
-      font-size: 15px;
-      font-weight: 650;
+    .pin:hover,
+    .pin:focus-visible,
+    .pin[aria-current=true] {
+      background: var(--kind);
+      z-index: 3;
     }
-    #player-status small {
-      max-width: 520px;
-      color: #b9b3a6;
+    .pin:hover svg,
+    .pin:focus-visible svg,
+    .pin[aria-current=true] svg {
+      color: #141821;
+    }
+    .pin[aria-current=true] {
+      box-shadow: 0 0 0 2px white;
+    }
+    .pin::after {
+      content: "";
+      position: absolute;
+      top: 100%;
+      left: 50%;
+      width: 1px;
+      height: var(--stem);
+      transform-origin: top;
+      transform: skewX(var(--angle));
+      background: currentColor;
+      opacity: .57;
+      pointer-events: none;
+    }
+    .pin[data-more]::before {
+      content: attr(data-more);
+      position: absolute;
+      left: 13px;
+      top: -4px;
+      padding: 0 3px;
+      border-radius: 5px;
+      color: #151921;
+      background: white;
+      font-size: 10px;
+    }
+    #empty {
+      position: absolute;
+      top: 15px;
+      width: 100%;
+      text-align: center;
       font-size: 12px;
-      line-height: 1.6;
+      color: var(--muted);
     }
-    #player-status button {
-      appearance: none;
-      margin-top: 6px;
-      border: 1px solid rgba(255, 255, 255, .18);
-      border-radius: 999px;
-      padding: 6px 14px;
-      background: rgba(255, 255, 255, .12);
-      color: var(--paper);
-      font: inherit;
-      cursor: pointer;
+    #event-list {
+      background: #141822;
+      border-top: 1px solid var(--line);
+      flex: none;
+      max-height: min(34vh,240px);
+      overflow: auto;
+      padding: 6px 12px;
     }
-    #player-status button:hover {
-      background: rgba(255, 255, 255, .22);
+    #event-list button {
+      width: 100%;
+      display: flex;
+      justify-content: start;
+      gap: 12px;
+      min-height: 34px;
     }
-    @keyframes spin {
-      to {
-        transform: rotate(360deg);
+    #event-list time {
+      margin-left: auto;
+      color: var(--muted);
+    }
+    #event-list [aria-current=true] {
+      background: #2b354c;
+    }
+    #event-list small {
+      color: var(--muted);
+    }
+    @media (max-width: 645px) {
+      #deck {
+        padding-inline: 8px;
+      }
+      #transport {
+        gap: 1px;
+      }
+      #selection {
+        font-size: 0;
+      }
+      #legend {
+        gap: 8px;
+      }
+      #info {
+        gap: 6px;
+      }
+      #event-list-toggle {
+        padding-inline: 6px;
+      }
+    }
+    @media (max-width: 450px) {
+      #clock,
+      #info {
+        font-size: 11px;
+      }
+      #transport button {
+        padding-inline: 4px;
+      }
+      #analysis-progress,
+      .word {
+        display: none;
+      }
+      #transport {
+        flex-wrap: wrap;
+      }
+      #legend {
+        gap: 6px;
       }
     }
     </style>
   </head>
   <body>
-    <div id="stage">
-      <video
-        id="replay-video"
-        src="/media"
-        controls
-        autoplay
-        muted
-        playsinline
-      ></video>
-      <iframe
-        id="replay-overlay"
-        src="/overlay.html?replay=1&amp;player=1"
-        title="S3 overlay"
-        allow="autoplay"
-      ></iframe>
-      <div id="player-status">
-        <span class="spinner" aria-hidden="true"></span>
-        <strong id="player-status-title">正在准备录像…</strong>
-        <small id="player-status-detail">MKV 会先用 ffmpeg 转封装为 MP4</small>
+    <svg width="0" height="0" style="position:absolute; width:0; height:0"
+      aria-hidden="true">
+      <symbol id="kill" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="7.5" />
+        <path d="M12 2v5m0 10v5M2 12h5m10 0h5" />
+        <circle cx="12" cy="12" r="1" fill="currentColor" />
+      </symbol>
+      <symbol id="death" viewBox="0 0 24 24">
+        <path d="M8 20v-3c-3-1-5-3-5-6a9 8 0 1 1 18 0c0 3-2 5-5 6v3Z" />
+        <path d="M9 10v2m6-2v2m-3 6v2" stroke-width="2.6" />
+      </symbol>
+      <symbol id="assist" viewBox="0 0 24 24">
+        <path d="m12 2 9 10-9 10-9-10Z M8 12h8m-4-4v8" />
+      </symbol>
+      <symbol id="start" viewBox="0 0 24 24">
+        <path d="m7 4 12 8-12 8Z" />
+      </symbol>
+      <symbol id="pause" viewBox="0 0 24 24">
+        <path d="M6 4h4v16H6zm8 0h4v16h-4z" />
+      </symbol>
+      <symbol id="sound" viewBox="0 0 24 24">
+        <path d="M4 9h4l5-4v14l-5-4H4zm12 0q3 3 0 6m3-9q6 6 0 12" />
+      </symbol>
+      <symbol id="silent" viewBox="0 0 24 24">
+        <path d="M4 9h4l5-4v14l-5-4H4zm13 1 4 4m0-4-4 4" />
+      </symbol>
+      <symbol id="prev" viewBox="0 0 24 24">
+        <path d="M5 5v14M19 5 8 12l11 7Z" />
+      </symbol>
+      <symbol id="next" viewBox="0 0 24 24">
+        <path d="M19 5v14M5 5l11 7-11 7Z" />
+      </symbol>
+      <symbol id="list" viewBox="0 0 24 24">
+        <path d="M9 6h12M9 12h12M9 18h12M3 6h1m-1 6h1m-1 6h1" />
+      </symbol>
+      <symbol id="full" viewBox="0 0 24 24">
+        <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" />
+      </symbol>
+    </svg>
+    <main id="stage">
+      <video id="replay-video" src="/media" autoplay muted playsinline
+        aria-label="录像"></video>
+      <div id="player-status" role="status">
+        <strong id="status-title">正在准备录像…</strong>
+        <div id="status-detail"></div>
         <button id="player-retry" type="button" hidden>重新加载</button>
       </div>
-    </div>
-    <div id="bar">
-      <button id="play" type="button" title="播放 / 暂停">▶ Play</button>
-      <button id="mute" type="button" title="静音 / 取消静音">🔇 Muted</button>
-      <button id="overlay-toggle" type="button" title="显示 / 隐藏叠加层">
-        👁 Overlay
-      </button>
-      <span id="sync" title="视频时间 / 分析器时钟 / 战况">waiting…</span>
-      <button id="align" hidden type="button"
-        title="将视频跳到当前分析位置">对齐分析</button>
-    </div>
-    <button id="reveal" type="button" title="显示 / 隐藏控制栏">☰</button>
+    </main>
+    <section id="deck" aria-label="录像复盘">
+      <div id="transport" class="row">
+        <button id="play"
+          title="播放 / 暂停"><svg><use href="#start"/></svg></button>
+        <button id="mute" title="声音"><svg><use href="#silent"/></svg></button>
+        <div
+          id="clock"><span id="elapsed">00:00</span> / <span id="duration">--:--</span></div>
+        <span id="selection"></span>
+        <button id="previous" title="上一个事件"
+          disabled><svg><use href="#prev"/></svg></button>
+        <button id="next-event" title="下一个事件"
+          disabled><svg><use href="#next"/></svg></button>
+        <select id="rate" aria-label="播放速度">
+          <option value="0.5">0.5×</option>
+          <option value="0.75">0.75×</option>
+          <option value="1" selected>1×</option>
+          <option value="1.25">1.25×</option>
+          <option value="1.5">1.5×</option>
+          <option value="2">2×</option>
+        </select>
+        <button id="fullscreen"
+          title="全屏"><svg><use href="#full"/></svg></button>
+        <button id="event-list-toggle" aria-expanded="false"
+          aria-controls="event-list"><svg><use href="#list"/></svg>事件列表</button>
+      </div>
+      <div id="info" class="row">
+        <span id="analysis-status" data-status="connecting">等待分析</span>
+        <progress id="analysis-progress" aria-label="分析进度" max="1"
+          value="0"></progress>
+        <div id="legend" class="row">
+          <span data-kind="kill"
+            title="我的击杀"><svg><use href="#kill"/></svg><span class="word">击杀</span><b id="kills">0</b></span>
+          <span data-kind="death"
+            title="我的死亡"><svg><use href="#death"/></svg><span class="word">死亡</span><b id="deaths">0</b></span>
+          <span data-kind="assist"
+            title="我的助攻"><svg><use href="#assist"/></svg><span class="word">助攻</span><b id="assists">0</b></span>
+        </div>
+      </div>
+      <div id="timeline" aria-label="事件时间轴">
+        <div id="rail">
+          <div id="analyzed"></div>
+          <div id="played"></div>
+        </div>
+        <div id="empty">分析到的击杀、死亡和助攻会出现在这里</div>
+        <div id="pins"></div>
+        <div id="cursor" role="slider" tabindex="0" aria-label="播放位置"
+          aria-valuemin="0"></div>
+        <div id="ticks"></div>
+      </div>
+    </section>
+    <section id="event-list" aria-label="按发生时间排序的个人事件"
+      hidden></section>
     <script>
     (() => {
-      const video = document.getElementById("replay-video");
-      const overlay = document.getElementById("replay-overlay");
-      const stage = document.getElementById("stage");
-      const bar = document.getElementById("bar");
-      const reveal = document.getElementById("reveal");
-      const playBtn = document.getElementById("play");
-      const muteBtn = document.getElementById("mute");
-      const overlayBtn = document.getElementById("overlay-toggle");
-      const syncBadge = document.getElementById("sync");
-      const alignBtn = document.getElementById("align");
-
-      // The overlay document is a fixed 1920x1080 canvas; one transform keeps
-      // it aligned with the video at every window size.
-      const fitOverlay = () => {
-        const width = stage.clientWidth;
-        if (!width) return;
-        overlay.style.transform = `scale(${width / 1920})`;
-      };
-      new ResizeObserver(fitOverlay).observe(stage);
-      fitOverlay();
-
-      const labelPlay = () => {
-        playBtn.textContent = video.paused ? "▶ Play" : "⏸ Pause";
-      };
-      const labelMute = () => {
-        muteBtn.textContent = video.muted ? "🔇 Muted" : "🔊 Sound";
-      };
-      playBtn.addEventListener("click", () => {
-        if (waitingForAnalysis) {
-          cancelAnalysisWait();
-          followAnalysis = false;
-          labelPlay();
-          return;
-        }
-        if (video.paused) video.play().catch(() => undefined);
-        else video.pause();
-      });
-      muteBtn.addEventListener("click", () => {
-        video.muted = !video.muted;
-      });
-      overlayBtn.addEventListener("click", () => {
-        const hidden = overlay.style.display === "none";
-        overlay.style.display = hidden ? "" : "none";
-        overlayBtn.textContent = hidden ? "👁 Overlay" : "🚫 Overlay";
-      });
-      video.addEventListener("play", labelPlay);
-      video.addEventListener("pause", labelPlay);
-      video.addEventListener("volumechange", labelMute);
-      labelPlay();
-      labelMute();
-
-      // Floating bar: show on pointer activity, auto-collapse when idle.
-      let idleTimer = 0;
-      const showBar = () => {
-        bar.classList.remove("collapsed");
-        clearTimeout(idleTimer);
-        idleTimer = setTimeout(() => bar.classList.add("collapsed"), 3500);
-      };
-      window.addEventListener("pointermove", showBar, { passive: true });
-      window.addEventListener("pointerdown", showBar, { passive: true });
-      reveal.addEventListener("click", () => {
-        if (bar.classList.contains("collapsed")) {
-          showBar();
-        } else {
-          clearTimeout(idleTimer);
-          bar.classList.add("collapsed");
-        }
-      });
-      showBar();
-
-      // File mode: analyzer t is absolute video time (`--start` included).
-      // `mediaOffset` is the file time that the current media source's
-      // `currentTime == 0` corresponds to: 0 for a directly streamed
-      // mp4/webm (byte-range seeking), or the `?start=` value for a
-      // transmuxed stream that restarts at the offset.
-      let fileMode = location.pathname === "/player" ||
-        location.pathname === "/replay";
-      let realtime = true;
-      let startOffset = 0;
-      let mediaOffset = 0;
-      let streamStart = 0;
-      let aligned = false;
-      let triedH264 = false;
-      let programmaticSeek = null;
-      // A manual seek or pause transfers control to the viewer. Keep the HUD
-      // on the media clock until they explicitly ask to follow analysis again.
-      let followAnalysis = true;
-      const seekVideo = (target) => {
-        programmaticSeek = target;
-        video.currentTime = target;
+      const names = { kill: "击杀", death: "死亡", assist: "助攻" };
+      const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+      const clock = (t, precise = false) => {
+        if (!Number.isFinite(t)) return "--:--";
+        const ds = Math.max(0, Math.floor(t * 10 + 1e-6));
+        const pad = (n) => String(n).padStart(2, "0");
+        const hours = Math.floor(ds / 36000);
+        return (hours ? hours + ":" : "") + pad(Math.floor(ds / 600) % 60) +
+          ":" + pad(Math.floor(ds / 10) % 60) + (precise ? "." + ds % 10 : "");
       };
 
-      const statusBox = document.getElementById("player-status");
-      const statusTitle = document.getElementById("player-status-title");
-      const statusDetail = document.getElementById("player-status-detail");
-      const retryBtn = document.getElementById("player-retry");
-
-      const showStatus = (title, detail, options = {}) => {
-        statusTitle.textContent = title;
-        statusDetail.textContent = detail || "";
-        statusBox.classList.remove("hide");
-        statusBox.classList.toggle("error", !!options.error);
-        retryBtn.hidden = !options.retry;
-      };
-      const hideStatus = () => statusBox.classList.add("hide");
-
-      const mediaURL = (mode, start) => {
-        const query = new URLSearchParams();
-        if (start > 0) query.set("start", String(start));
-        if (mode) query.set("video", mode);
-        return query.size ? `/media?${query}` : "/media";
-      };
-
-      const loadMedia = (src) => {
-        video.src = src;
-        video.load();
-        video.play().catch(() => undefined);
-      };
-
-      video.addEventListener("loadeddata", hideStatus);
-      video.addEventListener("canplay", hideStatus);
-      video.addEventListener("playing", hideStatus);
-      video.addEventListener("waiting", () => {
-        // Leave the initial remux/transcode message visible; only surface
-        // buffering after the first frame has been shown once.
-        if (!statusBox.classList.contains("hide")) return;
-        showStatus("正在缓冲视频…", "");
-      });
-      video.addEventListener("error", () => {
-        const message = video.error?.message || "";
-        if (!fileMode) {
-          showStatus("视频加载失败", message, { error: true, retry: true });
-          return;
-        }
-        if (!triedH264) {
-          triedH264 = true;
-          aligned = false;
-          streamStart = mediaOffset > 0 ? mediaOffset : streamStart;
-          showStatus(
-            "浏览器无法直接播放这个编码",
-            "正在用 ffmpeg 转码为 H.264（比转封装慢一些）…",
-          );
-          loadMedia(mediaURL("h264", streamStart));
-          return;
-        }
-        showStatus(
-          "无法播放这个录像",
-          message
-            ? `媒体错误：${message}`
-            : "请确认 ffmpeg 正常、录像文件没有损坏。",
-          { error: true, retry: true },
-        );
-      });
-      retryBtn.addEventListener("click", () => {
-        triedH264 = true;
-        aligned = false;
-        showStatus("正在重新加载…", "使用 H.264 转码重试");
-        loadMedia(mediaURL("h264", streamStart || startOffset));
-      });
-
-      // `--start N` makes the analyzer read from N s while the <video> always
-      // begins at 0. Jump a seekable file to N; a transcoded (non-seekable)
-      // stream is restarted at N through the ffmpeg `?start=` parameter.
-      const alignStart = () => {
-        if (aligned || !fileMode || startOffset <= 0) return;
-        if (video.readyState < 1) return;
-        aligned = true;
-        if (video.seekable.length) {
-          seekVideo(startOffset);
-          return;
-        }
-        mediaOffset = startOffset;
-        streamStart = startOffset;
-        loadMedia(mediaURL("", streamStart));
-      };
-      video.addEventListener("loadedmetadata", alignStart);
-
-      fetch("/healthz").then((res) => res.json()).then((health) => {
-        fileMode = health.mode === "file";
-        realtime = health.realtime !== false;
-        startOffset = Number(health.start ?? 0) || 0;
-        const info = health.media;
-        if (info) {
-          const codec = String(info.codec || "").toUpperCase();
-          if (info.mode === "h264") {
-            statusDetail.textContent = codec
-              ? `检测到 ${codec}，正在转码为 H.264…`
-              : "正在用 ffmpeg 转码为 H.264…";
-          } else {
-            statusDetail.textContent = codec
-              ? `${codec} · 正在转封装为 MP4…`
-              : "正在用 ffmpeg 转封装为 MP4…";
-          }
-          if (Number.isFinite(info.duration) && info.duration > 0) {
-            statusDetail.textContent += ` · 时长 ${Math.round(info.duration)} 秒`;
-          }
-        }
-        alignStart();
-        render();
-      }).catch(() => undefined);
-
-      let analyzer = null;
-      let analyzerAnchorT = NaN;
-      let analyzerAnchorAt = 0;
-      let rateSample = null;
-      let analysisRate = 1;
-      let waitingForAnalysis = false;
-      let waitTimer = null;
-      let waitedAt = null;
-      let recovering = false;
-      let seekingUntil = 0;
-      let startupAligned = false;
-      let playStartedAt = null;
-      let playbackMs = 0;
-      let lastFrameAt = 0;
-      const frameDeltasMs = [];
-      const metrics = {
-        seekingCount: 0,
-        steadySeekingCount: 0,
-        hardSyncCount: 0,
-        rateAdjustCount: 0,
-      };
-
-      const playbackElapsedMs = () =>
-        playbackMs +
-        (playStartedAt === null ? 0 : performance.now() - playStartedAt);
-
-      const setPlaybackRate = (rate) => {
-        if (Math.abs(1 - rate) < 0.02) rate = 1;
-        if (
-          Math.abs(video.playbackRate - rate) < 0.001 &&
-          Math.abs((video.defaultPlaybackRate ?? 1) - rate) < 0.001
-        ) return;
-        // Micro-updates while the video is playing make WKWebView's media
-        // pipeline hitch; quantize to meaningful 2% steps and always allow the
-        // return to 1.0x. WKWebView also applies a programmatic rate reliably
-        // only when defaultPlaybackRate matches.
-        if (rate !== 1 && Math.abs(video.playbackRate - rate) < 0.02) return;
-        video.defaultPlaybackRate = rate;
-        video.playbackRate = rate;
-        metrics.rateAdjustCount++;
-      };
-
-      const finishPlayClock = () => {
-        if (playStartedAt === null) return;
-        playbackMs += performance.now() - playStartedAt;
-        playStartedAt = null;
-      };
-
-      const cancelAnalysisWait = () => {
-        waitingForAnalysis = false;
-        clearTimeout(waitTimer);
-      };
-      const resumeAnalysisWait = () => {
-        if (!waitingForAnalysis) return;
-        cancelAnalysisWait();
-        video.play().catch(() => labelPlay());
-      };
-
-      video.addEventListener("playing", () => {
-        cancelAnalysisWait();
-        if (fileMode && playStartedAt === null) {
-          playStartedAt = performance.now();
-        }
-      });
-      video.addEventListener("waiting", () => {
-        // Buffering after playback starts must not skip the missing segment
-        // when the media resumes. The analyzer can continue filling the queue.
-        if (playStartedAt !== null && programmaticSeek === null) {
-          followAnalysis = false;
-          finishPlayClock();
-          setPlaybackRate(1);
-        }
-      });
-      video.addEventListener("seeking", () => {
-        cancelAnalysisWait();
-        recovering = false;
-        if (
-          programmaticSeek === null ||
-          Math.abs(programmaticSeek - video.currentTime) > 0.25
-        ) followAnalysis = false;
-        metrics.seekingCount++;
-        if (playbackElapsedMs() >= 2000) metrics.steadySeekingCount++;
-        seekingUntil = Math.max(seekingUntil, performance.now() + 1500);
-        startupAligned = true;
-        setPlaybackRate(1);
-      });
-      video.addEventListener("seeked", () => {
-        programmaticSeek = null;
-        // Explicit seeks change the frame even on a paused player.
-        present(true);
-        render();
-      });
-      video.addEventListener("pause", () => {
-        if (waitingForAnalysis) playBtn.textContent = "⏸ 暂停";
-        else if (!video.ended) {
-          followAnalysis = false;
-          recovering = false;
-        }
-        finishPlayClock();
-        setPlaybackRate(1);
-      });
-      video.addEventListener("ended", () => {
-        cancelAnalysisWait();
-        finishPlayClock();
-        setPlaybackRate(1);
-      });
-
-      if (typeof video.requestVideoFrameCallback === "function") {
-        const onFrame = () => {
-          const now = performance.now();
-          if (lastFrameAt > 0 && !video.paused) {
-            const delta = now - lastFrameAt;
-            if (delta > 0 && delta < 5000) {
-              frameDeltasMs.push(delta);
-              if (frameDeltasMs.length > 2400) frameDeltasMs.shift();
+      // Absolute file timestamps never advance or seek the video. The server
+      // may finish first, reconnect, or report a late event for an earlier frame.
+      function createReview() {
+        const seen = new Set();
+        const items = [];
+        const totals = { kill: 0, death: 0, assist: 0 };
+        return {
+          items,
+          totals,
+          through: 0,
+          start: 0,
+          status: "connecting",
+          update(data) {
+            if (
+              data?.type !== "timeline" || !Array.isArray(data.events) ||
+              !Number.isFinite(data.through) || !Number.isFinite(data.start) ||
+              !["analyzing", "complete", "error"].includes(data.status)
+            ) return false;
+            if (data.replace) {
+              seen.clear();
+              items.length = 0;
+              totals.kill = totals.death = totals.assist = 0;
+              this.through = 0;
             }
-          }
-          lastFrameAt = now;
-          video.requestVideoFrameCallback(onFrame);
+            this.status = data.status;
+            this.start = data.start;
+            this.through = Math.max(this.through, data.through);
+            const before = items.length;
+            for (const e of data.events) {
+              if (
+                !e || !Object.prototype.hasOwnProperty.call(names, e.kind) ||
+                !Number.isSafeInteger(e.id) || seen.has(e.id) ||
+                !Number.isFinite(e.t) || e.t < this.start
+              ) continue;
+              seen.add(e.id);
+              items.push(e);
+              totals[e.kind]++;
+            }
+            if (items.length !== before) {
+              items.sort((a, b) => a.t - b.t || a.id - b.id);
+            }
+            return data.replace || items.length !== before;
+          },
+          fraction(duration) {
+            if (this.status === "complete") return 1;
+            return duration > this.start
+              ? clamp((this.through - this.start) / (duration - this.start), 0, 1)
+              : 0;
+          },
+          adjacent(time, selected, direction) {
+            const at = items.findIndex((e) =>
+              e.id === selected && Math.abs(e.t - time) < 0.15
+            );
+            if (at >= 0) return items[at + direction];
+            if (direction > 0) return items.find((e) => e.t > time + 0.02);
+            for (let i = items.length - 1; i >= 0; i--) {
+              if (items[i].t < time - 0.02) return items[i];
+            }
+          },
         };
-        video.requestVideoFrameCallback(onFrame);
       }
 
-      const percentile = (values, p) => {
-        if (!values.length) return 0;
-        const sorted = [...values].sort((a, b) => a - b);
-        const index = Math.min(
-          sorted.length - 1,
-          Math.floor((sorted.length - 1) * p),
-        );
-        return sorted[index];
-      };
-
-      // File inference can run below 1x. Measure media seconds processed per
-      // wall second, aggregating event bursts and ignoring clock jumps.
-      const sampleRate = (t, now) => {
-        if (!rateSample || t < rateSample.t) {
-          analysisRate = 1;
-          rateSample = { t, now };
-          return;
-        }
-        const elapsed = (now - rateSample.now) / 1000;
-        if (elapsed < 0.8 || t === rateSample.t) return;
-        const rate = (t - rateSample.t) / elapsed;
-        rateSample = { t, now };
-        analysisRate = rate > 1.5
-          ? 1
-          : Math.min(1, 0.5 * analysisRate + 0.5 * Math.max(0.5, rate));
-      };
-      const MAX_EXTRAPOLATION_SEC = 2;
-      const analyzerNow = (now = performance.now()) => {
-        if (!analyzer || !Number.isFinite(analyzer.t)) return NaN;
-        if (!realtime) return analyzer.t;
-        const elapsed = Math.min(
-          MAX_EXTRAPOLATION_SEC,
-          Math.max(0, (now - analyzerAnchorAt) / 1000),
-        );
-        return analyzerAnchorT + elapsed * analysisRate;
-      };
-
-      const clock = (value) =>
-        Number.isFinite(value) ? `${value.toFixed(1)}s` : "–";
-
-      const drift = () => {
-        const t = analyzerNow();
-        if (!Number.isFinite(t)) return 0;
-        return video.currentTime + mediaOffset - t;
-      };
-
-      // One subscription owns both the badge and the embedded HUD. While
-      // paused, hold all messages (including names, events and resets) until
-      // their media timestamp. A long pause must not grow memory indefinitely.
-      const pending = [];
-      let displayed = null;
-      const clearHud = () => {
-        displayed = null;
-        pending.length = 0;
-        overlay.style.visibility = "hidden";
-        overlay.contentWindow?.__s3siReplayDisplay?.({ type: "disconnect" });
-      };
-      const present = (seeked = false) => {
-        const display = overlay.contentWindow?.__s3siReplayDisplay;
-        const position = video.currentTime + mediaOffset;
-        if (
-          display && (!video.paused || seeked) &&
-          !video.seeking && video.readyState >= 2
-        ) {
-          while (pending.length && pending[0].at <= position + 0.1) {
-            const { message } = pending.shift();
-            if (message.type === "state") displayed = message;
-            if (message.type === "reset") displayed = null;
-            display(message);
+      // Stagger neighboring icons. Keep stems and seek targets anchored at
+      // the actual timestamps. At extreme density open the full list.
+      function pinSlots(positions, width) {
+        const rows = [new Map(), new Map()];
+        return positions.map((anchor, index) => {
+          for (const shift of [0, 24, -24, 48, -48]) {
+            const x = anchor + shift;
+            if (x < 0 || x > width) continue;
+            const column = Math.floor(x / 24);
+            for (const [row, slots] of rows.entries()) {
+              const busy = [column - 1, column, column + 1].some((c) =>
+                Math.abs(slots.get(c)?.x - x) < 24
+              );
+              if (busy) continue;
+              const slot = { index, x, row, more: 0 };
+              slots.set(column, slot);
+              return slot;
+            }
           }
-        }
-        // Analysis can fall behind on a slow machine. Never project an old
-        // match over another part of the file or jump backwards to catch up.
-        const gap = position - displayed?.t;
-        // Once an outage made scores stale, wait for some headroom before
-        // showing them, so the next small gap cannot flash the old panel.
-        if (recovering && gap <= 1) recovering = false;
-        const visible = !recovering && gap >= -0.1 && gap <= 2;
-        overlay.style.visibility = visible ? "visible" : "hidden";
-        return visible ? displayed : null;
-      };
+          const col = Math.floor(anchor / 24);
+          const group = [col, col - 1, col + 1].map((c) => rows[0].get(c))
+            .find((s) => s && Math.abs(s.x - anchor) < 24);
+          group.more++;
+          return null;
+        });
+      }
+      const review = createReview();
+      const $ = (id) => document.getElementById(id);
+      const video = $("replay-video");
+      const timeline = $("timeline");
+      const list = $("event-list");
+      let selected = null;
+      let duration = 0;
+      let sourceDuration = 0;
+      let mediaOffset = 0;
+      let triedH264 = false;
+      let touched = false;
+      let pendingSeek = null;
+      let requestedPlay = true;
+      let loopPlayback = false;
+      let dragging = false;
+      let dragTime = null;
+      const position = () => mediaOffset + video.currentTime;
+      const extent = () => duration || Math.max(1, review.through, position());
+      const percent = (t) => clamp(t / extent() * 100, 0, 100) + "%";
 
-      const render = () => {
-        if (!analyzer) {
-          syncBadge.textContent = "waiting…";
-          syncBadge.className = "";
-          alignBtn.hidden = true;
-          return;
-        }
-        const shown = present();
-        const score = shown
-          ? `K/D ${shown.kills ?? 0}/${shown.deaths ?? 0}`
-          : "等待同步";
-        syncBadge.textContent = fileMode
-          ? `视频 ${clock(video.currentTime + mediaOffset)} · 分析 ${
-            clock(analyzerNow())
-          } · ${score}`
-          : `实时 · ${score}`;
-        if (!fileMode) {
-          syncBadge.className = "";
-          return;
-        }
-        if (waitingForAnalysis) {
-          syncBadge.textContent += " · 等待分析，追上后自动播放";
-        } else if (!video.paused && video.playbackRate < 0.92) {
-          syncBadge.textContent += " · 自动同步 " + video.playbackRate.toFixed(2) +
-            "×";
-        }
-        const gap = Math.abs(drift());
-        alignBtn.hidden = !realtime || !video.seekable.length || gap <= 2;
-        syncBadge.className = shown ? "good" : gap > 2 ? "warn" : "";
-      };
-      alignBtn.addEventListener("click", () => {
-        if (!analyzer || !video.seekable.length) return;
-        const target = analyzer.t - mediaOffset;
-        if (!Number.isFinite(target) || target < 0 || target >= video.duration) {
-          return;
-        }
-        followAnalysis = true;
-        seekVideo(target);
-      });
+      function showStatus(title, detail = "", retry = false) {
+        $("status-title").textContent = title;
+        $("status-detail").textContent = detail;
+        $("player-retry").hidden = !retry;
+        $("player-status").hidden = false;
+      }
+      const hideStatus = () => $("player-status").hidden = true;
+      function play() {
+        requestedPlay = true;
+        return video.play().catch((error) => {
+          // A replacement stream interrupts the preceding play() promise.
+          if (error?.name === "AbortError" || video.error) return;
+          requestedPlay = false;
+          updateTransport();
+        });
+      }
+      function reloadAt(t, autoplay) {
+        const query = new URLSearchParams();
+        if (triedH264) query.set("video", "h264");
+        if (t > 0) query.set("start", String(t));
+        mediaOffset = t;
+        requestedPlay = autoplay;
+        video.autoplay = autoplay;
+        video.src = query.toString() ? "/media?" + query : "/media";
+        video.load();
+        if (autoplay) play();
+      }
 
-      // A/V sync policy for file replay:
-      //   |delta| <= 0.35 s  -> hold native 1.0x (deadband, no rate thrash)
-      //   |delta| <= 4.0 s   -> gentle playbackRate glide, never seek
-      //   delta >  4.0 s     -> hard seek forward while following analysis
-      //   delta < -4.0 s     -> leave the video alone, never force a rewind
-      const planSync = (delta) => {
-        const abs = Math.abs(delta);
-        if (delta < -4) return { mode: "detach", rate: 1 };
-        if (abs <= 0.35) return { mode: "hold", rate: 1 };
-        if (abs <= 4.0) {
-          return {
-            mode: "glide",
-            rate: 1 + Math.max(-0.08, Math.min(0.08, delta * 0.04)),
-          };
-        }
-        return { mode: "seek", rate: 1 };
-      };
-      window.__replaySyncPlan = planSync;
-
-      const sync = (t) => {
-        if (!fileMode || !Number.isFinite(t)) return;
-        const lead = video.currentTime + mediaOffset - analyzer.t;
-        if (waitingForAnalysis) {
-          if (lead <= 0.45) resumeAnalysisWait();
+      // Use byte ranges for native media and faststart remuxes. A fragmented
+      // transcode may only expose its buffered segment. Restart that stream
+      // at the event, preserving the absolute clock and the user's pause.
+      function seek(t) {
+        if (!Number.isFinite(t)) return;
+        // The index can arrive before a large MKV finishes remuxing. Until
+        // metadata arrives there is no way to distinguish ranges from a
+        // stream. Keep the last user selection on the original media clock.
+        if (!video.readyState) {
+          pendingSeek = t;
           return;
         }
-        // Never fight the user: paused/buffering video is left alone.
-        if (video.paused || video.readyState < 2) return;
-        const now = performance.now();
-        if (now < seekingUntil) return;
-        // CLI `--no-realtime` runs analysis faster than 1x. The player must
-        // stay at native 1.0x and never chase (or seek toward) the analyzer.
-        if (!realtime) {
-          setPlaybackRate(1);
-          return;
+        t = clamp(t, 0, duration || Math.max(review.through, t));
+        const relative = t - mediaOffset;
+        const shouldPlay = !video.paused && !video.ended;
+        let reachable = false;
+        for (let i = 0; i < video.seekable.length; i++) {
+          if (
+            video.seekable.start(i) <= relative && relative <= video.seekable.end(i)
+          ) reachable = true;
         }
-        const target = t - mediaOffset;
-        if (target < 0) return;
-        const duration = video.duration;
-        if (Number.isFinite(duration) && target > duration - 0.2) {
-          setPlaybackRate(1);
-          return;
-        }
-        const delta = target - video.currentTime;
-        // Slow down before running out of confirmed frames. A viewer who
-        // paused, buffered or scrubbed never gets pulled forward to catch up.
-        // Keep the independent 2 s HUD freshness limit even on a total stall.
         if (
-          !recovering && displayed && lead >= 1.6 && lead <= 2 && !video.seeking &&
-          waitedAt !== analyzer.t
+          reachable || (mediaOffset === 0 && !triedH264 &&
+            Number.isFinite(video.duration) && !video.seekable.length)
         ) {
-          waitedAt = analyzer.t;
-          waitingForAnalysis = true;
+          video.currentTime = relative;
+        } else {
+          // Only a transcode is guaranteed to honor a nonzero start offset.
+          if (t > 0) triedH264 = true;
+          reloadAt(t, shouldPlay);
+        }
+        renderPosition();
+      }
+      function updateTransport() {
+        for (
+          const [id, icon, title] of [
+            [
+              "play",
+              video.paused ? "start" : "pause",
+              video.paused ? "播放" : "暂停",
+            ],
+            [
+              "mute",
+              video.muted ? "silent" : "sound",
+              video.muted ? "取消静音" : "静音",
+            ],
+          ]
+        ) {
+          $(id).querySelector("use").setAttribute("href", "#" + icon);
+          $(id).title = title;
+          $(id).setAttribute("aria-label", title);
+        }
+      }
+      function togglePlay() {
+        touched = true;
+        if (video.paused) {
+          if (video.ended) seek(0);
+          play();
+        } else {
+          requestedPlay = false;
           video.pause();
-          waitTimer = setTimeout(() => {
-            // A previous viewer pause disables automatic seeks. We can
-            // still recover by slowing down, without skipping any footage.
-            recovering = true;
-            resumeAnalysisWait();
-          }, 5000);
-          return;
         }
-        // During a long outage let the recording play. Only slow down again
-        // once new states arrive. Never rewind or chase a dead clock.
-        if (recovering) {
-          const advancing = analyzer.t > waitedAt && now - analyzerAnchorAt < 2500;
-          setPlaybackRate(advancing ? Math.min(0.5, analysisRate * 0.7) : 1);
-          return;
-        }
-        if (analysisRate < 0.96 && delta >= -2 && delta < 1) {
-          const rate = analysisRate + (delta - 0.1) * 0.45;
-          setPlaybackRate(Math.max(0.5, Math.min(1, rate)));
-          return;
-        }
-        if (!followAnalysis) {
-          setPlaybackRate(1);
-          return;
-        }
-        const plan = planSync(delta);
-        if (plan.mode === "detach") {
-          followAnalysis = false;
-          setPlaybackRate(1);
-          return;
-        }
-        // Browser/remux startup can leave the video seconds behind the
-        // analyzer before the first frame is playable. Align once up front
-        // (inside the first 2 s, never during steady playback), then let the
-        // controller hold/glide from there.
-        if (!startupAligned) {
-          if (delta <= 0.35) {
-            startupAligned = true;
-            setPlaybackRate(1);
-            return;
-          }
-          // Wait until the browser exposes a seekable range; marking the
-          // alignment done before that skips the initial offset forever.
-          if (video.seekable.length > 0) {
-            startupAligned = true;
-            seekVideo(target);
-            setPlaybackRate(1);
-            seekingUntil = performance.now() + 2500;
-            metrics.hardSyncCount++;
-          }
-          return;
-        }
-        if (plan.mode === "hold") {
-          setPlaybackRate(1);
-          return;
-        }
-        if (plan.mode === "glide") {
-          setPlaybackRate(plan.rate);
-          return;
-        }
-        const canSeek = video.seekable.length > 0;
-        if (!canSeek) {
-          // Transcode fallback streams are not seekable; glide at the limit
-          // rather than fighting with a seek that would restart the stream.
-          setPlaybackRate(delta > 0 ? 1.08 : 0.92);
-          return;
-        }
-        seekVideo(target);
-        setPlaybackRate(1);
-        seekingUntil = performance.now() + 2500;
-        metrics.hardSyncCount++;
+      }
+      $("play").onclick = togglePlay;
+      video.onclick = togglePlay;
+      $("mute").onclick = () => video.muted = !video.muted;
+      $("rate").onchange = () => {
+        video.defaultPlaybackRate = Number($("rate").value);
+        video.playbackRate = video.defaultPlaybackRate;
       };
+      $("fullscreen").onclick = async () => {
+        try {
+          if (document.fullscreenElement) await document.exitFullscreen();
+          else if (document.documentElement.requestFullscreen) {
+            await document.documentElement.requestFullscreen();
+          } else video.webkitEnterFullscreen?.();
+        } catch { /* Some embedded views decline fullscreen. */ }
+      };
+      if (!document.fullscreenEnabled && !video.webkitEnterFullscreen) {
+        $("fullscreen").hidden = true;
+      }
+      for (const event of ["play", "pause", "volumechange"]) {
+        video.addEventListener(event, updateTransport);
+      }
+      video.addEventListener("play", () => requestedPlay = true);
+      video.addEventListener("pause", () => {
+        // A decode error or changing the stream may itself pause the element.
+        if (!video.error && video.readyState > 0) requestedPlay = false;
+      });
+      for (const event of ["loadeddata", "canplay", "playing", "seeked"]) {
+        video.addEventListener(event, hideStatus);
+      }
+      video.addEventListener("waiting", () => {
+        if ($("player-status").hidden) showStatus("正在缓冲视频…");
+      });
+      video.addEventListener("error", () => {
+        if (!triedH264) {
+          triedH264 = true;
+          showStatus("正在转换视频格式…", "原编码无法直接播放，正在使用 H.264");
+          reloadAt(position(), requestedPlay);
+        } else {
+          showStatus(
+            "无法播放录像",
+            video.error?.message || "请检查录像文件和 FFmpeg",
+            true,
+          );
+        }
+      });
+      $("player-retry").onclick = () => {
+        showStatus("正在重新加载…");
+        reloadAt(position(), true);
+      };
+      video.addEventListener("ended", () => {
+        if (loopPlayback) {
+          seek(0);
+          play();
+        }
+      });
+      video.addEventListener("loadedmetadata", () => {
+        if (pendingSeek != null) {
+          const t = pendingSeek;
+          pendingSeek = null;
+          seek(t);
+        }
+      });
+      function updateDuration() {
+        const next = sourceDuration ||
+          (Number.isFinite(video.duration) ? mediaOffset + video.duration : 0);
+        if (next === duration) return;
+        duration = next;
+        $("duration").textContent = duration ? clock(duration) : "--:--";
+        placeMarkers();
+        renderPosition();
+        renderAnalysis();
+      }
+      video.addEventListener("durationchange", updateDuration);
+      fetch("/healthz").then((r) => r.json()).then((health) => {
+        const info = health.media;
+        if (Number.isFinite(info?.duration) && info.duration > 0) {
+          sourceDuration = info.duration;
+        }
+        loopPlayback = health.loop_playback === true;
+        if (info?.mode === "h264" && !video.readyState) {
+          $("status-detail").textContent = "正在转码为 H.264…";
+        }
+        updateDuration();
+        if (!touched && health.start > 0) seek(health.start);
+      }).catch(() => {/* The video can still report its duration. */});
 
-      const connect = () => {
+      function renderPosition() {
+        const t = dragTime ?? position();
+        $("elapsed").textContent = clock(t);
+        $("played").style.width = percent(t);
+        const cursor = $("cursor");
+        cursor.style.left = percent(t);
+        cursor.setAttribute("aria-valuenow", t.toFixed(1));
+        cursor.setAttribute("aria-valuemax", extent().toFixed(1));
+        cursor.setAttribute("aria-valuetext", clock(t, true));
+        if (selected != null && !video.seeking && !video.paused) {
+          const item = review.items.find((e) => e.id === selected);
+          if (!item || Math.abs(t - item.t) > 1.5) select(null);
+        }
+      }
+      function select(event) {
+        selected = event?.id ?? null;
+        $("selection").textContent = event
+          ? "我的" + names[event.kind] + " · " + clock(event.t, true)
+          : "";
+        for (const button of document.querySelectorAll("[data-event-id]")) {
+          if (Number(button.dataset.eventId) === selected) {
+            button.setAttribute("aria-current", "true");
+          } else button.removeAttribute("aria-current");
+        }
+      }
+      function goTo(event) {
+        if (!event) return;
+        touched = true;
+        select(event);
+        seek(event.t);
+        if (!list.hidden && innerHeight < 380) toggleList();
+      }
+      function adjacent(direction) {
+        goTo(review.adjacent(position(), selected, direction));
+      }
+      $("previous").onclick = () => adjacent(-1);
+      $("next-event").onclick = () => adjacent(1);
+      function toggleList() {
+        list.hidden = !list.hidden;
+        $("event-list-toggle").setAttribute("aria-expanded", String(!list.hidden));
+        if (!list.hidden) {
+          renderList();
+          list.querySelector("[aria-current]")?.scrollIntoView({
+            block: "nearest",
+          });
+        }
+      }
+      $("event-list-toggle").onclick = toggleList;
+
+      function marker(e, row) {
+        const b = document.createElement("button");
+        b.dataset.eventId = e.id;
+        b.dataset.kind = e.kind;
+        b.dataset.time = e.t;
+        if (e.id === selected) b.setAttribute("aria-current", "true");
+        const name = "我的" + names[e.kind];
+        b.title = name + " · " + clock(e.t, true);
+        b.setAttribute("aria-label", b.title);
+        const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        const use = document.createElementNS(svg.namespaceURI, "use");
+        use.setAttribute("href", "#" + e.kind);
+        svg.append(use);
+        b.append(svg);
+        b.onclick = () => {
+          if (!b.dataset.more) return goTo(e);
+          if (list.hidden) toggleList();
+          list.querySelector('[data-event-id="' + e.id + '"]')?.focus();
+        };
+        if (row) {
+          b.append(name);
+          if (Number.isInteger(e.battle) && e.battle > 0) {
+            const match = document.createElement("small");
+            match.textContent = "第 " + e.battle + " 局";
+            b.append(match);
+          }
+          const time = document.createElement("time");
+          time.textContent = clock(e.t, true);
+          b.append(time);
+        } else b.className = "pin";
+        return b;
+      }
+      function renderList() {
+        if (list.hidden) return;
+        list.replaceChildren(...review.items.map((e) => marker(e, true)));
+      }
+      function placeMarkers() {
+        const width = timeline.clientWidth;
+        const ticks = clamp(Math.floor(width / 88), 2, 10);
+        $("ticks").replaceChildren(...Array.from({ length: ticks + 1 }, (_, i) => {
+          const label = document.createElement("span");
+          label.textContent = clock(extent() * i / ticks);
+          return label;
+        }));
+        const positions = review.items.map((e) =>
+          clamp(width * e.t / extent(), 0, width)
+        );
+        const slots = pinSlots(positions, width);
+        for (const [i, button] of Array.from($("pins").children).entries()) {
+          const slot = slots[i];
+          button.hidden = !slot;
+          if (!slot) continue;
+          if (slot.more) button.dataset.more = "+" + slot.more;
+          else delete button.dataset.more;
+          const stem = slot.row ? 23 : 2;
+          button.style.left = slot.x + "px";
+          button.style.top = (slot.row ? 1 : 23) + "px";
+          button.style.setProperty("--stem", stem + "px");
+          button.style.setProperty(
+            "--angle",
+            Math.atan((positions[i] - slot.x) / stem) + "rad",
+          );
+        }
+      }
+      function renderAnalysis() {
+        const done = review.status === "complete";
+        const ratio = review.fraction(duration);
+        const status = $("analysis-status");
+        status.dataset.status = review.status;
+        status.textContent = ({
+          connecting: "正在连接分析服务…",
+          reconnecting: "正在重新连接…",
+          analyzing: "分析中 " +
+            (duration
+              ? Math.min(99, Math.floor(ratio * 100)) + "%"
+              : clock(review.through)),
+          complete: "分析完成",
+          error: "分析中断 · 已保留事件",
+        })[review.status];
+        $("analysis-progress").value = ratio;
+        $("analyzed").style.left = percent(review.start);
+        $("analyzed").style.width = percent(
+          Math.max(0, review.through - review.start),
+        );
+        $("empty").hidden = review.items.length > 0;
+        if (!review.items.length) {
+          $("empty").textContent = done
+            ? "未识别到个人击杀、死亡或助攻"
+            : "分析到的击杀、死亡和助攻会出现在这里";
+        }
+        for (const id of ["previous", "next-event", "event-list-toggle"]) {
+          $(id).disabled = !review.items.length;
+        }
+      }
+      function renderEvents() {
+        const focused = document.activeElement?.dataset.eventId;
+        const inList = list.contains(document.activeElement);
+        if (selected != null && !review.items.some((e) => e.id === selected)) {
+          select(null);
+        }
+        if (!review.items.length && !list.hidden) toggleList();
+        for (const key of Object.keys(names)) {
+          $(key + "s").textContent = review.totals[key];
+        }
+        $("pins").replaceChildren(...review.items.map((e) => marker(e, false)));
+        placeMarkers();
+        renderList();
+        if (focused) {
+          (inList ? list : timeline).querySelector(
+            '[data-event-id="' + focused + '"]',
+          )?.focus({ preventScroll: true });
+        }
+      }
+      function connect() {
         const proto = location.protocol === "https:" ? "wss" : "ws";
-        const socket = new WebSocket(`${proto}://${location.host}/ws?role=player`);
+        const socket = new WebSocket(
+          proto + "://" + location.host + "/ws?role=player",
+        );
         socket.addEventListener("message", (event) => {
-          let message;
+          let data;
           try {
-            message = JSON.parse(event.data);
+            data = JSON.parse(event.data);
           } catch {
             return;
           }
-          if (!message) return;
-          if (pending.length >= 2048) clearHud();
-          const at = Number.isFinite(message.t) ? message.t : (analyzer?.t ?? 0);
-          pending.push({ at, message });
-          if (message.type !== "state") {
-            present();
-            return;
-          }
-          const now = performance.now();
-          analyzer = message;
-          if (Number.isFinite(message.t)) {
-            sampleRate(message.t, now);
-            analyzerAnchorT = message.t;
-            analyzerAnchorAt = now;
-          } else {
-            analyzerAnchorT = NaN;
-          }
-          render();
-          sync(analyzerNow(now));
+          const prior = data?.replace && selected != null
+            ? review.items.find((e) => e.id === selected)
+            : null;
+          const changed = review.update(data);
+          if (
+            prior && changed &&
+            !review.items.some((e) =>
+              e.id === prior.id && e.t === prior.t && e.kind === prior.kind &&
+              e.battle === prior.battle
+            )
+          ) select(null);
+          if (changed) renderEvents();
+          else if (!duration) placeMarkers();
+          renderAnalysis();
         });
         socket.addEventListener("close", () => {
-          analyzer = null;
-          rateSample = null;
-          waitedAt = null;
-          recovering = false;
-          analysisRate = 1;
-          resumeAnalysisWait();
-          clearHud();
-          setPlaybackRate(1);
-          render();
+          review.status = "reconnecting";
+          renderAnalysis();
           setTimeout(connect, 1500);
         });
+      }
+      function previewSeek(event) {
+        const bounds = timeline.getBoundingClientRect();
+        dragTime = extent() *
+          clamp((event.clientX - bounds.left) / bounds.width, 0, 1);
+        renderPosition();
+      }
+      timeline.addEventListener("pointerdown", (e) => {
+        if (e.button !== 0 || e.target.closest("button")) return;
+        touched = dragging = true;
+        timeline.setPointerCapture(e.pointerId);
+        previewSeek(e);
+      });
+      timeline.addEventListener("pointermove", (e) => {
+        if (dragging) previewSeek(e);
+      });
+      timeline.addEventListener("pointerup", (e) => {
+        if (!dragging) return;
+        previewSeek(e);
+        const t = dragTime;
+        dragTime = null;
+        dragging = false;
+        select(null);
+        seek(t);
+      });
+      timeline.addEventListener("pointercancel", () => {
+        dragTime = null;
+        dragging = false;
+        renderPosition();
+      });
+      $("cursor").onkeydown = (e) => {
+        const targets = {
+          ArrowLeft: position() - 5,
+          ArrowRight: position() + 5,
+          Home: 0,
+          End: extent(),
+        };
+        if (!Object.prototype.hasOwnProperty.call(targets, e.key)) return;
+        e.preventDefault();
+        touched = true;
+        select(null);
+        seek(targets[e.key]);
       };
+      for (const event of ["timeupdate", "seeked", "loadedmetadata"]) {
+        video.addEventListener(event, renderPosition);
+      }
+      new ResizeObserver(placeMarkers).observe(timeline);
+      updateTransport();
+      updateDuration();
+      renderPosition();
+      renderAnalysis();
+      placeMarkers();
       connect();
-      video.addEventListener("timeupdate", render);
-      // Update the rate controller continuously so a glide rate decays
-      // smoothly as the drift closes instead of waiting for the next state.
-      setInterval(() => {
-        if (!analyzer) return;
-        sync(analyzerNow());
-        render();
-      }, 250);
-
-      window.__replayMetrics = {
-        snapshot: () => {
-          const now = performance.now();
-          const analyzerT = analyzerNow(now);
-          const currentTime = video.currentTime + mediaOffset;
-          const quality = typeof video.getVideoPlaybackQuality === "function"
-            ? video.getVideoPlaybackQuality()
-            : null;
-          return {
-            seekingCount: metrics.seekingCount,
-            steadySeekingCount: metrics.steadySeekingCount,
-            hardSyncCount: metrics.hardSyncCount,
-            rateAdjustCount: metrics.rateAdjustCount,
-            playbackRate: video.playbackRate,
-            currentTime,
-            analyzerT,
-            drift: Number.isFinite(analyzerT) ? currentTime - analyzerT : 0,
-            droppedVideoFrames: quality?.droppedVideoFrames ?? 0,
-            totalVideoFrames: quality?.totalVideoFrames ?? 0,
-            p95FrameDeltaMs: percentile(frameDeltasMs, 0.95),
-            maxFrameDeltaMs: frameDeltasMs.length ? Math.max(...frameDeltasMs) : 0,
-          };
-        },
-      };
     })();
     </script>
   </body>

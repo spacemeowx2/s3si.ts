@@ -90,6 +90,19 @@ Deno.test("stable main scenarios are not marked optional", async () => {
   );
 });
 
+Deno.test("recording review covers both the native shell and the decoded player", async () => {
+  const { visualGate } = await loadFeatureMap();
+  assert(visualGate);
+  const scenarios = new Map(visualGate.scenarios.map((s) => [s.id, s]));
+  const shell = scenarios.get("gui.replay-timeline");
+  assertEquals(shell?.kind, "native");
+  assertEquals(shell?.state, "live:replay-running");
+  const player = scenarios.get("replay.timeline");
+  assertEquals(player?.kind, "replay");
+  assertEquals(player?.state, "complete");
+  assertEquals(player?.viewport, { width: 960, height: 660 });
+});
+
 Deno.test("first launch compares the empty profiles pane at three window sizes", async () => {
   const { visualGate } = await loadFeatureMap();
   assert(visualGate);

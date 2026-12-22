@@ -28,13 +28,13 @@ func TestLiveServerArgsLive(t *testing.T) {
 	s.LLM = true
 	s.Source = "OBS Virtual Camera"
 
-	args := liveServerArgs(s, "server.ts", "/data")
+	args := liveServerArgs(s, "server.ts", "/data/overlay-layout.json")
 	want := []string{
 		"run", "-A", "server.ts",
 		"--host", "127.0.0.1",
 		"--port", "9000",
 		"--fps", "15",
-		"--layout-file", filepath.Join("/data", "overlay-layout.json"),
+		"--layout-file", "/data/overlay-layout.json",
 		"--source", "OBS Virtual Camera",
 		"--auto-layout",
 		"--ui-lang", "auto",
@@ -58,9 +58,9 @@ func TestLiveServerArgsFile(t *testing.T) {
 	s.OffsetX = 4
 	s.OffsetY = -3
 
-	args := liveServerArgs(s, "server.ts", "/data")
+	args := liveServerArgs(s, "server.ts", "/data/overlay-layout.json")
 	for _, want := range []string{
-		"--file", `C:\clips\battle.mkv`, "--loop",
+		"--file", `C:\clips\battle.mkv`, "--loop-playback", "--no-realtime",
 		"--offset", "4,-3", "--no-team", "--ui-lang", "auto", "--no-llm",
 	} {
 		if !slices.Contains(args, want) {
@@ -70,14 +70,16 @@ func TestLiveServerArgsFile(t *testing.T) {
 	if slices.Contains(args, "--auto-layout") {
 		t.Fatalf("auto-layout should be off: %q", args)
 	}
-	if slices.Contains(args, "--layout-file") || slices.Contains(args, filepath.Join("/data", "overlay-layout.json")) {
+	if slices.Contains(args, "--layout-file") {
 		t.Fatalf("replay inherited OBS layout: %q", args)
 	}
-	if i := slices.Index(args, "--replay-layout-file"); i < 0 || i+1 >= len(args) || args[i+1] != filepath.Join("/data", "replay-layout.json") {
-		t.Fatalf("replay missing its own layout: %q", args)
+	if slices.Contains(args, "--loop") || slices.Contains(args, "--replay-layout-file") {
+		t.Fatalf("replay must not loop analysis or load a HUD: %q", args)
 	}
-	if slices.Contains(args, "--no-realtime") {
-		t.Fatalf("replay must never pass --no-realtime: %q", args)
+	s.Loop, s.Realtime = false, true
+	args = liveServerArgs(s, "server.ts", "/data/overlay-layout.json")
+	if !slices.Contains(args, "--no-realtime") || slices.Contains(args, "--loop-playback") || slices.Contains(args, "--loop") {
+		t.Fatalf("one-shot analysis must be independent of legacy playback settings: %q", args)
 	}
 }
 
@@ -149,9 +151,9 @@ func TestCompactLayoutKeepsModulesVisibleAndPreferences(t *testing.T) {
 	base.PostMatchLingerSec = 23
 	base.ChartStyle = overlayChartStyleClassic
 	base.Modules.Score = OverlayModuleLayout{X: 50, Y: 20, Scale: 1.5, Visible: false}
-	c.ui.liveEditor.layout.Set(base)
+	c.ui.layout.Set(base)
 
-	got := c.ui.liveEditor.compactLayout()
+	got := c.ui.compactLayout()
 	if !got.Modules.Score.Visible || got.Modules.Score.Scale != 0.9 ||
 		got.Modules.Score.X != 0 || got.Modules.Score.Y != 0 {
 		t.Fatalf("compact score = %+v", got.Modules.Score)

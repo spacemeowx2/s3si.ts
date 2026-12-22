@@ -1,13 +1,11 @@
 /**
- * Play a generated recording in Chromium with a slower-than-realtime analyzer.
+ * Exercise the actual Chromium player with an independently advancing analysis.
  * No models, camera, user data or active analyzer process are required.
- * deno run -A verify/replay-sync-journey.ts
+ * deno run -A verify/replay-sync-journey.ts [screenshot-directory]
  */
 import { join } from "node:path";
 import { fileRangeResponse } from "../video-analyzer/live_next/media.ts";
 import { CdpPage } from "./cdp.ts";
-
-const resultAt = 22;
 
 async function recording(file: string) {
   // Keep this fixture independent of camera.ts and its native ONNX imports.
@@ -34,174 +32,399 @@ async function recording(file: string) {
   if (!(await cmd.output()).success) throw new Error("FFmpeg fixture failed");
 }
 
-// The server publishes one state per analyzed second. Reproduce a 0.78x
-// machine, a short extra delay, then a recovery to 1x near the results.
-function analyzer(socket: WebSocket) {
-  let t = 0;
-  let timer: ReturnType<typeof setTimeout>;
-  const tick = () => {
-    if (socket.readyState !== WebSocket.OPEN) return;
-    socket.send(JSON.stringify({
-      type: "state",
-      live: true,
-      active: t < resultAt,
-      t,
-      battle_t: t,
-      battle_id: 1,
-      kills: Math.floor(t / 3),
-      deaths: 0,
+// Intentionally place several IDs at the same instant. A dense cluster must
+// stay separately selectable in the list even if its markers share a pixel.
+const events = [
+  { id: 1, kind: "kill", t: 2 },
+  { id: 2, kind: "death", t: 11.4 },
+  { id: 3, kind: "assist", t: 11.4 },
+  { id: 4, kind: "kill", t: 11.4 },
+  { id: 5, kind: "death", t: 11.5 },
+  { id: 6, kind: "assist", t: 11.6 },
+  { id: 7, kind: "death", t: 20 },
+  { id: 8, kind: "kill", t: 25.4 },
+  { id: 9, kind: "assist", t: 27.5 },
+].map((event) => ({ ...event, battle: 1 }));
+
+class TimelineFeed {
+  socket?: WebSocket;
+  connections = 0;
+  through = 0;
+  readonly remux = Promise.withResolvers<void>();
+  readonly mediaRequests: URL[] = [];
+
+  connect(req: Request) {
+    if (new URL(req.url).searchParams.get("role") !== "player") {
+      return new Response("player only", { status: 403 });
+    }
+    const { response, socket } = Deno.upgradeWebSocket(req);
+    socket.onopen = () => {
+      this.socket = socket;
+      this.connections++;
+      this.advance(this.through, true);
+    };
+    return response;
+  }
+
+  advance(through: number, replace = false) {
+    if (this.socket?.readyState !== WebSocket.OPEN) {
+      throw new Error("Player socket missing");
+    }
+    this.socket.send(JSON.stringify({
+      type: "timeline",
+      replace,
+      through,
+      start: 0,
+      status: through === 28 ? "complete" : "analyzing",
+      events: events.filter((e) =>
+        e.t <= through && (replace || e.t > this.through)
+      ),
     }));
-    timer = setTimeout(tick, t === 8 ? 2950 : t < 17 ? 1280 : 1000);
-    t++;
-  };
-  socket.onopen = tick;
-  socket.onclose = () => clearTimeout(timer);
+    this.through = through;
+  }
 }
 
-async function drive(page: CdpPage, url: string) {
-  await page.navigate(url);
+function check(ok: unknown, detail: string): asserts ok {
+  if (!ok) throw new Error(detail);
+}
+
+// Use real hit testing. Calling element.click() would also activate buttons
+// hidden behind another marker, outside a scroll area or under the video.
+async function click(page: CdpPage, selector: string) {
+  const point = await page.eval<{ x: number; y: number }>(`(async () => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) return null;
+    el.scrollIntoView({block: "nearest", inline: "nearest", behavior: "instant"});
+    // ResizeObserver can reposition a marker during the first frame after
+    // a viewport change. Target the button at its painted location.
+    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width / 2, y = r.top + r.height / 2;
+    return el.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+  })()`);
+  check(point, "Not reachable by mouse: " + selector);
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await page.send("Input.dispatchMouseEvent", {
+      ...point,
+      type,
+      button: "left",
+      clickCount: 1,
+    });
+  }
+}
+
+async function timeline(page: CdpPage, through: number) {
+  const expected = events.filter((e) => e.t <= through).map((
+    { id, kind, t },
+  ) => [id, kind, t]);
+  const status = through === 28 ? "complete" : "analyzing";
   await page.waitFor(
-    'document.querySelector("#replay-overlay")?.contentDocument?.querySelector("#hud")',
-    5000,
-    "player loaded overlay",
+    `document.querySelector("#analysis-status")?.dataset.status === "${status}"
+    && Math.abs(document.querySelector("#analysis-progress")?.position - ${
+      through / 28
+    }) < 0.02
+    && document.querySelectorAll("#timeline button[data-event-id]").length === ${expected.length}`,
+    6000,
+    "timeline at " + through,
   );
-  // Observe each paint opportunity, not just the times messages arrive.
-  // Brief disappearances between successive states caused the reported flash.
+  const actual = await page.eval(
+    `[...document.querySelectorAll("#timeline button[data-event-id]")]
+    .map(({dataset: d}) => [Number(d.eventId), d.kind, Number(d.time)]).sort((a,b) => a[0] - b[0])`,
+  );
+  check(
+    JSON.stringify(actual) === JSON.stringify(expected),
+    "Wrong or duplicate timeline markers",
+  );
+  const totals = await page.eval<number[]>(
+    '["kills", "deaths", "assists"].map(id => Number(document.getElementById(id).textContent))',
+  );
+  const counts = ["kill", "death", "assist"].map((kind) =>
+    expected.filter(([, eventKind]) => eventKind === kind).length
+  );
+  check(totals.join() === counts.join(), "Stale timeline counts " + totals);
+}
+
+async function jump(
+  page: CdpPage,
+  id: number,
+  source: "timeline" | "event-list" | "next-event" | "previous" = "timeline",
+) {
+  const target = events.find((e) => e.id === id)!.t;
+  const button = 'button[data-event-id="' + id + '"]';
+  await click(
+    page,
+    source === "timeline" || source === "event-list"
+      ? "#" + source + " " + button
+      : "#" + source,
+  );
+  // The seek is not done until Chromium has actually presented the target frame.
+  await page.waitFor(
+    `probe.video.paused && !probe.video.seeking
+    && Math.abs(probe.video.currentTime - ${target}) < 0.02
+    && Math.abs(probe.frame - ${target}) <= 1 / 15 + 0.005
+    && document.querySelector('#timeline ${button}[aria-current="true"]')
+    && (() => {
+      const rect = id => document.getElementById(id).getBoundingClientRect();
+      const rail = rect("rail"), t = rail.width * ${target} / 28;
+      return rail.width > 0 && Math.abs(rect("cursor").left - rail.left - t) < 1 &&
+        Math.abs(rect("played").width - t) < 1;
+    })()`,
+    3000,
+    "paused on decoded event " + id,
+  );
+}
+
+async function drive(
+  page: CdpPage,
+  url: string,
+  feed: TimelineFeed,
+  out: string,
+) {
+  // Page.navigate does not wait for the video response like page.navigate()
+  // does. Let analysis populate the rail while the MKV remux is still pending.
+  feed.through = 14;
+  await page.send("Page.navigate", { url });
+  await timeline(page, 14);
   await page.eval(`(() => {
     const video = document.querySelector("#replay-video");
-    const frame = document.querySelector("#replay-overlay");
-    const p = window.probe = { video, samples: 0, flashes: 0, scores: [],
-      seeks: 0, early: 0, late: 0, alignPrompts: 0 };
+    const p = window.probe = {video, frame: -1, seeks: 0, pauses: 0, rateChanges: 0};
     video.addEventListener("seeking", () => p.seeks++);
-    let visible = false;
-    function sample() {
-      const t = video.currentTime;
-      const doc = frame.contentDocument;
-      const options = { opacityProperty: true, visibilityProperty: true };
-      const score = doc.querySelector("#hud:not(.idle) #score");
-      const showing = !!(frame.checkVisibility(options) && score?.checkVisibility(options));
-      p.kills = Number(doc.querySelector("#kills")?.textContent);
-      if (showing && t < ${resultAt} - 0.15) {
-        p.samples++;
-        if (p.scores.at(-1) !== p.kills) p.scores.push(p.kills);
-        if (p.kills * 3 > t + 0.11) p.early++;
-        if ((p.kills + 1) * 3 + 2 < t) p.late++;
-      }
-      if (visible && !showing && t < ${resultAt} - 0.15) p.flashes++;
-      if (t < 14 && !document.querySelector("#align").hidden) p.alignPrompts++;
-      visible = showing;
-      p.ended = t >= ${resultAt} && !!doc.querySelector("#hud.idle") &&
-        !doc.querySelector("#score")?.checkVisibility(options);
-      requestAnimationFrame(sample);
+    video.addEventListener("pause", () => p.pauses++);
+    video.addEventListener("ratechange", () => p.rateChanges++);
+    function frame(now, meta) {
+      p.frame = meta.mediaTime;
+      video.requestVideoFrameCallback(frame);
     }
-    sample();
+    video.requestVideoFrameCallback(frame);
   })()`);
-  await page.waitFor(
-    "probe.video.currentTime > 14.3 && !probe.video.paused",
-    30000,
-    "slow playback progress",
+  const early = '#timeline button[data-event-id="2"]';
+  await click(page, early);
+  check(
+    feed.mediaRequests.length && await page.eval(
+      `probe.video.readyState === 0 && document.querySelector('${early}[aria-current="true"]') !== null`,
+    ),
+    "Event was not selected before loadedmetadata",
   );
-  await page.click("#play");
+  // Hold the first seek at its requested frame even on autoplay browsers.
+  await page.eval(
+    'probe.video.addEventListener("seeked", () => probe.video.pause(), {once:true})',
+  );
+  feed.remux.resolve();
+  await page.waitFor("probe.video.readyState >= 2", 6000, "seekable remux");
+  check(
+    !feed.mediaRequests.some((u) => u.searchParams.has("start")),
+    "Player requested an offset stream before discovering byte ranges",
+  );
+  await page.waitFor(
+    `probe.video.paused && !probe.video.seeking
+    && Math.abs(probe.video.currentTime - 11.4) < 0.10
+    && Math.abs(probe.frame - 11.4) <= 1 / 15 + 0.005`,
+    3000,
+    "pre-metadata selection decoded at 11.4 seconds",
+  );
+
+  // Reset only the fixture and explicit test seek, keeping the same player
+  // and socket to check ordinary playback, stalls and reconnections below.
+  feed.advance(0, true);
+  await timeline(page, 0);
+  await page.eval("probe.video.currentTime = 0");
+  await page.waitFor(
+    "!probe.video.seeking && probe.frame === 0",
+    3000,
+    "first frame",
+  );
+  await page.eval(
+    "Object.assign(probe, {seeks: 0, pauses: 0, rateChanges: 0}); void 0",
+  );
+  if (await page.eval("probe.video.paused")) await click(page, "#play");
+  await page.waitFor("probe.video.currentTime >= 3", 6000, "recording started");
+  feed.advance(2);
+  await timeline(page, 2);
+  // Fall more than four seconds behind the video, then race ahead without
+  // dragging the playhead, changing speed or interrupting the picture.
+  await page.waitFor(
+    "probe.video.currentTime > 6.5",
+    5500,
+    "playback during analyzer stall",
+  );
+  feed.advance(14);
+  await timeline(page, 14);
+  await page.waitFor(
+    "probe.video.currentTime > 7.2",
+    2500,
+    "playback during fast analysis",
+  );
+  check(
+    await page.eval(`!probe.seeks && !probe.pauses && !probe.rateChanges
+    && probe.video.playbackRate === 1 && probe.video.currentTime < 9
+    && !document.querySelector("iframe, #align, #hud, #replay-overlay")
+    && document.querySelector("#timeline").getBoundingClientRect().top >=
+        probe.video.getBoundingClientRect().bottom - 1`),
+    "Analysis took over playback or obscured video",
+  );
+
+  await click(page, "#play");
+  await page.waitFor("probe.video.paused", 1000, "manual pause");
   const paused = await page.eval<number>("probe.video.currentTime");
-  const held = await page.eval<number>("probe.kills");
-  // The desktop's minimum window leaves roughly 512 px for the player.
-  await page.setViewport(512, 288);
-  await new Promise((resolve) => setTimeout(resolve, 2600));
-  await page.waitFor(
-    '!document.querySelector("#align").hidden',
-    3500,
-    "manual alignment offered while paused",
+  const muted = await page.eval<boolean>("probe.video.muted");
+  await click(page, "#mute");
+  await page.eval(`(() => {
+    const select = document.querySelector("#rate");
+    select.value = "1.25";
+    select.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  const preferences =
+    `probe.video.muted !== ${muted} && probe.video.playbackRate === 1.25`;
+  await page.waitFor(preferences, 1000, "volume and rate controls");
+  feed.advance(20);
+  await timeline(page, 20);
+  await page.screenshot(join(out, "timeline-analyzing.png"));
+
+  // A missed update during a disconnect is supplied in a full replacement.
+  feed.through = 26;
+  feed.socket!.close(4001, "fixture disconnect");
+  await timeline(page, 26);
+  check(feed.connections === 2, "Unexpected player socket count");
+  feed.advance(27); // no new events
+  await timeline(page, 27);
+  check(
+    await page.eval(`probe.video.paused && probe.video.currentTime === ${paused}
+      && probe.seeks === 0 && ${preferences}`),
+    "Reconnect moved the paused recording or reset preferences",
   );
+
+  await jump(page, 1);
+  await jump(page, 7);
+  await page.setViewport(512, 288);
+  await jump(page, 1);
+  check(
+    await page.eval(`[...document.querySelectorAll('#pins button')].every(b => {
+    const r = b.getBoundingClientRect();
+    return r.width > 0 && r.left >= 0 && r.right <= innerWidth &&
+      b.contains(document.elementFromPoint(r.left+r.width/2, r.top+r.height/2));
+  })`),
+    "Adjacent timeline icons must remain individually clickable",
+  );
+  await jump(page, 2);
+  await jump(page, 5);
+  await click(page, "#event-list-toggle");
+  await page.waitFor(
+    'document.querySelector("#event-list button[data-event-id]")?.checkVisibility()',
+    1500,
+    "event list opened",
+  );
+  check(
+    await page.eval(
+      `document.querySelectorAll("#event-list button[data-event-id]").length === 8 &&
+    document.documentElement.scrollWidth <= innerWidth + 1`,
+    ),
+    "Crowded events lost or clipped",
+  );
+  await page.screenshot(join(out, "timeline-list-narrow.png"));
+  await jump(page, 3, "event-list");
   if (
-    !await page.eval(`(() => {
-    window.dispatchEvent(new Event("pointermove"));
-    const menu = document.querySelector("#reveal").getBoundingClientRect();
-    return [...document.querySelectorAll("#bar button, #sync")].every(el => {
-      const rect = el.getBoundingClientRect();
-      return rect.width > 0 && rect.left >= 0 && rect.right <= menu.left &&
-        el.scrollWidth <= el.clientWidth + 1;
-    });
-  })()`)
-  ) throw new Error("Playback controls clipped or covered by the menu");
-  await page.setViewport(960, 540);
-  if (
-    !await page.eval(
-      `probe.video.paused && probe.video.currentTime === ${paused} && probe.kills === ${held}`,
+    await page.eval(
+      'document.querySelector("#event-list button")?.checkVisibility()',
     )
   ) {
-    throw new Error("Paused video or score advanced");
+    await click(page, "#event-list-toggle");
   }
-  await page.click("#play");
+  // Two adjacent items have the same timestamp. Select by ID in either direction.
+  await jump(page, 4, "next-event");
+  await jump(page, 3, "previous");
+  await jump(page, 8);
+  await click(page, "#play");
   await page.waitFor(
-    `probe.video.currentTime > ${paused} + 0.3`,
-    2500,
+    "probe.video.currentTime > 25.8 && !probe.video.paused",
+    1500,
     "resume",
   );
-  if (await page.eval(`probe.video.currentTime > ${paused} + 1.5`)) {
-    throw new Error("Resume skipped the held segment");
-  }
-  await page.waitFor("probe.ended", 18000, "results hid HUD");
-  const data = await page.eval<{
-    scores: number[];
-    samples: number;
-    flashes: number;
-    early: number;
-    late: number;
-    seeks: number;
-    alignPrompts: number;
-  }>("(({video, ...samples}) => samples)(probe)");
-  console.log({
-    ...data,
-    paused,
-    pageErrors: page.pageErrors,
-    consoleErrors: page.consoleErrors,
-  });
-  if (
-    data.flashes || data.early || data.late || data.seeks ||
-    data.alignPrompts ||
-    data.samples < 100 || data.scores.join() !== "0,1,2,3,4,5,6,7" ||
-    page.pageErrors.length || page.consoleErrors.length
-  ) {
-    throw new Error("Replay did not stay synchronized");
+  await page.waitFor("probe.video.ended", 5000, "video ended independently");
+  // The final assist arrives after EOF. It must neither restart playback nor
+  // require reopening the recording before the viewer can select it.
+  feed.advance(28);
+  await timeline(page, 28);
+  check(await page.eval("probe.video.ended"), "Analysis restarted playback");
+  await jump(page, 9);
+  await jump(page, 7);
+  await page.screenshot(join(out, "timeline-narrow.png"));
+  await page.setViewport(960, 660);
+  await jump(page, 1);
+  await timeline(page, 28);
+  check(await page.eval(preferences), "Events reset speed or mute");
+  await page.screenshot(join(out, "timeline-complete.png"));
+  await click(page, "#event-list-toggle");
+  await jump(page, 3, "event-list");
+  await page.screenshot(join(out, "timeline-list.png"));
+  // A restarted analyzer must replace the old index, not merge into it.
+  feed.through = 0;
+  feed.socket!.close(4001, "fixture restart");
+  await timeline(page, 0);
+  check(
+    await page.eval(
+      `probe.video.paused && Math.abs(probe.video.currentTime - 11.4) < 0.02
+       && document.querySelector("#event-list").hidden
+       && !document.querySelector('[data-event-id][aria-current="true"]')`,
+    ),
+    "Fresh snapshot changed playback",
+  );
+  feed.advance(28);
+  await timeline(page, 28);
+  check(
+    !page.pageErrors.length && !page.consoleErrors.length,
+    "Player console errors: " +
+      JSON.stringify([page.pageErrors, page.consoleErrors]),
+  );
+  if (import.meta.main) {
+    console.log({
+      paused,
+      connections: feed.connections,
+      events: events.length,
+      out,
+    });
   }
 }
 
 export async function runReplaySyncJourney(
   source = join(import.meta.dirname!, "../video-analyzer/live_next"),
+  out = join(import.meta.dirname!, "../artifacts/replay-sync-journey"),
+  executablePath?: string,
 ) {
   const tmp = await Deno.makeTempDir({ prefix: "s3si-sync-" });
   try {
     const file = join(tmp, "fixture.mp4");
     await recording(file);
     const player = await Deno.readTextFile(join(source, "replay.html"));
-    const overlay = await Deno.readTextFile(join(source, "overlay.html"));
+    await Deno.mkdir(out, { recursive: true });
+    const feed = new TimelineFeed();
     const html = { headers: { "content-type": "text/html; charset=utf-8" } };
     const server = Deno.serve({
       hostname: "127.0.0.1",
       port: 0,
       onListen: () => {},
-    }, (req) => {
+    }, async (req) => {
       switch (new URL(req.url).pathname) {
         case "/player":
           return new Response(player, html);
-        case "/overlay.html":
-          return new Response(overlay, html);
-        case "/layout.json":
-          return Response.json({});
         case "/healthz":
-          return Response.json({ mode: "file", realtime: true });
+          return Response.json({
+            mode: "file",
+            start: 0,
+            realtime: false,
+            loop_playback: false,
+            media: { duration: 28, mode: "copy" },
+          });
         case "/media":
+          feed.mediaRequests.push(new URL(req.url));
+          await feed.remux.promise;
           return fileRangeResponse(
             file,
             "video/mp4",
             req.method,
             req.headers.get("range"),
           );
-        case "/ws": {
-          const { response, socket } = Deno.upgradeWebSocket(req);
-          analyzer(socket);
-          return response;
-        }
+        case "/ws":
+          return feed.connect(req);
         case "/favicon.ico":
           return new Response(null, { status: 204 });
         default:
@@ -209,9 +432,18 @@ export async function runReplaySyncJourney(
       }
     });
     try {
-      const page = await CdpPage.launch({ width: 960, height: 540 });
+      const page = await CdpPage.launch({
+        width: 960,
+        height: 660,
+        executablePath,
+      });
       try {
-        await drive(page, `http://127.0.0.1:${server.addr.port}/player`);
+        await drive(
+          page,
+          `http://127.0.0.1:${server.addr.port}/player`,
+          feed,
+          out,
+        );
       } finally {
         // Let Chromium shut down its media subprocesses and close their
         // inherited stderr handles before CDP's force-close fallback.
@@ -219,6 +451,7 @@ export async function runReplaySyncJourney(
         await page.close();
       }
     } finally {
+      feed.remux.resolve();
       await server.shutdown();
     }
   } finally {
@@ -226,4 +459,4 @@ export async function runReplaySyncJourney(
   }
 }
 
-if (import.meta.main) await runReplaySyncJourney();
+if (import.meta.main) await runReplaySyncJourney(undefined, Deno.args[0]);

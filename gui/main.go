@@ -29,8 +29,8 @@ func main() {
 	}
 
 	core := NewCore()
-	// Only the two native layout editors may save through this bridge.
-	// The replay player is a separate, read-only WebView.
+	// Only the embedded layout editor may save through this bridge.
+	// The replay player is a separate WebView.
 	mygo.BindAs("LiveLayoutBridge", &LiveLayoutBridge{core: core})
 
 	mygo.App.OnSecondInstance(func(args []string, workingDir string) {

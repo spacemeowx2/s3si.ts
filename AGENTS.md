@@ -17,10 +17,9 @@ rather than long prose rules.
   & `overlay.html`.
 - `gui/`: MyGo desktop shell whose main window is native UI written in Go
   (`ui_*.go`): profiles, battle history, diagnostics, ⌘K palette and the live
-  workspace. Only the OBS overlay preview surfaces load a page in a `ui.WebView`
-  (the layout editor and the file-replay player, which composites the analyzer
-  HUD over the recording); there is no React, Vite or generated TypeScript
-  client.
+  workspace. The live OBS layout editor and the independent recording player use
+  `ui.WebView`. The player shows personal events on a timeline below the video.
+  There is no React, Vite or generated TypeScript client.
 - `verify/`: Automated acceptance pipeline, deterministic guardrails,
   state-machine model checker, native `ui.Tester` view checks, and the CDP
   verifier for the OBS browser source.

@@ -230,12 +230,12 @@ func TestLiveProgressEntryAndHiddenLayout(t *testing.T) {
 	for _, m := range overlayModuleRefs(&layout) {
 		m.Visible = false
 	}
-	a.liveEditor.layout.Set(layout)
+	a.layout.Set(layout)
 	setProgress := func(done int64) {
 		a.liveStatus.Set(&LiveStatus{State: livePreparing, Running: true, EnvironmentOnly: true, Progress: &LiveProgress{Label: "ffmpeg", Done: done, Total: 100}})
 	}
 	setProgress(15)
-	tt := ui.NewTester(func() { a.liveProgressCard(); a.liveEditor.hiddenOverlayNotice() }, 960, 500)
+	tt := ui.NewTester(func() { a.liveProgressCard(); a.hiddenOverlayNotice() }, 960, 500)
 	if !tt.HasText("15%") || a.liveCaptureRunning() {
 		t.Fatalf("bad setup %q", tt.Texts())
 	}

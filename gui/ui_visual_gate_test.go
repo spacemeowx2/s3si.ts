@@ -206,7 +206,7 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 		for _, m := range overlayModuleRefs(&hidden) {
 			m.Visible = false
 		}
-		c.ui.liveEditor.layout.Set(hidden)
+		c.ui.layout.Set(hidden)
 	case "live:replay":
 		settings.SourceKind = "live"
 		settings.Source = "OBS Virtual Camera"
@@ -227,6 +227,7 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 		status.Source = settings.File
 		status.Port = 18766
 		status.ReplayURL = "http://127.0.0.1:18766/player?session=demo"
+		status.Health = &LiveHealth{ReplayAnalysis: "analyzing", ReplayPercent: 48}
 		c.ui.replayStatus.Set(status)
 	case "live:language":
 		// The Live guide renders the game-UI language picker from settings.
@@ -272,22 +273,17 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 		info.FFmpegPath = ""
 		info.FFmpegDownloadable = true
 		info.FFmpegDownloadSize = 18_400_000
-	case "live:layout", "live:replay-layout":
+	case "live:layout":
 		overlay, err := os.ReadFile(filepath.Join("..", "video-analyzer", "live_next", "overlay.html"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		c.ui.overlayHTML = string(overlay)
-		if scenario.State == "live:replay-layout" {
-			c.ui.liveTab.Set(liveTabReplay)
-			c.ui.replayEditor.expanded.Set(true)
-		} else {
-			c.ui.liveTab.Set(liveTabLayout)
-			c.ui.liveEditor.expanded.Set(true)
-			layout := defaultOverlayLayout()
-			layout.ChartStyle = overlayChartStyleClassic
-			c.ui.liveEditor.layout.Set(layout)
-		}
+		c.ui.layoutEdit.Set(true)
+		c.ui.liveTab.Set(liveTabLayout)
+		layout := defaultOverlayLayout()
+		layout.ChartStyle = overlayChartStyleClassic
+		c.ui.layout.Set(layout)
 		c.ui.liveStatus.Set(liveStatus())
 	case "live:recent", "live:feedback":
 		c.ui.liveStatus.Set(liveStatus())
@@ -346,7 +342,7 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 	}
 	c.ui.liveInfo.Set(&info)
 	switch scenario.State {
-	case "live:dashboard", "live:setup", "live:replay", "live:replay-running", "live:replay-layout",
+	case "live:dashboard", "live:setup", "live:replay", "live:replay-running",
 		"live:recent", "live:feedback", "live:language", "live:capture",
 		"live:entry", "live:waiting", "live:lagging", "live:layout", "support:dialog":
 		c.ui.view.Set(viewLive)
@@ -363,9 +359,9 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 	}
 	tt := ui.NewTester(c.ui.viewRoot, width, height)
 	switch scenario.State {
-	case "live:replay-layout":
-		if !tt.HasText("录像布局") || !tt.HasText("全部重置") || tt.HasText("在浏览器中编辑") {
-			t.Fatalf("expected the dedicated replay layout editor: %q", tt.Texts())
+	case "live:replay-running":
+		if !tt.HasText("正在分析录像 48%") || !tt.HasText("在浏览器中打开播放器") || tt.HasText("循环播放") || tt.HasText("开始分析并播放") {
+			t.Fatalf("wrong running player view: %q", tt.Texts())
 		}
 	case "live:recent":
 		scrollTestLabelToTop(tt, "最近对局", ui.Point{X: 800, Y: 500}, 150)
@@ -428,7 +424,6 @@ func TestVisualGateIsolationIgnoresWorkspaceResources(t *testing.T) {
 
 	scenarios := []nativeVisualScenario{
 		{ID: "gui.first-launch", State: "profile:empty", Width: 1120, Height: 760, Feature: "gui.profiles"},
-		{ID: "gui.replay-layout", State: "live:replay-layout", Width: 1120, Height: 980, Feature: "gui.live-layout"},
 		{ID: "gui.live-layout-chart", State: "live:layout", Width: 1280, Height: 860, Feature: "gui.live-layout"},
 		{ID: "gui.live-recent", State: "live:recent", Width: 1280, Height: 860, Feature: "gui.live-workspace"},
 		{ID: "gui.live-capture-drops", State: "live:capture", Width: 1280, Height: 860, Feature: "gui.live-workspace"},

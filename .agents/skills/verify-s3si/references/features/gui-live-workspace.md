@@ -36,9 +36,10 @@
   actual Deno processes.
 - Live owns the OBS layout, offsets, startup and restart preferences,
   [LAN companion](lan-companion.md) and [match history](gui-match-feedback.md).
-  The [replay player](replay-player.md) uses an ephemeral loopback address and
-  has its own playback clock and saved layout. **录像布局** opens its editor
-  without stopping playback or changing OBS.
+  The [replay player](replay-player.md) uses a temporary loopback address. The
+  recording plays at the viewer's speed while a background scan adds personal
+  kills, deaths and assists to a timeline below the video. The playback cursor
+  and analysis progress move independently.
 
 ## How to get to it (user POV)
 
@@ -46,19 +47,24 @@ Open **实时识别** in the sidebar, prepare the environment, start a capture
 device and select its full name. For OBS Virtual Camera select the game source
 alone. Put the browser source above the game at 1920×1080. If the HUD stays
 blank during a match, use **查看输入画面** to check the clock and framing. Open
-**录像回放** in the sidebar and choose a recording. Use the **More** menu in
-each workspace to inspect the corresponding settings and log.
+**录像回放** in the sidebar, choose **选择文件**, optionally set **循环播放**,
+then click **开始分析并播放**. Select a marker or an entry in **事件列表** to
+seek to that moment. Use **换一个录像** to change files or
+**在浏览器中打开播放器** for another viewer. The **More** menu in each workspace
+shows its settings and log.
 
 ## Driving it with verify-s3si
 
-Run the following from the repository root. The short video probes require local
-models and `S3SI_GOLDEN_MEDIA_ROOT` pointing to the media mirror.
+Run from the repository root. The real recording probes need local models and
+`S3SI_GOLDEN_MEDIA_ROOT` pointing to the media mirror. The synthetic timeline
+probe uses FFmpeg and Chromium without models.
 
 ```bash
 deno task doctor
 (cd gui && go test -race -count=1 ./...)
 deno task verify:live-entry
 deno task verify:live-journey
+deno run -A verify/replay-sync-journey.ts
 deno task verify:replay-journey
 deno task verify:parallel-journey
 deno task verify:runtime --out artifacts/e2e-runtime
@@ -72,7 +78,11 @@ deno task verify:ui
   recording review cannot inherit live gateway approval.
 - The short live probe substitutes only the camera and the OBS host marker. It
   passes actual frames through the analyzer, protected preview endpoint and
-  browser HUD. The replay probe uses two real browser players.
+  browser HUD. The replay probe checks event seeks and independent playback in
+  two real browser players.
+- `TestNativeReplayTimelineControls` checks the player and available actions
+  across window sizes. `TestReplayTimelineHealth` covers analysis progress and
+  completion in the desktop UI.
 
 ## Gotchas
 
@@ -83,6 +93,7 @@ deno task verify:ui
   Check the team slots and kill feed as well as match entry.
 - GUI setup uses shared local binaries and model files. An in-progress download
   has a cancel action and does not count as live capture.
-- A web layout editor is temporary. A running replay keeps its own player until
-  the replay stops. Neither starting nor navigating writes the old persisted
-  `sourceKind` preference.
+- Changing workspaces, a brief reconnect or the end of analysis preserves the
+  running player. **循环播放** repeats the video without another analysis pass.
+  Neither starting nor navigating writes the old persisted `sourceKind`
+  preference.
