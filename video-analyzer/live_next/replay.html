@@ -262,6 +262,12 @@
         muteBtn.textContent = video.muted ? "🔇 Muted" : "🔊 Sound";
       };
       playBtn.addEventListener("click", () => {
+        if (waitingForAnalysis) {
+          cancelAnalysisWait();
+          followAnalysis = false;
+          labelPlay();
+          return;
+        }
         if (video.paused) video.play().catch(() => undefined);
         else video.pause();
       });
@@ -432,6 +438,11 @@
       let analyzer = null;
       let analyzerAnchorT = NaN;
       let analyzerAnchorAt = 0;
+      let rateSample = null;
+      let analysisRate = 1;
+      let waitingForAnalysis = false;
+      let waitTimer = null;
+      let waitedAt = null;
       let seekingUntil = 0;
       let startupAligned = false;
       let playStartedAt = null;
@@ -450,6 +461,7 @@
         (playStartedAt === null ? 0 : performance.now() - playStartedAt);
 
       const setPlaybackRate = (rate) => {
+        if (Math.abs(1 - rate) < 0.02) rate = 1;
         if (
           Math.abs(video.playbackRate - rate) < 0.001 &&
           Math.abs((video.defaultPlaybackRate ?? 1) - rate) < 0.001
@@ -470,7 +482,18 @@
         playStartedAt = null;
       };
 
+      const cancelAnalysisWait = () => {
+        waitingForAnalysis = false;
+        clearTimeout(waitTimer);
+      };
+      const resumeAnalysisWait = () => {
+        if (!waitingForAnalysis) return;
+        cancelAnalysisWait();
+        video.play().catch(() => labelPlay());
+      };
+
       video.addEventListener("playing", () => {
+        cancelAnalysisWait();
         if (fileMode && playStartedAt === null) {
           playStartedAt = performance.now();
         }
@@ -485,6 +508,7 @@
         }
       });
       video.addEventListener("seeking", () => {
+        cancelAnalysisWait();
         if (
           programmaticSeek === null ||
           Math.abs(programmaticSeek - video.currentTime) > 0.25
@@ -502,11 +526,13 @@
         render();
       });
       video.addEventListener("pause", () => {
-        if (!video.ended) followAnalysis = false;
+        if (waitingForAnalysis) playBtn.textContent = "⏸ 暂停";
+        else if (!video.ended) followAnalysis = false;
         finishPlayClock();
         setPlaybackRate(1);
       });
       video.addEventListener("ended", () => {
+        cancelAnalysisWait();
         finishPlayClock();
         setPlaybackRate(1);
       });
@@ -537,10 +563,22 @@
         return sorted[index];
       };
 
-      // Extrapolate the analyzer clock between its 1 Hz state messages. Both
-      // sides advance at 1x wall time on the realtime path, so the relative
-      // drift stays constant between messages and small errors are absorbed
-      // by the rate controller below.
+      // File inference can run below 1x. Measure media seconds processed per
+      // wall second, aggregating event bursts and ignoring clock jumps.
+      const sampleRate = (t, now) => {
+        if (!rateSample || t < rateSample.t) {
+          analysisRate = 1;
+          rateSample = { t, now };
+          return;
+        }
+        const elapsed = (now - rateSample.now) / 1000;
+        if (elapsed < 0.8 || t === rateSample.t) return;
+        const rate = (t - rateSample.t) / elapsed;
+        rateSample = { t, now };
+        analysisRate = rate > 1.5
+          ? 1
+          : Math.min(1, 0.5 * analysisRate + 0.5 * Math.max(0.5, rate));
+      };
       const MAX_EXTRAPOLATION_SEC = 2;
       const analyzerNow = (now = performance.now()) => {
         if (!analyzer || !Number.isFinite(analyzer.t)) return NaN;
@@ -549,7 +587,7 @@
           MAX_EXTRAPOLATION_SEC,
           Math.max(0, (now - analyzerAnchorAt) / 1000),
         );
-        return analyzerAnchorT + elapsed;
+        return analyzerAnchorT + elapsed * analysisRate;
       };
 
       const clock = (value) =>
@@ -614,6 +652,12 @@
           syncBadge.className = "";
           return;
         }
+        if (waitingForAnalysis) {
+          syncBadge.textContent += " · 等待分析，追上后自动播放";
+        } else if (!video.paused && video.playbackRate < 0.92) {
+          syncBadge.textContent += " · 自动同步 " + video.playbackRate.toFixed(2) +
+            "×";
+        }
         const gap = Math.abs(drift());
         alignBtn.hidden = !realtime || !video.seekable.length || gap <= 2;
         syncBadge.className = shown ? "good" : gap > 2 ? "warn" : "";
@@ -649,13 +693,18 @@
 
       const sync = (t) => {
         if (!fileMode || !Number.isFinite(t)) return;
+        const lead = video.currentTime + mediaOffset - analyzer.t;
+        if (waitingForAnalysis) {
+          if (lead <= 0.45) resumeAnalysisWait();
+          return;
+        }
         // Never fight the user: paused/buffering video is left alone.
         if (video.paused || video.readyState < 2) return;
         const now = performance.now();
         if (now < seekingUntil) return;
         // CLI `--no-realtime` runs analysis faster than 1x. The player must
         // stay at native 1.0x and never chase (or seek toward) the analyzer.
-        if (!realtime || !followAnalysis) {
+        if (!realtime) {
           setPlaybackRate(1);
           return;
         }
@@ -667,6 +716,28 @@
           return;
         }
         const delta = target - video.currentTime;
+        // Slow down before running out of confirmed frames. A viewer who
+        // paused, buffered or scrubbed never gets pulled forward to catch up.
+        // Keep the independent 2 s HUD freshness limit even on a total stall.
+        if (
+          displayed && lead >= 1.6 && lead <= 2 && !video.seeking &&
+          waitedAt !== analyzer.t
+        ) {
+          waitedAt = analyzer.t;
+          waitingForAnalysis = true;
+          video.pause();
+          waitTimer = setTimeout(resumeAnalysisWait, 5000);
+          return;
+        }
+        if (analysisRate < 0.96 && delta >= -2 && delta < 1) {
+          const rate = analysisRate + (delta - 0.1) * 0.45;
+          setPlaybackRate(Math.max(0.5, Math.min(1, rate)));
+          return;
+        }
+        if (!followAnalysis) {
+          setPlaybackRate(1);
+          return;
+        }
         const plan = planSync(delta);
         if (plan.mode === "detach") {
           followAnalysis = false;
@@ -736,6 +807,7 @@
           const now = performance.now();
           analyzer = message;
           if (Number.isFinite(message.t)) {
+            sampleRate(message.t, now);
             analyzerAnchorT = message.t;
             analyzerAnchorAt = now;
           } else {
@@ -746,6 +818,10 @@
         });
         socket.addEventListener("close", () => {
           analyzer = null;
+          rateSample = null;
+          waitedAt = null;
+          analysisRate = 1;
+          resumeAnalysisWait();
           clearHud();
           setPlaybackRate(1);
           render();

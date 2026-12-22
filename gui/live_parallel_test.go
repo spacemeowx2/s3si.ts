@@ -43,7 +43,8 @@ func runFixtureAnalyzer(args []string) error {
 	}
 	file := arg("--file") != ""
 	if arg("--host") != "127.0.0.1" || arg("--port") == "" || arg("--port") == strconv.Itoa(liveDefaultPort) ||
-		file == (arg("--source") != "") || file == (arg("--layout-file") != "") || slices.Contains(args, "--lan") {
+		file == (arg("--source") != "") || file == (arg("--layout-file") != "") ||
+		file != (arg("--replay-layout-file") != "") || slices.Contains(args, "--lan") {
 		return fmt.Errorf("incorrect test analyzer arguments %q", args)
 	}
 	mode, score, obs := "live", 3, 1

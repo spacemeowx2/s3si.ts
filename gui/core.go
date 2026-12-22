@@ -542,15 +542,20 @@ func (c *Core) RepairDataDir(ctx context.Context) (RepairResult, error) {
 		res.Message = err.Error()
 		return res, withRepairPermissionHint(fmt.Errorf("数据目录删除自检失败: %w", err))
 	}
-	if c.live != nil {
-		if _, err := os.Stat(c.live.layoutPath()); err == nil {
-			if _, err := c.live.SaveLayout(c.live.Layout()); err != nil {
+	for _, manager := range []*LiveManager{c.live, c.replay} {
+		if manager == nil {
+			continue
+		}
+		if _, err := os.Stat(manager.layoutPath()); err == nil {
+			if _, err := manager.SaveLayout(manager.Layout()); err != nil {
 				res.OK = false
 				res.Message = err.Error()
 				return res, withRepairPermissionHint(fmt.Errorf("布局文件写入自检失败: %w", err))
 			}
 			res.LayoutVerified = true
 		}
+	}
+	if c.live != nil {
 		if _, err := c.live.ensureScripts(true); err != nil {
 			res.OK = false
 			res.Message = err.Error()

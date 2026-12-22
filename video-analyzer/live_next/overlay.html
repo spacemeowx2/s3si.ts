@@ -939,10 +939,10 @@
         }
       }
 
-      function postLayout() {
+      function postLayout(immediate = false) {
         if (!embedded) return;
         window.parent?.postMessage(
-          { type: "s3si-overlay-layout", layout },
+          { type: "s3si-overlay-layout", layout, immediate },
           "*",
         );
       }
@@ -975,7 +975,7 @@
         // The GUI preview hands edits to the parent, which persists them
         // through Go so no server process is required.
         if (previewMode) {
-          postLayout();
+          postLayout(delay === 0);
           return;
         }
         setEditorStatus(EDIT_TEXT.saving);
@@ -2408,15 +2408,13 @@
       buildEditor();
       if (!previewMode) {
         void loadLayout();
-        if (!replay) {
-          setInterval(() => {
-            // While the user is dragging or a save is in flight, a poll could
-            // overwrite the edit with the previous server copy.
-            if (dragging || saveTimer != null) return;
-            if (editMode && Date.now() - lastLocalEditAt < 1500) return;
-            void loadLayout();
-          }, 1500);
-        }
+        // Each server reads its own layout. A paused replay also picks up
+        // desktop edits, without replacing the player or advancing its clock.
+        setInterval(() => {
+          if (dragging || saveTimer != null) return;
+          if (editMode && Date.now() - lastLocalEditAt < 1500) return;
+          void loadLayout();
+        }, 1500);
         connect();
       }
     })();

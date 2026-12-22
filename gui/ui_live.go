@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -27,14 +28,16 @@ window.__S3SI_LAYOUT_EDIT__ = true;
     pending = null;
     try {
       if (window.mygo && window.mygo.call) {
-        window.mygo.call("LiveLayoutBridge.Save", layout);
+        window.mygo.call("LiveLayoutBridge.Save", layout).catch(function () {});
       }
     } catch (err) {}
   }
   window.addEventListener("message", function (event) {
+    if (event.source !== window) return;
     var data = event.data;
     if (!data || data.type !== "s3si-overlay-layout" || !data.layout) return;
     pending = data.layout;
+    if (data.immediate) return flush();
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(flush, 120);
   });
@@ -49,22 +52,57 @@ type LiveLayoutBridge struct {
 	core *Core
 }
 
-// Save persists a layout the overlay editor changed.
-func (b *LiveLayoutBridge) Save(layout OverlayLayout) error {
-	saved, err := b.core.live.SaveLayout(layout)
-	if err != nil {
-		if ui := b.core.ui; ui != nil {
-			ui.post(func() { ui.report(err) })
+// Each editor owns its store, controls and local preview. Never dispatch an
+// asynchronous edit by the selected tab: it may have changed during a drag.
+type layoutEditor struct {
+	app      *AppUI
+	read     func() OverlayLayout
+	save     func(OverlayLayout) (OverlayLayout, error)
+	layout   *ui.Signal[OverlayLayout]
+	expanded *ui.Signal[bool]
+	gen      *ui.Signal[int]
+	tries    int
+	web      *mygo.WebView
+	// MyGo dispatches bridge calls on a separate goroutine. Only the page
+	// hosting this editor may write, never the recording player.
+	page atomic.Pointer[mygo.Page]
+}
+
+func newLayoutEditor(app *AppUI, read func() OverlayLayout, save func(OverlayLayout) (OverlayLayout, error)) *layoutEditor {
+	return &layoutEditor{
+		app: app, read: read, save: save,
+		// Notify even when a failed write restores the same saved layout.
+		// A native checkbox may have already toggled its own signal.
+		layout:   ui.NewSignalFunc(normalizeLayout(read()), nil),
+		expanded: ui.NewSignal(false),
+		gen:      ui.NewSignal(0),
+	}
+}
+
+func (b *LiveLayoutBridge) Save(ctx context.Context, layout OverlayLayout) error {
+	return b.saveFrom(mygo.CallerPage(ctx), layout)
+}
+
+func (b *LiveLayoutBridge) saveFrom(page *mygo.Page, layout OverlayLayout) error {
+	a := b.core.ui
+	if page != nil && a != nil {
+		for _, e := range []*layoutEditor{a.liveEditor, a.replayEditor} {
+			if e.page.Load() != page {
+				continue
+			}
+			_, err := e.save(layout)
+			a.post(func() {
+				// A newer native edit may already have been committed.
+				e.layout.Set(e.read())
+				if err != nil {
+					e.pushLayout()
+					a.report(err)
+				}
+			})
+			return err
 		}
-		return err
 	}
-	if ui := b.core.ui; ui != nil {
-		ui.post(func() {
-			ui.layout.Set(normalizeLayout(saved))
-			ui.pushLayout()
-		})
-	}
-	return nil
+	return fmt.Errorf("layout edit outside the overlay editor")
 }
 
 // ------------------------------------------------------------------ helpers
@@ -313,17 +351,19 @@ func (a *AppUI) destroyReplayWeb() {
 	}
 }
 
-func (a *AppUI) destroyLayoutWeb() {
-	if a.layoutWeb != nil {
-		a.layoutWeb.Destroy()
-		a.layoutWeb = nil
+func (e *layoutEditor) destroyLayoutWeb() {
+	if e.web != nil {
+		e.page.Store(nil)
+		e.web.Destroy()
+		e.web = nil
 	}
 }
 
-func (a *AppUI) ensureLayoutWeb() *mygo.WebView {
-	if a.layoutWeb != nil && !a.layoutWeb.IsDestroyed() {
-		return a.layoutWeb
+func (e *layoutEditor) ensureLayoutWeb() *mygo.WebView {
+	if e.web != nil && !e.web.IsDestroyed() {
+		return e.web
 	}
+	a := e.app
 	if a.overlayHTML == "" {
 		// The live scripts are extracted after the first frame, so a user
 		// can press 编辑布局 before they exist. Try again here; the card
@@ -345,20 +385,21 @@ func (a *AppUI) ensureLayoutWeb() *mygo.WebView {
 	if err != nil {
 		return nil
 	}
-	web.Page().OnDidFinishLoad(func() { a.pushLayout() })
+	e.web = web
+	e.page.Store(web.Page())
+	web.Page().OnDidFinishLoad(e.pushLayout)
 	web.Page().LoadHTML(a.overlayHTML, "about:blank")
 	web.Page().SetZoomFactor(0.33)
-	a.layoutWeb = web
-	a.layoutTries = 0
+	e.tries = 0
 	return web
 }
 
-func (a *AppUI) pushLayout() {
-	web := a.layoutWeb
+func (e *layoutEditor) pushLayout() {
+	web := e.web
 	if web == nil || web.IsDestroyed() {
 		return
 	}
-	layout := normalizeLayout(a.layout.Peek())
+	layout := normalizeLayout(e.layout.Peek())
 	data, err := json.Marshal(layout)
 	if err != nil {
 		return
@@ -381,7 +422,6 @@ func (a *AppUI) pushLayout() {
 func (a *AppUI) livePage() {
 	// A running replay owns its player. Leaving this page must not recreate
 	// the player or reset its playhead on a live status update.
-	ui.OnCleanup(a.destroyLayoutWeb)
 	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
 			a.liveHead()
@@ -455,6 +495,9 @@ func (a *AppUI) liveHead() {
 			ui.Dynamic(func() {
 				switch a.liveTab.Get() {
 				case liveTabReplay:
+					ui.Button(T(a.lang, "replay.layout.title", nil)).Style(styleToolbarButton).
+						Tooltip(T(a.lang, "replay.layout.hint", nil)).
+						OnClick(a.replayEditor.toggle)
 					if a.preparingEnvironment() {
 						a.liveStopButton("live.setup.cancel")
 					} else if a.replayRunning() {
@@ -677,7 +720,7 @@ func (a *AppUI) liveDashboardTab() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 		ui.Column().Style(s.Padding(20, 28, 32, 28), s.Gap(16)).Children(func() {
 			a.liveProgressCard()
-			a.hiddenOverlayNotice()
+			a.liveEditor.hiddenOverlayNotice()
 			a.translationNotice()
 
 			ui.Dynamic(func() {
@@ -708,8 +751,8 @@ func (a *AppUI) liveMatchesTab() {
 func (a *AppUI) liveLayoutTab() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 		ui.Column().Style(s.Padding(20, 28, 32, 28), s.Gap(16)).Children(func() {
-			a.hiddenOverlayNotice()
-			a.liveLayoutCard()
+			a.liveEditor.hiddenOverlayNotice()
+			a.liveEditor.card()
 		})
 	})
 }
@@ -1754,7 +1797,9 @@ func (a *AppUI) liveReplayTab() {
 			a.liveProgressCard()
 			a.liveReplayEnvNotice()
 			a.translationNotice()
-
+			a.replayEditor.hiddenOverlayNotice()
+			// Keep the player mounted while editing, including when paused.
+			ui.Show(func() bool { return a.replayEditor.expanded.Get() }, a.replayEditor.card)
 			a.liveReplayFormCard()
 			a.replayCard()
 		})
@@ -2305,33 +2350,45 @@ func qrCodeElement(text string, size float32) ui.Element {
 	})
 }
 
-func (a *AppUI) liveLayoutCard() {
+func (e *layoutEditor) toggle() {
+	e.tries = 0
+	e.expanded.Set(!e.expanded.Peek())
+}
+
+func (e *layoutEditor) card() {
+	a := e.app
+	title, hint := "live.layout.title", "live.layout.hint"
+	if e == a.replayEditor {
+		title, hint = "replay.layout.title", "replay.layout.hint"
+	}
 	layoutCard := ui.Column().Style(styleCardStyle, s.Padding(18, 20))
 	layoutCard.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Start), s.Justify(s.SpaceBetween), s.Wrap(true)).Children(func() {
 			ui.Column().Style(s.Gap(3), s.Grow(1)).Children(func() {
-				ui.Text(T(a.lang, "live.layout.title", nil)).Style(styleH3)
-				ui.Text(T(a.lang, "live.layout.hint", nil)).Style(styleSmallMuted)
+				ui.Text(T(a.lang, title, nil)).Style(styleH3)
+				ui.Text(T(a.lang, hint, nil)).Style(styleSmallMuted)
 			})
 			ui.Row().Style(styleRow).Children(func() {
-				ui.Button("").Label(T(a.lang, "live.layout.openWindow", nil)).Style(styleToolbarButton).
-					Disabled(func() bool { return a.liveStatusValue().State != liveRunning }).
-					OnClick(func() {
-						url := a.liveURL() + "?edit=1"
-						go func() {
-							_ = a.svc.OpenURL(url)
-						}()
-					}).Children(func() {
-					ui.Icon(iconExternal).Style(icon15)
-					ui.Text(T(a.lang, "live.layout.openWindow", nil))
-				})
+				if e == a.liveEditor {
+					ui.Button("").Label(T(a.lang, "live.layout.openWindow", nil)).Style(styleToolbarButton).
+						Disabled(func() bool { return a.liveStatusValue().State != liveRunning }).
+						OnClick(func() {
+							url := a.liveURL() + "?edit=1"
+							go func() {
+								_ = a.svc.OpenURL(url)
+							}()
+						}).Children(func() {
+						ui.Icon(iconExternal).Style(icon15)
+						ui.Text(T(a.lang, "live.layout.openWindow", nil))
+					})
+				}
 				ui.Button(func() string {
-					if a.layoutEdit.Get() {
+					if e.expanded.Get() {
 						return T(a.lang, "live.layout.collapse", nil)
 					}
 					return T(a.lang, "live.layout.edit", nil)
 				}).Style(s.Dynamic(func() s.Attr {
-					if a.layoutEdit.Get() {
+					if e.expanded.Get() {
 						return styleToolbarButton
 					}
 					return s.Of(
@@ -2339,81 +2396,55 @@ func (a *AppUI) liveLayoutCard() {
 						s.Hover(s.Background(s.Palette.AccentHover), s.TextColor(s.Palette.AccentText)),
 						s.Pressed(s.Background(s.Palette.AccentPressed), s.TextColor(s.Palette.AccentText)),
 					)
-				})).Disabled(func() bool { return a.overlayHTML == "" }).OnClick(func() {
-					a.layoutEdit.Set(!a.layoutEdit.Get())
-					a.layoutTries = 0
-					if a.layoutEdit.Peek() {
-						a.after(0, func() {
-							a.ensureLayoutWeb()
-							// Rebuild the element so it holds the new web
-							// view: collapsing the editor destroys the old
-							// one, and its page should not linger while the
-							// preview is closed.
-							a.layoutGen.Set(a.layoutGen.Peek() + 1)
-							a.pushLayout()
-							layoutCard.Reveal(ui.Rect{H: layoutCard.Bounds().H})
-						})
-					} else {
-						a.destroyLayoutWeb()
-					}
-				})
+				})).OnClick(e.toggle)
 			})
 		})
-		ui.Show(func() bool { return a.layoutEdit.Get() }, func() {
-			layout := a.layout.Peek()
+		ui.Show(func() bool { return e.expanded.Get() }, func() {
+			ui.OnCleanup(e.destroyLayoutWeb)
+			a.after(0, func() {
+				if e.expanded.Peek() {
+					layoutCard.Reveal(ui.Rect{H: layoutCard.Bounds().H})
+				}
+			})
+			layout := e.layout.Peek()
 			score := ui.NewSignal(layout.Modules.Score.Visible)
 			team := ui.NewSignal(layout.Modules.Team.Visible)
 			victims := ui.NewSignal(layout.Modules.Victims.Visible)
 			chart := ui.NewSignal(layout.Modules.Chart.Visible)
 			multi := ui.NewSignal(layout.Modules.Multi.Visible)
-			ui.Watch(func() OverlayLayout { return a.layout.Get() }, func(next, _ OverlayLayout) {
+			ui.WatchFunc(e.layout.Get, func(next, _ OverlayLayout) {
 				score.Set(next.Modules.Score.Visible)
 				team.Set(next.Modules.Team.Visible)
 				victims.Set(next.Modules.Victims.Visible)
 				chart.Set(next.Modules.Chart.Visible)
 				multi.Set(next.Modules.Multi.Visible)
-			})
+			}, nil)
 			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(12), s.Wrap(true), s.Align(s.Center)).Children(func() {
-				layoutToggle(score, T(a.lang, "live.layout.module.score", nil), func(v bool) { a.setModuleVisible("score", v) })
-				layoutToggle(team, T(a.lang, "live.layout.module.team", nil), func(v bool) { a.setModuleVisible("team", v) })
-				layoutToggle(victims, T(a.lang, "live.layout.module.victims", nil), func(v bool) { a.setModuleVisible("victims", v) })
-				layoutToggle(chart, T(a.lang, "live.layout.module.chart", nil), func(v bool) { a.setModuleVisible("chart", v) })
-				layoutToggle(multi, T(a.lang, "live.layout.module.multi", nil), func(v bool) { a.setModuleVisible("multi", v) })
+				layoutToggle(score, T(a.lang, "live.layout.module.score", nil), func(v bool) { e.setModuleVisible("score", v) })
+				layoutToggle(team, T(a.lang, "live.layout.module.team", nil), func(v bool) { e.setModuleVisible("team", v) })
+				layoutToggle(victims, T(a.lang, "live.layout.module.victims", nil), func(v bool) { e.setModuleVisible("victims", v) })
+				layoutToggle(chart, T(a.lang, "live.layout.module.chart", nil), func(v bool) { e.setModuleVisible("chart", v) })
+				layoutToggle(multi, T(a.lang, "live.layout.module.multi", nil), func(v bool) { e.setModuleVisible("multi", v) })
 				ui.Spacer()
 				ui.Button(T(a.lang, "live.layout.compact", nil)).Style(styleToolbarButton).OnClick(func() {
-					next := a.compactLayout()
-					a.layout.Set(next)
-					score.Set(next.Modules.Score.Visible)
-					team.Set(next.Modules.Team.Visible)
-					victims.Set(next.Modules.Victims.Visible)
-					chart.Set(next.Modules.Chart.Visible)
-					multi.Set(next.Modules.Multi.Visible)
-					a.commitLayout(next)
+					e.commitLayout(e.compactLayout())
 				})
 				ui.Button(T(a.lang, "live.layout.reset", nil)).Style(styleToolbarButton).OnClick(func() {
-					next := defaultOverlayLayout()
-					a.layout.Set(next)
-					score.Set(next.Modules.Score.Visible)
-					team.Set(next.Modules.Team.Visible)
-					victims.Set(next.Modules.Victims.Visible)
-					chart.Set(next.Modules.Chart.Visible)
-					multi.Set(next.Modules.Multi.Visible)
-					a.commitLayout(next)
+					e.commitLayout(defaultOverlayLayout())
 				})
 			})
 			linger := ui.NewSignal(float64(layout.PostMatchLingerSec))
-			ui.Watch(func() OverlayLayout { return a.layout.Get() }, func(next, _ OverlayLayout) {
+			ui.WatchFunc(e.layout.Get, func(next, _ OverlayLayout) {
 				linger.Set(float64(next.PostMatchLingerSec))
-			})
+			}, nil)
 			ui.Watch(func() float64 { return linger.Get() }, func(value, _ float64) {
 				seconds := int(value + 0.5)
-				next := a.layout.Peek()
+				next := e.layout.Peek()
 				if next.PostMatchLingerSec == seconds {
 					return
 				}
 				next.PostMatchLingerSec = seconds
-				a.layout.Set(next)
-				a.commitLayout(next)
+				e.commitLayout(next)
 			})
 			ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
 				ui.Text(T(a.lang, "live.layout.postMatchLinger", nil)).Style(s.FontSize(12), s.FontWeight(s.Semibold))
@@ -2431,9 +2462,9 @@ func (a *AppUI) liveLayoutCard() {
 				return chartLabels[0]
 			}
 			chartStyle := ui.NewSignal(chartLabel(layout.ChartStyle))
-			ui.Watch(func() OverlayLayout { return a.layout.Get() }, func(next, _ OverlayLayout) {
+			ui.WatchFunc(e.layout.Get, func(next, _ OverlayLayout) {
 				chartStyle.Set(chartLabel(next.ChartStyle))
-			})
+			}, nil)
 			ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
 				ui.Text(T(a.lang, "live.layout.chartStyle", nil)).Style(s.FontSize(12), s.FontWeight(s.Semibold))
 				ui.Select(chartStyle, chartLabels).OnChange(func() {
@@ -2441,10 +2472,9 @@ func (a *AppUI) liveLayoutCard() {
 					if chartStyle.Peek() == chartLabels[1] {
 						value = overlayChartStyleClassic
 					}
-					next := a.layout.Peek()
+					next := e.layout.Peek()
 					next.ChartStyle = value
-					a.layout.Set(next)
-					a.commitLayout(next)
+					e.commitLayout(next)
 				}).Style(s.Width(190))
 				ui.Text(T(a.lang, "live.layout.chartStyleHint", nil)).Style(styleTiny)
 			})
@@ -2453,19 +2483,19 @@ func (a *AppUI) liveLayoutCard() {
 				s.Overflow(s.Clip), s.Background(s.Hex("#0b0d12")),
 				s.BorderWidth(1), s.BorderColor(s.Palette.Border),
 			).Children(func() {
-				ui.DynamicOn(func() int { return a.layoutGen.Get() }, func(int) {
-					if web := a.ensureLayoutWeb(); web != nil {
+				ui.DynamicOn(func() int { return e.gen.Get() }, func(int) {
+					if web := e.ensureLayoutWeb(); web != nil {
 						ui.WebView(web).Style(s.Width(s.Fill), s.Height(s.Fill))
 						return
 					}
 					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
 						spinner(22)
 					})
-					if a.layoutTries < 10 {
-						a.layoutTries++
+					if e.tries < 10 {
+						e.tries++
 						a.after(700*time.Millisecond, func() {
-							if a.layoutEdit.Peek() {
-								a.layoutGen.Set(a.layoutGen.Peek() + 1)
+							if e.expanded.Peek() {
+								e.gen.Set(e.gen.Peek() + 1)
 							}
 						})
 					}
@@ -2473,7 +2503,7 @@ func (a *AppUI) liveLayoutCard() {
 			})
 			ui.Text(T(a.lang, "live.layout.tip", nil)).Style(styleTiny, s.MarginTop(10))
 		})
-		ui.Show(func() bool { return !a.layoutEdit.Get() }, func() {
+		ui.Show(func() bool { return !e.expanded.Get() }, func() {
 			ui.Row().Style(styleRow).Children(func() {
 				ui.Icon(iconSettings).Style(icon18, s.TextColor(s.Palette.TextMuted))
 				ui.Text(T(a.lang, "live.layout.emptyIdle", nil)).Style(styleSmallMuted)
@@ -2486,10 +2516,10 @@ func layoutToggle(sig *ui.Signal[bool], label string, fn func(bool)) ui.Element 
 	return ui.Checkbox(sig, label).OnChange(func() { fn(sig.Peek()) })
 }
 
-func (a *AppUI) compactLayout() OverlayLayout {
+func (e *layoutEditor) compactLayout() OverlayLayout {
 	next := defaultOverlayLayout()
-	next.PostMatchLingerSec = a.layout.Peek().PostMatchLingerSec
-	next.ChartStyle = normalizeOverlayChartStyle(a.layout.Peek().ChartStyle)
+	next.PostMatchLingerSec = e.layout.Peek().PostMatchLingerSec
+	next.ChartStyle = normalizeOverlayChartStyle(e.layout.Peek().ChartStyle)
 	next.Modules.Chart.Visible = false
 	next.Modules.Score.Scale = 0.9
 	next.Modules.Team.Scale = 0.9
@@ -2497,8 +2527,8 @@ func (a *AppUI) compactLayout() OverlayLayout {
 	return next
 }
 
-func (a *AppUI) setModuleVisible(id string, visible bool) {
-	next := a.layout.Peek()
+func (e *layoutEditor) setModuleVisible(id string, visible bool) {
+	next := e.layout.Peek()
 	switch id {
 	case "score":
 		next.Modules.Score.Visible = visible
@@ -2511,20 +2541,19 @@ func (a *AppUI) setModuleVisible(id string, visible bool) {
 	case "multi":
 		next.Modules.Multi.Visible = visible
 	}
-	a.layout.Set(next)
-	a.commitLayout(next)
+	e.commitLayout(next)
 }
 
-func (a *AppUI) commitLayout(layout OverlayLayout) bool {
-	saved, err := a.svc.SaveLiveLayout(layout)
+func (e *layoutEditor) commitLayout(layout OverlayLayout) bool {
+	saved, err := e.save(layout)
 	if err != nil {
-		a.layout.Set(a.svc.LiveLayout())
-		a.pushLayout()
-		a.report(err)
+		e.layout.Set(e.read())
+		e.pushLayout()
+		e.app.report(err)
 		return false
 	}
-	a.layout.Set(saved)
-	a.pushLayout()
+	e.layout.Set(saved)
+	e.pushLayout()
 	return true
 }
 

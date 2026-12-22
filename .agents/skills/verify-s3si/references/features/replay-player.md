@@ -9,7 +9,9 @@ top, `/media` streaming/remuxing, and the GUI's embedded Recording Replay tab.
   single `/ws?role=player` connection to update the badge and 1920x1080 HUD on
   the 16:9 video. Pausing holds the HUD at that viewer's media time. Resuming
   plays queued updates in order. Manual seeks and pauses disable automatic
-  alignment. A stale score disappears until the video and analysis agree.
+  skips. When analysis is slow, playback follows its measured speed. A stall can
+  hold a frame for up to five seconds. Scores older than two seconds remain
+  hidden.
 - media-stream: `/media` serves the recording — mp4/m4v/webm with byte ranges
   (206); mkv/mov/ts/avi probed once with ffmpeg; H.264/VP8/VP9/AV1 remuxed to
   fragmented MP4 (`-c:v copy -c:a aac`), HEVC/other browser-unsupported codecs
@@ -24,12 +26,13 @@ top, `/media` streaming/remuxing, and the GUI's embedded Recording Replay tab.
 - gui-replay-tab: Recording Replay tab picks a local recording, prepares
   environment/models, starts file-mode server, embeds `/player` in a 16:9
   WebView while running, shows missing-env/error/notice states, offers **Open
-  player in browser**, and tears down WebView when stopping/leaving.
+  player in browser**, and keeps the same player until replay stops.
 - gui-preview: the player only appears while replay is running. The GUI starts a
   separate process on a temporary loopback port, keeps the configured OBS port
   free for live capture and preserves the saved live source. Replay uses a
-  separate read-only layout with the default modules visible, even if hidden in
-  OBS. It never creates live match records.
+  dedicated layout edited via **录像布局**, even when playback is stopped.
+  `--replay-layout-file` points to `replay-layout.json`. Its HTTP endpoint stays
+  read-only. Playback never creates live match records.
 
 ## How to get to it (user POV)
 
@@ -52,6 +55,9 @@ curl -sI -H 'Range: bytes=0-99' http://127.0.0.1:18766/media
 # analyzer media/player tests
 deno test --allow-read --allow-write --allow-run --allow-net=127.0.0.1 --allow-ffi --allow-env \
   video-analyzer/live_next/media.test.ts video-analyzer/live_next/replay_sync.test.ts
+
+# Chromium at sub-realtime analysis speed, including a stall and a pause
+deno run -A verify/replay-sync-journey.ts
 
 # Real models and two Chromium viewers with a short recording excerpt
 deno run -A --config video-analyzer/deno.json verify/replay-journey.ts "$S3SI_GOLDEN_MEDIA_ROOT"

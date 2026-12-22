@@ -57,7 +57,13 @@ class FakeVideo extends FakeElement {
     this.currentTimeWrites.push(value);
   }
   play() {
+    this.paused = false;
+    this.dispatch("playing");
     return Promise.resolve();
+  }
+  pause() {
+    this.paused = true;
+    this.dispatch("pause");
   }
   load() {}
   getVideoPlaybackQuality() {
@@ -71,9 +77,12 @@ type Harness = {
   overlay: FakeElement;
   align: FakeElement;
   badge: FakeElement;
+  playButton: FakeElement;
+  expireWait: () => void;
   window: FakeTarget & Record<string, unknown>;
   socket: FakeTarget & { url: string };
   setNow: (ms: number) => void;
+  tick: () => void;
   sendState: (state: Record<string, unknown>) => void;
   snapshot: () => Record<string, number>;
 };
@@ -120,6 +129,8 @@ async function createHarness(
 
   let nowMs = 0;
   const fakePerformance = { now: () => nowMs };
+  const intervals: Array<() => void> = [];
+  const timeouts = new Map<number, () => void>();
   const window = new FakeTarget() as FakeTarget & Record<string, unknown>;
   class FakeSocket extends FakeTarget {
     url: string;
@@ -158,9 +169,12 @@ async function createHarness(
     FakeSocket,
     () => Promise.resolve({ json: () => Promise.resolve(health) }),
     fakePerformance,
-    () => 0,
-    () => undefined,
-    () => 0,
+    (callback: () => void, delay: number) => {
+      timeouts.set(delay, callback);
+      return delay;
+    },
+    (id: number) => timeouts.delete(id),
+    (callback: () => void) => intervals.push(callback),
     URLSearchParams,
   );
   // Let `/healthz` resolve and configure file/realtime mode.
@@ -177,11 +191,14 @@ async function createHarness(
     overlay,
     align: elements.get("align")!,
     badge: elements.get("sync")!,
+    playButton: elements.get("play")!,
+    expireWait: () => timeouts.get(5000)?.(),
     window,
     socket,
     setNow: (ms) => {
       nowMs = ms;
     },
+    tick: () => intervals.forEach((fn) => fn()),
     sendState: (state) => {
       socket.dispatch("message", {
         data: JSON.stringify({ type: "state", ...state }),
@@ -190,6 +207,129 @@ async function createHarness(
     snapshot: () => metrics.snapshot(),
   };
 }
+
+Deno.test("sustained slow replay follows analysis without flashing or manual alignment", async () => {
+  // Approximate a slow PC using one state per media second. Workload varies
+  // from 0.64x to 1.12x over 76 seconds, then settles at normal speed.
+  const h = await createHarness({ mode: "file", realtime: true });
+  const wall = [
+    0,
+    5,
+    10,
+    16,
+    21,
+    26,
+    31,
+    36,
+    41,
+    46,
+    51,
+    56,
+    61,
+    66,
+    71,
+    76,
+    96,
+  ];
+  const analyzed = [
+    0,
+    4.9,
+    9,
+    13.2,
+    17.1,
+    21.3,
+    25.2,
+    29.3,
+    33,
+    36.7,
+    39.9,
+    43.4,
+    47.5,
+    51.4,
+    55.3,
+    60.9,
+    80.9,
+  ];
+  await h.video.play();
+  let last = -1;
+  let i = 1;
+  for (let step = 0; step <= 96 * 20; step++) {
+    const time = step / 20;
+    if (time > wall[i]) i++;
+    const progress = (time - wall[i - 1]) / (wall[i] - wall[i - 1]);
+    const t = Math.floor(
+      analyzed[i - 1] + progress * (analyzed[i] - analyzed[i - 1]),
+    );
+    h.setNow(time * 1000);
+    if (step && !h.video.paused) {
+      h.video.currentTime += h.video.playbackRate / 20;
+      h.video.currentTimeWrites = [];
+    }
+    if (last !== t) {
+      h.sendState({ t, kills: t, deaths: 0 });
+      last = t;
+    }
+    if (step % 5 === 0) h.tick();
+    h.video.dispatch("timeupdate");
+    const detail = `wall=${time}, media=${h.video.currentTime}, analyzed=${t}`;
+    assertEquals(h.overlay.style.visibility, "visible", detail);
+    assertEquals(h.align.hidden, true, detail);
+    assertEquals(h.video.currentTimeWrites, [], detail);
+    assertEquals(h.video.paused, false, detail);
+    const age = h.video.currentTime - Number(h.displayed.at(-1)?.kills);
+    assertEquals(age >= -0.101 && age <= 2, true, detail);
+    assertEquals(t - h.video.currentTime < 2, true, detail);
+  }
+  assertEquals(h.snapshot().hardSyncCount, 0);
+  assertEquals(h.video.playbackRate, 1);
+});
+
+async function stalledReplay() {
+  const h = await createHarness({ mode: "file", realtime: true });
+  await h.video.play();
+  h.sendState({ t: 0, kills: 0 });
+  h.setNow(1750);
+  h.video.currentTime = 1.75;
+  h.video.currentTimeWrites = [];
+  h.tick();
+  assertEquals(h.video.paused, true);
+  assertEquals(h.overlay.style.visibility, "visible");
+  return h;
+}
+
+Deno.test("brief analysis stall holds a fresh frame then resumes without seeking", async () => {
+  const h = await stalledReplay();
+  h.setNow(3100);
+  h.sendState({ t: 1, kills: 1 });
+  assertEquals(h.video.paused, true);
+  h.sendState({ t: 2, kills: 2 });
+  h.tick();
+  assertEquals(h.video.paused, false);
+  assertEquals(h.video.currentTimeWrites, []);
+  assertEquals(h.displayed.at(-1)?.kills, 1);
+  assertEquals(h.overlay.style.visibility, "visible");
+});
+
+Deno.test("viewer pause during analysis wait cancels automatic resume", async () => {
+  const h = await stalledReplay();
+  h.playButton.dispatch("click");
+  h.sendState({ t: 3, kills: 3 });
+  h.expireWait();
+  assertEquals(h.video.paused, true);
+  assertEquals(h.video.currentTimeWrites, []);
+});
+
+Deno.test("a dead analyzer cannot keep pausing video at the same timestamp", async () => {
+  const h = await stalledReplay();
+  h.setNow(6750);
+  h.expireWait();
+  h.tick();
+  assertEquals(h.video.paused, false);
+  h.video.currentTime = 2.1;
+  h.tick();
+  assertEquals(h.overlay.style.visibility, "hidden");
+  assertEquals(h.badge.textContent.includes("K/D"), false);
+});
 
 Deno.test("player pause freezes score, events and resets without jumping on resume", async () => {
   const h = await createHarness({ mode: "file", realtime: true });

@@ -704,8 +704,8 @@ func TestNativeLayoutLingerControlAndDefaults(t *testing.T) {
 	c.ui.overlayHTML = "<html></html>"
 	layout := defaultOverlayLayout()
 	layout.PostMatchLingerSec = 22
-	c.ui.layout.Set(layout)
-	c.ui.layoutEdit.Set(true)
+	c.ui.liveEditor.layout.Set(layout)
+	c.ui.liveEditor.expanded.Set(true)
 	c.ui.liveTab.Set(liveTabLayout)
 	c.ui.view.Set(viewLive)
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 1200)
@@ -740,7 +740,7 @@ func TestNativeLayoutCompactAndResetKeepModulesVisible(t *testing.T) {
 	c.ui.liveInfo.Set(&info)
 	c.ui.overlayHTML = "<html></html>"
 	c.ui.liveTab.Set(liveTabLayout)
-	c.ui.layoutEdit.Set(true)
+	c.ui.liveEditor.expanded.Set(true)
 	c.ui.view.Set(viewLive)
 
 	custom := defaultOverlayLayout()
@@ -751,14 +751,14 @@ func TestNativeLayoutCompactAndResetKeepModulesVisible(t *testing.T) {
 	custom.Modules.Victims.Visible = false
 	custom.Modules.Chart.Visible = false
 	custom.Modules.Multi.Visible = false
-	c.ui.layout.Set(custom)
+	c.ui.liveEditor.layout.Set(custom)
 
 	tt := ui.NewTester(c.ui.viewRoot, 1120, 1600)
 	if err := tt.Click("紧凑模式"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	compact := c.ui.layout.Peek()
+	compact := c.ui.liveEditor.layout.Peek()
 	if !compact.Modules.Score.Visible || compact.Modules.Score.Scale != 0.9 ||
 		compact.Modules.Score.X != 0 || compact.Modules.Score.Y != 0 {
 		t.Fatalf("compact score = %+v, want visible scale 0.9 at origin", compact.Modules.Score)
@@ -796,7 +796,7 @@ func TestNativeLayoutCompactAndResetKeepModulesVisible(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	reset := c.ui.layout.Peek()
+	reset := c.ui.liveEditor.layout.Peek()
 	for name, mod := range map[string]OverlayModuleLayout{
 		"score":   reset.Modules.Score,
 		"team":    reset.Modules.Team,

@@ -29,8 +29,8 @@ func main() {
 	}
 
 	core := NewCore()
-	// The only page left is the overlay editor preview; it reports edits
-	// through this one bridge.
+	// Only the two native layout editors may save through this bridge.
+	// The replay player is a separate, read-only WebView.
 	mygo.BindAs("LiveLayoutBridge", &LiveLayoutBridge{core: core})
 
 	mygo.App.OnSecondInstance(func(args []string, workingDir string) {

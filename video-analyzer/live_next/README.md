@@ -292,24 +292,28 @@ keeps the historical `127.0.0.1` bind and needs no token.
 
 The desktop app runs live capture and recording playback in separate processes.
 The OBS address stays on the configured live port. Each replay gets a temporary
-loopback port and a separate read-only layout with all modules visible by
-default. You can stop either process while the other continues. Playback never
-adds a live match or sends its score to the desktop app's LAN companion.
+loopback port. In **录像回放 → 录像布局**, edit or reset the player's own
+`replay-layout.json`. Paused and playing viewers pick up changes without a
+reload. All modules start visible regardless of your OBS settings. You can stop
+either process while the other continues. Playback never adds a live match or
+sends its score to the desktop app's LAN companion.
 
 The CLI also chooses a temporary port for `--file` and ignores the live
 `S3SI_LAN_COMPANION` and `S3SI_OVERLAY_LAYOUT` environment variables. Standalone
 CLI users can explicitly set `--port`, `--lan` or a separate read-only
-`--layout-file` for a recording.
+`--layout-file` snapshot for a recording. Use `--replay-layout-file <path>`
+instead for an externally edited layout. The player cannot write either file.
 
 - `/player` / `/replay` – `replay.html`: a 16:9 stage with the `<video>` under
   the 1920x1080 overlay iframe, scaled with a `ResizeObserver` transform, plus
   play/pause, mute, overlay toggle and a sync badge (video time vs analyzer `t`
   and K/D). Each player has one `/ws?role=player` socket and updates its HUD
   according to video time. Pausing one viewer holds its score while other
-  viewers keep playing. After a pause or manual seek, the video stays under
-  viewer control. If analysis falls more than two seconds behind, the player
-  hides the stale score. **对齐分析** jumps to the latest analysis when seeking
-  is available.
+  viewers keep playing. The player adapts to sustained slow analysis and can
+  briefly hold the video while waiting for fresh scores. It never rewinds
+  automatically. After a pause or manual seek, it will not skip ahead. Scores
+  older than two seconds stay hidden. **对齐分析** lets the viewer explicitly
+  jump to the latest analysis when seeking is available.
 - `/overlay.html?replay=1` shows a standalone replay HUD via `/ws?role=replay`.
   The live OBS address and bare `/ws` are unavailable on a replay server.
 - `/media` – the recording. mp4/m4v/webm stream directly with byte ranges (206).

@@ -291,11 +291,17 @@ func (m *LiveManager) runtimeRoot() string {
 	return filepath.Join(m.core.DataDir(), "runtime", "live")
 }
 
-// layoutPath is the shared overlay layout document edited from the GUI. The
-// GUI owns writes so editing works while the live server is stopped; an
-// attached server re-reads the file on every GET /layout.json.
+// The manager owns the layout even when the user last ran the other source.
+// The child process gets the path for its actual run kind, never a saved preference.
+func overlayLayoutPath(dir string, replay bool) string {
+	if replay {
+		return filepath.Join(dir, "replay-layout.json")
+	}
+	return filepath.Join(dir, "overlay-layout.json")
+}
+
 func (m *LiveManager) layoutPath() string {
-	return filepath.Join(m.core.DataDir(), "overlay-layout.json")
+	return overlayLayoutPath(m.core.DataDir(), m.preferences != nil)
 }
 
 const (
@@ -1781,7 +1787,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 	cmd := exec.CommandContext(
 		ctx,
 		deno,
-		liveServerArgs(s, script, m.layoutPath())...,
+		liveServerArgs(s, script, m.core.DataDir())...,
 	)
 	cmd.Dir = m.liveWorkingDir()
 	cmd.Env = m.translationEnv(s, ff, true)
@@ -2073,7 +2079,7 @@ func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool, llmAPIKey ...
 	return appendSystemProxyEnv(env)
 }
 
-func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
+func liveServerArgs(s LiveSettings, script, dataDir string) []string {
 	args := []string{
 		"run", "-A", script,
 		"--host", bindHostFor(s),
@@ -2086,8 +2092,13 @@ func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
 			args = append(args, "--lan-token", s.LanToken)
 		}
 	}
-	if s.SourceKind != "file" && layoutFile != "" {
-		args = append(args, "--layout-file", layoutFile)
+	if dataDir != "" {
+		replay := s.SourceKind == "file"
+		flag := "--layout-file"
+		if replay {
+			flag = "--replay-layout-file"
+		}
+		args = append(args, flag, overlayLayoutPath(dataDir, replay))
 	}
 	if s.SourceKind == "file" {
 		args = append(args, "--file", s.File)

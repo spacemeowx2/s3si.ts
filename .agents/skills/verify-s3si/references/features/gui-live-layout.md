@@ -1,7 +1,8 @@
 # GUI overlay layout editor
 
-Native **Overlay Layout** tab in the Live page: edit the real OBS overlay's
-modules in a local WebView preview and persist `overlay-layout.json`.
+The Live **Overlay Layout** tab edits `overlay-layout.json`. In Recording
+Replay, **录像布局** edits `replay-layout.json`. Each editor uses its own local
+WebView preview and works with its analyzer stopped.
 
 ## Sub-features
 
@@ -15,16 +16,15 @@ modules in a local WebView preview and persist `overlay-layout.json`.
   to scale, double-click reset a module, visibility toggles, **Compact** preset
   (hides the chart and retains the other four modules), **Reset all**, collapse
   preview, open in browser (`?edit=1`).
-- persistence: edits bridge through `LiveLayoutBridge` -> Go `SaveLiveLayout`
-  (clamped, atomic write) to `<data dir>/overlay-layout.json`; the server's
-  `/layout.json` is polled by OBS overlay pages so attached sources update
-  without refresh; layout writes are serialized.
+- persistence: `LiveLayoutBridge` identifies the editing page and serializes
+  clamped atomic writes to the matching file. The player cannot use that bridge
+  or write through HTTP. Overlay pages poll their own server's `/layout.json`.
 - controls: layout controls stay on the card surface, never inside the 1920x1080
   preview canvas; chart style switch is a card control.
 - The native controls and the WebView use the same layout store. The dashboard
   and editor warn when all five modules are hidden. **显示全部模块** restores
-  visibility in place and offers Undo. Recording review uses its own default
-  layout.
+  visibility in place and offers Undo. Recording layout starts with all modules
+  visible, independent of the OBS settings.
 
 ## How to get to it (user POV)
 
@@ -53,7 +53,7 @@ deno task verify:ui
   `overlay-layout.json`.
 - Check persistence through the file after editing (or `/layout.json` if a test
   server runs) and confirm a reload re-reads the same values.
-- `verify:ui` covers the `gui.live-layout-chart` native scenario; use
+- `verify:ui` covers `gui.live-layout-chart` and `gui.replay-layout`. Use
   screenshots plus file assertions, not pixels alone.
 
 ## Gotchas

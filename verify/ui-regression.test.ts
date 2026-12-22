@@ -64,6 +64,7 @@ Deno.test("stable main scenarios are not marked optional", async () => {
     "gui.live-waiting",
     "gui.live-lagging",
     "gui.live-layout-chart",
+    "gui.live-replay",
     "gui.settings-match-data",
     "gui.experience-consent",
     "overlay.classic-chart",

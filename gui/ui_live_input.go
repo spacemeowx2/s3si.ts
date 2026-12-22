@@ -155,24 +155,29 @@ func hasVisibleOverlay(layout OverlayLayout) bool {
 	return false
 }
 
-func (a *AppUI) hiddenOverlayNotice() {
-	ui.Show(func() bool { return !hasVisibleOverlay(a.layout.Get()) }, func() {
+func (e *layoutEditor) hiddenOverlayNotice() {
+	a := e.app
+	warning := "live.layout.hidden"
+	if e == a.replayEditor {
+		warning = "replay.layout.hidden"
+	}
+	ui.Show(func() bool { return !hasVisibleOverlay(e.layout.Get()) }, func() {
 		ui.Row().Style(styleCardStyle, s.Direction(s.Horizontal), s.Align(s.Center), s.Wrap(true), s.Gap(10)).Children(func() {
-			ui.Text(T(a.lang, "live.layout.hidden", nil)).Style(styleSmallMuted, s.Grow(1), s.Wrap(true), s.TextColor(s.Palette.Warning))
+			ui.Text(T(a.lang, warning, nil)).Style(styleSmallMuted, s.Grow(1), s.Wrap(true), s.TextColor(s.Palette.Warning))
 			ui.Button(T(a.lang, "live.layout.showAll", nil)).Style(styleToolbarButton).OnClick(func() {
-				next := a.layout.Peek()
+				next := e.layout.Peek()
 				for _, m := range overlayModuleRefs(&next) {
 					m.Visible = true
 				}
-				if !a.commitLayout(next) {
+				if !e.commitLayout(next) {
 					return
 				}
 				a.toastAction("success", T(a.lang, "live.layout.restored", nil), T(a.lang, "common.undo", nil), func() {
-					cur := a.layout.Peek()
+					cur := e.layout.Peek()
 					for _, m := range overlayModuleRefs(&cur) {
 						m.Visible = false
 					}
-					a.commitLayout(cur)
+					e.commitLayout(cur)
 				})
 			})
 		})

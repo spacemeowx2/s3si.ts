@@ -37,7 +37,8 @@
 - Live owns the OBS layout, offsets, startup and restart preferences,
   [LAN companion](lan-companion.md) and [match history](gui-match-feedback.md).
   The [replay player](replay-player.md) uses an ephemeral loopback address and
-  has its own playback clock and default layout.
+  has its own playback clock and saved layout. **录像布局** opens its editor
+  without stopping playback or changing OBS.
 
 ## How to get to it (user POV)
 

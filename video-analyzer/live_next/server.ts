@@ -78,6 +78,7 @@ type Args = {
   autoLayout: boolean;
   /** File the GUI layout editor reads/writes; in-memory when absent. */
   layoutFile?: string;
+  replayLayoutFile?: string;
   /** Serve the read-only companion screen to LAN peers on 0.0.0.0. */
   lan: boolean;
   /** Optional short token required from non-loopback peers. */
@@ -204,6 +205,13 @@ function parseArgs(argv: string[]): Args {
         args.layoutFile = value;
         i++;
         break;
+      case "--replay-layout-file":
+        if (!value || value.startsWith("--")) {
+          throw new Error("--replay-layout-file requires a path");
+        }
+        args.replayLayoutFile = value;
+        i++;
+        break;
       case "--lan":
         args.lan = true;
         break;
@@ -219,7 +227,7 @@ function parseArgs(argv: string[]): Args {
             "[--port n] [--match m1129] [--no-team] [--no-assist] [--no-llm] " +
             "[--ui-lang zh-Hans|zh-Hant|ja|en|auto] " +
             "[--offset dx,dy] [--auto-layout] [--max-buffer-sec 8] " +
-            "[--layout-file path] [--lan] [--lan-token token] " +
+            "[--layout-file path | --replay-layout-file path] [--lan] [--lan-token token] " +
             "[--record-observations obs.jsonl.gz] " +
             "[--llm-url url] [--llm-model model] [--allow-remote-llm]\n" +
             "Live capture defaults to port 8765. File replay defaults to a " +
@@ -236,6 +244,9 @@ function parseArgs(argv: string[]): Args {
   }
   if (args.source && args.file) {
     throw new Error("use --source or --file, not both");
+  }
+  if (args.replayLayoutFile && (!args.file || args.layoutFile)) {
+    throw new Error("--replay-layout-file needs --file and its own layout");
   }
   // A recording must remain visible when all live modules are hidden. Only
   // explicit CLI flags can opt it into a custom layout, fixed port or LAN.
@@ -303,7 +314,8 @@ const companionHtml = await Deno.readTextFile(COMPANION_PATH);
 
 // A layout file lets the GUI's editor survive restarts. Without one the
 // overlay still supports live editing, it just cannot persist it.
-const layoutFile = args.layoutFile ? resolve(args.layoutFile) : null;
+const layoutPath = args.replayLayoutFile ?? args.layoutFile;
+const layoutFile = layoutPath ? resolve(layoutPath) : null;
 let overlayLayout: OverlayLayout = defaultOverlayLayout();
 // A failed standalone-editor write must not be overwritten by the previous
 // on-disk copy on the next GET.
@@ -882,14 +894,17 @@ async function handler(
     return new Response(null, { status: sent ? 204 : 409 });
   }
   if (url.pathname === "/layout.json") {
-    // A replay gets one read-only layout snapshot. Concurrent live edits
-    // neither change the recording's HUD nor accept writes from the player.
+    // Only the desktop editor can write the dedicated replay file. Retain
+    // the fixed snapshot for legacy CLI users passing --layout-file.
     if (args.file) {
       if (request.method !== "GET" && request.method !== "HEAD") {
         return new Response("read-only replay layout", {
           status: 405,
           headers: { allow: "GET, HEAD" },
         });
+      }
+      if (args.replayLayoutFile) {
+        overlayLayout = (await readLayoutFile()) ?? overlayLayout;
       }
       return Response.json(overlayLayout, {
         headers: { "cache-control": "no-store" },

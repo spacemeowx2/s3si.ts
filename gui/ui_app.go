@@ -94,18 +94,15 @@ type AppUI struct {
 	liveLogs             *ui.Signal[[]LogEntry]
 	liveBusy             *ui.Signal[string]
 	sourcesBusy          *ui.Signal[bool]
-	layout               *ui.Signal[OverlayLayout]
+	liveEditor           *layoutEditor
+	replayEditor         *layoutEditor
 	overlayHTML          string
-	layoutEdit           *ui.Signal[bool]
 	liveTab              *ui.Signal[string]
 	editLiveConf         *ui.Signal[bool]
 	liveAdvOpen          *ui.Signal[bool]
 	translationGuideOpen *ui.Signal[bool]
 	liveLogsOpen         *ui.Signal[bool]
 	updateReady          *ui.Signal[bool]
-	layoutGen            *ui.Signal[int]
-	layoutTries          int
-	layoutWeb            *mygo.WebView
 	replayWeb            *mygo.WebView
 	replayURL            string
 	portDraft            *ui.Signal[string]
@@ -189,9 +186,6 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 		liveLogs:             ui.NewSignalFunc[[]LogEntry](nil, nil),
 		liveBusy:             ui.NewSignal(""),
 		sourcesBusy:          ui.NewSignal(false),
-		layout:               ui.NewSignal(OverlayLayout{Version: 1}),
-		layoutEdit:           ui.NewSignal(false),
-		layoutGen:            ui.NewSignal(0),
 		liveTab:              ui.NewSignal(liveTabDashboard),
 		editLiveConf:         ui.NewSignal(false),
 		liveAdvOpen:          ui.NewSignal(false),
@@ -221,8 +215,8 @@ func NewAppUI(core *Core, svc *Service) *AppUI {
 
 	a.loadUIState()
 	a.SyncLiveSettings()
-	layout := svc.LiveLayout()
-	a.layout.Set(normalizeLayout(layout))
+	a.liveEditor = newLayoutEditor(a, svc.LiveLayout, svc.SaveLiveLayout)
+	a.replayEditor = newLayoutEditor(a, svc.ReplayLayout, svc.SaveReplayLayout)
 	a.overlayHTML, _ = svc.LiveOverlayHTML()
 
 	views := svc.Profiles()
@@ -301,7 +295,6 @@ func (a *AppUI) loadLiveState(sourcesGen int) {
 	info := a.svc.LiveInfo()
 	logs := a.svc.LiveLogs(600)
 	replayLogs := a.core.replay.Logs(600)
-	layout := a.svc.LiveLayout()
 	html, _ := a.svc.LiveOverlayHTML()
 	var sources []LiveSource
 	if info.Supported && info.FFmpegPath != "" {
@@ -316,10 +309,10 @@ func (a *AppUI) loadLiveState(sourcesGen int) {
 		}
 		a.liveLogs.Set(logs)
 		a.replayLogs.Set(replayLogs)
-		a.layout.Set(normalizeLayout(layout))
 		a.overlayHTML = html
-		a.layoutGen.Set(a.layoutGen.Peek() + 1)
-
+		for _, editor := range []*layoutEditor{a.liveEditor, a.replayEditor} {
+			editor.gen.Set(editor.gen.Peek() + 1)
+		}
 	})
 }
 

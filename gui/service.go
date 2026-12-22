@@ -170,6 +170,12 @@ func (s *Service) SaveLiveLayout(in OverlayLayout) (OverlayLayout, error) {
 	return s.core.live.SaveLayout(in)
 }
 
+func (s *Service) ReplayLayout() OverlayLayout { return s.core.replay.Layout() }
+
+func (s *Service) SaveReplayLayout(in OverlayLayout) (OverlayLayout, error) {
+	return s.core.replay.SaveLayout(in)
+}
+
 func (s *Service) LiveOverlayHTML() (string, error) {
 	return s.core.live.OverlayHTML()
 }

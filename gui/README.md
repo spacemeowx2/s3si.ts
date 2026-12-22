@@ -92,7 +92,10 @@ recording replay works everywhere.
   locally in edit mode, so panels can be dragged, scaled, hidden, compacted or
   reset even while the live server is stopped. Layouts live in
   `<user data>/overlay-layout.json`; an attached OBS browser source polls them,
-  so changes apply without refreshing OBS.
+  so changes apply without refreshing OBS. In **录像回放**, use **录像布局**
+  at the top right to edit the recording player's panels without starting
+  live capture. The player stays open. These changes are saved automatically
+  in `<user data>/replay-layout.json` and never modify the OBS layout.
 - **One process per profile per run.** Each upload is
   `deno run -A --cached-only s3si.js -p <profile>/profile.json -e …`.
   A profile is never uploaded by two processes at once.

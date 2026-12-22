@@ -115,6 +115,7 @@ async function verifyPlayer(
   b: CdpPage,
   player: string,
   layout: string,
+  replayLayout: string,
   onPause?: OnPause,
 ) {
   const base = new URL(player).origin;
@@ -162,6 +163,35 @@ async function verifyPlayer(
   );
   await onPause?.({ base, a, b, pausedAt });
 
+  // Emulate the desktop editor's atomic save. Both views must refresh the
+  // replay layout, even while one is paused, without reloading either video.
+  const edited = defaultOverlayLayout();
+  edited.modules.score = { x: 41, y: -19, scale: 0.85, visible: true };
+  edited.chartStyle = "classic";
+  const changeLayout = async (doc: typeof edited) => {
+    await Deno.writeTextFile(replayLayout + ".tmp", JSON.stringify(doc));
+    await Deno.rename(replayLayout + ".tmp", replayLayout);
+    const mod = doc.modules.score;
+    const transform = `translate(${mod.x}px, ${mod.y}px) scale(${mod.scale})`;
+    const hud = `${frame}.contentDocument`;
+    await Promise.all([a, b].map((page) =>
+      page.waitFor(
+        `${hud}.querySelector("#score").style.transform === ${
+          JSON.stringify(transform)
+        }
+          && ${hud}.querySelector("#chart-panel").dataset.chartStyle === "${doc.chartStyle}"`,
+        5000,
+        "replay layout updated on both players",
+      )
+    ));
+    check(
+      await Deno.readTextFile(layout) === liveLayout,
+      "Live layout changed",
+    );
+  };
+  await changeLayout(edited);
+  await changeLayout(defaultOverlayLayout());
+
   const idle =
     `${video}.currentTime >= 7 && ${frame}.style.visibility === "visible" &&
     ${frame}.contentDocument.querySelector("#hud.idle") !== null`;
@@ -202,6 +232,7 @@ async function verifyPlayer(
     resultsHidden: true,
     layoutReadOnly: true,
     independentLayout: true,
+    layoutUpdatedWhilePaused: true,
   };
 }
 
@@ -214,6 +245,7 @@ async function journey(
   await checkModels();
   const file = join(tmp, "fixture.mp4");
   const layout = join(tmp, "overlay-layout.json");
+  const replayLayout = join(tmp, "replay-layout.json");
   await sample(media, file);
   const hidden = defaultOverlayLayout();
   for (const mod of Object.values(hidden.modules)) mod.visible = false;
@@ -236,6 +268,8 @@ async function journey(
         "--host",
         "127.0.0.1",
         "--no-llm",
+        "--replay-layout-file",
+        replayLayout,
         "--auto-layout",
         "--fps",
         "10",
@@ -251,6 +285,7 @@ async function journey(
       pages[1],
       await playerURL(server),
       layout,
+      replayLayout,
       onPause,
     );
     await Deno.mkdir(dir, { recursive: true });
