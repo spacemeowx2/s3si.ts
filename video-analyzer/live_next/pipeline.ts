@@ -179,6 +179,7 @@ export type PipelineOptions = CameraOptions & {
   /** Late canonical name for an identity (LLM reading). */
   onName?: (
     update: {
+      battle_id: number;
       id: number;
       victim: string;
       meaning: string | null;
@@ -479,6 +480,7 @@ function deathSignature(crop: Crop): number {
 }
 
 type NameJob = {
+  battleId: number;
   id: number;
   card: Crop;
   ocrText: string;
@@ -519,8 +521,21 @@ export class NameTranslationQueue {
     // A cancelled job keeps its slot until its request has actually settled.
   }
 
-  enqueue(id: number, card: Crop, ocrText: string, confidence?: number): void {
-    const job = { id, card, ocrText, confidence, queuedAt: performance.now() };
+  enqueue(
+    id: number,
+    card: Crop,
+    ocrText: string,
+    confidence?: number,
+    battleId = 0,
+  ): void {
+    const job = {
+      battleId,
+      id,
+      card,
+      ocrText,
+      confidence,
+      queuedAt: performance.now(),
+    };
     if (!this.#needed(job)) return;
     const index = this.#pending.findIndex((pending) =>
       pending.id === id && pending.ocrText === ocrText
@@ -601,6 +616,7 @@ export class NameTranslationQueue {
         this.log(`llm: ${reading.verb} disagrees with kill-feed marker`);
       }
       this.onName?.({
+        battle_id: job.battleId,
         id: applied.id,
         victim: applied.name,
         meaning: applied.meaning,
@@ -2115,6 +2131,7 @@ export class LivePipeline {
             card.card,
             victim,
             card.victim === victim ? card.confidence : undefined,
+            this.#battleId,
           );
         }
         this.#kills++;

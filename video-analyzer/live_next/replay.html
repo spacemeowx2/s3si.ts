@@ -371,6 +371,16 @@
       gap: 12px;
       min-height: 34px;
     }
+    #event-list .event-name {
+      min-width: 0;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #event-list small,
+    #event-list time {
+      flex: none;
+    }
     #event-list time {
       margin-left: auto;
       color: var(--muted);
@@ -390,6 +400,9 @@
       }
       #selection {
         font-size: 0;
+      }
+      #selection[data-named] {
+        font-size: 11px;
       }
       #legend {
         gap: 8px;
@@ -539,7 +552,7 @@
       // Absolute file timestamps never advance or seek the video. The server
       // may finish first, reconnect, or report a late event for an earlier frame.
       function createReview() {
-        const seen = new Set();
+        const byId = new Map();
         const items = [];
         const totals = { kill: 0, death: 0, assist: 0 };
         return {
@@ -548,14 +561,14 @@
           through: 0,
           start: 0,
           status: "connecting",
-          update(data) {
+          update(data, onLabel) {
             if (
               data?.type !== "timeline" || !Array.isArray(data.events) ||
               !Number.isFinite(data.through) || !Number.isFinite(data.start) ||
               !["analyzing", "complete", "error"].includes(data.status)
             ) return false;
             if (data.replace) {
-              seen.clear();
+              byId.clear();
               items.length = 0;
               totals.kill = totals.death = totals.assist = 0;
               this.through = 0;
@@ -567,11 +580,29 @@
             for (const e of data.events) {
               if (
                 !e || !Object.prototype.hasOwnProperty.call(names, e.kind) ||
-                !Number.isSafeInteger(e.id) || seen.has(e.id) ||
+                !Number.isSafeInteger(e.id) ||
                 !Number.isFinite(e.t) || e.t < this.start
               ) continue;
-              seen.add(e.id);
-              items.push(e);
+              const label = e.kind === "kill" && typeof e.label === "string"
+                ? e.label.replace(/\s+/g, " ").trim()
+                : "";
+              const prior = byId.get(e.id);
+              if (prior) {
+                // A translation may arrive after EOF. Update the original
+                // marker only, never a different battle reusing its ID.
+                if (
+                  label && label !== prior.label && e.kind === prior.kind &&
+                  e.t === prior.t && e.battle === prior.battle
+                ) {
+                  prior.label = label;
+                  onLabel?.(prior);
+                }
+                continue;
+              }
+              const item = { id: e.id, kind: e.kind, t: e.t, battle: e.battle };
+              if (label) item.label = label;
+              byId.set(e.id, item);
+              items.push(item);
               totals[e.kind]++;
             }
             if (items.length !== before) {
@@ -835,11 +866,23 @@
           if (!item || Math.abs(t - item.t) > 1.5) select(null);
         }
       }
+      function eventName(e) {
+        return "我的" + names[e.kind] + (e.label ? " · " + e.label : "");
+      }
+      function eventTitle(e) {
+        return eventName(e) + " · " + clock(e.t, true);
+      }
+      function renderSelection(event) {
+        const text = event ? eventTitle(event) : "";
+        const hint = $("selection");
+        hint.textContent = text;
+        hint.title = text;
+        if (event?.label) hint.dataset.named = "";
+        else delete hint.dataset.named;
+      }
       function select(event) {
         selected = event?.id ?? null;
-        $("selection").textContent = event
-          ? "我的" + names[event.kind] + " · " + clock(event.t, true)
-          : "";
+        renderSelection(event);
         for (const button of document.querySelectorAll("[data-event-id]")) {
           if (Number(button.dataset.eventId) === selected) {
             button.setAttribute("aria-current", "true");
@@ -870,15 +913,27 @@
       }
       $("event-list-toggle").onclick = toggleList;
 
+      function setMarkerText(button, e) {
+        button.title = eventTitle(e);
+        button.setAttribute("aria-label", button.title);
+        const name = button.querySelector(".event-name");
+        if (name) name.textContent = eventName(e);
+      }
+      function refreshLabel(e) {
+        // Keep the same DOM nodes, keyboard focus and scroll position.
+        for (
+          const button of document.querySelectorAll(
+            '[data-event-id="' + e.id + '"]',
+          )
+        ) setMarkerText(button, e);
+        if (e.id === selected) renderSelection(e);
+      }
       function marker(e, row) {
         const b = document.createElement("button");
         b.dataset.eventId = e.id;
         b.dataset.kind = e.kind;
         b.dataset.time = e.t;
         if (e.id === selected) b.setAttribute("aria-current", "true");
-        const name = "我的" + names[e.kind];
-        b.title = name + " · " + clock(e.t, true);
-        b.setAttribute("aria-label", b.title);
         const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
         const use = document.createElementNS(svg.namespaceURI, "use");
         use.setAttribute("href", "#" + e.kind);
@@ -890,6 +945,8 @@
           list.querySelector('[data-event-id="' + e.id + '"]')?.focus();
         };
         if (row) {
+          const name = document.createElement("span");
+          name.className = "event-name";
           b.append(name);
           if (Number.isInteger(e.battle) && e.battle > 0) {
             const match = document.createElement("small");
@@ -900,6 +957,7 @@
           time.textContent = clock(e.t, true);
           b.append(time);
         } else b.className = "pin";
+        setMarkerText(b, e);
         return b;
       }
       function renderList() {
@@ -998,14 +1056,15 @@
           const prior = data?.replace && selected != null
             ? review.items.find((e) => e.id === selected)
             : null;
-          const changed = review.update(data);
-          if (
-            prior && changed &&
-            !review.items.some((e) =>
+          const changed = review.update(data, refreshLabel);
+          if (prior && changed) {
+            const retained = review.items.find((e) =>
               e.id === prior.id && e.t === prior.t && e.kind === prior.kind &&
               e.battle === prior.battle
-            )
-          ) select(null);
+            );
+            if (retained) renderSelection(retained);
+            else select(null);
+          }
           if (changed) renderEvents();
           else if (!duration) placeMarkers();
           renderAnalysis();

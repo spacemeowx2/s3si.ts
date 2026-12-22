@@ -257,7 +257,10 @@ same request and parser. Gateway charges may apply. A failed request leaves the
 recognized name in place. The dashboard and replay tab show the failure category
 reported by `/healthz` in `state.translation`. Live and replay have independent
 provider settings, keys and consent. Stop the analyzer for the workspace you
-want to edit. Recording timeline messages contain no names or translations.
+want to edit. Recording timeline messages omit names by default. With recording
+translation enabled, the kill marker tooltip and **事件列表** show the recognized
+name. When the translation arrives it appears alongside the name. A failed
+request leaves the original name in place.
 
 The desktop app sends one translation at a time per local gateway port,
 including manual tests. A local analyzer's first request and the manual test
@@ -324,7 +327,9 @@ snapshot for the legacy standalone HUD.
   index across battles even with no viewers. On initial connection or reconnect,
   a `timeline` message with `replace: true` supplies the full index. Subsequent
   messages carry new events immediately and progress-only updates at most about
-  four times a second. Each event contains only `id`, `kind`, `t` and `battle`.
+  four times a second. Each event carries `id`, `kind`, `t` and `battle`.
+  With translation enabled for this file, kills can carry a plain-text `label`.
+  A later message with the same ID updates just the label within its battle.
   The index includes session boundaries. The player shows personal kills, deaths
   and assists in time order, deduplicated by ID. Completion or a scan error
   leaves indexed events available until shutdown.

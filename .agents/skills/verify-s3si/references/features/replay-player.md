@@ -14,7 +14,10 @@ timeline sits below the video. The player contains no OBS overlay.
 - `replay_timeline.ts` indexes the recording across battles even with no player
   connected. Each `/ws?role=player` connection receives a snapshot, then
   incremental events and progress. Reconnecting replaces the local index. Marker
-  data contains only ID, kind, time and battle number.
+  data contains ID, kind, time and battle number. Only an explicit opt-in to
+  recording translation adds a kill label. The list and marker title show the
+  recognized name and any translation. A late correction updates existing
+  markers in that battle without seeking, changing the selection or recounting.
 - `/healthz.replay_analysis` reports `start`, `through` and `status` in file
   mode. Analyzing, complete and error states keep the player available.
   Completed events remain accessible to late viewers until the server stops.
@@ -44,10 +47,13 @@ deno test -A --config video-analyzer/deno.json video-analyzer/live_next/{media,r
 deno run -A verify/replay-sync-journey.ts
 deno task verify:replay-journey
 deno task verify:replay-journey --mkv
+deno task verify:replay-journey --translation
 deno task verify:parallel-journey
 deno task verify:ui
 ```
 
+- The translation probe sends a short clip's kill row only to an isolated
+  loopback test gateway. Verify the returned label in both players.
 - The synthetic probe decodes a generated clip in Chromium. Check nine personal
   events, adjacent marker clicks, narrow windows, list navigation, pause,
   reconnect, snapshot replacement and the actual decoded timestamps. Screenshots

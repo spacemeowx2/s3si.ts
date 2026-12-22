@@ -6,7 +6,7 @@ function hit(
   t: number,
   battle: number,
   type: "kill" | "assist",
-): PipelineEvent {
+): Extract<PipelineEvent, { victim_id: number }> {
   return {
     type,
     t,
@@ -19,6 +19,89 @@ function hit(
     victim_meaning: "private translation",
   };
 }
+
+Deno.test("replay names require this file's translation setting, even for late results", () => {
+  const index = new ReplayTimeline();
+  index.advance(1, [hit(1, 1, "kill")]);
+  assertEquals(
+    index.rename({
+      battle_id: 1,
+      id: 5,
+      victim: "ねこ",
+      meaning: "小猫",
+      merged: [],
+    }),
+    null,
+  );
+  assertEquals(index.snapshot().events, [
+    { id: 1, kind: "kill", t: 1, battle: 1 },
+  ]);
+});
+
+Deno.test("replay translation patches all matching kills, never another battle or a prior snapshot", () => {
+  const index = new ReplayTimeline(0, Infinity, { names: true });
+  const original = {
+    ...hit(1, 1, "kill"),
+    victim: "ねこ",
+    victim_meaning: null,
+  };
+  index.advance(5, [
+    original,
+    { ...original, t: 2, victim_id: 6 },
+    hit(3, 1, "assist"),
+    { ...original, t: 4, battle_id: 2 },
+  ]);
+  const before = index.snapshot();
+  assertEquals(before.events.map((e) => e.label), [
+    "ねこ",
+    "ねこ",
+    undefined,
+    "ねこ",
+  ]);
+  index.finish("complete");
+  const update = {
+    battle_id: 1,
+    id: 5,
+    victim: "ねこ",
+    meaning: " 小猫\n",
+    merged: [6],
+  };
+  const delta = index.rename(update);
+  assertEquals(delta, {
+    type: "timeline",
+    replace: false,
+    status: "complete",
+    start: 0,
+    through: 5,
+    events: [
+      { id: 1, kind: "kill", t: 1, battle: 1, label: "ねこ · 小猫" },
+      { id: 2, kind: "kill", t: 2, battle: 1, label: "ねこ · 小猫" },
+    ],
+  });
+  assertEquals(index.rename(update), null);
+  assertEquals(before.events[0].label, "ねこ");
+  assertEquals(index.snapshot().events, [
+    ...delta!.events,
+    ...before.events.slice(2),
+  ]);
+});
+
+Deno.test("a name received before the frame applies to its kill without exposing the identity id", () => {
+  const index = new ReplayTimeline(0, Infinity, { names: true });
+  assertEquals(
+    index.rename({
+      battle_id: 1,
+      id: 5,
+      victim: "いぬ",
+      meaning: "小狗",
+      merged: [],
+    }),
+    null,
+  );
+  assertEquals(index.advance(4, [hit(4, 1, "kill")])?.events, [
+    { id: 1, kind: "kill", t: 4, battle: 1, label: "いぬ · 小狗" },
+  ]);
+});
 
 Deno.test("replay snapshots span battles and use source timestamps, not arrival time", () => {
   const index = new ReplayTimeline(60);

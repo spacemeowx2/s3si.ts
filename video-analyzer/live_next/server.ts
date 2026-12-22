@@ -819,7 +819,7 @@ const loopEnd = loopDuration && loopDuration > (args.start ?? 0)
   ? loopDuration
   : null;
 const timeline = mediaPath
-  ? new ReplayTimeline(args.start, loopEnd ?? Infinity)
+  ? new ReplayTimeline(args.start, loopEnd ?? Infinity, { names: !!llm })
   : null;
 await ensureModels();
 const pipeline = await LivePipeline.create({
@@ -859,6 +859,7 @@ const pipeline = await LivePipeline.create({
   autoLayout: args.autoLayout,
   llm,
   onName: (update) => {
+    if (timeline) publishTimeline(timeline.rename(update));
     renameVictim(update);
     broadcast({
       type: "name",

@@ -228,6 +228,9 @@ Deno.test("extreme density keeps one list entry per hidden pin at any width", ()
 class Control extends EventTarget {
   hidden = false;
   textContent = "";
+  className = "";
+  title = "";
+  attributes = new Map<string, string>();
   value = "";
   style = { setProperty() {} };
   dataset: Record<string, string> = {};
@@ -236,11 +239,16 @@ class Control extends EventTarget {
   onclick = () => {};
   onchange = () => {};
   onkeydown = (_e: { key: string; preventDefault(): void }) => {};
-  append(..._children: unknown[]) {}
+  append(...children: Control[]) {
+    this.children.push(...children);
+  }
   replaceChildren(...nodes: Control[]) {
     this.children = nodes;
   }
   querySelector(selector: string) {
+    if (selector === ".event-name") {
+      return this.children.find((node) => node.className === "event-name");
+    }
     return selector === "use" ? this : null;
   }
   closest() {
@@ -249,8 +257,12 @@ class Control extends EventTarget {
   contains() {
     return false;
   }
-  setAttribute() {}
-  removeAttribute() {}
+  setAttribute(key: string, value: string) {
+    this.attributes.set(key, value);
+  }
+  removeAttribute(key: string) {
+    this.attributes.delete(key);
+  }
   setPointerCapture() {}
   getBoundingClientRect() {
     return { left: 0, width: this.clientWidth };
@@ -319,8 +331,13 @@ function player(health: Record<string, unknown> = {}) {
       getElementById: el,
       createElement: () => new Control(),
       createElementNS: () => new Control(),
-      querySelectorAll:
-        () => [...el("pins").children, ...el("event-list").children],
+      querySelectorAll: (selector: string) => {
+        const buttons = [...el("pins").children, ...el("event-list").children];
+        if (selector === "[data-event-id]") return buttons;
+        return buttons.filter((b) =>
+          selector === '[data-event-id="' + b.dataset.eventId + '"]'
+        );
+      },
     },
     { protocol: "http:", host: "127.0.0.1:12345" },
     class extends EventTarget {
@@ -345,6 +362,76 @@ function player(health: Record<string, unknown> = {}) {
     );
   return { video, el, send };
 }
+
+Deno.test("late kill labels patch the selected pin and list row in place after EOF", () => {
+  const { video, el, send } = player();
+  const hit = mark(1, 11.4);
+  const death = mark(2, 11.4, "death");
+  const event = { ...hit, label: "ナオ" };
+  const packetAtEnd = (events: unknown[], replace = false) =>
+    packet(120, events, { status: "complete", replace });
+  video.paused = video.ended = true;
+  send(packetAtEnd([event, { ...death, label: "ignored" }], true));
+  el("event-list-toggle").onclick();
+  const pin = el("pins").children[0];
+  const row = el("event-list").children[0];
+  assertEquals(row.title, "我的击杀 · ナオ · 00:11.4");
+  row.onclick();
+  const label = "ナオ · <b>小直</b>";
+  for (let i = 0; i < 2; i++) send(packetAtEnd([{ ...hit, label }]));
+  assert(el("pins").children[0] === pin);
+  assert(el("event-list").children[0] === row);
+  const title = "我的击杀 · " + label + " · 00:11.4";
+  for (const button of [pin, row]) {
+    assertEquals(button.title, title);
+    assertEquals(button.attributes.get("aria-label"), title);
+    assertEquals(button.attributes.get("aria-current"), "true");
+  }
+  assertEquals(
+    row.querySelector(".event-name")?.textContent,
+    "我的击杀 · " + label,
+  );
+  assertEquals(el("selection").textContent, title);
+  assertEquals(el("selection").title, title);
+  assertEquals(el("pins").children[1].title, "我的死亡 · 00:11.4");
+  assertEquals(Number(el("kills").textContent), 1);
+  assertEquals(Number(el("deaths").textContent), 1);
+  assertEquals(video.writes, [11.4]);
+  assert(video.paused);
+  assertEquals(video.plays, 0);
+});
+
+Deno.test("translations only apply to the exact kill and a reconnect replaces old names", () => {
+  const { el, send } = player();
+  const hit = mark(8, 21.6);
+  send(packet(30, [hit]));
+  const pin = el("pins").children[0];
+  pin.onclick();
+  for (
+    const invalid of [
+      { battle: 2 },
+      { t: 21.7 },
+      { kind: "assist" },
+      { label: 42 },
+      { label: "  " },
+    ]
+  ) {
+    send(packet(31, [{ ...hit, label: "wrong", ...invalid }]));
+  }
+  assertEquals(pin.title, "我的击杀 · 00:21.6");
+  send(packet(32, [{ ...hit, label: "アキ\n· 秋" }]));
+  assertEquals(pin.title, "我的击杀 · アキ · 秋 · 00:21.6");
+  el("event-list-toggle").onclick();
+  assertEquals(el("event-list").children[0].title, pin.title);
+  send(packet(33, [hit], { replace: true }));
+  assertEquals(el("selection").textContent, "我的击杀 · 00:21.6");
+  assertEquals(el("event-list").children[0].title, "我的击杀 · 00:21.6");
+  send(packet(34, [{ ...hit, battle: 2 }], { replace: true }));
+  send(packet(35, [{ ...hit, label: "wrong battle" }]));
+  assertEquals(el("selection").textContent, "");
+  assertEquals(el("pins").children[0].title, "我的击杀 · 00:21.6");
+  assertEquals(Number(el("kills").textContent), 1);
+});
 
 Deno.test("slow, stalled and faster-than-playback analysis never changes media time, rate or play state", () => {
   const { video, el, send } = player();

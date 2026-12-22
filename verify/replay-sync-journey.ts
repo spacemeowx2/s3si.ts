@@ -66,7 +66,11 @@ class TimelineFeed {
     return response;
   }
 
-  advance(through: number, replace = false) {
+  advance(
+    through: number,
+    replace = false,
+    updates?: ((typeof events)[number] & { label?: string })[],
+  ) {
     if (this.socket?.readyState !== WebSocket.OPEN) {
       throw new Error("Player socket missing");
     }
@@ -76,9 +80,8 @@ class TimelineFeed {
       through,
       start: 0,
       status: through === 28 ? "complete" : "analyzing",
-      events: events.filter((e) =>
-        e.t <= through && (replace || e.t > this.through)
-      ),
+      events: updates ??
+        events.filter((e) => e.t <= through && (replace || e.t > this.through)),
     }));
     this.through = through;
   }
@@ -172,6 +175,70 @@ async function jump(
     3000,
     "paused on decoded event " + id,
   );
+}
+
+// A kill can acquire a name after the last frame, then a translation. Patch
+// that same ID while the user is paused on it with the event list open.
+async function lateKillLabels(page: CdpPage, feed: TimelineFeed) {
+  await click(page, "#event-list-toggle");
+  await jump(page, 1, "event-list");
+  const playback =
+    `JSON.stringify([probe.seeks, probe.pauses, probe.rateChanges,
+    probe.frame, probe.video.currentTime, probe.video.paused, probe.video.seeking,
+    probe.video.muted, probe.video.playbackRate])`;
+  const before = await page.eval(playback);
+  const labels = [
+    "くらげ",
+    'くらげ · <svg onload="probe.injected=1"></svg>' + "很长的译名".repeat(5),
+  ];
+  for (const [i, label] of labels.entries()) {
+    if (i === 1) await page.setViewport(512, 288);
+    feed.advance(28, false, [{ ...events[0], label }]);
+    await page.waitFor(
+      `(() => {
+        const selected = 'button[data-event-id="1"][aria-current="true"]';
+        const pin = document.querySelector("#pins " + selected);
+        const row = document.querySelector("#event-list " + selected);
+        const selection = document.getElementById("selection");
+        const label = ${JSON.stringify(label)};
+        return row?.checkVisibility() && row.textContent.includes(label)
+          && pin?.title.includes(label) && pin.getAttribute("aria-label") === pin.title
+          && selection.textContent.includes(label) && selection.title.includes(label);
+      })()`,
+      2000,
+      "late kill label in the selected row, timeline and transport",
+    );
+    await timeline(page, 28);
+    // Timeline markers are reflowed by ResizeObserver on the next frame.
+    const layout = await page.eval<Record<string, number>>(`(async () => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const list = document.getElementById("event-list");
+      const row = list.querySelector('[aria-current="true"]');
+      const time = row.querySelector("time").getBoundingClientRect();
+      const hint = document.getElementById("selection");
+      return {
+        injected: probe.injected || document.querySelectorAll("[onload]").length,
+        rows: list.querySelectorAll("button[data-event-id]").length,
+        hintWidth: hint.clientWidth, hintFont: parseFloat(getComputedStyle(hint).fontSize),
+        listWidth: list.clientWidth, listScroll: list.scrollWidth,
+        pageWidth: innerWidth, pageScroll: document.documentElement.scrollWidth,
+        timeWidth: time.width, timeRight: time.right,
+      };
+    })()`);
+    check(
+      await page.eval(playback) === before,
+      "A late label sought or changed the paused video",
+    );
+    check(layout.injected === 0, "A kill label created executable markup");
+    check(layout.rows === events.length, "A kill label duplicated a list row");
+    check(
+      layout.listScroll <= layout.listWidth + 1 &&
+        layout.pageScroll <= layout.pageWidth + 1 &&
+        layout.hintWidth > 0 && layout.hintFont > 0 &&
+        layout.timeWidth > 0 && layout.timeRight <= layout.pageWidth,
+      "Kill label overflow or timestamp clipped: " + JSON.stringify(layout),
+    );
+  }
 }
 
 async function drive(
@@ -370,6 +437,7 @@ async function drive(
   );
   feed.advance(28);
   await timeline(page, 28);
+  await lateKillLabels(page, feed);
   check(
     !page.pageErrors.length && !page.consoleErrors.length,
     "Player console errors: " +
