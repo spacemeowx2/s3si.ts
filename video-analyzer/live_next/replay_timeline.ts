@@ -1,5 +1,6 @@
 /** File analysis is indexed in absolute media seconds, independent of playback. */
 import type { PipelineEvent, PipelineOptions } from "./pipeline.ts";
+import type { SpecialSide } from "./special_hud.ts";
 
 type NameUpdate = Parameters<NonNullable<PipelineOptions["onName"]>>[0];
 type Target = { ids: number[]; label?: string };
@@ -14,18 +15,42 @@ function killLabel(name: string | null, meaning: string | null) {
     : original;
 }
 
-type Marker = {
-  id: number;
-  t: number;
-  battle: number;
-  kind: "session_start" | "session_end" | "kill" | "death" | "assist";
-  label?: string;
-};
+type Marker =
+  & {
+    id: number;
+    t: number;
+    battle: number;
+    label?: string;
+  }
+  & (
+    | {
+      kind:
+        | "session_start"
+        | "session_end"
+        | "kill"
+        | "death"
+        | "death_end"
+        | "assist";
+    }
+    | { kind: "wipeout"; side: SpecialSide }
+    | {
+      kind: "special_ready" | "special_used";
+      side: SpecialSide;
+      slot: number;
+    }
+    | {
+      kind: "death_with_special";
+      side: SpecialSide;
+      slot: number;
+      is_self: boolean;
+    }
+  );
 
 type Progress = {
   status: "analyzing" | "complete" | "error";
   start: number;
   through: number;
+  limit?: number;
 };
 
 export type TimelineMessage = Progress & {
@@ -43,10 +68,22 @@ export class ReplayTimeline {
   readonly #firstPassEnd: number;
   readonly #targets?: Map<string, Target>;
   #lastSentAt = -Infinity;
+  #openDeath?: { session: number; episode: number; battle: number; t: number };
 
-  constructor(start = 0, firstPassEnd = Infinity, options = { names: false }) {
+  constructor(start = 0, firstPassEnd = Infinity, options: {
+    names: boolean;
+    duration?: number;
+  } = { names: false }) {
     this.#progress = { status: "analyzing", start, through: start };
-    this.#firstPassEnd = firstPassEnd;
+    // A CLI --duration scan may finish before media EOF. Only that section
+    // of the original file becomes available for seeking.
+    if (
+      options.duration && options.duration > 0 &&
+      Number.isFinite(options.duration)
+    ) {
+      this.#progress.limit = Math.min(firstPassEnd, start + options.duration);
+    }
+    this.#firstPassEnd = this.#progress.limit ?? firstPassEnd;
     if (options.names) this.#targets = new Map();
   }
 
@@ -103,6 +140,57 @@ export class ReplayTimeline {
     };
   }
 
+  // Keep the wire format independent of raw pipeline payloads (OCR, names,
+  // identities). The only optional label is added by the opt-in kill path.
+  #marker(event: PipelineEvent): Marker | null {
+    const id = this.#events.length + 1;
+    const { type: kind, t } = event;
+    if (kind === "death_end") {
+      // Fusion can close an episode after session_end or at EOF. It is not
+      // a confirmed respawn and carries no battle_id of its own.
+      const death = this.#openDeath;
+      if (
+        !death || death.session !== event.session_id ||
+        death.episode !== event.episode_id || t < death.t
+      ) return null;
+      this.#openDeath = undefined;
+      return { id, kind, t, battle: death.battle };
+    }
+    const battle = event.battle_id;
+    switch (kind) {
+      case "session_start":
+        this.#openDeath = undefined;
+        return { id, kind, t, battle };
+      case "death":
+        // A last-frame ledger recovery (-1) has no paired temporal episode.
+        if (event.episode_id >= 0) {
+          this.#openDeath = {
+            session: event.session_id,
+            episode: event.episode_id,
+            battle,
+            t,
+          };
+        }
+        return { id, kind, t, battle };
+      case "session_end":
+      case "kill":
+      case "assist":
+        return { id, kind, t, battle };
+      case "wipeout":
+        // The side that lost all four players. Use recording t, not battle_t.
+        return { id, kind, t, battle, side: event.side };
+      case "special_ready":
+      case "special_used":
+      case "death_with_special": {
+        const { side, slot } = event;
+        if (!Number.isInteger(slot) || slot < 0 || slot > 3) return null;
+        return kind === "death_with_special"
+          ? { id, kind, t, battle, side, slot, is_self: event.is_self }
+          : { id, kind, t, battle, side, slot };
+      }
+    }
+  }
+
   advance(
     t: number,
     events: readonly PipelineEvent[],
@@ -113,22 +201,14 @@ export class ReplayTimeline {
     p.through = Math.max(p.through, Math.min(t, this.#firstPassEnd));
     const offset = this.#events.length;
     for (const event of events) {
-      // Exclude roster signals, death_end, tactical events and raw OCR rows.
-      if (
-        event.type !== "kill" && event.type !== "death" &&
-        event.type !== "assist" && event.type !== "session_start" &&
-        event.type !== "session_end"
-      ) continue;
       if (
         !Number.isFinite(event.t) || event.t < p.start ||
         event.t >= this.#firstPassEnd
       ) continue;
-      const marker: Marker = {
-        id: this.#events.length + 1,
-        kind: event.type,
-        t: event.t,
-        battle: event.battle_id,
-      };
+      const marker = this.#marker(event);
+      if (!marker) continue;
+      // Every visible marker must already be seekable in the same message.
+      p.through = Math.max(p.through, marker.t);
       if (this.#targets && event.type === "kill") {
         const target = this.#target(marker.battle, event.victim_id);
         target?.ids.push(marker.id);

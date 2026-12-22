@@ -101,6 +101,18 @@ func TestReplayTimelineHealth(t *testing.T) {
 			t.Fatalf("wrong player status for %+v: %+v", tc, st)
 		}
 	}
+	for _, tc := range []struct{ duration, limit, percent int }{
+		{120, 75, 53}, {0, 75, 53}, {80, 360, 40},
+	} {
+		var wire liveHealthzWire
+		if err := json.Unmarshal([]byte(fmt.Sprintf(`{"mode":"file","media":{"duration":%d},"replay_analysis":{"status":"analyzing","start":60,"through":68,"limit":%d}}`, tc.duration, tc.limit)), &wire); err != nil {
+			t.Fatal(err)
+		}
+		m.healthOK(sess, wire)
+		if got := m.Status().Health.ReplayPercent; got != tc.percent {
+			t.Fatalf("bounded scan %+v: got %d%%", tc, got)
+		}
+	}
 	var wire liveHealthzWire
 	if err := json.Unmarshal([]byte(`{"mode":"live","obs_clients":1,"replay_analysis":{"status":"complete"}}`), &wire); err != nil {
 		t.Fatal(err)

@@ -14,6 +14,7 @@ if (begin < 0 || end <= begin) {
 type Marker = { id: number; t: number; kind: string; battle: number };
 type Review = {
   items: Marker[];
+  events: Marker[];
   totals: Record<string, number>;
   through: number;
   status: string;
@@ -242,6 +243,10 @@ class Control extends EventTarget {
   append(...children: Control[]) {
     this.children.push(...children);
   }
+  insertBefore(child: Control, next: Control | null) {
+    if (next) this.children.splice(this.children.indexOf(next), 0, child);
+    else this.append(child);
+  }
   replaceChildren(...nodes: Control[]) {
     this.children = nodes;
   }
@@ -311,7 +316,7 @@ const runPlayer = new Function(
   "WebSocket",
   "fetch",
   "ResizeObserver",
-  "innerHeight",
+  "matchMedia",
   script,
 );
 function player(health: Record<string, unknown> = {}) {
@@ -354,7 +359,7 @@ function player(health: Record<string, unknown> = {}) {
     class {
       observe() {}
     },
-    600,
+    () => ({ matches: false, addEventListener() {} }),
   );
   const send = (message: unknown) =>
     socket.dispatchEvent(
@@ -558,6 +563,7 @@ Deno.test("auto conversion respects initial autoplay, manual pause and subsequen
 Deno.test("a non-zero start is applied once after metadata and never replaces a user seek", async () => {
   const initial = player({ start: 60 }), scrubbed = player({ start: 60 });
   initial.video.readyState = 0;
+  scrubbed.send(packet(10));
   scrubbed.el("cursor").onkeydown({ key: "ArrowRight", preventDefault() {} });
   // Let the asynchronous health response supply the configured start.
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -608,4 +614,106 @@ Deno.test("seeking outside the buffered transcode reloads at the absolute time w
   assertEquals(el("elapsed").textContent, "01:28");
   assertEquals(video.plays, 0);
   assertEquals(video.writes, []);
+});
+
+Deno.test("only the analyzed part is seekable, including after stalls, errors and a fresh snapshot", () => {
+  const { video, el, send } = player();
+  const key = (key: string) =>
+    el("cursor").onkeydown({ key, preventDefault() {} });
+  video.paused = true;
+  key("End");
+  assertEquals(video.writes, []);
+  send(packet(72.4, [], { start: 60 }));
+  key("Home");
+  el("analysis-status").onclick();
+  assertEquals(video.writes, [60, 72.4]);
+  assert(el("analysis-status").textContent.includes("01:12"));
+  assertEquals(el("cursor").attributes.get("aria-valuemax"), "72.4");
+  send(packet(66, [], { start: 60 }));
+  key("ArrowRight");
+  send(packet(88.8, [], { start: 60, status: "error" }));
+  key("End");
+  send(packet(10, [], { replace: true }));
+  key("End");
+  send(packet(119.9, [], { status: "complete" }));
+  key("End");
+  assertEquals(video.writes, [60, 72.4, 72.4, 88.8, 10, 120]);
+  assert(video.paused);
+});
+
+Deno.test("a bounded scan never unlocks the rest of the source, including pending seeks", () => {
+  const { video, el, send } = player();
+  video.readyState = 0;
+  send(packet(88, [], { start: 60, limit: 100 }));
+  el("analysis-status").onclick();
+  assertEquals(video.writes, []);
+  send(packet(65, [], { start: 60, limit: 100, replace: true }));
+  video.readyState = 1;
+  video.emit("loadedmetadata");
+  assertEquals(video.writes, [65]);
+  send(packet(99.9, [], { start: 60, limit: 100, status: "complete" }));
+  el("cursor").onkeydown({ key: "End", preventDefault() {} });
+  assertEquals(video.writes, [65, 100]);
+});
+
+Deno.test("event rows retain identity and order while tactical signals stay off the personal rail", () => {
+  const { video, el, send } = player();
+  el("event-list-toggle").onclick();
+  const rows = el("event-list").children;
+  const enemy = { ...mark(1, 9, "wipeout"), side: "enemy" };
+  const ready = { ...mark(3, 5, "special_ready"), side: "self", slot: 1 };
+  send(packet(10, [enemy, mark(2, 9), mark(8, 15), mark(9, 5, "constructor")]));
+  assertEquals(rows.length, 2);
+  const first = rows[0];
+  first.onclick();
+  assertEquals(first.title, "敌方被团灭 · 00:09.0");
+  send(packet(12, [enemy, ready, mark(4, 11, "death_end")]));
+  assertEquals(rows.map((r) => Number(r.dataset.time)), [5, 9, 9, 11]);
+  assert(first === rows[1]);
+  assertEquals(rows[1].attributes.get("aria-current"), "true");
+  assertEquals(el("pins").children.length, 1);
+  assertEquals(Number(el("kills").textContent), 1);
+  assertEquals(Number(el("deaths").textContent), 0);
+  assertEquals(rows[0].title, "我方 2 号 · 大招就绪 · 00:05.0");
+  rows[0].onclick();
+  assertEquals(video.writes, [9, 5]);
+  assertEquals(el("selection").textContent, rows[0].title);
+});
+
+Deno.test("the end of a rounded MP4 probe seeks to the player's actual end without reloading", async () => {
+  const { video, send, el } = player({
+    media: { mode: "copy", duration: 59.97 },
+  });
+  video.duration = 59.967;
+  video.seekable.end = () => video.duration;
+  video.emit("durationchange");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  send(packet(59.9, [], { status: "complete" }));
+  el("analysis-status").onclick();
+  assertEquals(video.src, "/media");
+  assertEquals(video.currentTime, 59.967);
+});
+
+Deno.test("a stream seek to EOF requests a decodable tail, never an empty stream after EOF", async () => {
+  const { video, send, el } = player({ media: { mode: "h264", duration: 60 } });
+  video.duration = Infinity;
+  video.seekable.length = 0;
+  video.paused = true;
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  send(packet(59.9, [], { status: "complete" }));
+  el("cursor").onkeydown({ key: "End", preventDefault() {} });
+  const at = Number(
+    new URL(video.src, "http://localhost").searchParams.get("start"),
+  );
+  assert(at >= 59.8 && at < 60);
+  assertEquals(video.plays, 0);
+});
+
+Deno.test("a duration limit longer than unknown media never extends EOF", () => {
+  const { video, send, el } = player();
+  video.duration = Infinity;
+  video.emit("durationchange");
+  send(packet(20, [], { limit: 360, status: "complete" }));
+  el("analysis-status").onclick();
+  assertEquals(video.writes, [20]);
 });

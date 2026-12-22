@@ -2133,6 +2133,7 @@ type liveHealthzWire struct {
 		Status  string  `json:"status"`
 		Start   float64 `json:"start"`
 		Through float64 `json:"through"`
+		Limit   float64 `json:"limit"`
 	} `json:"replay_analysis"`
 	Media *struct {
 		Duration float64 `json:"duration"`
@@ -2333,8 +2334,12 @@ func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
 		// the video and its timeline until the user stops or changes files.
 		if pass := wire.ReplayAnalysis; pass != nil {
 			h.ReplayAnalysis = pass.Status
-			if media := wire.Media; media != nil && media.Duration > pass.Start {
-				fraction := (pass.Through - pass.Start) / (media.Duration - pass.Start)
+			end := pass.Limit
+			if media := wire.Media; media != nil && media.Duration > pass.Start && (end <= pass.Start || media.Duration < end) {
+				end = media.Duration
+			}
+			if end > pass.Start {
+				fraction := (pass.Through - pass.Start) / (end - pass.Start)
 				h.ReplayPercent = int(min(99, max(0, fraction*100)))
 			}
 			if pass.Status == "complete" {

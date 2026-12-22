@@ -97,10 +97,18 @@ Deno.test("recording review covers both the native shell and the decoded player"
   const shell = scenarios.get("gui.replay-timeline");
   assertEquals(shell?.kind, "native");
   assertEquals(shell?.state, "live:replay-running");
-  const player = scenarios.get("replay.timeline");
-  assertEquals(player?.kind, "replay");
-  assertEquals(player?.state, "complete");
-  assertEquals(player?.viewport, { width: 960, height: 660 });
+  for (
+    const [id, state, width, height] of [
+      ["replay.analyzing", "analyzing", 960, 660],
+      ["replay.timeline", "complete", 960, 660],
+      ["replay.narrow", "list-narrow", 533, 448],
+    ] as const
+  ) {
+    const player = scenarios.get(id);
+    assertEquals(player?.kind, "replay");
+    assertEquals(player?.state, state);
+    assertEquals(player?.viewport, { width, height });
+  }
 });
 
 Deno.test("first launch compares the empty profiles pane at three window sizes", async () => {

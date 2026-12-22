@@ -1007,6 +1007,7 @@ async function captureScenario(
     beforeSourcePath?: string;
     browserPath: string;
     guiUrl?: string;
+    captureReplay: () => Promise<string>;
     overlayHtml: string;
     companionHtml: string;
     captureOnly: boolean;
@@ -1026,17 +1027,15 @@ async function captureScenario(
 
   try {
     if (scenario.kind === "replay") {
-      // A native screenshot cannot see the WebView. Drive the actual player
-      // to a paused decoded frame after analysis, then compare that capture.
-      const { runReplaySyncJourney } = await import("./replay-sync-journey.ts");
-      const dir = join(opts.outDir, "replay");
-      await runReplaySyncJourney(
-        join(opts.targetDir, "video-analyzer", "live_next"),
-        dir,
-        opts.browserPath,
-      );
+      const state = scenario.state;
+      if (
+        state !== "analyzing" && state !== "complete" && state !== "list-narrow"
+      ) {
+        throw new Error("Unknown replay capture: " + state);
+      }
+      const dir = await opts.captureReplay();
       await Deno.mkdir(join(opts.outDir, "screenshots"), { recursive: true });
-      await Deno.copyFile(join(dir, "timeline-complete.png"), afterPath);
+      await Deno.copyFile(join(dir, `timeline-${state}.png`), afterPath);
       page = await CdpPage.launch({
         executablePath: opts.browserPath,
         ...scenario.viewport,
@@ -1557,6 +1556,22 @@ export async function runUiRegression(
     if (!captured.ok) nativeCaptureError = captured.error;
   }
 
+  // A native capture cannot see the WebView. Collect all player states
+  // during one real browser journey, never from a previous run on disk.
+  let replayDir: string | undefined;
+  async function captureReplay() {
+    if (replayDir) return replayDir;
+    const { runReplaySyncJourney } = await import("./replay-sync-journey.ts");
+    const dir = join(outDir, "replay");
+    await runReplaySyncJourney(
+      join(targetDir, "video-analyzer", "live_next"),
+      dir,
+      browserPath ?? undefined,
+    );
+    replayDir = dir;
+    return dir;
+  }
+
   const scenarios: UiScenarioResult[] = [];
   try {
     for (const scenario of gate.scenarios) {
@@ -1774,6 +1789,7 @@ export async function runUiRegression(
       }
       scenarios.push(
         await captureScenarioWithRetry(scenario, {
+          captureReplay,
           targetDir,
           outDir,
           beforeSourcePath: beforeSourceDir

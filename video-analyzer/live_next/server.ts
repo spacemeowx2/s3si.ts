@@ -819,7 +819,10 @@ const loopEnd = loopDuration && loopDuration > (args.start ?? 0)
   ? loopDuration
   : null;
 const timeline = mediaPath
-  ? new ReplayTimeline(args.start, loopEnd ?? Infinity, { names: !!llm })
+  ? new ReplayTimeline(args.start, loopEnd ?? Infinity, {
+    names: !!llm,
+    duration: args.duration,
+  })
   : null;
 await ensureModels();
 const pipeline = await LivePipeline.create({

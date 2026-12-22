@@ -84,6 +84,8 @@
         "kernel/fuzz.test.ts drives 1,000+ seeded adversarial streams (frame drops, 2 s blackouts, duplicate/backwards timestamps, one-frame noise, scene cuts, resolution scaling) and shrinks any failure to a minimal frame sequence.",
         "A real HUD with a readable clock inside a centered inset can open a match after a result screen. Results alone remain suppressed.",
         "File playback uses its own player connection and a cumulative timeline of personal kills, deaths and assists in absolute media seconds. No live overlay is embedded.",
+        "The timeline shows a clickable analysis boundary. Scrubbing, keyboard seeks and drag previews stop at the last analyzed timestamp. Normal playback can run ahead. An interrupted scan keeps the analyzed section available.",
+        "The right event panel lists personal events, battle boundaries, death episode ends, specials and wipeouts in recording order. It opens by default at 680px and wider. Every row seeks independently, including simultaneous and late events. Only personal kills, deaths and assists contribute pins and counts.",
         "Kill labels are opt-in per recording service. A late translation updates the selected event and list in its own battle without changing counts, playback time or focus. With replay translation off, timeline messages omit names.",
         "Analysis progress, completion and reconnects never change playback position or speed. Markers and list entries seek to the decoded event frame even after EOF. Multiple viewers can pause and seek independently."
       ],
@@ -703,6 +705,19 @@
         "caption": "The live analyzer stays active while a recording is selected. The player has no OBS controls."
       },
       {
+        "id": "replay.analyzing",
+        "title": "录像复盘 · 边分析边回看",
+        "featureId": "analyzer.live-server",
+        "kind": "replay",
+        "viewport": {
+          "width": 960,
+          "height": 660
+        },
+        "state": "analyzing",
+        "baseline": "optional",
+        "caption": "合成短片已分析到 00:20，回看 00:11.4 的阵亡。右侧列出已识别的 13 条事件，底部标出其中 7 条个人事件。"
+      },
+      {
         "id": "replay.timeline",
         "title": "录像复盘 · 击杀、死亡和助攻",
         "featureId": "analyzer.live-server",
@@ -713,7 +728,20 @@
         },
         "state": "complete",
         "baseline": "optional",
-        "caption": "合成短片与 9 个测试事件。分析完成后点击击杀图标，核对解码帧和播放位置。"
+        "caption": "合成短片分析完成，右侧共 16 条事件，底部有 9 个个人图标。点击列表里的击杀，核对解码帧和播放位置。"
+      },
+      {
+        "id": "replay.narrow",
+        "title": "录像复盘 · 窄窗口展开事件列表",
+        "featureId": "analyzer.live-server",
+        "kind": "replay",
+        "viewport": {
+          "width": 533,
+          "height": 448
+        },
+        "state": "list-narrow",
+        "baseline": "optional",
+        "caption": "窄窗口默认收起列表。手动展开后，仍能看见视频、可跳转的进度和同一秒内的多条事件。"
       },
       {
         "id": "gui.replay-timeline",

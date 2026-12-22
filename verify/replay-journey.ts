@@ -1,6 +1,7 @@
 /**
  * Local probe of the actual /player, timeline, analyzer and two independent
- * viewers. One pauses while analysis indexes personal events for both.
+ * viewers. One pauses while analysis indexes the match for both. The side
+ * panel includes match events while the timeline pins stay personal.
  * --translation opts into an in-memory, loopback-only vision gateway.
  * deno run -A --config video-analyzer/deno.json verify/replay-journey.ts [--mkv] [--translation] <media-dir>
  */
@@ -207,6 +208,8 @@ const finished =
   'document.querySelector("#analysis-status")?.dataset.status === "complete"';
 const markers =
   '[...document.querySelectorAll("#timeline [data-event-id]")].map(b=>[b.dataset.kind,Number(b.dataset.time)])';
+const rows =
+  '[...document.querySelectorAll("#event-list > button[data-event-id]")].map(({dataset:d})=>[Number(d.eventId),d.kind,Number(d.time)])';
 
 export type PausedReplay = {
   base: string;
@@ -225,26 +228,59 @@ async function verifyLabels(page: CdpPage, translation: boolean) {
     assist: "我的助攻",
   };
   // Never return an OCR string or a card to the diagnostics process.
-  await page.click("#event-list-toggle");
   await page.waitFor(
     `(() => {
     const labels = ${JSON.stringify(labels)};
-    const list = document.querySelector("#event-list");
+    const list = document.querySelector("#event-panel #event-list");
+    const events = ${rows};
+    const personal = events.filter(([, kind]) => Object.hasOwn(labels, kind));
     const pins = [...document.querySelectorAll("#timeline [data-event-id]")];
-    if (!list.checkVisibility() || !pins.length ||
-        list.querySelectorAll("[data-event-id]").length !== pins.length) return false;
+    if (!list?.checkVisibility() || !pins.length || personal.length !== pins.length ||
+        list.getBoundingClientRect().left < ${video}.getBoundingClientRect().right - 1 ||
+        new Set(events.map(([id]) => id)).size !== events.length) return false;
+    if (!["session_start", "death_end", "session_end"].every(kind =>
+      events.filter(([, type]) => type === kind).length === 1)) return false;
+    if (!events.every(([id, kind, t], i) => {
+      const row = list.querySelector('[data-event-id="' + id + '"]');
+      return kind && Number.isFinite(t) && (!i || t >= events[i-1][2]) &&
+        row?.querySelector(".event-name")?.textContent.trim() &&
+        row.querySelector("time")?.textContent.trim();
+    })) return false;
     return pins.every(pin => {
       const row = list.querySelector('[data-event-id="' + pin.dataset.eventId + '"]');
       const label = labels[pin.dataset.kind];
       const title = label + " · " + row?.querySelector("time")?.textContent;
       return label && pin.title === title && pin.getAttribute("aria-label") === title &&
+        row?.dataset.kind === pin.dataset.kind && row.dataset.time === pin.dataset.time &&
         row?.title === title && row.querySelector(".event-name")?.textContent === label;
     });
   })()`,
     5000,
-    translation ? "translated kill only" : "anonymous events",
+    translation
+      ? "right-hand events with translated kill only"
+      : "anonymous right-hand events",
   );
-  await page.click("#event-list-toggle");
+}
+
+// A session has no timeline pin. Hit the actual row, including when the
+// analyzer produced enough tactical events to put it below the fold.
+async function clickSessionEnd(page: CdpPage) {
+  const point = await page.eval<{ x: number; y: number } | null>(`(() => {
+    const row = document.querySelector('#event-list button[data-kind="session_end"]');
+    row.scrollIntoView({ block: "nearest", behavior: "instant" });
+    const rect = row.getBoundingClientRect();
+    const x = rect.left + rect.width / 2, y = rect.top + rect.height / 2;
+    return row.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+  })()`);
+  check(point, "The session end row was not reachable");
+  for (const type of ["mousePressed", "mouseReleased"]) {
+    await page.send("Input.dispatchMouseEvent", {
+      ...point,
+      type,
+      button: "left",
+      clickCount: 1,
+    });
+  }
 }
 
 async function verifyPlayer(
@@ -339,7 +375,22 @@ async function verifyPlayer(
     after.replay_analysis?.status === "complete" && !after.state.active,
     "Replay did not finish at results",
   );
-  await verifyLabels(a, translation);
+  await Promise.all([a, b].map((page) => verifyLabels(page, translation)));
+  const panelEvents = await a.eval<[number, string, number][]>(rows);
+  check(
+    JSON.stringify(panelEvents) === JSON.stringify(await b.eval(rows)),
+    "Viewers disagree on the full event list",
+  );
+  // Folding the second panel must not collapse the first. Seeking on the
+  // first must not reposition the second, even while its list is hidden.
+  await b.eval(`${video}.pause()`);
+  await b.click("#event-list-toggle");
+  const heldB = await b.eval<number>(`${video}.currentTime`);
+  check(
+    await b.eval('!document.querySelector("#event-list").checkVisibility()') &&
+      await a.eval('document.querySelector("#event-list").checkVisibility()'),
+    "Event panels did not toggle independently",
+  );
   // Check the actual frame submitted to the compositor. A successful seek
   // on the element alone can still display the wrong frame after a remux.
   const decodedFrames = [];
@@ -351,14 +402,24 @@ async function verifyPlayer(
     }
     video.requestVideoFrameCallback(presented);
   })()`);
-  for (const [kind, expected] of [["kill", 6.7], ["death", 9.7]] as const) {
-    const t = events.find(([k]) => k === kind)?.[1];
+  let sessionEndFrame;
+  const targets = [
+    ["kill", 6.7],
+    ["death", 9.7],
+    ["session_end", 15.9],
+  ] as const;
+  for (const [kind, expected] of targets) {
+    const matchEnd = kind === "session_end";
+    const t = matchEnd
+      ? panelEvents.find(([, k]) => k === kind)?.[2]
+      : events.find(([k]) => k === kind)?.[1];
     check(
       t !== undefined && Math.abs(t - expected) < 1,
-      "Missing/mistimed personal " + kind + ": " + JSON.stringify(events),
+      "Missing/mistimed " + kind + ": " + JSON.stringify(panelEvents),
     );
     await a.eval("window.decodedTime = null");
-    await a.click('#timeline button[data-kind="' + kind + '"]');
+    if (matchEnd) await clickSessionEnd(a);
+    else await a.click('#timeline button[data-kind="' + kind + '"]');
     await a.waitFor(
       `${video}.paused && !${video}.seeking && Math.abs(${video}.currentTime - ${t}) < 0.1 &&
        Number.isFinite(window.decodedTime) && Math.abs(window.decodedTime - ${t}) <= 0.100001`,
@@ -368,20 +429,30 @@ async function verifyPlayer(
     check(
       await a.eval(`(() => {
         const selected = document.querySelector("#selection");
-        const pin = document.querySelector('#timeline button[data-kind="${kind}"]');
-        return selected.checkVisibility() && selected.textContent === pin.title &&
+        const row = document.querySelector('#event-list button[aria-current="true"]');
+        const pin = document.querySelector('#timeline button[aria-current="true"]');
+        return row?.dataset.kind === "${kind}" && selected.checkVisibility() &&
+          selected.textContent === row.title &&
+          (${matchEnd} ? !pin : pin?.dataset.eventId === row.dataset.eventId) &&
           selected.hasAttribute("data-named") === ${
         translation && kind === "kill"
       };
       })()`),
       "Wrong selected event label for " + kind,
     );
-    decodedFrames.push({
+    const frame = {
       kind,
       target: t,
       decoded: await a.eval<number>("window.decodedTime"),
-    });
+    };
+    if (matchEnd) sessionEndFrame = frame;
+    else decodedFrames.push(frame);
   }
+  check(
+    await b.eval(`${video}.paused && ${video}.currentTime === ${heldB} &&
+      !document.querySelector("[data-event-id][aria-current=true]")`),
+    "Selecting an event moved the other viewer or changed its selection",
+  );
   const held = await a.eval<number>(`${video}.currentTime`);
   await b.navigate(player);
   await b.waitFor(finished, 5000, "late viewer receives completed timeline");
@@ -390,6 +461,10 @@ async function verifyPlayer(
     "Late viewer lost events",
   );
   await verifyLabels(b, translation);
+  check(
+    JSON.stringify(panelEvents) === JSON.stringify(await b.eval(rows)),
+    "Late viewer lost match events",
+  );
   check(
     await a.eval(`${video}.paused && ${video}.currentTime === ${held}`),
     "Second viewer moved first viewer",
@@ -409,6 +484,8 @@ async function verifyPlayer(
     eventsSeekable: true,
     events,
     decodedFrames,
+    sessionEndFrame,
+    panelEvents,
     lateViewerRestored: true,
     layoutReadOnly: true,
     cleanVideo: true,

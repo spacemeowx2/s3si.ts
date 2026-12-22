@@ -74,8 +74,14 @@
       stroke-width: 1.9;
       flex: none;
     }
+    #workspace {
+      display: flex;
+      flex: 1;
+      min-height: 110px;
+    }
     #stage {
-      flex: 1 1 auto;
+      flex: 1;
+      min-width: 0;
       min-height: 110px;
       background: #07080b;
       display: grid;
@@ -166,45 +172,15 @@
       text-overflow: ellipsis;
       text-align: center;
     }
-    #info {
-      gap: 10px;
-      min-height: 28px;
-      color: var(--muted);
-      font-size: 12px;
-    }
-    #analysis-status {
-      white-space: nowrap;
-      color: var(--accent);
-    }
-    #analysis-status[data-status="complete"] {
-      color: #9adcc5;
-    }
-    #analysis-status[data-status="error"] {
-      color: var(--death);
-    }
-    #analysis-progress {
-      flex: 0 1 90px;
-      width: 15%;
-      min-width: 22px;
-      height: 4px;
-      appearance: none;
-      border: 0;
-      overflow: hidden;
-      border-radius: 3px;
-      background: var(--line);
-      accent-color: var(--accent);
-    }
-    progress::-webkit-progress-bar {
-      background: var(--line);
-    }
-    progress::-webkit-progress-value {
-      background: var(--accent);
-    }
     #legend {
-      margin-left: auto;
-      gap: 14px;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--muted);
+      padding-left: 14px;
+      margin-left: 8px;
+      border-left: 1px solid var(--line);
     }
-    #legend span {
+    #legend > span {
       display: inline-flex;
       align-items: center;
       gap: 4px;
@@ -223,6 +199,14 @@
     [data-kind="assist"] {
       --kind: var(--assist);
     }
+    [data-kind="special_ready"],
+    [data-kind="special_used"] {
+      --kind: #f6cb72;
+    }
+    [data-kind="wipeout"],
+    [data-kind="death_with_special"] {
+      --kind: #e6a0ff;
+    }
     [data-kind] svg {
       color: var(--kind);
     }
@@ -230,17 +214,63 @@
       touch-action: none;
       position: relative;
       margin: 0 12px;
-      height: 75px;
+      height: 103px;
       cursor: pointer;
+      --front: 0%;
+      --progress: #8fbaff;
+    }
+    #analysis-status {
+      position: absolute;
+      top: 2px;
+      left: var(--front);
+      /* Follow the boundary, including at either end of a narrow rail. */
+      transform: translateX(calc(-1 * var(--front)));
+      white-space: nowrap;
+      font-size: 12px;
+      min-height: 23px;
+      padding: 2px 9px;
+      color: #c3dbff;
+      background: #263651;
+    }
+    #analysis-status:enabled:hover {
+      background: #364d73;
+    }
+    #analysis-status:disabled {
+      opacity: 1;
+    }
+    #analysis-status[data-status="complete"] {
+      background: #1c3837;
+      color: #9ae8c3;
+    }
+    #analysis-status[data-status="error"] {
+      color: var(--death);
+    }
+    #frontier {
+      position: absolute;
+      left: var(--front);
+      top: 26px;
+      height: 53px;
+      border-left: 1px dashed var(--progress);
+      pointer-events: none;
+    }
+    #frontier::after {
+      content: "";
+      position: absolute;
+      bottom: 0;
+      left: -2px;
+      width: 3px;
+      height: 11px;
+      border-radius: 2px;
+      background: var(--progress);
     }
     #rail {
       position: absolute;
-      top: 45px;
+      top: 73px;
       left: 0;
       right: 0;
-      height: 5px;
+      height: 6px;
       border-radius: 5px;
-      background: #383e4d;
+      background: #3a4050;
     }
     #analyzed,
     #played {
@@ -250,16 +280,33 @@
       width: 0;
     }
     #analyzed {
-      background: #637796;
+      overflow: hidden;
+    }
+    #analysis-progress {
+      display: block;
+      width: 100%;
+      height: 100%;
+      appearance: none;
+      border: 0;
+      background: transparent;
+      accent-color: var(--progress);
+    }
+    progress::-webkit-progress-bar {
+      background: transparent;
+    }
+    progress::-webkit-progress-value {
+      background: var(--progress);
     }
     #played {
-      background: var(--accent);
+      background: #ffffff50;
+      height: 2px;
+      top: 2px;
     }
     #cursor {
       pointer-events: none;
       position: absolute;
       height: 49px;
-      top: 3px;
+      top: 31px;
       width: 1px;
       left: 0;
       background: #fff9;
@@ -277,7 +324,7 @@
     }
     #ticks {
       position: absolute;
-      inset: 55px 0 0;
+      inset: 84px 0 0;
       color: var(--muted);
       font-size: 10px;
       display: flex;
@@ -288,7 +335,7 @@
     }
     #pins {
       position: absolute;
-      inset: 0 0 30px;
+      inset: 28px 0 30px;
       pointer-events: none;
     }
     .pin {
@@ -350,46 +397,96 @@
     }
     #empty {
       position: absolute;
-      top: 15px;
+      top: 43px;
       width: 100%;
       text-align: center;
       font-size: 12px;
       color: var(--muted);
     }
-    #event-list {
-      background: #141822;
-      border-top: 1px solid var(--line);
-      flex: none;
-      max-height: min(34vh,240px);
-      overflow: auto;
-      padding: 6px 12px;
-    }
-    #event-list button {
-      width: 100%;
+    #event-panel {
       display: flex;
-      justify-content: start;
-      gap: 12px;
-      min-height: 34px;
+      flex-direction: column;
+      width: clamp(202px, 26%, 292px);
+      background: #131620;
+      border-left: 1px solid #2b3040;
     }
-    #event-list .event-name {
-      min-width: 0;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+    #event-heading {
+      min-height: 42px;
+      border-bottom: 1px solid #2b3040;
+      padding: 0 9px 0 14px;
+      gap: 8px;
     }
-    #event-list small,
-    #event-list time {
-      flex: none;
+    #event-count {
+      font-size: 11px;
+      font-weight: 600;
+      border-radius: 10px;
+      background: #293245;
+      color: #bbd3fc;
+      padding: 1px 7px;
     }
-    #event-list time {
+    #event-close {
       margin-left: auto;
       color: var(--muted);
     }
+    #event-list {
+      flex: 1;
+      overflow: auto;
+      overscroll-behavior: contain;
+      padding: 5px 6px;
+      scrollbar-width: thin;
+      scrollbar-color: #40475a transparent;
+    }
+    #event-empty {
+      padding: 18px 12px;
+      font-size: 12px;
+      color: var(--muted);
+      text-align: center;
+    }
+    #event-list button {
+      width: 100%;
+      display: grid;
+      grid-template-columns: 17px 1fr auto;
+      column-gap: 7px;
+      row-gap: 1px;
+      min-height: 44px;
+      padding: 6px 8px;
+      text-align: left;
+      font-size: 12px;
+      color: #edf0f9;
+      --kind-default: #b1bcd3;
+    }
+    #event-list svg {
+      grid-row: 1 / 3;
+      color: var(--kind, var(--kind-default));
+    }
+    #event-list .event-name {
+      min-width: 0;
+      overflow-wrap: anywhere;
+      font-weight: 600;
+    }
+    #event-list time {
+      grid-column: 3;
+      grid-row: 1;
+      color: #bbc6db;
+      font-size: 11px;
+    }
     #event-list [aria-current=true] {
-      background: #2b354c;
+      box-shadow: inset 3px 0 var(--kind, var(--accent));
+      background: #29354c;
     }
     #event-list small {
+      grid-column: 2 / 4;
       color: var(--muted);
+      font-size: 11px;
+    }
+    @media (max-width: 840px) {
+      .word {
+        display: none;
+      }
+      #legend {
+        padding-left: 8px;
+        margin-left: 2px;
+      }
     }
     @media (max-width: 645px) {
       #deck {
@@ -407,30 +504,51 @@
       #legend {
         gap: 8px;
       }
-      #info {
-        gap: 6px;
+      #event-panel {
+        width: min(48%, 194px);
+      }
+      #event-list button {
+        padding-inline: 4px;
+        column-gap: 5px;
+      }
+      #event-list-toggle {
+        font-size: 0;
+        gap: 0;
+      }
+      #transport:has(#selection[data-named]) #legend {
+        display: none;
       }
       #event-list-toggle {
         padding-inline: 6px;
       }
     }
-    @media (max-width: 450px) {
-      #clock,
-      #info {
-        font-size: 11px;
-      }
+    @media (max-width: 540px) {
       #transport button {
         padding-inline: 4px;
       }
-      #analysis-progress,
-      .word {
+      #legend {
+        gap: 5px;
+      }
+    }
+    @media (max-width: 490px) {
+      #clock {
+        font-size: 11px;
+      }
+      #legend {
         display: none;
       }
       #transport {
         flex-wrap: wrap;
       }
-      #legend {
-        gap: 6px;
+      #event-list button {
+        grid-template-columns: 15px 1fr;
+      }
+      #event-list small {
+        display: none;
+      }
+      #event-list time {
+        grid-column: 2;
+        grid-row: 2;
       }
     }
     </style>
@@ -449,6 +567,28 @@
       </symbol>
       <symbol id="assist" viewBox="0 0 24 24">
         <path d="m12 2 9 10-9 10-9-10Z M8 12h8m-4-4v8" />
+      </symbol>
+      <symbol id="session_start" viewBox="0 0 24 24">
+        <path d="M5 21V3l14 4-14 5" />
+      </symbol>
+      <symbol id="session_end" viewBox="0 0 24 24">
+        <path d="M5 21V3h14v10H5M10 3v10M15 3v10M5 8h14" />
+      </symbol>
+      <symbol id="special_ready" viewBox="0 0 24 24">
+        <path d="m12 2 2.8 7.2L22 12l-7.2 2.8L12 22l-2.8-7.2L2 12l7.2-2.8Z" />
+      </symbol>
+      <symbol id="special_used" viewBox="0 0 24 24">
+        <path d="M14 2 4 14h7l-1 8 10-12h-7Z" fill="currentColor" />
+      </symbol>
+      <symbol id="death_with_special" viewBox="0 0 24 24">
+        <path d="M9 8 4 14h7l-1 8 6-7M14 2l-1 5m4 3h3l-1 1M3 3l18 18" />
+      </symbol>
+      <symbol id="death_end" viewBox="0 0 24 24">
+        <path d="M20 12a8 8 0 1 1-2-5m0-5v5h-5M12 8v4l3 2" />
+      </symbol>
+      <symbol id="wipeout" viewBox="0 0 24 24">
+        <path
+          d="m4 4 5 5m0-5L4 9m11-5 5 5m0-5-5 5M4 15l5 5m0-5-5 5m11-5 5 5m0-5-5 5" />
       </symbol>
       <symbol id="start" viewBox="0 0 24 24">
         <path d="m7 4 12 8-12 8Z" />
@@ -475,15 +615,27 @@
         <path d="M4 9V4h5m6 0h5v5m0 6v5h-5m-6 0H4v-5" />
       </symbol>
     </svg>
-    <main id="stage">
-      <video id="replay-video" src="/media" autoplay muted playsinline
-        aria-label="录像"></video>
-      <div id="player-status" role="status">
-        <strong id="status-title">正在准备录像…</strong>
-        <div id="status-detail"></div>
-        <button id="player-retry" type="button" hidden>重新加载</button>
+    <div id="workspace">
+      <main id="stage">
+        <video id="replay-video" src="/media" autoplay muted playsinline
+          aria-label="录像"></video>
+        <div id="player-status" role="status">
+          <strong id="status-title">正在准备录像…</strong>
+          <div id="status-detail"></div>
+          <button id="player-retry" type="button" hidden>重新加载</button>
+        </div>
+      </main>
+      <aside id="event-panel" aria-label="事件列表" hidden>
+        <div id="event-heading" class="row">
+        <strong>事件列表</strong><span id="event-count">0</span>
+        <button id="event-close" title="收起事件列表" aria-label="收起事件列表">
+          <svg viewBox="0 0 24 24"><path d="M6 4v16m6-14 6 6-6 6"/></svg>
+        </button>
       </div>
-    </main>
+        <div id="event-empty">等待分析出第一个事件</div>
+        <div id="event-list" aria-label="按发生时间排序的对战事件" hidden></div>
+      </aside>
+    </div>
     <section id="deck" aria-label="录像复盘">
       <div id="transport" class="row">
         <button id="play"
@@ -491,10 +643,18 @@
         <button id="mute" title="声音"><svg><use href="#silent"/></svg></button>
         <div
           id="clock"><span id="elapsed">00:00</span> / <span id="duration">--:--</span></div>
+        <div id="legend" class="row">
+          <span data-kind="kill"
+            title="我的击杀"><svg><use href="#kill"/></svg><span class="word">击杀</span><b id="kills">0</b></span>
+          <span data-kind="death"
+            title="我的死亡"><svg><use href="#death"/></svg><span class="word">死亡</span><b id="deaths">0</b></span>
+          <span data-kind="assist"
+            title="我的助攻"><svg><use href="#assist"/></svg><span class="word">助攻</span><b id="assists">0</b></span>
+        </div>
         <span id="selection"></span>
-        <button id="previous" title="上一个事件"
+        <button id="previous" title="上一个个人事件"
           disabled><svg><use href="#prev"/></svg></button>
-        <button id="next-event" title="下一个事件"
+        <button id="next-event" title="下一个个人事件"
           disabled><svg><use href="#next"/></svg></button>
         <select id="rate" aria-label="播放速度">
           <option value="0.5">0.5×</option>
@@ -507,26 +667,20 @@
         <button id="fullscreen"
           title="全屏"><svg><use href="#full"/></svg></button>
         <button id="event-list-toggle" aria-expanded="false"
-          aria-controls="event-list"><svg><use href="#list"/></svg>事件列表</button>
-      </div>
-      <div id="info" class="row">
-        <span id="analysis-status" data-status="connecting">等待分析</span>
-        <progress id="analysis-progress" aria-label="分析进度" max="1"
-          value="0"></progress>
-        <div id="legend" class="row">
-          <span data-kind="kill"
-            title="我的击杀"><svg><use href="#kill"/></svg><span class="word">击杀</span><b id="kills">0</b></span>
-          <span data-kind="death"
-            title="我的死亡"><svg><use href="#death"/></svg><span class="word">死亡</span><b id="deaths">0</b></span>
-          <span data-kind="assist"
-            title="我的助攻"><svg><use href="#assist"/></svg><span class="word">助攻</span><b id="assists">0</b></span>
-        </div>
+          aria-label="事件列表" title="事件列表"
+          aria-controls="event-panel"><svg><use href="#list"/></svg>事件列表</button>
       </div>
       <div id="timeline" aria-label="事件时间轴">
+        <button id="analysis-status" data-status="connecting"
+          disabled>等待分析</button>
         <div id="rail">
-          <div id="analyzed"></div>
+          <div id="analyzed">
+            <progress id="analysis-progress" aria-label="分析进度" max="1"
+              value="0"></progress>
+          </div>
           <div id="played"></div>
         </div>
+        <div id="frontier" aria-hidden="true"></div>
         <div id="empty">分析到的击杀、死亡和助攻会出现在这里</div>
         <div id="pins"></div>
         <div id="cursor" role="slider" tabindex="0" aria-label="播放位置"
@@ -534,11 +688,18 @@
         <div id="ticks"></div>
       </div>
     </section>
-    <section id="event-list" aria-label="按发生时间排序的个人事件"
-      hidden></section>
     <script>
     (() => {
       const names = { kill: "击杀", death: "死亡", assist: "助攻" };
+      const teamEvents = {
+        session_start: "对战开始",
+        session_end: "对战结束",
+        special_ready: "大招就绪",
+        special_used: "使用大招",
+        death_with_special: "带大招阵亡",
+        wipeout: "被团灭",
+        death_end: "阵亡状态结束",
+      };
       const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
       const clock = (t, precise = false) => {
         if (!Number.isFinite(t)) return "--:--";
@@ -553,11 +714,17 @@
       // may finish first, reconnect, or report a late event for an earlier frame.
       function createReview() {
         const byId = new Map();
+        // Keep the rail and K/D/A focused on the viewer. The right panel
+        // includes match and tactical events, sharing the same marker objects.
         const items = [];
+        const events = [];
+        const order = (a, b) => a.t - b.t || a.id - b.id;
         const totals = { kill: 0, death: 0, assist: 0 };
         return {
           items,
+          events,
           totals,
+          limit: Infinity,
           through: 0,
           start: 0,
           status: "connecting",
@@ -569,19 +736,28 @@
             ) return false;
             if (data.replace) {
               byId.clear();
-              items.length = 0;
+              items.length = events.length = 0;
               totals.kill = totals.death = totals.assist = 0;
               this.through = 0;
             }
             this.status = data.status;
             this.start = data.start;
-            this.through = Math.max(this.through, data.through);
-            const before = items.length;
+            this.limit = Number.isFinite(data.limit) && data.limit > this.start
+              ? data.limit
+              : Infinity;
+            this.through = clamp(
+              Math.max(this.through, data.through),
+              this.start,
+              this.limit,
+            );
+            const before = events.length;
             for (const e of data.events) {
               if (
-                !e || !Object.prototype.hasOwnProperty.call(names, e.kind) ||
+                !e ||
+                (!Object.hasOwn(names, e.kind) &&
+                  !Object.hasOwn(teamEvents, e.kind)) ||
                 !Number.isSafeInteger(e.id) ||
-                !Number.isFinite(e.t) || e.t < this.start
+                !Number.isFinite(e.t) || e.t < this.start || e.t > this.through
               ) continue;
               const label = e.kind === "kill" && typeof e.label === "string"
                 ? e.label.replace(/\s+/g, " ").trim()
@@ -601,17 +777,35 @@
               }
               const item = { id: e.id, kind: e.kind, t: e.t, battle: e.battle };
               if (label) item.label = label;
+              if (e.side === "enemy" || e.side === "self") item.side = e.side;
+              if (Number.isInteger(e.slot) && e.slot >= 0 && e.slot < 4) {
+                item.slot = e.slot;
+              }
+              if (e.is_self === true) item.is_self = true;
               byId.set(e.id, item);
-              items.push(item);
-              totals[e.kind]++;
+              events.push(item);
+              if (Object.hasOwn(names, e.kind)) {
+                items.push(item);
+                totals[e.kind]++;
+              }
             }
-            if (items.length !== before) {
-              items.sort((a, b) => a.t - b.t || a.id - b.id);
+            if (events.length !== before) {
+              events.sort(order);
+              items.sort(order);
             }
-            return data.replace || items.length !== before;
+            return data.replace || events.length !== before;
+          },
+          // Only user-initiated seeks use this range. Decoding, autoplay,
+          // looping and a stream retry must never chase the analyzer.
+          end(duration) {
+            const end = Math.min(duration || Infinity, this.limit);
+            return this.status === "complete" && duration > 0
+              ? end
+              : Math.min(end, this.through);
           },
           fraction(duration) {
             if (this.status === "complete") return 1;
+            duration = Math.min(duration || Infinity, this.limit);
             return duration > this.start
               ? clamp((this.through - this.start) / (duration - this.start), 0, 1)
               : 0;
@@ -673,6 +867,9 @@
       let dragTime = null;
       const position = () => mediaOffset + video.currentTime;
       const extent = () => duration || Math.max(1, review.through, position());
+      const seekable = (t) => clamp(t, review.start, review.end(duration));
+      const canJump = () =>
+        review.end(duration) > review.start || review.events.length > 0;
       const percent = (t) => clamp(t / extent() * 100, 0, 100) + "%";
 
       function showStatus(title, detail = "", retry = false) {
@@ -706,16 +903,24 @@
       // Use byte ranges for native media and faststart remuxes. A fragmented
       // transcode may only expose its buffered segment. Restart that stream
       // at the event, preserving the absolute clock and the user's pause.
-      function seek(t) {
-        if (!Number.isFinite(t)) return;
+      function seek(t, manual = false) {
+        if (!Number.isFinite(t) || (manual && !canJump())) return;
+        if (manual) t = seekable(t);
         // The index can arrive before a large MKV finishes remuxing. Until
         // metadata arrives there is no way to distinguish ranges from a
         // stream. Keep the last user selection on the original media clock.
         if (!video.readyState) {
-          pendingSeek = t;
+          pendingSeek = { t, manual };
           return;
         }
         t = clamp(t, 0, duration || Math.max(review.through, t));
+        // FFmpeg rounds the probed length to centiseconds. The native
+        // video's last seekable time can be a few milliseconds earlier.
+        if (
+          mediaOffset === 0 && Number.isFinite(video.duration) && video.duration > 0
+        ) {
+          t = Math.min(t, video.duration);
+        }
         const relative = t - mediaOffset;
         const shouldPlay = !video.paused && !video.ended;
         let reachable = false;
@@ -730,6 +935,11 @@
         ) {
           video.currentTime = relative;
         } else {
+          // Asking FFmpeg for a transcode starting at EOF yields no frames.
+          // Leave one analysis frame of media for an end-of-file jump.
+          if (duration && t >= duration) {
+            t = Math.max(review.start, duration - 0.1);
+          }
           // Only a transcode is guaranteed to honor a nonzero start offset.
           if (t > 0) triedH264 = true;
           reloadAt(t, shouldPlay);
@@ -823,9 +1033,9 @@
       });
       video.addEventListener("loadedmetadata", () => {
         if (pendingSeek != null) {
-          const t = pendingSeek;
+          const { t, manual } = pendingSeek;
           pendingSeek = null;
-          seek(t);
+          seek(t, manual);
         }
       });
       function updateDuration() {
@@ -858,19 +1068,36 @@
         $("played").style.width = percent(t);
         const cursor = $("cursor");
         cursor.style.left = percent(t);
-        cursor.setAttribute("aria-valuenow", t.toFixed(1));
-        cursor.setAttribute("aria-valuemax", extent().toFixed(1));
-        cursor.setAttribute("aria-valuetext", clock(t, true));
-        if (selected != null && !video.seeking && !video.paused) {
-          const item = review.items.find((e) => e.id === selected);
+        const end = review.end(duration);
+        cursor.setAttribute("aria-valuemin", review.start.toFixed(1));
+        cursor.setAttribute("aria-valuenow", seekable(t).toFixed(1));
+        cursor.setAttribute("aria-valuemax", end.toFixed(1));
+        cursor.setAttribute(
+          "aria-valuetext",
+          "播放 " + clock(t, true) + "，可跳至 " + clock(end, true),
+        );
+        if (selected != null && !pendingSeek && !video.seeking && !video.paused) {
+          const item = review.events.find((e) => e.id === selected);
           if (!item || Math.abs(t - item.t) > 1.5) select(null);
         }
       }
       function eventName(e) {
-        return "我的" + names[e.kind] + (e.label ? " · " + e.label : "");
+        if (Object.hasOwn(names, e.kind)) {
+          return "我的" + names[e.kind] + (e.label ? " · " + e.label : "");
+        }
+        return (e.kind === "wipeout" ? sideName(e) : "") + teamEvents[e.kind];
+      }
+      function sideName(e) {
+        return e.side === "enemy" ? "敌方" : e.side === "self" ? "我方" : "";
+      }
+      function subject(e) {
+        if (e.is_self) return "自己";
+        return e.slot == null ? "" : sideName(e) + " " + (e.slot + 1) + " 号";
       }
       function eventTitle(e) {
-        return eventName(e) + " · " + clock(e.t, true);
+        return [subject(e), eventName(e), clock(e.t, true)].filter(Boolean).join(
+          " · ",
+        );
       }
       function renderSelection(event) {
         const text = event ? eventTitle(event) : "";
@@ -893,25 +1120,38 @@
         if (!event) return;
         touched = true;
         select(event);
-        seek(event.t);
-        if (!list.hidden && innerHeight < 380) toggleList();
+        seek(event.t, true);
+        if (!list.hidden) revealSelection();
       }
       function adjacent(direction) {
         goTo(review.adjacent(position(), selected, direction));
       }
       $("previous").onclick = () => adjacent(-1);
       $("next-event").onclick = () => adjacent(1);
-      function toggleList() {
-        list.hidden = !list.hidden;
-        $("event-list-toggle").setAttribute("aria-expanded", String(!list.hidden));
-        if (!list.hidden) {
+      const wide = matchMedia("(min-width: 680px)");
+      const panelPreferences = new Map();
+      function revealSelection() {
+        list.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+      }
+      function showPanel() {
+        const open = panelPreferences.get(wide.matches) ?? wide.matches;
+        $("event-panel").hidden = list.hidden = !open;
+        $("event-list-toggle").setAttribute("aria-expanded", String(open));
+        if (open) {
           renderList();
-          list.querySelector("[aria-current]")?.scrollIntoView({
-            block: "nearest",
-          });
+          revealSelection();
         }
       }
+      function toggleList() {
+        panelPreferences.set(wide.matches, list.hidden);
+        showPanel();
+      }
       $("event-list-toggle").onclick = toggleList;
+      $("event-close").onclick = () => {
+        toggleList();
+        $("event-list-toggle").focus();
+      };
+      wide.addEventListener("change", showPanel);
 
       function setMarkerText(button, e) {
         button.title = eventTitle(e);
@@ -950,7 +1190,9 @@
           b.append(name);
           if (Number.isInteger(e.battle) && e.battle > 0) {
             const match = document.createElement("small");
-            match.textContent = "第 " + e.battle + " 局";
+            match.textContent = ["第 " + e.battle + " 局", subject(e)].filter(
+              Boolean,
+            ).join(" · ");
             b.append(match);
           }
           const time = document.createElement("time");
@@ -960,9 +1202,24 @@
         setMarkerText(b, e);
         return b;
       }
-      function renderList() {
+      // Appending new events must not rebuild focused rows. A delayed
+      // event is inserted at its recording time, even in a long recording.
+      const rows = new Map();
+      function renderList(restoredScroll) {
         if (list.hidden) return;
-        list.replaceChildren(...review.items.map((e) => marker(e, true)));
+        const follow = list.scrollHeight - list.scrollTop - list.clientHeight < 4 &&
+          !list.contains(document.activeElement) && selected == null;
+        for (let i = 0; i < review.events.length; i++) {
+          const e = review.events[i];
+          if (rows.has(e.id)) continue;
+          const row = marker(e, true);
+          rows.set(e.id, row);
+          list.insertBefore(row, list.children[i] ?? null);
+        }
+        if (restoredScroll != null) list.scrollTop = restoredScroll;
+        else if (follow && review.status !== "complete") {
+          list.scrollTop = list.scrollHeight;
+        }
       }
       function placeMarkers() {
         const width = timeline.clientWidth;
@@ -996,45 +1253,63 @@
         const done = review.status === "complete";
         const ratio = review.fraction(duration);
         const status = $("analysis-status");
+        const end = review.end(duration);
+        const at = clock(end);
+        const progress = (duration || Number.isFinite(review.limit))
+          ? " · " + Math.min(99, Math.floor(ratio * 100)) + "%"
+          : "";
         status.dataset.status = review.status;
         status.textContent = ({
           connecting: "正在连接分析服务…",
-          reconnecting: "正在重新连接…",
-          analyzing: "分析中 " +
-            (duration
-              ? Math.min(99, Math.floor(ratio * 100)) + "%"
-              : clock(review.through)),
-          complete: "分析完成",
-          error: "分析中断 · 已保留事件",
+          reconnecting: "重新连接中 · " + at,
+          analyzing: "已分析到 " + at + progress,
+          complete: "分析完成 · " + at,
+          error: "分析中断 · " + at,
         })[review.status];
-        $("analysis-progress").value = ratio;
+        status.disabled = !canJump();
+        status.title = status.disabled ? "等待分析" : "跳到 " + clock(end, true);
+        timeline.style.setProperty("--front", percent(end));
+        $("frontier").hidden = !canJump() || done;
+        const span = duration ? Math.min(duration, review.limit) : extent();
+        const bar = $("analysis-progress");
+        bar.value = review.fraction(span);
+        bar.setAttribute("aria-valuetext", status.textContent);
         $("analyzed").style.left = percent(review.start);
-        $("analyzed").style.width = percent(
-          Math.max(0, review.through - review.start),
-        );
+        $("analyzed").style.width = percent(Math.max(0, span - review.start));
+        $("event-count").textContent = review.events.length;
+        $("event-empty").hidden = review.events.length > 0;
+        $("event-empty").textContent = done || review.status === "error"
+          ? "未识别到对战事件"
+          : "等待分析出第一个事件";
         $("empty").hidden = review.items.length > 0;
         if (!review.items.length) {
           $("empty").textContent = done
             ? "未识别到个人击杀、死亡或助攻"
             : "分析到的击杀、死亡和助攻会出现在这里";
         }
-        for (const id of ["previous", "next-event", "event-list-toggle"]) {
+        for (const id of ["previous", "next-event"]) {
           $(id).disabled = !review.items.length;
         }
       }
-      function renderEvents() {
+      function renderEvents(replace, personalChanged) {
         const focused = document.activeElement?.dataset.eventId;
         const inList = list.contains(document.activeElement);
-        if (selected != null && !review.items.some((e) => e.id === selected)) {
+        if (selected != null && !review.events.some((e) => e.id === selected)) {
           select(null);
         }
-        if (!review.items.length && !list.hidden) toggleList();
-        for (const key of Object.keys(names)) {
-          $(key + "s").textContent = review.totals[key];
+        const previousScroll = replace && rows.size ? list.scrollTop : null;
+        if (replace) {
+          rows.clear();
+          list.replaceChildren();
         }
-        $("pins").replaceChildren(...review.items.map((e) => marker(e, false)));
-        placeMarkers();
-        renderList();
+        if (replace || personalChanged) {
+          for (const key of Object.keys(names)) {
+            $(key + "s").textContent = review.totals[key];
+          }
+          $("pins").replaceChildren(...review.items.map((e) => marker(e, false)));
+          placeMarkers();
+        }
+        renderList(previousScroll);
         if (focused) {
           (inList ? list : timeline).querySelector(
             '[data-event-id="' + focused + '"]',
@@ -1054,35 +1329,50 @@
             return;
           }
           const prior = data?.replace && selected != null
-            ? review.items.find((e) => e.id === selected)
+            ? review.events.find((e) => e.id === selected)
             : null;
+          const count = review.items.length;
           const changed = review.update(data, refreshLabel);
           if (prior && changed) {
-            const retained = review.items.find((e) =>
+            const retained = review.events.find((e) =>
               e.id === prior.id && e.t === prior.t && e.kind === prior.kind &&
               e.battle === prior.battle
             );
             if (retained) renderSelection(retained);
             else select(null);
           }
-          if (changed) renderEvents();
-          else if (!duration) placeMarkers();
+          if (changed) renderEvents(data.replace, review.items.length !== count);
+          if (!duration) placeMarkers();
           renderAnalysis();
+          renderPosition();
         });
         socket.addEventListener("close", () => {
-          review.status = "reconnecting";
-          renderAnalysis();
+          // EOF remains seekable through a socket interruption, including
+          // the gap between the final sampled frame and the end of the file.
+          if (review.status !== "complete" && review.status !== "error") {
+            review.status = "reconnecting";
+            renderAnalysis();
+          }
           setTimeout(connect, 1500);
         });
       }
+      function jumpTo(t) {
+        if (!canJump()) return;
+        touched = true;
+        select(null);
+        seek(t, true);
+      }
+      $("analysis-status").onclick = () => jumpTo(review.end(duration));
       function previewSeek(event) {
         const bounds = timeline.getBoundingClientRect();
-        dragTime = extent() *
-          clamp((event.clientX - bounds.left) / bounds.width, 0, 1);
+        dragTime = seekable(
+          extent() *
+            clamp((event.clientX - bounds.left) / bounds.width, 0, 1),
+        );
         renderPosition();
       }
       timeline.addEventListener("pointerdown", (e) => {
-        if (e.button !== 0 || e.target.closest("button")) return;
+        if (!canJump() || e.button !== 0 || e.target.closest("button")) return;
         touched = dragging = true;
         timeline.setPointerCapture(e.pointerId);
         previewSeek(e);
@@ -1096,8 +1386,7 @@
         const t = dragTime;
         dragTime = null;
         dragging = false;
-        select(null);
-        seek(t);
+        jumpTo(t);
       });
       timeline.addEventListener("pointercancel", () => {
         dragTime = null;
@@ -1113,14 +1402,13 @@
         };
         if (!Object.prototype.hasOwnProperty.call(targets, e.key)) return;
         e.preventDefault();
-        touched = true;
-        select(null);
-        seek(targets[e.key]);
+        jumpTo(targets[e.key]);
       };
       for (const event of ["timeupdate", "seeked", "loadedmetadata"]) {
         video.addEventListener(event, renderPosition);
       }
       new ResizeObserver(placeMarkers).observe(timeline);
+      showPanel();
       updateTransport();
       updateDuration();
       renderPosition();

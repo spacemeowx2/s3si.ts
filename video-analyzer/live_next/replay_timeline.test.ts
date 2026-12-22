@@ -150,12 +150,13 @@ Deno.test("replay snapshots span battles and use source timestamps, not arrival 
   assertEquals(second?.events, [
     { id: 4, kind: "assist", battle: 1, t: 65.3 },
     { id: 5, kind: "death", battle: 1, t: 67.2 },
-    { id: 6, kind: "session_end", battle: 1, t: 67.8 },
-    { id: 7, kind: "session_start", battle: 2, t: 68 },
+    { id: 6, kind: "death_end", battle: 1, t: 67.4 },
+    { id: 7, kind: "session_end", battle: 1, t: 67.8 },
+    { id: 8, kind: "session_start", battle: 2, t: 68 },
   ]);
   const mid = index.snapshot();
   index.advance(70, [hit(69.8, 2, "kill")], 210);
-  assertEquals(mid.events.length, 7);
+  assertEquals(mid.events.length, 8);
   assertEquals(index.finish("complete"), {
     type: "timeline",
     status: "complete",
@@ -170,17 +171,127 @@ Deno.test("replay snapshots span battles and use source timestamps, not arrival 
     replace: true,
     start: 60,
     through: 70,
-    events: [...mid.events, { id: 8, kind: "kill", battle: 2, t: 69.8 }],
+    events: [...mid.events, { id: 9, kind: "kill", battle: 2, t: 69.8 }],
   });
 });
 
-Deno.test("skip non-personal HUD messages and coalesce progress without delaying events", () => {
+Deno.test("tactical events expose only team and HUD slot, using media time even for wipeouts", () => {
+  const index = new ReplayTimeline(60);
+  const ally = { battle_id: 2, side: "self", slot: 3 } as const;
+  const foe = { battle_id: 2, side: "enemy", slot: 0 } as const;
+  const patch = index.advance(72, [
+    { ...ally, type: "special_ready", t: 65 },
+    { ...foe, type: "special_used", t: 69 },
+    { ...ally, type: "death_with_special", t: 70, is_self: true },
+    { ...foe, type: "death_with_special", t: 71, is_self: false },
+    { ...foe, type: "wipeout", t: 72, battle_t: 10 },
+    { ...ally, type: "wipeout", t: 72.5, battle_t: 10.5 },
+  ]);
+  assertEquals(patch?.events, [
+    { id: 1, kind: "special_ready", battle: 2, t: 65, side: "self", slot: 3 },
+    { id: 2, kind: "special_used", battle: 2, t: 69, side: "enemy", slot: 0 },
+    {
+      id: 3,
+      kind: "death_with_special",
+      battle: 2,
+      t: 70,
+      side: "self",
+      slot: 3,
+      is_self: true,
+    },
+    {
+      id: 4,
+      kind: "death_with_special",
+      battle: 2,
+      t: 71,
+      side: "enemy",
+      slot: 0,
+      is_self: false,
+    },
+    { id: 5, kind: "wipeout", battle: 2, t: 72, side: "enemy" },
+    { id: 6, kind: "wipeout", battle: 2, t: 72.5, side: "self" },
+  ]);
+  assertEquals(patch?.through, 72.5);
+  index.advance(72.2, [hit(68, 2, "assist")]);
+  assertEquals(index.progress.through, 72.5);
+  assertEquals(index.snapshot().events.slice(0, 6), patch?.events);
+});
+
+Deno.test("death_end closes the matching episode even when session_end was emitted first", () => {
+  const index = new ReplayTimeline();
+  const death = {
+    type: "death",
+    t: 7,
+    session_id: 32,
+    battle_id: 4,
+    episode_id: 2,
+    deaths: 1,
+    confidence: 1,
+    killer: "private opponent",
+  } as const;
+  const end = {
+    type: "death_end",
+    t: 9,
+    session_id: 32,
+    episode_id: 2,
+    duration: 2,
+  } as const;
+  index.advance(7, [death]);
+  const closed = index.advance(9, [
+    { ...end, session_id: null },
+    { ...end, session_id: 31 },
+    { ...end, episode_id: 1 },
+    { ...end, t: 6 },
+    { ...death, episode_id: -1, t: 9 },
+    {
+      type: "session_end",
+      t: 9,
+      session_id: 32,
+      battle_id: 4,
+      kills: 0,
+      deaths: 2,
+    },
+    end,
+    end,
+  ]);
+  assertEquals(closed?.events, [
+    { id: 2, kind: "death", battle: 4, t: 9 },
+    { id: 3, kind: "session_end", battle: 4, t: 9 },
+    { id: 4, kind: "death_end", battle: 4, t: 9 },
+  ]);
+  index.advance(12, [
+    { type: "session_start", t: 10, session_id: 33, battle_id: 5 },
+    { ...death, battle_id: 5, session_id: 33, t: 11 },
+  ]);
+  assertEquals(
+    index.advance(13, [
+      { ...end, t: 13 },
+      { ...end, t: 13, session_id: 33 },
+    ])?.events,
+    [{ id: 7, kind: "death_end", battle: 5, t: 13 }],
+  );
+});
+
+Deno.test("invalid or out-of-range times never advance the seekable frontier", () => {
+  const index = new ReplayTimeline(20, 40);
+  const events = [NaN, -Infinity, Infinity, 19, 40, 100].map((t) =>
+    hit(t, 1, "kill")
+  );
+  assertEquals(index.advance(23, [...events, hit(24, 1, "kill")])?.events, [
+    { id: 1, kind: "kill", battle: 1, t: 24 },
+  ]);
+  assertEquals(index.progress.through, 24);
+  assertEquals(index.advance(NaN, [hit(25, 1, "kill")]), null);
+  assertEquals(index.snapshot().through, 24);
+});
+
+Deno.test("coalesce progress without delaying valid events or exposing invalid slots", () => {
   const index = new ReplayTimeline();
   assertEquals(index.advance(0, [], 0)?.through, 0);
   assertEquals(
     index.advance(0.1, [
       { type: "special_used", t: 0.1, side: "enemy", battle_id: 1, slot: 7 },
-      { type: "wipeout", t: 0.1, side: "enemy", battle_id: 1, battle_t: 0.1 },
+      { type: "special_ready", t: 0.1, side: "self", battle_id: 1, slot: -1 },
     ], 50),
     null,
   );
@@ -217,4 +328,16 @@ Deno.test("legacy ffmpeg loop indexes the first pass once even with --start", ()
     { id: 1, kind: "kill", t: 27, battle: 1 },
   ]);
   assertEquals(index.progress.through, 30);
+});
+
+Deno.test("explicit duration limits seekable time on progress, reconnect and completion", () => {
+  const index = new ReplayTimeline(60, Infinity, {
+    names: false,
+    duration: 15,
+  });
+  assertEquals(index.advance(68, [hit(67, 1, "kill")])?.limit, 75);
+  assertEquals(index.snapshot().limit, 75);
+  assertEquals(index.finish("complete")?.limit, 75);
+  const loop = new ReplayTimeline(60, 70, { names: false, duration: 15 });
+  assertEquals(loop.snapshot().limit, 70);
 });

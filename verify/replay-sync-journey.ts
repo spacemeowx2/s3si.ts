@@ -34,7 +34,7 @@ async function recording(file: string) {
 
 // Intentionally place several IDs at the same instant. A dense cluster must
 // stay separately selectable in the list even if its markers share a pixel.
-const events = [
+const personal = [
   { id: 1, kind: "kill", t: 2 },
   { id: 2, kind: "death", t: 11.4 },
   { id: 3, kind: "assist", t: 11.4 },
@@ -44,6 +44,26 @@ const events = [
   { id: 7, kind: "death", t: 20 },
   { id: 8, kind: "kill", t: 25.4 },
   { id: 9, kind: "assist", t: 27.5 },
+];
+
+// Team and match events belong in the side panel, not the personal marker
+// lanes or totals. Emit them out of order like a late result from analysis.
+const events = [
+  ...personal,
+  { id: 10, kind: "session_start", t: 0.5 },
+  { id: 11, kind: "special_ready", t: 4.8, side: "self", slot: 1 },
+  { id: 12, kind: "special_used", t: 8.6, side: "self", slot: 1 },
+  {
+    id: 13,
+    kind: "death_with_special",
+    t: 11.5,
+    side: "enemy",
+    slot: 2,
+    is_self: false,
+  },
+  { id: 14, kind: "wipeout", t: 14.5, side: "enemy" },
+  { id: 15, kind: "death_end", t: 17.4 },
+  { id: 16, kind: "session_end", t: 27.8 },
 ].map((event) => ({ ...event, battle: 1 }));
 
 class TimelineFeed {
@@ -117,13 +137,13 @@ async function click(page: CdpPage, selector: string) {
 }
 
 async function timeline(page: CdpPage, through: number) {
-  const expected = events.filter((e) => e.t <= through).map((
+  const expected = personal.filter((e) => e.t <= through).map((
     { id, kind, t },
   ) => [id, kind, t]);
   const status = through === 28 ? "complete" : "analyzing";
   await page.waitFor(
-    `document.querySelector("#analysis-status")?.dataset.status === "${status}"
-    && Math.abs(document.querySelector("#analysis-progress")?.position - ${
+    `document.querySelector("#timeline #analysis-status")?.dataset.status === "${status}"
+    && Math.abs(document.querySelector("#timeline #analysis-progress")?.position - ${
       through / 28
     }) < 0.02
     && document.querySelectorAll("#timeline button[data-event-id]").length === ${expected.length}`,
@@ -147,6 +167,99 @@ async function timeline(page: CdpPage, through: number) {
   check(totals.join() === counts.join(), "Stale timeline counts " + totals);
 }
 
+async function panel(page: CdpPage, through: number) {
+  const expected = events.filter((e) => e.t <= through)
+    .sort((a, b) => a.t - b.t || a.id - b.id)
+    .map(({ id, kind, t }) => [id, kind, t]);
+  const rows = await page.eval(`(() => {
+    const panel = document.querySelector("#event-panel");
+    const list = panel.querySelector("#event-list");
+    const bounds = panel.getBoundingClientRect();
+    const video = document.getElementById("replay-video").getBoundingClientRect();
+    if (!panel.checkVisibility() || !list.clientHeight ||
+      Number(document.querySelector("#event-count").textContent) !== ${expected.length} ||
+      document.querySelector("#event-empty").checkVisibility() !== ${
+    expected.length === 0
+  } ||
+      !document.querySelector('#event-list-toggle[aria-expanded="true"]') ||
+      bounds.left < video.right - 1 || bounds.right > innerWidth + 1 ||
+      bounds.top >= video.bottom || video.width <= 0) return null;
+    return [...list.querySelectorAll("button[data-event-id]")].map(row => {
+      const d = row.dataset;
+      if (!row.querySelector("time")?.textContent || !row.querySelector("svg")) return null;
+      return [Number(d.eventId), d.kind, Number(d.time)];
+    });
+  })()`);
+  check(
+    JSON.stringify(rows) === JSON.stringify(expected),
+    "Right panel missing, obscuring video or not in event order at " + through,
+  );
+}
+
+async function showPanel(page: CdpPage) {
+  // Let a width change apply its default before deciding to click the toggle.
+  if (
+    !await page.eval(`new Promise(done => requestAnimationFrame(() =>
+      requestAnimationFrame(() => done(document.getElementById("event-panel").checkVisibility()))
+    ))`)
+  ) {
+    await click(page, "#event-list-toggle");
+  }
+}
+
+async function atTime(page: CdpPage, t: number) {
+  // The CDP pointer may land one CSS pixel either side of the requested time.
+  await page.waitFor(
+    `probe.video.paused && !probe.video.seeking
+      && Math.abs(probe.video.currentTime - ${t}) < 0.04
+      && Math.abs(probe.frame - ${t}) < 1 / 15 + 0.04`,
+    3000,
+    "decoded recording at " + t,
+  );
+}
+
+async function keySeek(page: CdpPage, key: string, expected: number) {
+  await page.eval('document.getElementById("cursor").focus()');
+  for (const type of ["keyDown", "keyUp"]) {
+    await page.send("Input.dispatchKeyEvent", { type, key, code: key });
+  }
+  await atTime(page, expected);
+}
+
+async function railSeek(
+  page: CdpPage,
+  target: number,
+  expected: number,
+  drag = false,
+) {
+  const rail = await page.eval<{ left: number; width: number; y: number }>(
+    `(() => {
+      const {left, width, top, height} = document.getElementById("rail").getBoundingClientRect();
+      return {left, width, y: top + height / 2};
+    })()`,
+  );
+  const pointer = (type: string, t: number) =>
+    page.send("Input.dispatchMouseEvent", {
+      type,
+      x: rail.left + rail.width * t / 28,
+      y: rail.y,
+      button: "left",
+      buttons: type === "mouseReleased" ? 0 : 1,
+      clickCount: 1,
+    });
+  await pointer("mousePressed", drag ? 9 : target);
+  if (drag) {
+    await pointer("mouseMoved", target);
+    await page.waitFor(
+      `Number(document.getElementById("cursor").getAttribute("aria-valuenow")) === ${expected}`,
+      1500,
+      "drag preview limited to analyzed portion",
+    );
+  }
+  await pointer("mouseReleased", target);
+  await atTime(page, expected);
+}
+
 async function jump(
   page: CdpPage,
   id: number,
@@ -154,6 +267,9 @@ async function jump(
 ) {
   const target = events.find((e) => e.id === id)!.t;
   const button = 'button[data-event-id="' + id + '"]';
+  const selected = personal.some((e) => e.id === id)
+    ? "timeline"
+    : "event-list";
   await click(
     page,
     source === "timeline" || source === "event-list"
@@ -165,7 +281,7 @@ async function jump(
     `probe.video.paused && !probe.video.seeking
     && Math.abs(probe.video.currentTime - ${target}) < 0.02
     && Math.abs(probe.frame - ${target}) <= 1 / 15 + 0.005
-    && document.querySelector('#timeline ${button}[aria-current="true"]')
+    && document.querySelector('#${selected} ${button}[aria-current="true"]')
     && (() => {
       const rect = id => document.getElementById(id).getBoundingClientRect();
       const rail = rect("rail"), t = rail.width * ${target} / 28;
@@ -180,7 +296,7 @@ async function jump(
 // A kill can acquire a name after the last frame, then a translation. Patch
 // that same ID while the user is paused on it with the event list open.
 async function lateKillLabels(page: CdpPage, feed: TimelineFeed) {
-  await click(page, "#event-list-toggle");
+  await showPanel(page);
   await jump(page, 1, "event-list");
   const playback =
     `JSON.stringify([probe.seeks, probe.pauses, probe.rateChanges,
@@ -192,7 +308,10 @@ async function lateKillLabels(page: CdpPage, feed: TimelineFeed) {
     'くらげ · <svg onload="probe.injected=1"></svg>' + "很长的译名".repeat(5),
   ];
   for (const [i, label] of labels.entries()) {
-    if (i === 1) await page.setViewport(512, 288);
+    if (i === 1) {
+      await page.setViewport(512, 288);
+      await showPanel(page);
+    }
     feed.advance(28, false, [{ ...events[0], label }]);
     await page.waitFor(
       `(() => {
@@ -294,6 +413,7 @@ async function drive(
   // and socket to check ordinary playback, stalls and reconnections below.
   feed.advance(0, true);
   await timeline(page, 0);
+  await panel(page, 0);
   await page.eval("probe.video.currentTime = 0");
   await page.waitFor(
     "!probe.video.seeking && probe.frame === 0",
@@ -343,26 +463,70 @@ async function drive(
   const preferences =
     `probe.video.muted !== ${muted} && probe.video.playbackRate === 1.25`;
   await page.waitFor(preferences, 1000, "volume and rate controls");
+  // A new event must not steal focus or scroll away from a reader looking
+  // through older entries. Use the native shell's available player width.
+  await page.setViewport(792, 448);
+  await panel(page, 14);
+  await page.eval(`(() => {
+    const list = document.querySelector("#event-list");
+    list.scrollTop = 0;
+    list.querySelector("button").focus();
+    probe.inHistory = list.scrollHeight > list.clientHeight + 1;
+  })()`);
   feed.advance(20);
   await timeline(page, 20);
+  await panel(page, 20);
+  check(
+    await page.eval(`probe.video.paused && probe.video.currentTime === ${paused}
+      && probe.seeks === 0 && ${preferences}
+      && document.activeElement === document.querySelector("#event-list button")
+      && probe.inHistory && document.querySelector("#event-list").scrollTop === 0
+      && document.querySelector("#analysis-status").textContent.includes("00:20")`),
+    "Analysis disturbed the reader or hid the analyzed time",
+  );
+  await page.setViewport(960, 660);
+  await jump(page, 12, "event-list");
+  await jump(page, 2, "event-list");
   await page.screenshot(join(out, "timeline-analyzing.png"));
 
+  // Play can advance freely. A deliberate jump, including its drag preview,
+  // can only reach timestamps the analyzer has already visited.
+  await click(page, "#analysis-status");
+  await atTime(page, 20);
+  await railSeek(page, 12, 12);
+  await railSeek(page, 25, 20);
+  await railSeek(page, 9, 9);
+  await railSeek(page, 25, 20, true);
+  await keySeek(page, "ArrowLeft", 15);
+  await keySeek(page, "ArrowRight", 20);
+  await keySeek(page, "ArrowRight", 20);
+  await jump(page, 14, "event-list");
+  await keySeek(page, "End", 20);
+  const seeks = await page.eval<number>("probe.seeks");
   // A missed update during a disconnect is supplied in a full replacement.
   feed.through = 26;
   feed.socket!.close(4001, "fixture disconnect");
   await timeline(page, 26);
+  await panel(page, 26);
   check(feed.connections === 2, "Unexpected player socket count");
   feed.advance(27); // no new events
   await timeline(page, 27);
   check(
-    await page.eval(`probe.video.paused && probe.video.currentTime === ${paused}
-      && probe.seeks === 0 && ${preferences}`),
+    await page.eval(`probe.video.paused && probe.video.currentTime === 20
+      && probe.seeks === ${seeks} && ${preferences}`),
     "Reconnect moved the paused recording or reset preferences",
   );
+  await railSeek(page, 25, 25);
+  await keySeek(page, "End", 27);
 
   await jump(page, 1);
   await jump(page, 7);
   await page.setViewport(512, 288);
+  await page.waitFor(
+    'document.querySelector("#event-panel").hidden && document.querySelector("#event-list").hidden',
+    1500,
+    "panel collapsed in narrow player",
+  );
   await jump(page, 1);
   check(
     await page.eval(`[...document.querySelectorAll('#pins button')].every(b => {
@@ -374,28 +538,42 @@ async function drive(
   );
   await jump(page, 2);
   await jump(page, 5);
+  await page.setViewport(533, 448);
   await click(page, "#event-list-toggle");
   await page.waitFor(
     'document.querySelector("#event-list button[data-event-id]")?.checkVisibility()',
     1500,
     "event list opened",
   );
+  await panel(page, 27);
+  await page.screenshot(join(out, "timeline-list-narrow.png"));
+  for (const width of [533, 491, 490, 448, 375, 320]) {
+    await page.setViewport(width, 448);
+    const visible = await page.eval(`(async () => {
+      await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+      const list = document.getElementById("event-list");
+      const controls = document.querySelectorAll("#transport button, #rate, #analysis-status");
+      return document.documentElement.scrollWidth <= innerWidth + 1 &&
+        list.scrollWidth <= list.clientWidth + 1 &&
+        [...controls].every(b => {
+          if (b.hidden) return true;
+          const r = b.getBoundingClientRect();
+          return r.left >= 0 && r.right <= innerWidth &&
+            b.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2));
+        });
+    })()`);
+    check(visible, "Player controls or event rows clipped at width " + width);
+  }
+  await page.setViewport(533, 448);
+  await jump(page, 3, "event-list");
+  await click(page, "#event-close");
   check(
     await page.eval(
-      `document.querySelectorAll("#event-list button[data-event-id]").length === 8 &&
-    document.documentElement.scrollWidth <= innerWidth + 1`,
+      'document.querySelector("#event-panel").hidden && document.activeElement.id === "event-list-toggle"',
     ),
-    "Crowded events lost or clipped",
+    "Panel close did not restore toggle focus",
   );
-  await page.screenshot(join(out, "timeline-list-narrow.png"));
-  await jump(page, 3, "event-list");
-  if (
-    await page.eval(
-      'document.querySelector("#event-list button")?.checkVisibility()',
-    )
-  ) {
-    await click(page, "#event-list-toggle");
-  }
+  await page.setViewport(512, 288);
   // Two adjacent items have the same timestamp. Select by ID in either direction.
   await jump(page, 4, "next-event");
   await jump(page, 3, "previous");
@@ -416,10 +594,19 @@ async function drive(
   await jump(page, 7);
   await page.screenshot(join(out, "timeline-narrow.png"));
   await page.setViewport(960, 660);
-  await jump(page, 1);
+  await showPanel(page);
+  await panel(page, 28);
+  await jump(page, 16, "event-list");
+  await keySeek(page, "End", 28);
+  await jump(page, 1, "event-list");
   await timeline(page, 28);
   check(await page.eval(preferences), "Events reset speed or mute");
   await page.screenshot(join(out, "timeline-complete.png"));
+  await click(page, "#event-list-toggle");
+  check(
+    await page.eval('document.getElementById("event-panel").hidden'),
+    "Panel did not collapse",
+  );
   await click(page, "#event-list-toggle");
   await jump(page, 3, "event-list");
   await page.screenshot(join(out, "timeline-list.png"));
@@ -427,10 +614,10 @@ async function drive(
   feed.through = 0;
   feed.socket!.close(4001, "fixture restart");
   await timeline(page, 0);
+  await panel(page, 0);
   check(
     await page.eval(
       `probe.video.paused && Math.abs(probe.video.currentTime - 11.4) < 0.02
-       && document.querySelector("#event-list").hidden
        && !document.querySelector('[data-event-id][aria-current="true"]')`,
     ),
     "Fresh snapshot changed playback",

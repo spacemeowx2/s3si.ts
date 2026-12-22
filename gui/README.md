@@ -73,8 +73,11 @@ recording replay works everywhere.
   sources. Viewers can see it. Check the source order if the marker is hidden.
 - **Recording replay.** **录像回放 / Recording replay** starts another
   analyzer on its own temporary loopback port. It scans the file once as
-  fast as possible. A timeline below the unobstructed video shows progress,
-  kills and deaths. Select a marker to jump to that moment. Each player has
+  fast as possible. The highlighted part of the timeline is available for
+  seeking as analysis advances. Click the analysis time to jump to the latest
+  analyzed frame, or select a kill, death or assist marker. The event list
+  on the right also includes battle boundaries, specials and wipeouts.
+  Open **事件列表** to show it in a narrow window. Each player has
   its own clock, so pausing, seeking or looping never restarts analysis.
   Choosing another file replaces the recording only after selection. Capture,
   its OBS layout, LAN companion and battle history stay independent. The two analyzers share
