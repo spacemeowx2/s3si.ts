@@ -320,7 +320,7 @@
         "Live page renders exactly 4 plain-language primary stat cards plus a compact health strip; technical metrics and logs stay collapsed until opened",
         "Recording Replay offers a file picker and start action, then embeds a clean video with transport and event timeline below it. OBS settings and layout controls stay in Live.",
         "A recording is analyzed once independently of playback. The player survives navigation, reconnects and analysis completion. Looping the video does not duplicate events.",
-        "MKV recordings are remuxed to fragmented MP4 by the bundled ffmpeg (with an H.264 transcode fallback) before the /player video element plays them",
+        "MKV uses a shared seekable MP4 per replay. The desktop removes its private cache even after analyzer failure. The H.264 fallback reads on demand and stops FFmpeg when the viewer disconnects.",
         "OBS running with zero browser-source clients is labelled as an unattached overlay and shows how to refresh the OBS Browser source",
         "Setup prepares ffmpeg, models and runtime dependencies, reports progress and errors on either page and refreshes sources on completion.",
         "Live mode shows a 3-step guide (environment, capture source, OBS address) with a combined environment status pill",

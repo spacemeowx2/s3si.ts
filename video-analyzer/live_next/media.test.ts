@@ -6,6 +6,7 @@ import {
   fileRangeResponse,
   parseByteRange,
   parseMediaProbe,
+  transcodeStream,
 } from "./media.ts";
 
 Deno.test("parseMediaProbe reads codecs and duration from ffmpeg stderr", () => {
@@ -131,7 +132,7 @@ Deno.test("FaststartRemuxCache deduplicates concurrent remuxes and cleans up", a
     // Yield so concurrent callers overlap while the first remux is running.
     await new Promise((resolve) => setTimeout(resolve, 20));
     await Deno.writeTextFile(output, `remux:${src}`);
-  });
+  }, dir);
   try {
     const [a, b, c] = await Promise.all([
       cache.remux(input),
@@ -139,6 +140,10 @@ Deno.test("FaststartRemuxCache deduplicates concurrent remuxes and cleans up", a
       cache.remux(input),
     ]);
     assertEquals(calls, 1);
+    assertEquals(
+      a.startsWith(dir + (Deno.build.os === "windows" ? "\\" : "/")),
+      true,
+    );
     assertEquals(a, b);
     assertEquals(b, c);
     assertEquals(await Deno.readTextFile(a), `remux:${input}`);
@@ -197,4 +202,62 @@ Deno.test("FaststartRemuxCache drops a failed remux and retries on the next requ
     cache.cleanupSync();
     await Deno.remove(dir, { recursive: true }).catch(() => undefined);
   }
+});
+
+Deno.test("paused H.264 streams do not drain FFmpeg and seeking cancels the old pipe", async () => {
+  let pulls = 0;
+  let killed = 0;
+  let cancelled = "";
+  const pipe = new ReadableStream<Uint8Array>({
+    pull(controller) {
+      controller.enqueue(new Uint8Array([++pulls]));
+      if (pulls === 128) controller.close();
+    },
+    cancel(reason) {
+      cancelled = reason;
+    },
+  }, { highWaterMark: 0 });
+  const response = new Response(transcodeStream(pipe, () => killed++));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assertEquals(pulls, 0);
+  const reader = response.body!.getReader();
+  assertEquals((await reader.read()).value, new Uint8Array([1]));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assertEquals(pulls, 1);
+  await reader.cancel("seek");
+  assertEquals(killed, 1);
+  assertEquals(cancelled, "seek");
+  assertEquals(pipe.locked, false);
+});
+
+Deno.test("disconnect while waiting for a transcoded keyframe closes the pending read", async () => {
+  const started = Promise.withResolvers<void>();
+  const pipe = new ReadableStream<Uint8Array>({
+    pull() {
+      started.resolve();
+    },
+  }, { highWaterMark: 0 });
+  let stops = 0;
+  const reader = transcodeStream(pipe, () => stops++).getReader();
+  const pending = reader.read();
+  await started.promise;
+  await reader.cancel();
+  assertEquals((await pending).done, true);
+  assertEquals(pipe.locked, false);
+  assertEquals(stops, 1);
+});
+
+Deno.test("FFmpeg EOF delivers all bytes and releases the reader without killing it", async () => {
+  const pipe = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(new Uint8Array([7]));
+      controller.enqueue(new Uint8Array([9]));
+      controller.close();
+    },
+  });
+  let stops = 0;
+  const body = new Response(transcodeStream(pipe, () => stops++));
+  assertEquals(await body.bytes(), new Uint8Array([7, 9]));
+  assertEquals(pipe.locked, false);
+  assertEquals(stops, 0);
 });

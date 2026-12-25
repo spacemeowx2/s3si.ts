@@ -28,6 +28,7 @@ import {
   fileRangeResponse,
   type MediaProbe,
   parseMediaProbe,
+  transcodeStream,
 } from "./media.ts";
 import { PostMatchLinger } from "./post-match-linger.ts";
 import { ReplayTimeline, type TimelineMessage } from "./replay_timeline.ts";
@@ -698,7 +699,7 @@ const remuxCache = new FaststartRemuxCache(async (input, output) => {
     const detail = new TextDecoder().decode(result.stderr).trim();
     throw new Error(detail || `ffmpeg exited with ${result.code}`);
   }
-});
+}, Deno.env.get("S3SI_REMUX_DIR") || undefined);
 
 function cleanupRemux(): void {
   remuxCache.cleanupSync();
@@ -783,26 +784,7 @@ function transcodeResponse(
     }
   };
   void child.status.catch(() => undefined);
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      void (async () => {
-        try {
-          for await (const chunk of child.stdout) controller.enqueue(chunk);
-        } catch {
-          // Client disconnected or ffmpeg died; cancel() already handled it.
-        } finally {
-          try {
-            controller.close();
-          } catch {
-            // Stream was cancelled; the controller is already closed.
-          }
-        }
-      })();
-    },
-    cancel() {
-      kill();
-    },
-  });
+  const body = transcodeStream(child.stdout, kill);
   return new Response(body, { headers });
 }
 

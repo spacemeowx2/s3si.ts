@@ -191,6 +191,7 @@ type liveModelAsset struct {
 }
 
 type liveSession struct {
+	remuxDir    string
 	startConfig LiveSettings
 	inputKey    string
 	cmd         *exec.Cmd
@@ -1801,8 +1802,20 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		cancel()
 		return err
 	}
+	// On Windows a killed analyzer cannot run its Deno unload hook. Own
+	// only this replay's cache so even a hard exit releases the copy.
+	var remuxDir string
+	if s.SourceKind == "file" {
+		remuxDir, err = os.MkdirTemp("", "s3si-replay-")
+		if err != nil {
+			cancel()
+			return fmt.Errorf("无法创建录像缓存目录: %w", err)
+		}
+		cmd.Env = append(cmd.Env, "S3SI_REMUX_DIR="+remuxDir)
+	}
 	if err := cmd.Start(); err != nil {
 		cancel()
+		m.cleanupReplayCache(remuxDir)
 		return fmt.Errorf("无法启动实时识别: %w", err)
 	}
 
@@ -1811,6 +1824,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		source = s.File
 	}
 	sess := &liveSession{
+		remuxDir:    remuxDir,
 		inputKey:    inputKey,
 		startConfig: s,
 		cmd:         cmd,
@@ -1834,6 +1848,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		killProcessTree(cmd)
 		_ = cmd.Wait()
 		sess.readers.Wait()
+		m.cleanupReplayCache(remuxDir)
 		return errLiveCanceled
 	}
 	m.session = sess
@@ -1933,6 +1948,15 @@ func (m *LiveManager) Stop() error {
 	return nil
 }
 
+func (m *LiveManager) cleanupReplayCache(dir string) {
+	if dir == "" {
+		return
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		m.appendLog("err", "[replay] 无法清理临时录像缓存")
+	}
+}
+
 func (m *LiveManager) monitor(sess *liveSession) {
 	defer close(sess.done)
 	err := sess.cmd.Wait()
@@ -1940,6 +1964,7 @@ func (m *LiveManager) monitor(sess *liveSession) {
 		sess.cancel()
 	}
 	sess.readers.Wait()
+	m.cleanupReplayCache(sess.remuxDir)
 
 	s := m.Settings()
 	m.mu.Lock()

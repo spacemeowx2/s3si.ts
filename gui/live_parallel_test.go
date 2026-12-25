@@ -296,8 +296,24 @@ func TestLiveAndReplayProcessesRunIndependently(t *testing.T) {
 	unchanged(replay, svc.ReplayStatus())
 
 	// A real child exiting outside Stop must only fail its own manager.
+	svc.core.replay.mu.Lock()
+	dir := svc.core.replay.session.remuxDir
+	env := svc.core.replay.session.cmd.Env
+	svc.core.replay.mu.Unlock()
+	if dir == "" || !slices.Contains(env, "S3SI_REMUX_DIR="+dir) {
+		t.Fatal("replay did not receive a private remux directory")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "replay.mp4"), []byte("remux"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	crash(svc.core.replay)
 	cleared(wait(svc.ReplayStatus, liveError))
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("replay cache survived process death: %v", err)
+	}
+	if _, err := os.Stat(settings.File); err != nil {
+		t.Fatalf("source recording lost: %v", err)
+	}
 	unchanged(live, svc.LiveStatus())
 	start("file")
 	_, replay = checkBoth()

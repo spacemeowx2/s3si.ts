@@ -29,7 +29,9 @@ timeline sits below the video. The player contains no OBS overlay.
   Completed events remain accessible to late viewers until the server stops.
 - `/media` serves native video or a cached faststart MP4 with byte ranges. If a
   fragmented stream cannot seek to a marker, the player requests a new segment
-  at that file time. It retries a decode error with H.264.
+  at that file time. It retries a decode error with H.264. FFmpeg output is read
+  on demand and cancelled on disconnect. The desktop removes the replay cache
+  when its analyzer exits, including after a forced stop.
 
 ## How to get to it (user POV)
 
