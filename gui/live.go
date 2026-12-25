@@ -1784,7 +1784,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		liveServerArgs(s, script, m.layoutPath())...,
 	)
 	cmd.Dir = m.liveWorkingDir()
-	cmd.Env = m.childEnv(ff, true, s.LLMAPIKey)
+	cmd.Env = m.translationEnv(s, ff, true)
 	inputKey := ""
 	if s.SourceKind == "live" {
 		inputKey = rand.Text()
@@ -2042,7 +2042,7 @@ func (m *LiveManager) childEnv(ffmpeg string, modelsProgress bool, llmAPIKey ...
 	for _, item := range os.Environ() {
 		// Never let a parent process credential silently select a gateway key.
 		// The GUI passes the key for this specific live/replay run below.
-		if strings.HasPrefix(strings.ToUpper(item), "S3SI_LLM_API_KEY=") {
+		if strings.HasPrefix(strings.ToUpper(item), "S3SI_LLM_API_KEY=") || strings.HasPrefix(strings.ToUpper(item), "S3SI_LLM_LOCK=") {
 			continue
 		}
 		env = append(env, item)

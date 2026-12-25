@@ -253,8 +253,20 @@ In the Live workspace, open **More → Translate Japanese IDs into Chinese**.
 **Test translation** sends a generated image with no gameplay data through the
 same request and parser. Gateway charges may apply. A failed request leaves the
 recognized name in place. The dashboard and replay tab show the failure category
-reported by `/healthz` in `state.translation`. Stop both recognition and replay
-before editing these shared settings.
+reported by `/healthz` in `state.translation`. Stop the relevant analyzer to
+edit its settings. Live and replay retain separate settings and approvals.
+
+The desktop app sends one translation at a time per local gateway port,
+including manual tests. A local analyzer's first request and the manual test
+allow up to 60 seconds for loading and inference. Other requests have a
+20-second deadline after acquiring the slot. A local gateway can still queue or
+retry requests internally. For a loopback Qwen3.5 model such as
+`lmstudio/qwen3.5-4b`, s3si asks for `reasoning_effort: "none"`. If the server
+explicitly rejects this setting, the client retries once within the same
+deadline using the advertised `off` alternative or omitting the option. If the
+server ignores the request and spends its output on reasoning, turn off thinking
+in the model settings and test again. Use the exact model ID displayed by your
+gateway.
 
 ### LAN companion (phone / tablet K/D screen)
 

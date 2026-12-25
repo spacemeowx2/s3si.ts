@@ -19,6 +19,12 @@ export type LlmNameOptions = {
   apiKey?: string;
   allowRemote?: boolean;
   timeoutMs?: number;
+  /** Only the first translation may have to load a local model from disk. */
+  initialRequest?: boolean;
+  signal?: AbortSignal;
+  /** Shared only by desktop processes using the same loopback gateway. */
+  localLock?: string;
+  onRequestStart?: () => void;
 };
 
 export type TranslationFailure =
@@ -28,6 +34,9 @@ export type TranslationFailure =
   | "unavailable"
   | "auth"
   | "busy"
+  | "context"
+  | "model"
+  | "reasoning"
   | "rejected"
   | "response";
 
@@ -47,6 +56,12 @@ export function translationFailure(error: unknown): TranslationFailure {
 function loopback(host: string): boolean {
   return host === "localhost" || host === "[::1]" ||
     /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+export function isLocalTranslation(opts: LlmNameOptions): boolean {
+  const url = URL.parse(opts.url);
+  return !!url && ["https:", "http:"].includes(url.protocol) &&
+    loopback(url.hostname);
 }
 
 export function translationEndpoint(opts: LlmNameOptions): URL {
@@ -91,16 +106,114 @@ function postCard(
       agent: false,
     }, (res) => {
       const status = res.statusCode ?? 500;
-      if (status !== 200) {
+      if (
+        status < 200 || status > 599 || status === 204 || status === 205 ||
+        status === 304
+      ) {
         res.resume();
-        resolve(new Response(null, { status }));
+        resolve(
+          new Response(null, {
+            status: status < 200 || status > 599 ? 502 : status,
+          }),
+        );
         return;
       }
-      resolve(new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>));
+      resolve(
+        new Response(Readable.toWeb(res) as ReadableStream<Uint8Array>, {
+          status,
+        }),
+      );
     });
     req.on("error", reject);
     req.end(body);
   });
+}
+
+// The live analyzer, recording player and synthetic test have separate Deno
+// processes. A file lock lasts only for the request, even if a process dies.
+// A busy local model must never stall the video pipeline or consume the HTTP
+// timeout while we wait for another process to finish.
+async function localSlot(
+  opts: LlmNameOptions,
+): Promise<Deno.FsFile | undefined> {
+  if (!opts.localLock || !isLocalTranslation(opts)) return;
+  const file = await Deno.open(opts.localLock, {
+    create: true,
+    write: true,
+    mode: 0o600,
+  });
+  try {
+    const until = performance.now() + Math.min(20000, opts.timeoutMs ?? 20000);
+    while (!(await file.tryLock(true))) {
+      opts.signal?.throwIfAborted();
+      if (performance.now() >= until) throw new TranslationError("busy");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    return file;
+  } catch (error) {
+    file.close();
+    throw error;
+  }
+}
+
+// An upstream error may echo the request, including the image and names.
+// Inspect only a bounded prefix and return fixed codes to the UI and logs.
+async function errorHint(response: Response): Promise<string> {
+  const reader = response.body?.getReader();
+  if (!reader) return "";
+  const decoder = new TextDecoder();
+  let prefix = "";
+  try {
+    while (prefix.length < 4096) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      prefix += decoder.decode(value.subarray(0, 4096 - prefix.length), {
+        stream: true,
+      });
+    }
+    if (!prefix.trimStart().startsWith("{")) return prefix;
+    try {
+      // Gateways can include a copy of the original request next to the
+      // error. Never infer a failure or a retry from those echoed fields.
+      const body = JSON.parse(prefix);
+      const detail = body?.error ?? body;
+      if (typeof detail === "string") return detail;
+      return [detail?.code, detail?.message, detail?.param].filter((x) =>
+        typeof x === "string"
+      ).join(" ");
+    } catch {
+      return "";
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+}
+
+function rejectsEffort(hint: string): boolean {
+  const text = hint.toLowerCase().replace(/['"`:]/g, "").replace(/\s+/g, " ");
+  return /(?:unknown|unrecognized|unsupported|invalid|unexpected) (?:(?:parameter|field|argument|value|option) (?:for )?)?reasoning_effort\b/
+    .test(text) ||
+    /\breasoning_effort (?:must be|is not supported|not supported|is invalid|unsupported|is not allowed)/
+      .test(text);
+}
+
+function gatewayFailure(status: number, hint: string): TranslationFailure {
+  if (status === 401 || status === 403) return "auth";
+  if (status === 429) return "busy";
+  if (status === 408 || status === 504) return "timeout";
+  if (
+    /context_length_exceeded|exceed.{0,50}context|context.{0,40}(?:too (?:small|long)|overflow|exceed)|n_ctx.{0,30}(?:smaller|insufficient)/i
+      .test(hint)
+  ) return "context";
+  if (
+    /unknown model|model_not_found|model.{0,60}(?:not found|not loaded|does not exist)/i
+      .test(hint)
+  ) return "model";
+  if (
+    /whole output spent on reasoning|(?:reasoning|thinking).{0,100}(?:exhaust|budget|limit|max[_ ]tokens)|(?:budget|limit|max[_ ]tokens).{0,100}(?:reasoning|thinking)/i
+      .test(hint)
+  ) return "reasoning";
+  return status >= 500 ? "unavailable" : "rejected";
 }
 
 /** What the row says.  `unknown` when the model cannot classify it. */
@@ -154,7 +267,7 @@ export async function recognizeName(
               "给出贴切音译，一句话说完，不要解释词源或编故事。" +
               hint +
               '\n只输出 JSON：{"name":"原文名字","meaning":"中文含义","verb":"kill|assist|death|unknown"}。' +
-              "不要输出代码块、引号或任何解释。",
+              "meaning 只写简短译名（20 字以内）。不要输出代码块或任何解释。",
           },
           {
             type: "image_url",
@@ -163,30 +276,70 @@ export async function recognizeName(
         ],
       },
     ],
-    // Keep the request within the common OpenAI-compatible Chat Completions
-    // shape. Some vision models reject reasoning-only parameters even though
-    // they accept image_url content.
     max_tokens: 1200,
   };
-  const signal = AbortSignal.timeout(opts.timeoutMs ?? 20000);
+  // Qwen3.5 can spend the entire budget thinking about a short name. Do not
+  // send model-specific settings to unrelated gateways or cloud providers.
+  const localQwen = loopback(endpoint.hostname) &&
+    /(?:^|[\/.:_-])qwen[-_]?3[._-]5(?:$|[\/.:_@-])/i.test(opts.model.trim());
+  opts.signal?.throwIfAborted();
+  using _slot = await localSlot(opts);
+  opts.signal?.throwIfAborted();
+  opts.onRequestStart?.();
+  const loading = opts.initialRequest && loopback(endpoint.hostname);
+  const timeout = AbortSignal.timeout(
+    opts.timeoutMs ?? (loading ? 60000 : 20000),
+  );
+  const signal = opts.signal
+    ? AbortSignal.any([opts.signal, timeout])
+    : timeout;
   try {
-    const response = await postCard(
-      endpoint,
-      JSON.stringify(body),
-      signal,
-      opts.apiKey,
-    );
-    if (!response.ok) {
-      await response.body?.cancel();
-      const status = response.status;
-      if (status === 401 || status === 403) throw new TranslationError("auth");
-      if (status === 429) throw new TranslationError("busy");
-      if (status >= 500) throw new TranslationError("unavailable");
-      throw new TranslationError("rejected");
+    let effort: "none" | "off" | undefined = localQwen ? "none" : undefined;
+    let response: Response;
+    for (;;) {
+      response = await postCard(
+        endpoint,
+        JSON.stringify({
+          ...body,
+          // Keep readings of the same name stable across repeat encounters.
+          temperature: localQwen ? 0 : undefined,
+          reasoning_effort: effort,
+        }),
+        signal,
+        opts.apiKey,
+      );
+      if (response.ok) break;
+      const hint = await errorHint(response);
+      const failure = gatewayFailure(response.status, hint);
+      // Retry only an explicit parameter rejection, within the same deadline.
+      // Some gateways advertise off instead of none. Others reject extensions.
+      if (
+        effort === "none" && failure === "rejected" &&
+        [400, 422].includes(response.status) &&
+        rejectsEffort(hint)
+      ) {
+        effort = /\boff\b/i.test(hint) ? "off" : undefined;
+        continue;
+      }
+      throw new TranslationError(failure);
     }
     const data = await response.json();
-    const content = data?.choices?.[0]?.message?.content;
-    const reading = parseReading(typeof content === "string" ? content : "");
+    const choice = data?.choices?.[0];
+    const content = choice?.message?.content;
+    if (
+      choice?.finish_reason === "length" || typeof content !== "string" ||
+      !content.trim()
+    ) {
+      const spent = data?.usage?.completion_tokens_details?.reasoning_tokens;
+      if (
+        spent > 0 || choice?.message?.reasoning_content ||
+        choice?.message?.reasoning
+      ) {
+        throw new TranslationError("reasoning");
+      }
+      throw new TranslationError("response");
+    }
+    const reading = parseReading(content);
     // Never replace a local OCR name with a refusal or a partial response.
     if (!reading?.meaning) throw new TranslationError("response");
     return reading;

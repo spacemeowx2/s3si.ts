@@ -213,6 +213,12 @@ func (a *AppUI) translationPanel(kind string) {
 				})
 				ui.Text(func() string {
 					if testing.Get() {
+						settings := translationForMode(a.liveSettings.Get(), kind)
+						if settings != nil {
+							if remote, issue := translationAccess(*settings); !remote && issue == "" {
+								return T(a.lang, "live.translation.testingLocal", nil)
+							}
+						}
 						return T(a.lang, "live.translation.testing", nil)
 					}
 					if code := result.Get(); code != "" {
