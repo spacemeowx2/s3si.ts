@@ -29,7 +29,10 @@ export async function testTranslation(
   const pixels = Uint8Array.from(sample.join(""), (c) => c === "#" ? 255 : 0);
   const image = pixelsToPngDataUrl(pixels, sample[0].length, sample.length, 12);
   try {
-    const reading = await recognizeName(image, opts);
+    const reading = await recognizeName(image, {
+      ...opts,
+      initialRequest: true,
+    });
     return reading.name.toUpperCase() === "CAT" ? "ok" : "response";
   } catch (error) {
     return translationFailure(error);
@@ -45,6 +48,7 @@ if (import.meta.main) {
       url,
       model,
       apiKey,
+      localLock: Deno.env.get("S3SI_LLM_LOCK"),
       allowRemote: flag === "--allow-remote-llm",
     }),
   );

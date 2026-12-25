@@ -82,10 +82,35 @@ func translationAccess(s LiveSettings) (remote bool, issue string) {
 // Never render arbitrary network errors from the subprocess or /healthz.
 func translationCode(code string) string {
 	switch code {
-	case "", "ok", "waiting", "config", "consent", "timeout", "unavailable", "auth", "busy", "rejected", "response":
+	case "", "ok", "waiting", "config", "consent", "timeout", "unavailable", "auth", "busy", "rejected", "response", "context", "model", "reasoning":
 		return code
 	}
 	return "runtime"
+}
+
+// One file per loopback service, independent of model aliases and API keys.
+// Only the OS lock is shared. No names, request data or settings go in it.
+func (m *LiveManager) translationLock(s LiveSettings) string {
+	if remote, issue := translationAccess(s); !s.LLM || remote || issue != "" {
+		return ""
+	}
+	u, _ := url.Parse(strings.TrimSpace(s.LLMUrl))
+	port, _ := strconv.Atoi(u.Port())
+	if port == 0 {
+		port = 80
+		if u.Scheme == "https" {
+			port = 443
+		}
+	}
+	return filepath.Join(m.core.DataDir(), fmt.Sprintf("translation-%d.lock", port))
+}
+
+func (m *LiveManager) translationEnv(s LiveSettings, ffmpeg string, progress bool) []string {
+	env := m.childEnv(ffmpeg, progress, s.LLMAPIKey)
+	if lock := m.translationLock(s); lock != "" {
+		env = append(env, "S3SI_LLM_LOCK="+lock)
+	}
+	return env
 }
 
 // Only the explicit Test button uses this path. The shipped probe generates
@@ -109,15 +134,24 @@ func (m *LiveManager) probeTranslation(s LiveSettings) string {
 	script := filepath.Join(root, "live", "video-analyzer", "live_next", "llm-probe.ts")
 	args := []string{
 		"run", "--no-prompt", "--no-config", "--no-lock", "--allow-net", "--allow-env",
-		script, strings.TrimSpace(s.LLMUrl), strings.TrimSpace(s.LLMModel),
 	}
+	if lock := m.translationLock(s); lock != "" {
+		args = append(args, "--allow-write="+strings.ReplaceAll(lock, ",", ",,"))
+	}
+	args = append(args, script, strings.TrimSpace(s.LLMUrl), strings.TrimSpace(s.LLMModel))
 	if remote {
 		args = append(args, "--allow-remote-llm")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	// Allow local tests up to 20s for the shared slot, then up to 60s for
+	// on-demand loading plus inference. The remote HTTP deadline stays 20s.
+	deadline := 25 * time.Second
+	if !remote {
+		deadline = 85 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), deadline)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, deno, args...)
-	cmd.Env = m.childEnv("", false, s.LLMAPIKey)
+	cmd.Env = m.translationEnv(s, "", false)
 	hideWindow(cmd)
 	out, err := cmd.Output()
 	if ctx.Err() != nil {

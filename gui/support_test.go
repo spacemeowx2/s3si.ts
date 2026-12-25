@@ -34,6 +34,24 @@ func TestRedactSupportTextLeavesOrdinaryLinesAlone(t *testing.T) {
 	}
 }
 
+func TestSupportTranslationDiagnostics(t *testing.T) {
+	line := "llm timing: queue_ms=2511 request_ms=3180 pending=2 in_flight=1"
+	if redactSupportText(line, "") != line {
+		t.Fatal("missing translation timing")
+	}
+	for _, suffix := range []string{" private", "\nsecret", " url=http://localhost/"} {
+		if redactSupportText(line+suffix, "") != "[redacted]" {
+			t.Error("support timing must not carry arbitrary fields")
+		}
+	}
+	for _, reason := range []string{"model", "reasoning", "context"} {
+		line := "llm name failed: " + reason
+		if redactSupportText(line, "") != line {
+			t.Errorf("lost failure category %q", reason)
+		}
+	}
+}
+
 func TestRedactSupportTextTruncatesLongLines(t *testing.T) {
 	got := redactSupportText(strings.Repeat("x", supportMaxLogText+50), "")
 	if len([]rune(got)) != supportMaxLogText {

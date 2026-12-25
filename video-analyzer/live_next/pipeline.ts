@@ -75,6 +75,7 @@ import { CaptureDropCounter } from "./capture_drops.ts";
 import { Ewma, FrameRateMeter } from "./health.ts";
 import { NameBook } from "./names.ts";
 import {
+  isLocalTranslation,
   type LlmNameOptions,
   recognizeName,
   type TranslationFailure,
@@ -477,6 +478,155 @@ function deathSignature(crop: Crop): number {
   return hash;
 }
 
+type NameJob = {
+  id: number;
+  card: Crop;
+  ocrText: string;
+  confidence?: number;
+  queuedAt: number;
+};
+
+/**
+ * Best-effort enrichment only. NameBook still observes every kill immediately.
+ * Keep at most two sets of four opponents waiting during a slow match. Once
+ * saturated, prefer recent rows and leave older names at their OCR spelling.
+ */
+export class NameTranslationQueue {
+  #pending: NameJob[] = [];
+  #active = new Set<number>();
+  #confirmed = new Map<number, number>();
+  #battle = new AbortController();
+  #limit: number;
+  #initialRequest = true;
+  status: PipelineState["translation"] = "waiting";
+
+  constructor(
+    private readonly llm: LlmNameOptions,
+    private readonly names: NameBook,
+    private readonly onName: PipelineOptions["onName"],
+    private readonly log: (line: string) => void,
+    private readonly recognize = recognizeName,
+  ) {
+    this.#limit = isLocalTranslation(llm) ? 1 : 2;
+  }
+
+  reset(): void {
+    this.#battle.abort();
+    this.#battle = new AbortController();
+    this.#pending = [];
+    this.#confirmed.clear();
+    this.status = "waiting";
+    // A cancelled job keeps its slot until its request has actually settled.
+  }
+
+  enqueue(id: number, card: Crop, ocrText: string, confidence?: number): void {
+    const job = { id, card, ocrText, confidence, queuedAt: performance.now() };
+    if (!this.#needed(job)) return;
+    const index = this.#pending.findIndex((pending) =>
+      pending.id === id && pending.ocrText === ocrText
+    );
+    if (index !== -1) {
+      if ((confidence ?? -1) >= (this.#pending[index].confidence ?? -1)) {
+        this.#pending[index] = job;
+      }
+      return;
+    }
+    if (this.#pending.length >= 8) this.#pending.shift();
+    this.#pending.push(job);
+    this.#drain();
+  }
+
+  #needed({ id, ocrText, confidence }: NameJob): boolean {
+    const identity = this.names.get(id);
+    if (!identity) return false; // merged into another identity
+    // Never cache based on fuzzy OCR identity alone. A different spelling
+    // or a clearer row can correct a previous read, even for the same ID.
+    const confirmed = this.#confirmed.get(id);
+    return !identity.meaning || identity.name !== ocrText ||
+      confidence === undefined || confirmed === undefined ||
+      confidence > confirmed;
+  }
+
+  #drain(): void {
+    while (this.#active.size < this.#limit) {
+      // Serialise the same identity even on remote gateways: a late, blurry
+      // reading must never overwrite the newer, clearer one.
+      const index = this.#pending.findIndex((job) => !this.#active.has(job.id));
+      if (index === -1) return;
+      const [job] = this.#pending.splice(index, 1);
+      if (!this.#needed(job)) continue;
+      this.#active.add(job.id);
+      const signal = this.llm.signal
+        ? AbortSignal.any([this.#battle.signal, this.llm.signal])
+        : this.#battle.signal;
+      this.#run(job, signal).finally(() => {
+        this.#active.delete(job.id);
+        this.#drain();
+      });
+    }
+  }
+
+  async #run(job: NameJob, signal: AbortSignal): Promise<void> {
+    const { id, card, ocrText, confidence } = job;
+    let started: number | undefined;
+    try {
+      const png = bgrToPngDataUrl(card.data, card.width, card.height, 3);
+      const reading = await this.recognize(
+        png,
+        {
+          ...this.llm,
+          signal,
+          initialRequest: this.#initialRequest,
+          onRequestStart: () => {
+            this.#initialRequest = false;
+            started = performance.now();
+            this.llm.onRequestStart?.();
+          },
+        },
+        ocrText,
+        this.names.knownNames(),
+      );
+      if (signal.aborted) return;
+      const applied = this.names.applyLlm(id, reading.name, reading.meaning);
+      if (!applied) return;
+      this.status = "ok";
+      this.#confirmed.delete(id);
+      if (
+        reading.verb === "kill" && reading.name === ocrText &&
+        applied.id === id && confidence !== undefined
+      ) {
+        this.#confirmed.set(id, confidence);
+      }
+      if (reading.verb && reading.verb !== "kill") {
+        this.log(`llm: ${reading.verb} disagrees with kill-feed marker`);
+      }
+      this.onName?.({
+        id: applied.id,
+        victim: applied.name,
+        meaning: applied.meaning,
+        merged: applied.merged,
+      });
+    } catch (error) {
+      if (signal.aborted) return;
+      const reason = translationFailure(error);
+      if (this.status !== reason) {
+        this.status = reason;
+        this.log(`llm name failed: ${reason}`);
+      }
+    } finally {
+      if (!signal.aborted) {
+        // Include waiting for another analyzer's local model slot in queue_ms.
+        const finished = performance.now();
+        const wait = Math.round((started ?? finished) - job.queuedAt);
+        const elapsed = Math.round(finished - (started ?? finished));
+        this.log(
+          `llm timing: queue_ms=${wait} request_ms=${elapsed} pending=${this.#pending.length} in_flight=${this.#active.size}`,
+        );
+      }
+    }
+  }
+}
+
 export class LivePipeline {
   #opts: PipelineOptions;
   #context: ContextClassifier;
@@ -517,9 +667,7 @@ export class LivePipeline {
   /** Bright-text signature of the last checked death banner. */
   #deathSig = -1;
   #names = new NameBook();
-  #llmQueue: Array<() => Promise<void>> = [];
-  #llmInFlight = 0;
-  #translation: PipelineState["translation"] = "waiting";
+  #translations?: NameTranslationQueue;
   #kills = 0;
   #deaths = 0;
   #assists = 0;
@@ -620,6 +768,14 @@ export class LivePipeline {
     this.#ocr = ocr;
     this.#fusion = fusion;
     this.#log = opts.log ?? (() => undefined);
+    if (opts.llm) {
+      this.#translations = new NameTranslationQueue(
+        opts.llm,
+        this.#names,
+        opts.onName,
+        this.#log,
+      );
+    }
     this.#layoutOffset = opts.layoutOffset;
     // An explicit offset wins; otherwise auto-calibration runs only when it
     // was requested.  `layoutModel` is kept as a deprecated alias so old
@@ -1277,6 +1433,7 @@ export class LivePipeline {
 
   /** Release background worker resources when the pipeline is no longer used. */
   dispose(): void {
+    this.#translations?.reset();
     this.#assistAsync?.dispose();
     this.#assistAsync = null;
   }
@@ -1833,7 +1990,7 @@ export class LivePipeline {
         this.#team?.reset();
         this.#teamState = null;
         this.#names.reset();
-        this.#llmQueue = [];
+        this.#translations?.reset();
         this.#clock.reset();
         this.#slotPrevState = ["A", "A", "A", "A"];
         this.#slotLastDeathT = [-Infinity, -Infinity, -Infinity, -Infinity];
@@ -1948,15 +2105,16 @@ export class LivePipeline {
         const rows = (this.#cache.feed?.rows ?? []).filter((row) =>
           row.marker === "kill"
         );
-        const card =
-          (victim ? rows.find((row) => row.victim === victim) : undefined) ??
-            rows[rows.length - 1];
+        // A stale OCR label is not a reason to send another player's row
+        // from a multi-kill. Only the single-row fallback is unambiguous.
+        const card = rows.find((row) => row.victim === victim) ??
+          (rows.length === 1 ? rows[0] : undefined);
         if (card && victim && identity) {
-          this.#enqueueName(
+          this.#translations?.enqueue(
             identity.id,
             card.card,
             victim,
-            this.#battleId,
+            card.victim === victim ? card.confidence : undefined,
           );
         }
         this.#kills++;
@@ -1989,64 +2147,6 @@ export class LivePipeline {
           kills: this.#kills,
           deaths: this.#deaths,
         };
-    }
-  }
-
-  /**
-   * Read the row with the vision model.  The kill is already counted; this
-   * only replaces the OCR spelling with the canonical name + Chinese meaning.
-   * Two calls run at once so a slow gateway cannot stall the frame loop.
-   */
-  #enqueueName(
-    id: number,
-    card: Crop,
-    ocrText: string,
-    generation: number,
-  ): void {
-    const llm = this.#opts.llm;
-    if (!llm) return;
-    this.#llmQueue.push(async () => {
-      try {
-        const png = bgrToPngDataUrl(card.data, card.width, card.height, 3);
-        const reading = await recognizeName(
-          png,
-          llm,
-          ocrText,
-          this.#names.knownNames(),
-        );
-        if (generation !== this.#battleId) return;
-        this.#translation = "ok";
-        const applied = this.#names.applyLlm(id, reading.name, reading.meaning);
-        if (!applied) return;
-        if (reading.verb && reading.verb !== "kill") {
-          this.#log(`llm: ${reading.verb} disagrees with kill-feed marker`);
-        }
-        this.#opts.onName?.({
-          id: applied.id,
-          victim: applied.name,
-          meaning: applied.meaning,
-          merged: applied.merged,
-        });
-      } catch (error) {
-        if (generation !== this.#battleId) return;
-        const reason = translationFailure(error);
-        if (this.#translation !== reason) {
-          this.#translation = reason;
-          this.#log(`llm name failed: ${reason}`);
-        }
-      }
-    });
-    this.#drainLlm();
-  }
-
-  #drainLlm(): void {
-    while (this.#llmInFlight < 2 && this.#llmQueue.length) {
-      const task = this.#llmQueue.shift()!;
-      this.#llmInFlight++;
-      task().finally(() => {
-        this.#llmInFlight--;
-        this.#drainLlm();
-      });
     }
   }
 
@@ -2107,7 +2207,7 @@ export class LivePipeline {
       scene,
       kills_matched: this.#kills,
       kills_unmatched: 0,
-      translation: this.#opts.llm ? this.#translation : undefined,
+      translation: this.#translations?.status,
       slots: this.#teamState?.slots,
       ledger_deaths: this.#teamState?.personalDeaths,
       context: this.#lastCtx?.cls,

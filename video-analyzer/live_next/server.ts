@@ -255,6 +255,7 @@ const llm = !args.noLlm && args.llmUrl
     url: args.llmUrl,
     model: args.llmModel,
     apiKey: configuredLLMKey,
+    localLock: Deno.env.get("S3SI_LLM_LOCK"),
     allowRemote: args.allowRemoteLlm,
   }
   : undefined;
@@ -1088,9 +1089,10 @@ async function handler(
     // One verdict for the whole pipeline: `/healthz` is polled by the GUI, so
     // the "running smoothly" pill can never disagree with the reported lag,
     // frame budget, measured rate or upstream capture drops.
+    const snapshot = pipeline.state;
     const health = evaluateLiveHealth(
       {
-        ...pipeline.state,
+        ...snapshot,
         last_frame_age_ms: pipeline.lastFrameAgeMs,
         // Evaluated at request time: the state snapshot is only as fresh as the
         // last frame, and a stalled pipeline must not keep reporting drops that
@@ -1113,7 +1115,9 @@ async function handler(
       ui_lang: pipeline.uiLang,
       health,
       media,
-      state,
+      // Translation can finish after the last frame. Preserve the displayed
+      // match, including linger and errors, and refresh the asynchronous field.
+      state: state && { ...state, translation: snapshot.translation },
     });
   }
   return new Response("not found", { status: 404 });

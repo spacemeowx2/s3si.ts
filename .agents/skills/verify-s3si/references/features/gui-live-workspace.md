@@ -29,6 +29,11 @@
   setup paths for OpenAI, OpenRouter, Ollama and Magpie. An optional API key is
   stored locally and sent as a Bearer header, never in the URL or support
   report.
+- Live, replay and the test button share one in-flight request per local gateway
+  port. Other ports run independently. For loopback Qwen3.5 the client requests
+  non-thinking mode. The GUI distinguishes model lookup, context exhaustion, and
+  reasoning-only replies. Use `TestLiveTranslationSharedLocalModel` to exercise
+  actual Deno processes.
 - Live owns the OBS layout, offsets, startup and restart preferences,
   [LAN companion](lan-companion.md) and [match history](gui-match-feedback.md).
   The [replay player](replay-player.md) uses an ephemeral loopback address and

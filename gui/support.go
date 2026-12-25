@@ -72,6 +72,7 @@ type supportPayload struct {
 }
 
 var (
+	supportTranslationTimingRE = regexp.MustCompile(`^llm timing: queue_ms=[0-9]{1,10} request_ms=[0-9]{1,10} pending=[0-9]{1,3} in_flight=[0-9]{1,3}$`)
 	// Values after a credential-ish key. Covers ffmpeg/deno/curl echo lines,
 	// the share token and the Nintendo session cookies.
 	supportSecretRE = regexp.MustCompile(`(?i)\b(iksm_session|gtoken|authorization|password|` +
@@ -102,6 +103,9 @@ func supportReportID() string {
 // redactSupportText removes credentials and local usernames from one log line
 // or note before it is uploaded.
 func redactSupportText(text, home string) string {
+	if strings.HasPrefix(text, "llm timing:") && !supportTranslationTimingRE.MatchString(text) {
+		return "[redacted]"
+	}
 	if supportPrivateRE.MatchString(text) {
 		return "[redacted]"
 	}

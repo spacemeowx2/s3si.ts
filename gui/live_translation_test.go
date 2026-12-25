@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 )
@@ -63,7 +64,8 @@ func TestLiveTranslationOptIn(t *testing.T) {
 	}
 }
 
-func TestLiveTranslationSyntheticProbe(t *testing.T) {
+func translationProbeCore(t *testing.T) *Core {
+	t.Helper()
 	// Exercise the real Deno probe with an isolated copy of the three files
 	// included by bundle:live. No model files, player data or external requests.
 	root := t.TempDir()
@@ -80,7 +82,11 @@ func TestLiveTranslationSyntheticProbe(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	c := newTestCoreFromOptions(t, testCoreOptions{resourcesDir: root})
+	return newTestCoreFromOptions(t, testCoreOptions{resourcesDir: root})
+}
+
+func TestLiveTranslationSyntheticProbe(t *testing.T) {
+	c := translationProbeCore(t)
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		t.Error("loopback translation must bypass the system proxy")
 		w.WriteHeader(http.StatusForbidden)
@@ -135,6 +141,64 @@ func TestLiveTranslationSyntheticProbe(t *testing.T) {
 	}
 }
 
+func TestLiveTranslationSharedLocalModel(t *testing.T) {
+	c := translationProbeCore(t)
+	t.Setenv("S3SI_LLM_LOCK", filepath.Join(t.TempDir(), "parent-lock"))
+	var active, calls atomic.Int32
+	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if active.Add(1) != 1 {
+			t.Error("two processes posted to the same local model at once")
+		}
+		defer active.Add(-1)
+		calls.Add(1)
+		var payload struct {
+			Effort string `json:"reasoning_effort"`
+		}
+		if json.NewDecoder(r.Body).Decode(&payload) != nil || payload.Effort != "none" {
+			t.Error("the synthetic check did not request non-thinking mode")
+		}
+		time.Sleep(160 * time.Millisecond)
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"CAT（猫）"}}]}`)
+	}))
+	defer gateway.Close()
+	s := defaultLiveSettings()
+	s.LLM, s.LLMUrl, s.LLMModel = true, gateway.URL+"/v1/chat/completions", "lmstudio/qwen/qwen3.5-4b"
+	replay := s
+	replay.LLMModel = "Qwen3.5-4B"
+	replay.LLMUrl = strings.Replace(s.LLMUrl, "127.0.0.1", "localhost", 1)
+	lock := c.live.translationLock(s)
+	if lock == "" || lock != c.replay.translationLock(replay) {
+		t.Fatal("local model aliases must share a lock")
+	}
+	for _, other := range []string{"http://127.0.0.1:3425", "https://example.com/v1"} {
+		separate := s
+		separate.LLMUrl = other
+		separate.LLMConsent = translationConsent(separate)
+		if c.live.translationLock(separate) == lock {
+			t.Fatal("unrelated gateway locked")
+		}
+	}
+	replay.LLMUrl = s.LLMUrl
+	results := make(chan string, 3)
+	for _, mgr := range []*LiveManager{c.live, c.replay, c.live} {
+		go func() {
+			settings := s
+			if mgr == c.replay {
+				settings = replay
+			}
+			results <- mgr.probeTranslation(settings)
+		}()
+	}
+	for range 3 {
+		if result := <-results; result != "ok" {
+			t.Errorf("translation returned %q", result)
+		}
+	}
+	if info, err := os.Stat(lock); err != nil || info.Size() != 0 || calls.Load() != 3 {
+		t.Fatal("expected three serialized requests and an empty lock file")
+	}
+}
+
 func TestNativeTranslationConsentAndFailure(t *testing.T) {
 	c := testCore(t)
 	settings := defaultLiveSettings()
@@ -172,11 +236,16 @@ func TestNativeTranslationConsentAndFailure(t *testing.T) {
 	if err := tt.Click("关闭"); err != nil {
 		t.Fatal(err)
 	}
-	for _, code := range []string{"auth", "http://private.example/token", "ok"} {
+	for _, code := range []string{"auth", "context", "model", "reasoning", "http://private.example/token", "ok"} {
 		c.ui.liveStatus.Set(&LiveStatus{Running: true, State: liveRunning, SourceKind: "live", Health: &LiveHealth{Translation: code}})
 		got := strings.Join(tt.Texts(), " ")
 		if strings.Contains(got, "private.example") || strings.Contains(got, "保留原名") != (code != "ok") {
 			t.Fatalf("incorrect fallback for %q: %s", code, got)
+		}
+		if code == "context" || code == "model" || code == "reasoning" {
+			if !strings.Contains(got, T(LanguageZhCN, "live.translation."+code, nil)) {
+				t.Fatalf("missing actionable error for %q", code)
+			}
 		}
 	}
 	c.ui.replayStatus.Set(&LiveStatus{Running: true, State: liveRunning, SourceKind: "file", Health: &LiveHealth{Translation: "timeout"}})

@@ -22,7 +22,10 @@ two-stage L1/L2 activation gate feeding the server and file runner.
 - kill-feed-and-names: `kill_feed.ts` physical feed-card tracks, OCR label
   enrichment, double-kill stack decoding; `names.ts`/`text.ts` spelling
   clustering and optional vision LLM cleanup (`llm-name.ts`, disabled with
-  `--no-llm` or unavailable gateway).
+  `--no-llm` or unavailable gateway). `NameTranslationQueue` keeps eight pending
+  rows at most, reuses confirmed identical names within a battle, and cancels
+  prior-battle requests. `llm timing` reports queue and HTTP milliseconds
+  separately. Translation never gates kill counts.
 - roster-and-specials: `team.ts` 8-slot roster ledger (team K/D, alive, re-death
   floor): self/ally slots fold top-HUD icon evidence plus X-map badge evidence,
   while enemy slots 4..7 are advanced only by the top HUD; X-map enemy loadout
