@@ -981,6 +981,8 @@
   "replay.logs.title": "Replay logs",
   "update.repairActive": "Repair rewrites analyzer files. Stop any live capture and replay before repairing.",
   "backend.repairNeedsIdle": "Stop any live capture and replay before repairing.",
+  "backend.replayCacheCreateFailed": "Could not create a temporary folder for replay: {{error}}",
+  "backend.replayCacheRemoveFailed": "[replay] Could not remove the temporary replay cache.",
   "backend.replayNeedsReady": "Wait until analyzer components finish updating before starting replay.",
   "backend.prepareNeedsIdle": "Wait until replay ends before updating analyzer components.",
   "backend.prepareComplete": "Setup complete",

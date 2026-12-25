@@ -981,6 +981,8 @@
   "replay.logs.title": "录像回放日志",
   "update.repairActive": "修复需要重写识别组件。请先手动停止正在运行的直播识别和录像回放。",
   "backend.repairNeedsIdle": "修复前请先停止正在运行的直播识别和录像回放",
+  "backend.replayCacheCreateFailed": "无法创建录像缓存目录: {{error}}",
+  "backend.replayCacheRemoveFailed": "[replay] 无法清理临时录像缓存",
   "backend.replayNeedsReady": "识别组件正在更新，请稍后再开始录像回放",
   "backend.prepareNeedsIdle": "请在录像回放结束后再更新识别组件",
   "backend.prepareComplete": "准备完成",

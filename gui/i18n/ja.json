@@ -981,6 +981,8 @@
   "replay.logs.title": "録画再生ログ",
   "update.repairActive": "修復すると解析用ファイルが書き換わります。先にライブ解析と録画再生を停止してください。",
   "backend.repairNeedsIdle": "修復前にライブ解析と録画再生を停止してください。",
+  "backend.replayCacheCreateFailed": "録画再生用の一時フォルダーを作成できません: {{error}}",
+  "backend.replayCacheRemoveFailed": "[replay] 録画再生用の一時キャッシュを削除できません。",
   "backend.replayNeedsReady": "解析用ファイルの更新が完了してから録画再生を開始してください。",
   "backend.prepareNeedsIdle": "録画再生の終了後に解析用ファイルを更新してください。",
   "backend.prepareComplete": "準備完了",
