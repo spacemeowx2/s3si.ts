@@ -72,6 +72,7 @@
         "objective_score.ts publishes only monotonic ranked counters and replays objectivePoints in the WS hydrate message",
         "The pre-battle RULE banner is OCR'd (zh/ja/en) and latches all four ranked modes; Turf War clears objective and the lower leaf-plate HUD falls back to a second counter band",
         "An early enemy icon can start a short detector window. Only a confirmed enemy death can pay for an assist. Fast turns retain the same moving badge and simultaneous badges have distinct tracks.",
+        "A single strong edge badge may request one interleaved detection without moving the 5 Hz schedule. Tracking bridges brief dropouts only with motion evidence and still requires two observed frames.",
         "A finish-banner death needs a unique player slot identified from distinct deaths and a recent live-to-dead transition. Dark scenery cannot overrule a living icon.",
         "assists come only from the YOLO assist marker and require an unconsumed top-HUD enemy alive->dead transition within ±1.5 s; a feed kill spends one too, and a missing assist model degrades to zero assists instead of failing",
         "one playfield clock (PlayfieldTimeSec from playfield_clock.ts) drives the episode tracker, the enemy-death gate and every slot/kill/assist consumer; the pipeline passes it to the state machine on every frame, including empty-detection frames, and maps back to frame.t exactly once when an assist is emitted",

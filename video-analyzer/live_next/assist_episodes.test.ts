@@ -337,3 +337,47 @@ Deno.test("episodes: a jump between stationary badges or unrelated weak votes is
   assertEquals(tick(restricted, 2).length, 0);
   assertConserved(restricted);
 });
+
+Deno.test("episodes: a turn preserves a moving badge across two missed samples", () => {
+  const tracker = new AssistEpisodeTracker();
+  for (
+    const [t, x, y] of [[0, .56, .31], [.2, .47, .43], [.8, .34, .27], [
+      1.2,
+      .42,
+      .18,
+    ]]
+  ) {
+    tick(tracker, t, [detection({ x, y, w: .026, h: .045 })]);
+  }
+  assertEquals(tick(tracker, 2.3).map((e) => e.votes), [4]);
+  assertConserved(tracker);
+});
+
+Deno.test("episodes: accelerating toward the screen edge can preserve vertical motion", () => {
+  const tracker = new AssistEpisodeTracker();
+  // Establish velocity before the turn, then move by more than 30% in x.
+  const points = [[.52, .92], [.48, .92], [.60, .80], [.917, .78], [.952, .82]];
+  for (const [i, [x, y]] of points.entries()) {
+    tick(tracker, i * .2, [detection({ x, y, w: .029, h: .05 })]);
+  }
+  assertEquals(tick(tracker, 2).map((e) => e.votes), [5]);
+  assertConserved(tracker);
+});
+
+Deno.test("episodes: no motion, reversed motion or an implausible jump cannot bridge badges", () => {
+  for (
+    const [a, b, c, dt] of [[.4, .4, .65, .6], [.3, .4, .21, .6], [
+      .38,
+      .48,
+      .92,
+      .2,
+    ]]
+  ) {
+    const tracker = new AssistEpisodeTracker();
+    for (const [t, x] of [[0, a], [.2, b], [.2 + dt, c], [.4 + dt, c]]) {
+      tick(tracker, t, [detection({ x, w: .029, h: .05 })]);
+    }
+    assertEquals(tick(tracker, 2.2).map((e) => e.votes), [2, 2]);
+    assertConserved(tracker);
+  }
+});

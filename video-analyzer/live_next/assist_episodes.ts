@@ -177,6 +177,17 @@ function followsPan(
   const border = vertical || horizontal || track.y >= 0.9 || track.y <= 0.1 ||
     track.x >= 0.94 || track.x <= 0.06;
   const dx = hit.x - track.x, dy = hit.y - track.y;
+  // During a turn one axis can reverse or accelerate while the other
+  // follows its prediction. Bridge at most two missed 5 Hz samples, only
+  // within a badge lifetime and one box beyond the usual pan distance.
+  const moving = Math.hypot(track.vx, track.vy) > 0.12;
+  const age = secondsBetween(track.lastP, track.startP) + dt;
+  if (
+    moving && dt <= 0.61 && age <= horizon &&
+    distance <= (Math.min(dt, 0.2) * 1.5 + Math.min(hit.w, hit.h)) * scale &&
+    ((dx * track.vx > 0 && Math.abs(dx - track.vx * dt) < hit.w) ||
+      (dy * track.vy > 0 && Math.abs(dy - track.vy * dt) < hit.h))
+  ) return true;
   // Near a corner an off-screen pointer can turn through 90 degrees.
   const corner =
     (vertical && (track.x < 0.1 || track.x > 0.9) && dy * track.vy > 0) ||
@@ -184,14 +195,11 @@ function followsPan(
   if (
     dt <= 0.21 && border && distance <= dt * 3.5 * scale &&
     (corner || dx * track.vx + dy * track.vy > 0) &&
-    Math.hypot(track.vx, track.vy) > 0.12
+    moving
   ) return true;
   // Reappearing at the end of a pan after an occlusion requires the
   // same lane, consistent direction and a single badge lifetime.
-  if (
-    dt <= 0.41 ||
-    secondsBetween(track.lastP, track.startP) + dt > horizon
-  ) return false;
+  if (dt <= 0.41 || age > horizon) return false;
   if (distance > scale) return false;
   return (vertical && Math.abs(dx) < hit.w && dy * track.vy > 0) ||
     (horizontal && Math.abs(dy) < hit.h && dx * track.vx > 0);

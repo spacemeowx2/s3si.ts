@@ -432,12 +432,16 @@ reused by accident.
 The two-stage gate (`two_stage_gate.ts`) runs the HUD state machine and
 `enemy_death_gate` on every frame (L1), and only runs the YOLO detector (L2)
 inside an enemy-death or kill-feed activation window. A high-confidence
-unconfirmed X can open a 410 ms sampling window to catch short badges. Only
-confirmed enemy deaths can be paired with an assist. `PipelineState.assist_l2`
-reports `l2_frames_evaluated / total_frames`, so the skipped-frame ratio is
-visible after a run. An output tensor containing NaN or ±Infinity throws a
-structured error instead of decoding to an empty detection set. A badge that
-flickers across the episode tracker's association gap is folded into one event
+unconfirmed X can open a 410 ms sampling window to catch short badges. Within an
+open window, a new high-confidence edge badge can trigger one extra read between
+regular 5 Hz samples. The next scheduled read stays in place. One moving badge
+can bridge two missed samples if its displacement is bounded and motion on one
+axis still follows the predicted track. Only confirmed enemy deaths can be
+paired with an assist. `PipelineState.assist_l2` reports
+`l2_frames_evaluated / total_frames`, so the skipped-frame ratio is visible
+after a run. An output tensor containing NaN or ±Infinity throws a structured
+error instead of decoding to an empty detection set. A badge that flickers
+across the episode tracker's association gap is folded into one event
 (`AssistEpisodeTracker.deduped`), so the same marker cannot spend two enemy
 deaths; `dedupeWindowSeconds: 0` restores one event per detection burst.
 

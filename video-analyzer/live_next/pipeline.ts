@@ -60,7 +60,7 @@ import {
   ModelManifestError,
   NonFiniteModelOutputError,
 } from "./model_manifest.ts";
-import { TwoStageGate } from "./two_stage_gate.ts";
+import { MarkerCadence, TwoStageGate } from "./two_stage_gate.ts";
 import {
   createObservationRecorder,
   type ObservationRecorder,
@@ -714,7 +714,7 @@ export class LivePipeline {
   #warnedNoGate = false;
   /** First frame the gate had no enemy data, for the delayed warning. */
   #noGateSince = -1;
-  #lastMarkerT = -Infinity;
+  #markerCadence = new MarkerCadence();
   /** Last L2 detection list + whether inference ran, for the recorder. */
   #lastDetections: YoloDetection[] = [];
   #lastAssistEvaluated = false;
@@ -1817,6 +1817,7 @@ export class LivePipeline {
               MAX_ASYNC_ASSIST_LAG_SEC
           ) {
             detections = completed.detections;
+            this.#markerCadence.detected(completed.frameT, detections);
             this.#lastDetections = detections;
             this.#lastAssistEvaluated = true;
           }
@@ -1825,7 +1826,7 @@ export class LivePipeline {
           l2Open &&
           !this.#assistNonFinite &&
           !this.#assistAsync.busy &&
-          frame.t - this.#lastMarkerT >= 0.19
+          this.#markerCadence.due(frame.t)
         ) {
           const submitted = this.#assistAsync.submit(
             { data: frame.marker, width: MARKER_W, height: MARKER_H },
@@ -1836,7 +1837,7 @@ export class LivePipeline {
             },
           );
           if (submitted) {
-            this.#lastMarkerT = frame.t;
+            this.#markerCadence.submitted(frame.t);
             this.#stageGate.noteEvaluated();
           }
         }
@@ -1844,9 +1845,9 @@ export class LivePipeline {
     } else if (
       scene === "playfield" && l2Open && this.#assist &&
       !this.#assistNonFinite &&
-      frame.t - this.#lastMarkerT >= 0.19
+      this.#markerCadence.due(frame.t)
     ) {
-      this.#lastMarkerT = frame.t;
+      this.#markerCadence.submitted(frame.t);
       this.#stageGate.noteEvaluated();
       this.#lastAssistEvaluated = true;
       try {
@@ -1855,6 +1856,7 @@ export class LivePipeline {
           width: MARKER_W,
           height: MARKER_H,
         });
+        this.#markerCadence.detected(frame.t, detections);
         this.#lastDetections = detections;
       } catch (error) {
         if (!(error instanceof NonFiniteModelOutputError)) throw error;
@@ -1998,7 +2000,7 @@ export class LivePipeline {
         this.#enemySlots = null;
         this.#warnedNoGate = false;
         this.#noGateSince = -1;
-        this.#lastMarkerT = -Infinity;
+        this.#markerCadence = new MarkerCadence();
         this.#team?.reset();
         this.#enemyReader?.reset();
         this.#lastIconT = -Infinity;
