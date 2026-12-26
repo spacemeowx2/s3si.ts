@@ -227,6 +227,7 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 		status.Source = settings.File
 		status.Port = 18766
 		status.ReplayURL = "http://127.0.0.1:18766/player?session=demo"
+		status.Health = &LiveHealth{ReplayAnalysis: "analyzing", ReplayPercent: 48}
 		c.ui.replayStatus.Set(status)
 	case "live:language":
 		// The Live guide renders the game-UI language picker from settings.
@@ -358,6 +359,10 @@ func applyNativeGateScenario(t *testing.T, c *Core, scenario nativeVisualScenari
 	}
 	tt := ui.NewTester(c.ui.viewRoot, width, height)
 	switch scenario.State {
+	case "live:replay-running":
+		if !tt.HasText("正在分析录像 48%") || !tt.HasText("在浏览器中打开播放器") || tt.HasText("循环播放") || tt.HasText("开始分析并播放") {
+			t.Fatalf("wrong running player view: %q", tt.Texts())
+		}
 	case "live:recent":
 		scrollTestLabelToTop(tt, "最近对局", ui.Point{X: 800, Y: 500}, 150)
 	}

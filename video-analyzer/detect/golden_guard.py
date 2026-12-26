@@ -111,6 +111,15 @@ def load_blocklist(path: Path | str = BLOCKLIST_PATH) -> dict[str, Any]:
         if digest:
             hashes[str(digest).lower()] = clip_id
 
+    # The deployment corpus is separate from the original template. Include
+    # partial recordings and held-out clips even if someone renames them.
+    if Path(path).resolve() == BLOCKLIST_PATH.resolve():
+        suite = json.loads((ROOT.parent / "eval/release_suite.json").read_text(encoding="utf-8"))
+        for role in ("full", "partial", "validation"):
+            for index, row in enumerate(suite[role]):
+                hashes[row["head_1mb_sha256"]] = f"release {role} {index + 1}"
+                hashes[row["truth_sha256"]] = f"release {role} label {index + 1}"
+
     token_pattern = re.compile(
         r"(?<![a-z0-9])(?:"
         + "|".join(re.escape(token) for token in sorted(tokens, key=len, reverse=True))

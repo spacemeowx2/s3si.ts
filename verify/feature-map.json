@@ -43,6 +43,7 @@
         "verify/live-entry.ts",
         "verify/fixtures/live-camera.go",
         "verify/replay-journey.ts",
+        "verify/replay-sync-journey.ts",
         "verify/parallel-journey.ts",
         "verify/obs-host.ts",
         "verify/windows-journey.ts",
@@ -54,6 +55,7 @@
         "video-analyzer/live_next/ must not import from gui/ or src/",
         "ensureModels verifies exact byte length and SHA-256 before atomic rename and emits throttled JSON progress ticks",
         "camera.ts honors S3SI_FFMPEG env override without breaking default PATH lookup",
+        "All ONNX sessions use the Apple Silicon CPU fallback on macOS arm64 to avoid a native KleidiAI crash. Other platforms retain their execution providers and thread settings.",
         "overlay.html renders K/D, team status, victims, and timeline chart from WS messages with zero console errors",
         "The Windows 0.11.6 upgrade regression must launch from the retained profile after model preparation. A separate app copy or a short clip cannot satisfy the installed OBS journey.",
         "Real OBS acceptance checks the Browser Source and final program pixels across two battles, including a concurrent replay and its shutdown. Compare against the game source to distinguish settlement colours from a stale score.",
@@ -69,6 +71,9 @@
         "companion.html renders the same objective counters, lead and optional penalties from state.objective and clears them when the server sends null",
         "objective_score.ts publishes only monotonic ranked counters and replays objectivePoints in the WS hydrate message",
         "The pre-battle RULE banner is OCR'd (zh/ja/en) and latches all four ranked modes; Turf War clears objective and the lower leaf-plate HUD falls back to a second counter band",
+        "An early enemy icon can start a short detector window. Only a confirmed enemy death can pay for an assist. Fast turns retain the same moving badge and simultaneous badges have distinct tracks.",
+        "A single strong edge badge may request one interleaved detection without moving the 5 Hz schedule. Tracking bridges brief dropouts only with motion evidence and still requires two observed frames.",
+        "A finish-banner death needs a unique player slot identified from distinct deaths and a recent live-to-dead transition. Dark scenery cannot overrule a living icon.",
         "assists come only from the YOLO assist marker and require an unconsumed top-HUD enemy alive->dead transition within ±1.5 s; a feed kill spends one too, and a missing assist model degrades to zero assists instead of failing",
         "one playfield clock (PlayfieldTimeSec from playfield_clock.ts) drives the episode tracker, the enemy-death gate and every slot/kill/assist consumer; the pipeline passes it to the state machine on every frame, including empty-detection frames, and maps back to frame.t exactly once when an assist is emitted",
         "domain_types.ts brands WallTimeSec / PlayfieldTimeSec / NormX / NormY / Px, so mixing the two clocks or scaling a normalised x by the frame height is a deno task check failure (asserted by the @ts-expect-error block in domain_types.test.ts)",
@@ -81,7 +86,11 @@
         "deno task replay:kernel replays .jsonl/.jsonl.gz or the checked-in traces at >1,000 frames/s and reports events added/removed/moved plus state-track divergence against a baseline worktree.",
         "kernel/fuzz.test.ts drives 1,000+ seeded adversarial streams (frame drops, 2 s blackouts, duplicate/backwards timestamps, one-frame noise, scene cuts, resolution scaling) and shrinks any failure to a minimal frame sequence.",
         "A real HUD with a readable clock inside a centered inset can open a match after a result screen. Results alone remain suppressed.",
-        "A replay HUD needs a replay connection and draws against its own playhead. Pausing one player cannot pause the other player or live capture."
+        "File playback uses its own player connection and a cumulative timeline of personal kills, deaths and assists in absolute media seconds. No live overlay is embedded.",
+        "The timeline shows a clickable analysis boundary. Scrubbing, keyboard seeks and drag previews stop at the last analyzed timestamp. Normal playback can run ahead. An interrupted scan keeps the analyzed section available.",
+        "The right event panel lists personal events, battle boundaries, death episode ends, specials and wipeouts in recording order. It opens by default at 680px and wider. Every row seeks independently, including simultaneous and late events. Only personal kills, deaths and assists contribute pins and counts.",
+        "Kill labels are opt-in per recording service. A late translation updates the selected event and list in its own battle without changing counts, playback time or focus. With replay translation off, timeline messages omit names.",
+        "Analysis progress, completion and reconnects never change playback position or speed. Markers and list entries seek to the decoded event frame even after EOF. Multiple viewers can pause and seek independently."
       ],
       "uiSelectors": {
         "hud": "#hud",
@@ -298,6 +307,7 @@
         "gui/ui_translation_guide.go",
         "gui/live_translation.go",
         "gui/live_recovery_test.go",
+        "gui/ui_replay_test.go",
         "gui/live_parallel_test.go",
         "gui/live_isolation_test.go",
         "gui/live_translation_test.go"
@@ -311,8 +321,9 @@
         "All Live UI states (stopped, preparing, starting, running, reconnecting, error) render cleanly in zh-CN, en, and ja with zero leaked placeholders or console errors",
         "Native view tests cover navigation, configuration, multiple viewports and rapid status changes.",
         "Live page renders exactly 4 plain-language primary stat cards plus a compact health strip; technical metrics and logs stay collapsed until opened",
-        "File replay mode embeds the /player view in a 16:9 frame, presents an actionable pick/start card before running, and never shows the detached OBS Browser Source URL card",
-        "MKV recordings are remuxed to fragmented MP4 by the bundled ffmpeg (with an H.264 transcode fallback) before the /player video element plays them",
+        "Recording Replay offers a file picker and start action, then embeds a clean video with transport and event timeline below it. OBS settings and layout controls stay in Live.",
+        "A recording is analyzed once independently of playback. The player survives navigation, reconnects and analysis completion. Looping the video does not duplicate events.",
+        "MKV uses a shared seekable MP4 per replay. The desktop removes its private cache even after analyzer failure. The H.264 fallback reads on demand and stops FFmpeg when the viewer disconnects.",
         "OBS running with zero browser-source clients is labelled as an unattached overlay and shows how to refresh the OBS Browser source",
         "Setup prepares ffmpeg, models and runtime dependencies, reports progress and errors on either page and refreshes sources on completion.",
         "Live mode shows a 3-step guide (environment, capture source, OBS address) with a combined environment status pill",
@@ -354,6 +365,7 @@
       "userFacingName": "Overlay Layout Card",
       "area": "gui",
       "ownerPaths": [
+        "verify/layout-preload.test.ts",
         "gui/ui_live.go",
         "gui/ui_live_input.go",
         "gui/ui_native_test.go",
@@ -365,12 +377,14 @@
         "video-analyzer/live_next/overlay-layout.test.ts",
         "video-analyzer/live_next/server.ts"
       ],
-      "description": "Visual editor for the OBS overlay's K/D, team, victims, timeline and multi-kill modules: drag, wheel-scale, hide, compact and reset, persisted in overlay-layout.json.",
+      "description": "Drag, resize, hide, compact and reset OBS overlay modules in the Live workspace.",
       "invariants": [
         "Editing works with the live server stopped: overlay.html runs in a local srcDoc preview and the GUI persists through Go",
         "Layout controls live on the card surface, never inside the 1920x1080 preview canvas",
         "Module offsets, scale and visibility are clamped in both Go and TypeScript and saved atomically",
         "An attached OBS browser source picks up GUI writes through GET /layout.json without a refresh",
+        "Only the live layout editor may use the layout bridge. Recording viewers cannot change the OBS layout.",
+        "A pending drag or wheel save cannot overwrite a newer native layout reset.",
         "When every module is hidden the dashboard and editor offer reversible visibility recovery without changing positions, scales, chart style or linger time."
       ],
       "uiSelectors": {
@@ -404,6 +418,7 @@
       "invariants": [
         "verify/ passes deno fmt, deno lint, deno check, and deno task verify:self",
         "Every new bug class discovered in review is promoted into verify/",
+        "An inference release needs both 5 fps and desktop 10 fps on the PR head. Each compares 12 complete matches against labels and one late recording against the baseline. Desktop also checks 4 holdouts. The tag checks the merged tree, proof and exact package digest before publication.",
         "When all replay traces match, the review page keeps one real event timeline inspectable without marking it as changed.",
         "Fast, static and CI checks validate the anonymous support register. Windows release checks use the tag, commit and actual installer digest.",
         "The same Windows build must pass clean install, upgrade, OBS output, concurrent replay, next match and translation fallback. Recovery additionally requires a published release, both feedback sources revisited and the player's confirmation."
@@ -691,8 +706,58 @@
           "height": 860
         },
         "state": "live:replay",
-        "caption": "The live analyzer stays active while a recording is selected. Starting replay does not require stopping capture.",
-        "baseline": "optional"
+        "caption": "The live analyzer stays active while a recording is selected. The player has no OBS controls."
+      },
+      {
+        "id": "replay.analyzing",
+        "title": "录像复盘 · 边分析边回看",
+        "featureId": "analyzer.live-server",
+        "kind": "replay",
+        "viewport": {
+          "width": 960,
+          "height": 660
+        },
+        "state": "analyzing",
+        "baseline": "optional",
+        "caption": "合成短片已分析到 00:20，回看 00:11.4 的阵亡。右侧列出已识别的 13 条事件，底部标出其中 7 条个人事件。"
+      },
+      {
+        "id": "replay.timeline",
+        "title": "录像复盘 · 击杀、死亡和助攻",
+        "featureId": "analyzer.live-server",
+        "kind": "replay",
+        "viewport": {
+          "width": 960,
+          "height": 660
+        },
+        "state": "complete",
+        "baseline": "optional",
+        "caption": "合成短片分析完成，右侧共 16 条事件，底部有 9 个个人图标。点击列表里的击杀，核对解码帧和播放位置。"
+      },
+      {
+        "id": "replay.narrow",
+        "title": "录像复盘 · 窄窗口展开事件列表",
+        "featureId": "analyzer.live-server",
+        "kind": "replay",
+        "viewport": {
+          "width": 533,
+          "height": 448
+        },
+        "state": "list-narrow",
+        "baseline": "optional",
+        "caption": "窄窗口默认收起列表。手动展开后，仍能看见视频、可跳转的进度和同一秒内的多条事件。"
+      },
+      {
+        "id": "gui.replay-timeline",
+        "title": "Replay · Analysis in progress",
+        "featureId": "gui.live-workspace",
+        "kind": "native",
+        "viewport": {
+          "width": 1120,
+          "height": 760
+        },
+        "state": "live:replay-running",
+        "caption": "The native shell reports progress and reserves space for the player. Browser tests verify the video, timeline and clickable markers inside the WebView."
       },
       {
         "id": "gui.live-entry",

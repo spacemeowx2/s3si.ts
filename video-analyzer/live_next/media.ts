@@ -11,6 +11,43 @@
 
 import { join } from "node:path";
 
+/** Only read another FFmpeg chunk when the HTTP client asks for it. */
+export function transcodeStream(
+  stdout: ReadableStream<Uint8Array>,
+  stop: () => void,
+): ReadableStream<Uint8Array> {
+  const reader = stdout.getReader();
+  let cancelled = false;
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      try {
+        const { value, done } = await reader.read();
+        if (cancelled) return;
+        if (done) {
+          reader.releaseLock();
+          controller.close();
+        } else {
+          controller.enqueue(value);
+        }
+      } catch (error) {
+        if (cancelled) return;
+        stop();
+        reader.releaseLock();
+        controller.error(error);
+      }
+    },
+    async cancel(reason) {
+      cancelled = true;
+      stop();
+      try {
+        await reader.cancel(reason);
+      } finally {
+        reader.releaseLock();
+      }
+    },
+  }, { highWaterMark: 0 });
+}
+
 /** Parse one `Range: bytes=a-b` header against a known file size. */
 export function parseByteRange(
   header: string,
@@ -231,7 +268,7 @@ export class FaststartRemuxCache {
   private dirs = new Set<string>();
   private readonly run: RemuxRunner;
 
-  constructor(run: RemuxRunner) {
+  constructor(run: RemuxRunner, private readonly tempRoot?: string) {
     this.run = run;
   }
 
@@ -241,7 +278,10 @@ export class FaststartRemuxCache {
     const cached = this.entries.get(key);
     if (cached) return await cached;
     const promise = (async () => {
-      const dir = await Deno.makeTempDir({ prefix: "s3si-remux-" });
+      const dir = await Deno.makeTempDir({
+        dir: this.tempRoot,
+        prefix: "s3si-remux-",
+      });
       this.dirs.add(dir);
       const output = join(dir, "replay.mp4");
       try {

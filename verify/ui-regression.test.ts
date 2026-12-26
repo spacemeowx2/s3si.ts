@@ -64,6 +64,7 @@ Deno.test("stable main scenarios are not marked optional", async () => {
     "gui.live-waiting",
     "gui.live-lagging",
     "gui.live-layout-chart",
+    "gui.live-replay",
     "gui.settings-match-data",
     "gui.experience-consent",
     "overlay.classic-chart",
@@ -87,6 +88,27 @@ Deno.test("stable main scenarios are not marked optional", async () => {
     "optional",
     "gui.support-logs-dialog is new and must be optional",
   );
+});
+
+Deno.test("recording review covers both the native shell and the decoded player", async () => {
+  const { visualGate } = await loadFeatureMap();
+  assert(visualGate);
+  const scenarios = new Map(visualGate.scenarios.map((s) => [s.id, s]));
+  const shell = scenarios.get("gui.replay-timeline");
+  assertEquals(shell?.kind, "native");
+  assertEquals(shell?.state, "live:replay-running");
+  for (
+    const [id, state, width, height] of [
+      ["replay.analyzing", "analyzing", 960, 660],
+      ["replay.timeline", "complete", 960, 660],
+      ["replay.narrow", "list-narrow", 533, 448],
+    ] as const
+  ) {
+    const player = scenarios.get(id);
+    assertEquals(player?.kind, "replay");
+    assertEquals(player?.state, state);
+    assertEquals(player?.viewport, { width, height });
+  }
 });
 
 Deno.test("first launch compares the empty profiles pane at three window sizes", async () => {

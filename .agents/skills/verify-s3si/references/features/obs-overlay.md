@@ -35,8 +35,10 @@ and layout/health HTTP endpoints.
   `special_used`, `death_with_special`, `wipeout`) drawn on the timeline; ranked
   objective counters/penalties/lead from `state.objective`; Turf War and
   unreadable HUD stay null.
-- file-mode: `/player` / `/replay` serve the recording plus overlay (see
-  `replay-player`); `/media` serves/remuxes recordings.
+- In file mode, `/player` and `/replay` use `/ws?role=player` for the
+  [recording timeline](replay-player.md) and `/media` for the video. They embed
+  no HUD. The legacy standalone HUD remains available at
+  `/overlay.html?replay=1` with `/ws?role=replay`.
 - i18n: `--ui-lang auto|zh-Hans|zh-Hant|ja|en` chooses UI language; `/healthz`
   reports resolved `ui_lang`.
 
@@ -70,8 +72,9 @@ curl -s http://127.0.0.1:18765/healthz
   `#chart-panel[data-chart-style='classic']` and no console/page errors.
 - For layout changes, POST `/layout.json` on the live server and assert the
   overlay's module style/visibility and `data-chart-style` update without
-  reload; restart and assert persistence via the layout file. Replay uses its
-  own default layout and returns 405 on writes.
+  reload. Restart and assert persistence via the layout file. In file mode, GET
+  returns a read-only snapshot for the standalone HUD. POST and PUT must
+  return 405. The timeline player has no layout controls.
 - For health changes, drive `server.ts` with synthetic/delayed frames or inspect
   `/healthz` fields; do not rely on a fixed sleep. Evidence = `/healthz` JSON +
   UI pill state.

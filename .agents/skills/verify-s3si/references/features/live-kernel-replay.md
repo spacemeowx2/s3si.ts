@@ -17,9 +17,11 @@ the golden-observation replay gate.
   best-effort in `run_file.ts` / `server.ts` (`--record-observations`).
 - freshness: `observation_freshness.ts` compares header to active model SHA-256
   and SHA-256 over sensor source files (`assist_yolo.ts`, `context.ts`,
-  `entry_timer.ts`, `ocr.ts`, `feed_cards.ts`, `feed_geometry.ts`); statuses
-  `fresh` / `stale` / `unpinned` (no header or no active model).
-  `--strict-freshness` exits 1 only on stale.
+  `entry_timer.ts`, `ocr.ts`, `ort_options.ts`, `feed_cards.ts`,
+  `feed_geometry.ts`, `team.ts`, `roster.ts`, `pipeline.ts`,
+  `two_stage_gate.ts`, `special_hud.ts`). The recording carries an optional
+  early icon probe. Freshness statuses `fresh` / `stale` / `unpinned` (no header
+  or no active model). `--strict-freshness` exits 1 only on stale.
 - replay-cli: `deno task replay:kernel` accepts `.json` trace fixtures and
   `.jsonl[.gz]` streams (`--input` repeatable), `--baseline-ref`/`--baseline`,
   `--out`, `--samples`, `--strict-freshness`, `--json`; reports events added/

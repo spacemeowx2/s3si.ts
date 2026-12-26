@@ -127,11 +127,11 @@ jobs:
       - name: Install GUI dependencies
         working-directory: gui
         run: npm ci --no-audit --no-fund
-      - name: Install CJK fonts (screenshots must never render tofu)
+      - name: Install CJK fonts and FFmpeg for the replay fixture
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            fonts-noto-cjk fonts-noto-color-emoji
+            fonts-noto-cjk fonts-noto-color-emoji ffmpeg
           sudo fc-cache -fv
           # Fail loudly if the CJK fallback is missing: a tofu screenshot is
           # worse than a red job, because it still "passes" the visual gate.

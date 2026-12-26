@@ -166,7 +166,10 @@ export function describeProofGate(gate: ProofGate): string {
         gate.headSha.slice(0, 12)
       }`;
     case "failed":
-      return `blocked — ${gate.required.join(", ")} evidence reports fail`;
+      return `blocked — ${
+        gate.evidence.filter((entry) => entry.state === "fail")
+          .map((entry) => entry.kind).join(", ")
+      } evidence reports fail`;
     case "stale":
       return `blocked — ${
         gate.required.join(", ")

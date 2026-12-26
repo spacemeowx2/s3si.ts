@@ -16,7 +16,39 @@
  * window arithmetic is unit-testable without ONNX or a camera.
  */
 
+import type { MarkerDetection } from "./assist_episodes.ts";
 import type { EnemyDeath } from "./enemy_death_gate.ts";
+
+/**
+ * A marker sliding off screen may only survive one normal 5 Hz read.
+ * Allow one interleaved confirmation on a real subsequent frame. This
+ * never opens an L2 window or moves the next regular read.
+ */
+export class MarkerCadence {
+  #regular = -Infinity;
+  #seen = -Infinity;
+  #confirm = false;
+
+  due(t: number): boolean {
+    const dt = t - this.#regular;
+    return dt >= 0.19 || (this.#confirm && dt >= 0.09);
+  }
+
+  submitted(t: number): void {
+    if (t - this.#regular >= 0.19) this.#regular = t;
+    this.#confirm = false;
+  }
+
+  detected(frameT: number, hits: readonly MarkerDetection[]): void {
+    const assists = hits.filter((hit) => hit.label === "assist");
+    if (!assists.length || frameT <= this.#seen) return;
+    const hit = assists[0];
+    this.#confirm = frameT === this.#regular && frameT - this.#seen > 1 &&
+      assists.length === 1 && hit.score >= 0.7 &&
+      (hit.x <= 0.06 || hit.x >= 0.94 || hit.y <= 0.1 || hit.y >= 0.9);
+    this.#seen = frameT;
+  }
+}
 
 /** A marker lives ~1.5-2 s and the HUD icon can lag the event. */
 export const L2_DEFAULT_WINDOW_SECONDS = 2.5;
@@ -30,7 +62,7 @@ export interface TwoStageGateOptions {
   maxWindows?: number;
 }
 
-export type L2WindowReason = "enemy_death" | "kill_feed";
+export type L2WindowReason = "enemy_death" | "kill_feed" | "icon_probe";
 
 export interface L2Window {
   start: number;
@@ -97,6 +129,12 @@ export class TwoStageGate {
     this.#open(t, "kill_feed");
   }
 
+  /** A provisional X may request two more reads while the posterior settles.
+   * This only schedules pixels. It never creates an enemy-death token. */
+  observePossibleDeath(t: number): void {
+    this.#open(t, "icon_probe", 0.41);
+  }
+
   /** True when `t` is inside at least one open window. */
   isActive(t: number): boolean {
     this.#prune(t);
@@ -134,7 +172,11 @@ export class TwoStageGate {
     };
   }
 
-  #open(t: number, reason: L2WindowReason): void {
+  #open(
+    t: number,
+    reason: L2WindowReason,
+    duration = this.#windowSeconds,
+  ): void {
     this.#prune(t);
     let covering: L2Window | null = null;
     for (const window of this.#windows) {
@@ -144,10 +186,10 @@ export class TwoStageGate {
       }
     }
     if (covering) {
-      covering.end = Math.max(covering.end, t + this.#windowSeconds);
+      covering.end = Math.max(covering.end, t + duration);
       return;
     }
-    this.#windows.push({ start: t, end: t + this.#windowSeconds, reason });
+    this.#windows.push({ start: t, end: t + duration, reason });
     this.#windowsOpened++;
     this.#windows.sort((a, b) => a.start - b.start);
     while (this.#windows.length > this.#maxWindows) this.#windows.shift();

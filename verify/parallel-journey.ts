@@ -43,9 +43,7 @@ async function health(base: string, mode: "live" | "file") {
 async function checkPlayers({ a, b, pausedAt }: PausedReplay) {
   const [held, playing] = await Promise.all([
     a.eval<boolean>(`${video}.paused && ${video}.currentTime === ${pausedAt} &&
-      document.querySelector("#replay-overlay").contentDocument
-        .querySelector("#hud:not(.idle) #score")
-        ?.checkVisibility({ opacityProperty: true, visibilityProperty: true })`),
+      document.querySelector("#timeline") && !document.querySelector("iframe, #hud")`),
     b.eval<number>(`${video}.paused ? -1 : ${video}.currentTime`),
   ]);
   check(held && playing > 0, "Replay viewers lost independent playback");
@@ -60,7 +58,7 @@ async function parallelJourney(media: string) {
   let activeFrames = 0;
   const live = runLiveJourney(media, join(out, "live"), {
     async beforeCapture() {
-      // The adapter holds frame zero until both real players have a HUD.
+      // The adapter holds frame zero until both players have a timeline.
       check(await paused.promise, "Replay ended before camera start");
     },
     async inBattle(base, inputKey) {

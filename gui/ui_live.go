@@ -17,24 +17,32 @@ window.__S3SI_LAYOUT_EDIT__ = true;
 (function () {
   var pending = null;
   var timer = null;
-  function flush() {
+  function cancelPending() {
     if (timer !== null) {
       clearTimeout(timer);
       timer = null;
     }
-    if (!pending) return;
-    var layout = pending;
     pending = null;
+  }
+  function flush() {
+    var layout = pending;
+    cancelPending();
+    if (!layout) return;
     try {
       if (window.mygo && window.mygo.call) {
-        window.mygo.call("LiveLayoutBridge.Save", layout);
+        window.mygo.call("LiveLayoutBridge.Save", layout).catch(function () {});
       }
     } catch (err) {}
   }
   window.addEventListener("message", function (event) {
+    if (event.source !== window) return;
     var data = event.data;
-    if (!data || data.type !== "s3si-overlay-layout" || !data.layout) return;
+    if (!data || !data.layout) return;
+    // A newer native reset or toggle supersedes any queued wheel/key edit.
+    if (data.type === "s3si-layout-set") return cancelPending();
+    if (data.type !== "s3si-overlay-layout") return;
     pending = data.layout;
+    if (data.immediate) return flush();
     if (timer !== null) clearTimeout(timer);
     timer = setTimeout(flush, 120);
   });
@@ -49,22 +57,27 @@ type LiveLayoutBridge struct {
 	core *Core
 }
 
-// Save persists a layout the overlay editor changed.
-func (b *LiveLayoutBridge) Save(layout OverlayLayout) error {
-	saved, err := b.core.live.SaveLayout(layout)
-	if err != nil {
-		if ui := b.core.ui; ui != nil {
-			ui.post(func() { ui.report(err) })
+// Save accepts edits only from the embedded live layout editor. The player
+// has its own page and cannot send changes into the OBS layout.
+func (b *LiveLayoutBridge) Save(ctx context.Context, layout OverlayLayout) error {
+	return b.saveFrom(mygo.CallerPage(ctx), layout)
+}
+
+func (b *LiveLayoutBridge) saveFrom(page *mygo.Page, layout OverlayLayout) error {
+	a := b.core.ui
+	if page == nil || a == nil || page != a.layoutPage.Load() {
+		return fmt.Errorf("layout edit outside the overlay editor")
+	}
+	_, err := b.core.live.SaveLayout(layout)
+	a.post(func() {
+		// A newer native edit may already have been committed.
+		a.layout.Set(a.svc.LiveLayout())
+		if err != nil {
+			a.pushLayout()
+			a.report(err)
 		}
-		return err
-	}
-	if ui := b.core.ui; ui != nil {
-		ui.post(func() {
-			ui.layout.Set(normalizeLayout(saved))
-			ui.pushLayout()
-		})
-	}
-	return nil
+	})
+	return err
 }
 
 // ------------------------------------------------------------------ helpers
@@ -122,6 +135,30 @@ func (a *AppUI) liveCaptureRunning() bool {
 func (a *AppUI) replayRunning() bool {
 	st := a.replayStatus.Get()
 	return st != nil && st.Running && st.SourceKind == "file"
+}
+
+// A transient health check failure must never detach the local player.
+func replayPlayerReady(st *LiveStatus) bool {
+	return st != nil && st.SourceKind == "file" && st.Running && st.ReplayURL != "" &&
+		(st.State == liveRunning || st.State == liveReconnecting)
+}
+
+func (a *AppUI) replayStateLabel(st *LiveStatus) string {
+	if st.State == liveRunning && st.Running && st.Health != nil {
+		switch st.Health.ReplayAnalysis {
+		case "complete":
+			return T(a.lang, "live.replay.complete", nil)
+		case "error":
+			return T(a.lang, "live.replay.failed", nil)
+		case "analyzing":
+			label := T(a.lang, "live.console.replay", nil)
+			if st.Health.ReplayPercent > 0 {
+				label += fmt.Sprintf(" %d%%", st.Health.ReplayPercent)
+			}
+			return label
+		}
+	}
+	return a.liveStateLabel(st.State)
 }
 
 // replayPreparing reports a file-replay session that is still preparing or
@@ -271,15 +308,8 @@ func (a *AppUI) loadLiveSources(force bool) {
 	}()
 }
 
-// syncReplayWeb keeps the replay player, which is a page on purpose.
-//
-// The recording alone could play in ui.Video, MyGo's native player. The
-// analyzer also paints its HUD over it, though, and that HUD is the OBS
-// browser source itself: HTML, CSS and a WebSocket feed that has to keep
-// matching what OBS shows. A native element cannot sit under an HTML layer
-// (a web view is a hole in the native surface, not a layer over it), so the
-// video and the HUD live in one page and stay pixel-aligned. Keep it to the
-// one surface that needs it.
+// Each local player owns its video clock and clickable event timeline.
+// Health updates, completion and tab changes must leave its page intact.
 func (a *AppUI) syncReplayWeb(st LiveStatus) {
 	if st.ReplayURL == "" {
 		return
@@ -297,7 +327,10 @@ func (a *AppUI) syncReplayWeb(st LiveStatus) {
 	if win == nil {
 		return
 	}
-	web, err := win.NewWebView(mygo.WebViewOptions{URL: st.ReplayURL})
+	web, err := win.NewWebView(mygo.WebViewOptions{
+		URL:  st.ReplayURL,
+		Page: mygo.PageOptions{Untrusted: true},
+	})
 	if err != nil {
 		return
 	}
@@ -315,6 +348,7 @@ func (a *AppUI) destroyReplayWeb() {
 
 func (a *AppUI) destroyLayoutWeb() {
 	if a.layoutWeb != nil {
+		a.layoutPage.Store(nil)
 		a.layoutWeb.Destroy()
 		a.layoutWeb = nil
 	}
@@ -345,10 +379,11 @@ func (a *AppUI) ensureLayoutWeb() *mygo.WebView {
 	if err != nil {
 		return nil
 	}
-	web.Page().OnDidFinishLoad(func() { a.pushLayout() })
+	a.layoutWeb = web
+	a.layoutPage.Store(web.Page())
+	web.Page().OnDidFinishLoad(a.pushLayout)
 	web.Page().LoadHTML(a.overlayHTML, "about:blank")
 	web.Page().SetZoomFactor(0.33)
-	a.layoutWeb = web
 	a.layoutTries = 0
 	return web
 }
@@ -382,7 +417,13 @@ func (a *AppUI) livePage() {
 	// A running replay owns its player. Leaving this page must not recreate
 	// the player or reset its playhead on a live status update.
 	ui.OnCleanup(a.destroyLayoutWeb)
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
+	size := ui.Current().Size()
+	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Dynamic(func() s.Attr {
+		if a.liveTab.Get() == liveTabReplay {
+			return s.MaxWidth(size.Get().Width - sidebarWidth)
+		}
+		return s.Of()
+	})).Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.NoShrink(true)).Children(func() {
 			a.liveHead()
 			ui.Show(func() bool { return a.liveTab.Get() != liveTabReplay }, a.liveTabs)
@@ -429,25 +470,52 @@ func (a *AppUI) liveHead() {
 	ui.Row().Style(
 		s.Width(s.Fill), s.Padding(22, 28, 14, 28),
 		s.Direction(s.Horizontal), s.Align(s.Start), s.Gap(18),
-		s.Justify(s.SpaceBetween), s.Wrap(true),
+		s.Justify(s.SpaceBetween),
+		s.Dynamic(func() s.Attr { return s.Wrap(a.liveTab.Get() != liveTabReplay) }),
 	).Children(func() {
-		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(14)).Children(func() {
+		ui.Row().Style(s.Direction(s.Horizontal), s.Align(s.Center), s.Gap(14),
+			s.Dynamic(func() s.Attr {
+				if a.liveTab.Get() == liveTabReplay {
+					return s.Of(s.Grow(1), s.MinWidth(0), s.Basis(180))
+				}
+				return s.Of()
+			})).Children(func() {
 			ui.Box().Style(
 				s.Width(40), s.Height(40), s.Radius(12), s.Align(s.Center), s.Justify(s.Center),
 				s.NoShrink(true), s.Background(accentSoft()),
 				s.BorderWidth(1), s.BorderColor(s.LightDark(s.RGBA(255, 92, 141, 0.22), s.RGBA(255, 92, 141, 0.28))),
 			).Children(func() {
-				ui.Icon(iconBroadcast).Style(icon18, s.TextColor(accentInk()))
+				ui.DynamicOn(func() bool { return a.liveTab.Get() == liveTabReplay }, func(replay bool) {
+					icon := iconBroadcast
+					if replay {
+						icon = iconPlay
+					}
+					ui.Icon(icon).Style(icon18, s.TextColor(accentInk()))
+				})
 			})
-			ui.Column().Style(s.Gap(3)).Children(func() {
+			ui.Column().Style(s.Gap(3), s.Grow(1), s.MinWidth(0)).Children(func() {
 				ui.Text(func() string {
 					if a.liveTab.Get() == liveTabReplay {
+						if replayPlayerReady(a.replayStatus.Get()) {
+							return T(a.lang, "live.guide.fileTitle", nil)
+						}
 						return T(a.lang, "live.tabs.replay", nil)
 					}
 					return T(a.lang, "live.navTitle", nil)
-				}).Style(styleH2)
+				}).Style(styleH2, s.Dynamic(func() s.Attr {
+					if a.liveTab.Get() == liveTabReplay {
+						return s.Of(s.NoWrap(true), s.Ellipsis("…"))
+					}
+					return s.Of()
+				}))
 				ui.Text(func() string { return a.liveHeadSubtitle() }).Style(
 					s.FontSize(12.5), s.TextColor(s.Palette.TextMuted),
+					s.Dynamic(func() s.Attr {
+						if a.liveTab.Get() == liveTabReplay {
+							return s.Of(s.NoWrap(true), s.Ellipsis("…"))
+						}
+						return s.Of()
+					}),
 				)
 			})
 		})
@@ -458,6 +526,33 @@ func (a *AppUI) liveHead() {
 					if a.preparingEnvironment() {
 						a.liveStopButton("live.setup.cancel")
 					} else if a.replayRunning() {
+						ui.Show(func() bool { return replayPlayerReady(a.replayStatus.Get()) }, func() {
+							// Reserve one line for the heading even with wider system
+							// fonts. A second line pushes the timeline below a 600px window.
+							size := ui.Current().Size()
+							change := func() { a.pickReplayFile(true) }
+							fileLabel := T(a.lang, "live.replay.change", nil)
+							busy := func() bool { return a.replayBusy.Get() != "" }
+							ui.DynamicOn(func() bool { return size.Get().Width < 960 }, func(compact bool) {
+								if compact {
+									iconButton(fileLabel, iconFolder, change).Disabled(busy)
+									return
+								}
+								ui.Button(fileLabel).Style(styleToolbarButton).Disabled(busy).OnClick(change)
+							})
+							open := func() { a.runProfileAction(func() error { return a.svc.OpenReplayURL() }, "") }
+							label := T(a.lang, "live.replay.openInBrowser", nil)
+							ui.DynamicOn(func() bool { return size.Get().Width < 1120 }, func(compact bool) {
+								if compact {
+									iconButton(label, iconExternal, open)
+									return
+								}
+								ui.Button("").Label(label).Style(styleToolbarButton).OnClick(open).Children(func() {
+									ui.Icon(iconExternal).Style(icon15)
+									ui.Text(label)
+								})
+							})
+						})
 						a.liveStopButton("live.stopReplay")
 					}
 				default:
@@ -497,7 +592,7 @@ func (a *AppUI) liveReplaySubtitleLine() string {
 	if st == nil {
 		return ""
 	}
-	label := a.liveStateLabel(st.State)
+	label := a.replayStateLabel(st)
 	source := a.replayFileValue()
 	if source == "" {
 		source = "—"
@@ -1750,13 +1845,19 @@ func (a *AppUI) liveURL() string {
 
 func (a *AppUI) liveReplayTab() {
 	ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-		ui.Column().Style(s.Padding(20, 28, 32, 28), s.Gap(16)).Children(func() {
+		ui.Column().Style(s.Gap(16), s.Dynamic(func() s.Attr {
+			if replayPlayerReady(a.replayStatus.Get()) {
+				// The header already pads the player. Leave space below the
+				// time labels even when the system font has tall line boxes.
+				return s.Padding(6, 28, 8, 28)
+			}
+			return s.Padding(20, 28, 32, 28)
+		})).Children(func() {
 			a.liveProgressCard()
 			a.liveReplayEnvNotice()
-			a.translationNotice()
-
-			a.liveReplayFormCard()
 			a.replayCard()
+			a.translationNotice()
+			ui.Show(func() bool { return !a.replayRunning() }, a.liveReplayFormCard)
 		})
 	})
 }
@@ -1866,65 +1967,44 @@ func (a *AppUI) liveReplayFormCard() {
 		).Children(func() {
 			ui.Text(func() string {
 				name := strings.TrimSpace(file.Get())
-				if a.replayRunning() {
-					replayName := a.replayFileValue()
-					if replayName == "" {
-						replayName = baseName(name)
-					}
-					if replayName == "" {
-						return T(a.lang, "live.console.replay", nil)
-					}
-					return T(a.lang, "live.console.replay", nil) + " · " + replayName
-				}
 				if name == "" {
 					return T(a.lang, "live.replay.emptyHint", nil)
 				}
 				return T(a.lang, "live.replay.readyHint", map[string]any{"name": baseName(name)})
 			}).Style(styleSmallMuted, s.Grow(1), s.Wrap(true))
-			ui.Show(func() bool { return a.replayRunning() }, func() {
-				ui.Button("").Label(T(a.lang, "live.stopReplay", nil)).Style(styleDangerButton).
-					Disabled(func() bool { return a.replayBusy.Get() != "" }).
-					OnClick(a.stopReplay).Children(func() {
-					ui.Dynamic(func() {
-						if a.replayBusy.Get() == "stop" {
-							spinner(14)
-						} else {
-							ui.Icon(iconPause).Style(icon15)
-						}
-					})
-					ui.Text(func() string {
-						if a.replayBusy.Get() == "stop" {
-							return T(a.lang, "live.stopping", nil)
-						}
-						return T(a.lang, "live.stopReplay", nil)
-					})
-				})
-			})
-			ui.Show(func() bool { return !a.replayRunning() }, func() {
-				appPrimary("").Label(T(a.lang, "live.replay.start", nil)).
-					Disabled(func() bool {
-						return a.replayBusy.Get() != "" || a.preparingEnvironment() || strings.TrimSpace(file.Get()) == "" || len(a.envMissing()) > 0
-					}).Tooltip(func() string {
+			appPrimary("").Label(T(a.lang, "live.replay.start", nil)).
+				Disabled(func() bool {
+					return a.replayBusy.Get() != "" || a.preparingEnvironment() || strings.TrimSpace(file.Get()) == "" || len(a.envMissing()) > 0
+				}).Tooltip(func() string {
 
-					if missing := a.envMissing(); len(missing) > 0 {
-						return T(a.lang, "live.guide.envMissing", map[string]any{
-							"items": strings.Join(missing, T(a.lang, "live.guide.listSeparator", nil)),
-						})
-					}
-					return ""
-				}).OnClick(a.startReplay).Children(func() {
-					ui.Dynamic(func() {
-						if a.liveStartBusy("file") {
-							spinner(14)
-						} else {
-							ui.Icon(iconPlay).Style(icon15)
-						}
+				if missing := a.envMissing(); len(missing) > 0 {
+					return T(a.lang, "live.guide.envMissing", map[string]any{
+						"items": strings.Join(missing, T(a.lang, "live.guide.listSeparator", nil)),
 					})
-					ui.Text(T(a.lang, "live.replay.start", nil))
+				}
+				return ""
+			}).OnClick(a.startReplay).Children(func() {
+				ui.Dynamic(func() {
+					if a.liveStartBusy("file") {
+						spinner(14)
+					} else {
+						ui.Icon(iconPlay).Style(icon15)
+					}
 				})
+				ui.Text(T(a.lang, "live.replay.start", nil))
 			})
 		})
 	})
+}
+
+// The player renders a 16:9 picture with controls and a timeline below it.
+// Keep the timeline at reading size even on short or very wide windows.
+func replayPlayerSize(size ui.Size) (float32, float32) {
+	const timeline = 148
+	const pagePadding = 2 * 28
+	const headerAndMargins = 152
+	w := min(size.Width-sidebarWidth-pagePadding, max(520, (size.Height-headerAndMargins-timeline)*16/9))
+	return w, w*9/16 + timeline
 }
 
 func (a *AppUI) replayCard() {
@@ -1952,39 +2032,24 @@ func (a *AppUI) replayCard() {
 			})
 		})
 	})
-	ui.Show(func() bool {
-		st := a.replayStatus.Get()
-		return a.replayRunning() && st != nil && st.State == liveRunning && st.ReplayURL != ""
-	}, func() {
-		st := a.replayStatus.Peek()
-		if st == nil {
-			return
-		}
-		a.syncReplayWeb(*st)
-		ui.Column().Style(styleCardStyle, s.Padding(18, 20)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Align(s.Center), s.Justify(s.SpaceBetween), s.Gap(12), s.Wrap(true)).Children(func() {
-				ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
-					ui.Text(T(a.lang, "live.replay.title", nil)).Style(styleBold)
-					ui.Text(st.ReplayURL).Style(styleTiny, s.Ellipsis("…"), s.NoWrap(true)).Tooltip(st.ReplayURL)
+	ui.Show(func() bool { return replayPlayerReady(a.replayStatus.Get()) }, func() {
+		a.syncReplayWeb(*a.replayStatus.Peek())
+		size := ui.Current().Size()
+		ui.Box().Label(T(a.lang, "live.replay.frameTitle", nil)).Style(
+			s.Dynamic(func() s.Attr {
+				w, h := replayPlayerSize(size.Get())
+				return s.Of(s.Width(w), s.Height(h))
+			}),
+			s.AlignSelf(s.Center), s.NoShrink(true), s.Radius(12), s.Overflow(s.Clip),
+			s.Background(s.Hex("#101116")),
+		).Children(func() {
+			if a.replayWeb != nil && !a.replayWeb.IsDestroyed() {
+				ui.WebView(a.replayWeb).Style(s.Width(s.Fill), s.Height(s.Fill))
+			} else {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center)).Children(func() {
+					ui.Text(T(a.lang, "live.replay.browserFallback", nil)).Style(s.TextColor(s.Hex("#c0c3ce")), s.FontSize(13))
 				})
-				ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
-					ui.Button("").Label(T(a.lang, "live.replay.openInBrowser", nil)).Style(styleToolbarButton).OnClick(func() {
-						a.runProfileAction(func() error { return a.svc.OpenReplayURL() }, "")
-					}).Children(func() {
-						ui.Icon(iconExternal).Style(icon15)
-						ui.Text(T(a.lang, "live.replay.openInBrowser", nil))
-					})
-					a.liveStopButton("live.stopReplay")
-				})
-			})
-			ui.Box().Style(
-				s.Width(s.Fill), s.Height(420), s.Radius(12), s.Overflow(s.Clip),
-				s.Background(s.RGBA(0, 0, 0, 0.9)),
-			).Children(func() {
-				if a.replayWeb != nil && !a.replayWeb.IsDestroyed() {
-					ui.WebView(a.replayWeb).Style(s.Width(s.Fill), s.Height(s.Fill))
-				}
-			})
+			}
 		})
 	})
 	ui.Show(func() bool {
@@ -2366,13 +2431,13 @@ func (a *AppUI) liveLayoutCard() {
 			victims := ui.NewSignal(layout.Modules.Victims.Visible)
 			chart := ui.NewSignal(layout.Modules.Chart.Visible)
 			multi := ui.NewSignal(layout.Modules.Multi.Visible)
-			ui.Watch(func() OverlayLayout { return a.layout.Get() }, func(next, _ OverlayLayout) {
+			ui.WatchFunc(a.layout.Get, func(next, _ OverlayLayout) {
 				score.Set(next.Modules.Score.Visible)
 				team.Set(next.Modules.Team.Visible)
 				victims.Set(next.Modules.Victims.Visible)
 				chart.Set(next.Modules.Chart.Visible)
 				multi.Set(next.Modules.Multi.Visible)
-			})
+			}, nil)
 			ui.Row().Style(s.Width(s.Fill), s.Direction(s.Horizontal), s.Gap(12), s.Wrap(true), s.Align(s.Center)).Children(func() {
 				layoutToggle(score, T(a.lang, "live.layout.module.score", nil), func(v bool) { a.setModuleVisible("score", v) })
 				layoutToggle(team, T(a.lang, "live.layout.module.team", nil), func(v bool) { a.setModuleVisible("team", v) })
@@ -2381,30 +2446,16 @@ func (a *AppUI) liveLayoutCard() {
 				layoutToggle(multi, T(a.lang, "live.layout.module.multi", nil), func(v bool) { a.setModuleVisible("multi", v) })
 				ui.Spacer()
 				ui.Button(T(a.lang, "live.layout.compact", nil)).Style(styleToolbarButton).OnClick(func() {
-					next := a.compactLayout()
-					a.layout.Set(next)
-					score.Set(next.Modules.Score.Visible)
-					team.Set(next.Modules.Team.Visible)
-					victims.Set(next.Modules.Victims.Visible)
-					chart.Set(next.Modules.Chart.Visible)
-					multi.Set(next.Modules.Multi.Visible)
-					a.commitLayout(next)
+					a.commitLayout(a.compactLayout())
 				})
 				ui.Button(T(a.lang, "live.layout.reset", nil)).Style(styleToolbarButton).OnClick(func() {
-					next := defaultOverlayLayout()
-					a.layout.Set(next)
-					score.Set(next.Modules.Score.Visible)
-					team.Set(next.Modules.Team.Visible)
-					victims.Set(next.Modules.Victims.Visible)
-					chart.Set(next.Modules.Chart.Visible)
-					multi.Set(next.Modules.Multi.Visible)
-					a.commitLayout(next)
+					a.commitLayout(defaultOverlayLayout())
 				})
 			})
 			linger := ui.NewSignal(float64(layout.PostMatchLingerSec))
-			ui.Watch(func() OverlayLayout { return a.layout.Get() }, func(next, _ OverlayLayout) {
+			ui.WatchFunc(a.layout.Get, func(next, _ OverlayLayout) {
 				linger.Set(float64(next.PostMatchLingerSec))
-			})
+			}, nil)
 			ui.Watch(func() float64 { return linger.Get() }, func(value, _ float64) {
 				seconds := int(value + 0.5)
 				next := a.layout.Peek()
@@ -2412,7 +2463,6 @@ func (a *AppUI) liveLayoutCard() {
 					return
 				}
 				next.PostMatchLingerSec = seconds
-				a.layout.Set(next)
 				a.commitLayout(next)
 			})
 			ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
@@ -2431,9 +2481,9 @@ func (a *AppUI) liveLayoutCard() {
 				return chartLabels[0]
 			}
 			chartStyle := ui.NewSignal(chartLabel(layout.ChartStyle))
-			ui.Watch(func() OverlayLayout { return a.layout.Get() }, func(next, _ OverlayLayout) {
+			ui.WatchFunc(a.layout.Get, func(next, _ OverlayLayout) {
 				chartStyle.Set(chartLabel(next.ChartStyle))
-			})
+			}, nil)
 			ui.Row().Style(styleRow, s.Wrap(true)).Children(func() {
 				ui.Text(T(a.lang, "live.layout.chartStyle", nil)).Style(s.FontSize(12), s.FontWeight(s.Semibold))
 				ui.Select(chartStyle, chartLabels).OnChange(func() {
@@ -2443,7 +2493,6 @@ func (a *AppUI) liveLayoutCard() {
 					}
 					next := a.layout.Peek()
 					next.ChartStyle = value
-					a.layout.Set(next)
 					a.commitLayout(next)
 				}).Style(s.Width(190))
 				ui.Text(T(a.lang, "live.layout.chartStyleHint", nil)).Style(styleTiny)
@@ -2511,7 +2560,6 @@ func (a *AppUI) setModuleVisible(id string, visible bool) {
 	case "multi":
 		next.Modules.Multi.Visible = visible
 	}
-	a.layout.Set(next)
 	a.commitLayout(next)
 }
 
@@ -3181,10 +3229,18 @@ func (a *AppUI) pickFFmpeg() {
 	}()
 }
 
-func (a *AppUI) pickLiveFile() {
+func (a *AppUI) pickLiveFile() { a.pickReplayFile(false) }
+
+func (a *AppUI) pickReplayFile(replace bool) {
+	if a.replayBusy.Peek() != "" {
+		return
+	}
+	previous := a.replayStatus.Peek()
+	a.replayBusy.Set("pick-file")
 	go func() {
 		path, err := a.svc.PickLiveFile()
 		a.post(func() {
+			a.replayBusy.Set("")
 			if err != nil {
 				if !isCancelError(err) {
 					a.report(err)
@@ -3192,6 +3248,26 @@ func (a *AppUI) pickLiveFile() {
 				return
 			}
 			if path == "" {
+				return
+			}
+			if replace {
+				st := a.replayStatus.Peek()
+				if !replayPlayerReady(st) || previous == nil || st.ReplayURL != previous.ReplayURL ||
+					st.StartedAt != previous.StartedAt || st.Source == path {
+					return
+				}
+				a.updateLiveSetting(func(s *LiveSettings) { s.File = path })
+				if !a.flushLiveSettings() {
+					return
+				}
+				a.replayBusy.Set("start-replay")
+				go func() {
+					err := a.svc.replaceReplay()
+					a.post(func() {
+						a.replayBusy.Set("")
+						a.report(err)
+					})
+				}()
 				return
 			}
 			a.updateLiveSetting(func(s *LiveSettings) { s.File = path })

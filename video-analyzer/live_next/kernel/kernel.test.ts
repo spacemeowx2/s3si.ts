@@ -138,3 +138,24 @@ Deno.test("kernel: replay is deterministic and returns transitions", async () =>
     assert(Number.isFinite(event.emittedAt));
   }
 });
+
+Deno.test("kernel: provisional icon records a sampling window without an enemy death", async () => {
+  const trace = await loadTrace(
+    fileURLToPath(
+      new URL("../fixtures/kernel_observations.json", import.meta.url),
+    ),
+  );
+  const frame = trace.scenarios.flatMap((s) => s.frames).find((f) =>
+    f.screen.scene === "playfield"
+  )!;
+  const kernel = createMatchKernel();
+  const step = kernel.step({
+    ...frame,
+    assists: [],
+    assistEvaluated: true,
+    probeAssist: true,
+  });
+  assertEquals(step.state.l2_open, true);
+  assertEquals(step.state.enemy_deaths, 0);
+  assertEquals(step.state.assists, 0);
+});

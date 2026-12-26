@@ -127,9 +127,8 @@ func normalizeLiveSettings(in LiveSettings) LiveSettings {
 		in.Source = d.Source
 	}
 	in.File = strings.TrimSpace(in.File)
-	// Replay playback is always native 1x speed. Older builds could persist
-	// realtime=false in live.json; normalize it so legacy settings keep
-	// working and the GUI server never emits --no-realtime.
+	// Keep the legacy playback preference compatible with older builds.
+	// File analysis has its own clock and never throttles the player.
 	in.Realtime = true
 	if in.Port < 1024 || in.Port > 65535 {
 		in.Port = d.Port
@@ -192,6 +191,7 @@ type liveModelAsset struct {
 }
 
 type liveSession struct {
+	remuxDir    string
 	startConfig LiveSettings
 	inputKey    string
 	cmd         *exec.Cmd
@@ -1802,8 +1802,20 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		cancel()
 		return err
 	}
+	// On Windows a killed analyzer cannot run its Deno unload hook. Own
+	// only this replay's cache so even a hard exit releases the copy.
+	var remuxDir string
+	if s.SourceKind == "file" {
+		remuxDir, err = os.MkdirTemp("", "s3si-replay-")
+		if err != nil {
+			cancel()
+			return fmt.Errorf("无法创建录像缓存目录: %w", err)
+		}
+		cmd.Env = append(cmd.Env, "S3SI_REMUX_DIR="+remuxDir)
+	}
 	if err := cmd.Start(); err != nil {
 		cancel()
+		m.cleanupReplayCache(remuxDir)
 		return fmt.Errorf("无法启动实时识别: %w", err)
 	}
 
@@ -1812,6 +1824,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		source = s.File
 	}
 	sess := &liveSession{
+		remuxDir:    remuxDir,
 		inputKey:    inputKey,
 		startConfig: s,
 		cmd:         cmd,
@@ -1835,6 +1848,7 @@ func (m *LiveManager) startProcess(s LiveSettings, gen int) error {
 		killProcessTree(cmd)
 		_ = cmd.Wait()
 		sess.readers.Wait()
+		m.cleanupReplayCache(remuxDir)
 		return errLiveCanceled
 	}
 	m.session = sess
@@ -1934,6 +1948,15 @@ func (m *LiveManager) Stop() error {
 	return nil
 }
 
+func (m *LiveManager) cleanupReplayCache(dir string) {
+	if dir == "" {
+		return
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		m.appendLog("err", "[replay] 无法清理临时录像缓存")
+	}
+}
+
 func (m *LiveManager) monitor(sess *liveSession) {
 	defer close(sess.done)
 	err := sess.cmd.Wait()
@@ -1941,6 +1964,7 @@ func (m *LiveManager) monitor(sess *liveSession) {
 		sess.cancel()
 	}
 	sess.readers.Wait()
+	m.cleanupReplayCache(sess.remuxDir)
 
 	s := m.Settings()
 	m.mu.Lock()
@@ -2090,12 +2114,12 @@ func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
 		args = append(args, "--layout-file", layoutFile)
 	}
 	if s.SourceKind == "file" {
-		args = append(args, "--file", s.File)
+		// Build the event timeline once, as fast as the analyzer can read.
+		// The player alone owns seeking, playback speed and looping.
+		args = append(args, "--file", s.File, "--no-realtime")
 		if s.Loop {
-			args = append(args, "--loop")
+			args = append(args, "--loop-playback")
 		}
-		// Replay is always native 1x speed; never pass --no-realtime even if an
-		// older live.json still carries realtime:false.
 	} else {
 		args = append(args, "--source", s.Source)
 	}
@@ -2125,11 +2149,20 @@ func liveServerArgs(s LiveSettings, script, layoutFile string) []string {
 // ------------------------------------------------------------------ health
 
 type liveHealthzWire struct {
-	Mode       string  `json:"mode"`
-	Clients    int     `json:"clients"`
-	OBSClients int     `json:"obs_clients"`
-	QueueDepth int     `json:"queue_depth"`
-	QueueMs    float64 `json:"queue_ms"`
+	Mode           string  `json:"mode"`
+	Clients        int     `json:"clients"`
+	OBSClients     int     `json:"obs_clients"`
+	QueueDepth     int     `json:"queue_depth"`
+	QueueMs        float64 `json:"queue_ms"`
+	ReplayAnalysis *struct {
+		Status  string  `json:"status"`
+		Start   float64 `json:"start"`
+		Through float64 `json:"through"`
+		Limit   float64 `json:"limit"`
+	} `json:"replay_analysis"`
+	Media *struct {
+		Duration float64 `json:"duration"`
+	} `json:"media"`
 	// Health is the server's own verdict (video-analyzer/live_next/health.ts).
 	// Absent on older servers, which the UI treats as "unknown, use the numbers".
 	Health *struct {
@@ -2322,6 +2355,22 @@ func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
 	replay := sess.sourceKind == "file" || wire.Mode == "file"
 	if replay {
 		m.obsClients = 0
+		// EOF closes the analysis pass, but the same player keeps serving
+		// the video and its timeline until the user stops or changes files.
+		if pass := wire.ReplayAnalysis; pass != nil {
+			h.ReplayAnalysis = pass.Status
+			end := pass.Limit
+			if media := wire.Media; media != nil && media.Duration > pass.Start && (end <= pass.Start || media.Duration < end) {
+				end = media.Duration
+			}
+			if end > pass.Start {
+				fraction := (pass.Through - pass.Start) / (end - pass.Start)
+				h.ReplayPercent = int(min(99, max(0, fraction*100)))
+			}
+			if pass.Status == "complete" {
+				h.ReplayPercent = 100
+			}
+		}
 	}
 	m.mode = wire.Mode
 	m.healthFails = 0

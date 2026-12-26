@@ -130,6 +130,7 @@ const pipeline = await LivePipeline.create({
 
 const lines: string[] = [];
 let deaths = 0;
+const runStarted = performance.now();
 let kills = 0;
 let assists = 0;
 for await (const { state, events } of pipeline.run()) {
@@ -157,6 +158,7 @@ for await (const { state, events } of pipeline.run()) {
   }
 }
 
+const wallMs = performance.now() - runStarted;
 if (out) {
   await Deno.writeTextFile(out, lines.join("\n") + (lines.length ? "\n" : ""));
 }
@@ -176,7 +178,10 @@ console.log(JSON.stringify({
   assists,
   feed_rows: pipeline.fusion.kills.length,
   ui_lang: pipeline.uiLang,
-  ms_per_frame: pipeline.state.process_ms ?? null,
+  ms_per_frame: pipeline.state.frames > 0
+    ? wallMs / pipeline.state.frames
+    : null,
+  analysis_wall_ms: wallMs,
   state: pipeline.state,
 }));
 // onnxruntime-node keeps its native worker threads alive; end the file-mode

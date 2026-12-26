@@ -60,7 +60,7 @@ func TestLiveServerArgsFile(t *testing.T) {
 
 	args := liveServerArgs(s, "server.ts", "/data/overlay-layout.json")
 	for _, want := range []string{
-		"--file", `C:\clips\battle.mkv`, "--loop",
+		"--file", `C:\clips\battle.mkv`, "--loop-playback", "--no-realtime",
 		"--offset", "4,-3", "--no-team", "--ui-lang", "auto", "--no-llm",
 	} {
 		if !slices.Contains(args, want) {
@@ -73,8 +73,13 @@ func TestLiveServerArgsFile(t *testing.T) {
 	if slices.Contains(args, "--layout-file") {
 		t.Fatalf("replay inherited OBS layout: %q", args)
 	}
-	if slices.Contains(args, "--no-realtime") {
-		t.Fatalf("replay must never pass --no-realtime: %q", args)
+	if slices.Contains(args, "--loop") || slices.Contains(args, "--replay-layout-file") {
+		t.Fatalf("replay must not loop analysis or load a HUD: %q", args)
+	}
+	s.Loop, s.Realtime = false, true
+	args = liveServerArgs(s, "server.ts", "/data/overlay-layout.json")
+	if !slices.Contains(args, "--no-realtime") || slices.Contains(args, "--loop-playback") || slices.Contains(args, "--loop") {
+		t.Fatalf("one-shot analysis must be independent of legacy playback settings: %q", args)
 	}
 }
 

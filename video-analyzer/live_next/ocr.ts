@@ -7,6 +7,7 @@
  */
 
 import * as ort from "onnxruntime-node";
+import { ortOptions } from "./ort_options.ts";
 import { detectFeedCards, type FeedCard } from "./feed_cards.ts";
 import { KILLFEED } from "./feed_geometry.ts";
 import { editDistance, normalizeName } from "./text.ts";
@@ -391,8 +392,7 @@ export class CtcRecognizer {
     // measurably cut PP-OCRv5 latency (death/feed reads) without starving the
     // frame loop; small machines stay at 1.  `S3SI_ORT_THREADS` overrides.
     const session = await ort.InferenceSession.create(modelPath, {
-      intraOpNumThreads: ortThreads(defaultCtcThreads()),
-      interOpNumThreads: 1,
+      ...ortOptions(ortThreads(defaultCtcThreads())),
       graphOptimizationLevel: "all",
     });
     const dict = (await Deno.readTextFile(dictPath)).split(/\r?\n/);
@@ -590,8 +590,7 @@ export class DigitReader {
 
   static async create(modelPath: string): Promise<DigitReader> {
     const session = await ort.InferenceSession.create(modelPath, {
-      intraOpNumThreads: 1,
-      interOpNumThreads: 1,
+      ...ortOptions(),
       graphOptimizationLevel: "all",
     });
     return new DigitReader(session, session.inputNames[0]);

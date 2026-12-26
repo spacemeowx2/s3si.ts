@@ -58,9 +58,10 @@ files; read those first, then sequence the journey. Baseline preconditions in
 2. Open **Recording Replay** from the sidebar while live capture runs. Play a
    recording with different counts. Confirm the OBS address, live counts, layout
    and match history remain unchanged.
-3. Pause one of two players. The other must reach the end independently. Run
-   `deno task verify:replay-journey` to check real player clocks, restricted
-   routes and end-of-match clearing.
+3. Pause one of two players. The other must advance independently. Run
+   `deno task verify:replay-journey` to check restricted routes and select a
+   kill and a death on the completed timeline. Reopen a player to verify the
+   events are still available and the first player stays at its chosen frame.
 4. Stop, restart and fail each side while the other runs. Check sibling PID,
    counts and port with `TestLiveAndReplayProcessesRunIndependently`.
 5. Inspect a second live match and its saved record. File playback must neither

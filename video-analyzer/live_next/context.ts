@@ -6,6 +6,7 @@
  */
 
 import * as ort from "onnxruntime-node";
+import { ortOptions } from "./ort_options.ts";
 import type { LayoutOffset } from "./layout.ts";
 import { ortThreads } from "./ocr.ts";
 
@@ -119,8 +120,7 @@ export class ContextClassifier {
     // S3SI_ORT_THREADS can still raise the intra-op pool for experiments.
     const ep = Deno.env.get("S3SI_CONTEXT_EP")?.trim().toLowerCase();
     const session = await ort.InferenceSession.create(modelPath, {
-      intraOpNumThreads: ortThreads(1),
-      interOpNumThreads: 1,
+      ...ortOptions(ortThreads(1)),
       ...(ep && ep !== "cpu" ? { executionProviders: [ep, "cpu"] } : {}),
     });
     const inputName = session.inputNames[0];

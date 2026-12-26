@@ -14,6 +14,7 @@ from golden_guard import (
     HEAD_HASH_BYTES,
     assert_not_golden,
     find_golden_hits,
+    load_blocklist,
 )
 
 ROOT = Path(__file__).resolve().parent
@@ -21,6 +22,15 @@ GOLDEN_MANIFEST = ROOT.parent / "eval" / "golden_clips.json"
 
 
 class GoldenGuardTest(unittest.TestCase):
+    def test_release_inventory_blocks_partial_and_validation_inputs(self) -> None:
+        suite = json.loads((ROOT.parent / "eval/release_suite.json").read_text(encoding="utf-8"))
+        hashes = load_blocklist()["hashes"]
+        for role, count in (("full", 12), ("partial", 1), ("validation", 4)):
+            self.assertEqual(len(suite[role]), count)
+            for row in suite[role]:
+                self.assertIn(row["head_1mb_sha256"], hashes)
+                self.assertIn(row["truth_sha256"], hashes)
+
     def test_blocklist_covers_all_13_golden_clips(self) -> None:
         manifest = json.loads(GOLDEN_MANIFEST.read_text(encoding="utf-8"))
         blocklist = json.loads(BLOCKLIST_PATH.read_text(encoding="utf-8"))

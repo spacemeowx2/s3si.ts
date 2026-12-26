@@ -448,6 +448,9 @@ type LiveProgress struct {
 
 // LiveHealth is the slice of /healthz used by the live page.
 type LiveHealth struct {
+	ReplayAnalysis string `json:"replayAnalysis,omitempty"`
+	ReplayPercent  int    `json:"replayPercent,omitempty"`
+
 	EntryState  string  `json:"entryState,omitempty"`
 	TimerValid  bool    `json:"timerValid"`
 	TimerSource string  `json:"timerSource,omitempty"`

@@ -294,3 +294,30 @@ Deno.test("cleanKiller strips the English death-banner frame", () => {
   assertEquals(cleanKiller("Splatted by", "en"), null);
   assertEquals(cleanKiller("!!!", "en"), null);
 });
+
+Deno.test("special: a dark background cannot override a living icon or imply use", () => {
+  const tr = new SpecialHudTracker();
+  for (let i = 0; i < 5; i++) tr.observe(.1 * i, reads(["ready"]));
+  for (let i = 5; i < 23; i++) {
+    assertEquals(tr.observe(.1 * i, reads(["dead"]), { alive: ["A"] }), []);
+  }
+  assertEquals(tr.state().self[0], true);
+  assertEquals(
+    tr.observe(2.3, reads(["dead"]), { alive: ["D"] })[0]?.type,
+    "death_with_special",
+  );
+});
+
+Deno.test("special: without icons only consecutive dark tiles can show a death", () => {
+  for (const pause of [false, true]) {
+    const tr = new SpecialHudTracker();
+    for (let i = 0; i < 5; i++) tr.observe(.1 * i, reads(["ready"]));
+    assertEquals(tr.observe(.5, reads(["dead"])), []);
+    tr.observe(.6, pause ? reads(["dead"]) : null, { paused: pause });
+    assertEquals(tr.observe(.7, reads(["dead"])), []);
+    assertEquals(
+      tr.observe(.8, reads(["dead"]))[0]?.type,
+      "death_with_special",
+    );
+  }
+});

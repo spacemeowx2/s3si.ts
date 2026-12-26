@@ -736,13 +736,12 @@
         };
       })();
       // When embedded in the GUI layout editor the parent owns persistence and
-      // live data is irrelevant. The replay player supplies time-aligned
-      // messages to its iframe; a standalone replay HUD connects directly.
+      // live data is irrelevant. The standalone replay HUD is a legacy client.
+      // The recording player has a separate event timeline and never embeds it.
       const embedded = window.__S3SI_LAYOUT_EDIT__ === true;
       const previewMode = embedded;
       const urlParams = new URLSearchParams(location.search);
       const replay = !embedded && urlParams.get("replay") === "1";
-      const playerFrame = replay && urlParams.get("player") === "1";
       const editMode = !replay && (urlParams.get("edit") === "1" || embedded);
       const browserPreview = !embedded && !editMode &&
         urlParams.get("preview") === "1";
@@ -939,10 +938,10 @@
         }
       }
 
-      function postLayout() {
+      function postLayout(immediate = false) {
         if (!embedded) return;
         window.parent?.postMessage(
-          { type: "s3si-overlay-layout", layout },
+          { type: "s3si-overlay-layout", layout, immediate },
           "*",
         );
       }
@@ -975,7 +974,7 @@
         // The GUI preview hands edits to the parent, which persists them
         // through Go so no server process is required.
         if (previewMode) {
-          postLayout();
+          postLayout(delay === 0);
           return;
         }
         setEditorStatus(EDIT_TEXT.saving);
@@ -2319,12 +2318,6 @@
             }
           }
         };
-        if (playerFrame) {
-          // Same-origin callback only. An independent socket here would
-          // continue to advance the score while the video was paused.
-          window.__s3siReplayDisplay = display;
-          return;
-        }
         const role = replay
           ? "replay"
           : editMode
@@ -2378,7 +2371,7 @@
       // Surface a stalled pipeline or a dead socket on the page itself; a
       // silent overlay would otherwise look like "the analyser is just slow".
       // The embedded editor has no live data by design, so skip it there.
-      if (!previewMode && !playerFrame) {
+      if (!previewMode) {
         setInterval(() => {
           const silence = Date.now() - lastMsgAt;
           const lag = Math.max(pipelineLag, silence - 1500);

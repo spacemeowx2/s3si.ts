@@ -1,7 +1,58 @@
 import { assert, assertEquals } from "../../dev_deps.ts";
 import { type EnemyDeath, EnemyDeathGate } from "./enemy_death_gate.ts";
-import { TwoStageGate } from "./two_stage_gate.ts";
-import { playfieldSec } from "./domain_types.ts";
+import { MarkerCadence, TwoStageGate } from "./two_stage_gate.ts";
+import { normX, normY, playfieldSec } from "./domain_types.ts";
+
+const edge = {
+  label: "assist" as const,
+  x: normX(.045),
+  y: normY(.42),
+  score: .82,
+  w: .03,
+  h: .05,
+};
+
+Deno.test("a first edge badge gets one extra real sample without shifting the normal reads", () => {
+  const cadence = new MarkerCadence();
+  const samples: number[] = [];
+  for (const t of [1, 1.04, 1.1, 1.16, 1.2, 1.3, 1.4]) {
+    if (!cadence.due(t)) continue;
+    samples.push(t);
+    cadence.submitted(t);
+    cadence.detected(t, [edge]);
+  }
+  assertEquals(samples, [1, 1.1, 1.2, 1.4]);
+});
+
+Deno.test("a late worker result, two badges, a weak hit and a central hit keep normal cadence", () => {
+  for (
+    const hits of [[], [edge, edge], [{ ...edge, score: .4 }], [{
+      ...edge,
+      x: normX(.5),
+    }]]
+  ) {
+    const cadence = new MarkerCadence();
+    cadence.submitted(1);
+    cadence.detected(1, hits);
+    assertEquals(cadence.due(1.1), false);
+    assertEquals(cadence.due(1.2), true);
+    cadence.submitted(1.2);
+    cadence.detected(1, [edge]);
+    assertEquals(cadence.due(1.3), false);
+  }
+});
+
+Deno.test("a five Hz source already supplies the next real frame on schedule", () => {
+  const cadence = new MarkerCadence();
+  cadence.submitted(5);
+  cadence.detected(5, [edge]);
+  assert(!cadence.due(5));
+  assert(cadence.due(5.2));
+  cadence.submitted(5.2);
+  cadence.detected(5.2, []);
+  assert(!cadence.due(5.3));
+  assert(cadence.due(5.4));
+});
 
 /** The gate is a causal consumer: its inputs are playfield instants. */
 function death(t: number, id = 1): EnemyDeath {
@@ -86,4 +137,20 @@ Deno.test("two-stage gate: reset clears windows and counters", () => {
   assertEquals(stats.windows_opened, 0);
   assertEquals(gate.windows.length, 0);
   assertEquals(gate.beginFrame(1), false);
+});
+
+Deno.test("provisional icon opens a short sampling window only", () => {
+  const gate = new TwoStageGate();
+  gate.observePossibleDeath(52.2);
+  assertEquals([52.2, 52.4, 52.6, 52.8].map((t) => gate.beginFrame(t)), [
+    true,
+    true,
+    true,
+    false,
+  ]);
+  gate.observePossibleDeath(60);
+  gate.observeDeaths(60.2, [death(60.2)]);
+  assertEquals(gate.beginFrame(62), true);
+  gate.reset();
+  assertEquals(gate.beginFrame(62), false);
 });

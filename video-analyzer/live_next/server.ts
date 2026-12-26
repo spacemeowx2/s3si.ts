@@ -2,7 +2,7 @@
  * OBS overlay server for the OCR/context/temporal live path.
  *
  * Live capture serves the OBS overlay at the configured address. File mode
- * prints its own /player URL and serves only replay roles on the HUD socket.
+ * serves a recording timeline on /ws?role=player and a separate legacy HUD.
  *
  *   deno run -A video-analyzer/live_next/server.ts --source "OBS Virtual Camera"
  *   deno run -A video-analyzer/live_next/server.ts --file "recordings/a.mkv" \
@@ -28,8 +28,10 @@ import {
   fileRangeResponse,
   type MediaProbe,
   parseMediaProbe,
+  transcodeStream,
 } from "./media.ts";
 import { PostMatchLinger } from "./post-match-linger.ts";
+import { ReplayTimeline, type TimelineMessage } from "./replay_timeline.ts";
 import { evaluateLiveHealth } from "./health.ts";
 import {
   companionTokenFrom,
@@ -58,6 +60,7 @@ type Args = {
   start?: number;
   duration?: number;
   loop: boolean;
+  loopPlayback: boolean;
   realtime: boolean;
   fps: number;
   maxBufferSec: number;
@@ -98,6 +101,7 @@ function parseArgs(argv: string[]): Args {
     host: "127.0.0.1",
     port: 8765,
     loop: false,
+    loopPlayback: false,
     realtime: true,
     fps: 10,
     maxBufferSec: 8,
@@ -145,6 +149,9 @@ function parseArgs(argv: string[]): Args {
         break;
       case "--loop":
         args.loop = true;
+        break;
+      case "--loop-playback":
+        args.loopPlayback = true;
         break;
       case "--no-realtime":
         args.realtime = false;
@@ -215,7 +222,7 @@ function parseArgs(argv: string[]): Args {
       case "-h":
         console.log(
           "deno run -A video-analyzer/live_next/server.ts " +
-            '[--source "OBS Virtual Camera"] [--file path --start s --duration s --loop] ' +
+            '[--source "OBS Virtual Camera"] [--file path --start s --duration s --loop|--loop-playback] ' +
             "[--port n] [--match m1129] [--no-team] [--no-assist] [--no-llm] " +
             "[--ui-lang zh-Hans|zh-Hant|ja|en|auto] " +
             "[--offset dx,dy] [--auto-layout] [--max-buffer-sec 8] " +
@@ -224,6 +231,8 @@ function parseArgs(argv: string[]): Args {
             "[--llm-url url] [--llm-model model] [--allow-remote-llm]\n" +
             "Live capture defaults to port 8765. File replay defaults to a " +
             "temporary port and prints its /player URL.\n" +
+            "--loop-playback repeats the video after one analysis pass. " +
+            "--loop repeats input for the legacy debug HUD.\n" +
             "Translation is off by default. --llm-url sends cropped kill rows, " +
             "OCR text and known names to a vision gateway. For a non-local " +
             "gateway, explicitly opt in with --allow-remote-llm.",
@@ -237,9 +246,21 @@ function parseArgs(argv: string[]): Args {
   if (args.source && args.file) {
     throw new Error("use --source or --file, not both");
   }
+  if (args.loopPlayback && !args.file) {
+    throw new Error("--loop-playback requires --file");
+  }
+  if (args.loop && args.loopPlayback) {
+    throw new Error("use --loop or --loop-playback, not both");
+  }
   // A recording must remain visible when all live modules are hidden. Only
   // explicit CLI flags can opt it into a custom layout, fixed port or LAN.
   if (args.file) {
+    if (
+      args.start !== undefined &&
+      (!Number.isFinite(args.start) || args.start < 0)
+    ) {
+      throw new Error("--start must be a non-negative number of seconds");
+    }
     if (!explicitPort) args.port = 0;
   } else {
     args.lan ||= Deno.env.get("S3SI_LAN_COMPANION") === "1";
@@ -338,6 +359,8 @@ overlayLayout = (await readLayoutFile()) ?? overlayLayout;
 const LAYOUT_BODY_LIMIT = 64 * 1024;
 
 const clients = new Map<WebSocket, OverlayClient>();
+// Player sockets never join the live or legacy HUD broadcasts.
+const players = new Set<WebSocket>();
 /** Read-only companion viewers; never receive control and never write back. */
 const companionClients = new Set<WebSocket>();
 let state: PipelineState | null = null;
@@ -503,27 +526,42 @@ function renameVictim(
   }
 }
 
+function send(
+  socket: WebSocket,
+  group: Pick<Set<WebSocket>, "delete">,
+  payload: string,
+): void {
+  if (socket.readyState !== WebSocket.OPEN) {
+    group.delete(socket);
+    return;
+  }
+  try {
+    socket.send(payload);
+  } catch {
+    group.delete(socket);
+  }
+}
+
 function broadcast(message: unknown): void {
+  if (!clients.size && !companionClients.size) return;
   const payload = JSON.stringify(message);
-  const send = (socket: WebSocket, group: Pick<Set<WebSocket>, "delete">) => {
-    if (socket.readyState !== WebSocket.OPEN) {
-      group.delete(socket);
-      return;
-    }
-    try {
-      socket.send(payload);
-    } catch {
-      group.delete(socket);
-    }
-  };
-  for (const socket of clients.keys()) send(socket, clients);
-  for (const socket of [...companionClients]) send(socket, companionClients);
+  for (const socket of clients.keys()) send(socket, clients, payload);
+  for (const socket of companionClients) {
+    send(socket, companionClients, payload);
+  }
+}
+
+function publishTimeline(message: TimelineMessage | null): void {
+  if (!message || !players.size) return;
+  const payload = JSON.stringify(message);
+  for (const socket of players) send(socket, players, payload);
 }
 
 /**
  * Assist counts stay backend-only until the YOLO detector reaches production
  * recall: the pipeline keeps `assists` / `kills_total` for offline evaluation
- * (JSONL, run_file summary), but the browser clients must not show them yet.
+ * (JSONL, run_file summary) and as separate recording markers. Keep them
+ * out of live and legacy HUD counters.
  * Flip this to true to surface them in the overlay / companion.
  */
 const ASSIST_UI = false;
@@ -613,15 +651,18 @@ let mediaProbeCache: { key: string; probe: MediaProbe } | null = null;
 /** Read the first stream header once per file version so `/media` can pick a
  * remux (fast, lossless) or an H.264 transcode (HEVC/unsupported codecs). */
 async function probeMedia(path: string): Promise<MediaProbe> {
-  const stat = await Deno.stat(path);
-  const key = `${path}\u0000${stat.size}\u0000${stat.mtime?.getTime() ?? 0}`;
-  if (mediaProbeCache?.key === key) return mediaProbeCache.probe;
   let probe: MediaProbe = {
     videoCodec: "",
     audioCodec: "",
     durationSec: null,
     browserPlayable: true,
   };
+  // A missing recording must not turn /healthz into an HTTP 500. Keep the
+  // actual analysis error and any indexed markers accessible to the viewer.
+  const stat = await Deno.stat(path).catch(() => null);
+  if (!stat) return probe;
+  const key = `${path}\u0000${stat.size}\u0000${stat.mtime?.getTime() ?? 0}`;
+  if (mediaProbeCache?.key === key) return mediaProbeCache.probe;
   try {
     const child = new Deno.Command(ffmpegCommand(), {
       args: ["-hide_banner", "-i", path],
@@ -658,7 +699,7 @@ const remuxCache = new FaststartRemuxCache(async (input, output) => {
     const detail = new TextDecoder().decode(result.stderr).trim();
     throw new Error(detail || `ffmpeg exited with ${result.code}`);
   }
-});
+}, Deno.env.get("S3SI_REMUX_DIR") || undefined);
 
 function cleanupRemux(): void {
   remuxCache.cleanupSync();
@@ -743,32 +784,28 @@ function transcodeResponse(
     }
   };
   void child.status.catch(() => undefined);
-  const body = new ReadableStream<Uint8Array>({
-    start(controller) {
-      void (async () => {
-        try {
-          for await (const chunk of child.stdout) controller.enqueue(chunk);
-        } catch {
-          // Client disconnected or ffmpeg died; cancel() already handled it.
-        } finally {
-          try {
-            controller.close();
-          } catch {
-            // Stream was cancelled; the controller is already closed.
-          }
-        }
-      })();
-    },
-    cancel() {
-      kill();
-    },
-  });
+  const body = transcodeStream(child.stdout, kill);
   return new Response(body, { headers });
 }
 
 const inputKey = Deno.env.get("S3SI_INPUT_KEY");
 if (inputKey) Deno.env.delete("S3SI_INPUT_KEY");
 const inputPreview = !args.file && inputKey ? new InputPreview(inputKey) : null;
+const mediaPath = args.file ? resolve(args.file) : null;
+// --loop is a legacy ffmpeg debugging mode. Without a known loop boundary,
+// replay the video in the browser instead of indexing duplicate events forever.
+const loopDuration = mediaPath && args.loop
+  ? (await probeMedia(mediaPath)).durationSec
+  : null;
+const loopEnd = loopDuration && loopDuration > (args.start ?? 0)
+  ? loopDuration
+  : null;
+const timeline = mediaPath
+  ? new ReplayTimeline(args.start, loopEnd ?? Infinity, {
+    names: !!llm,
+    duration: args.duration,
+  })
+  : null;
 await ensureModels();
 const pipeline = await LivePipeline.create({
   onInputFrame: inputPreview?.capture.bind(inputPreview),
@@ -776,7 +813,7 @@ const pipeline = await LivePipeline.create({
   file: args.file,
   start: args.start,
   duration: args.duration,
-  loop: args.loop,
+  loop: args.loop && (!mediaPath || loopEnd !== null),
   realtime: args.realtime,
   fps: args.fps,
   maxBufferSeconds: args.maxBufferSec,
@@ -807,6 +844,7 @@ const pipeline = await LivePipeline.create({
   autoLayout: args.autoLayout,
   llm,
   onName: (update) => {
+    if (timeline) publishTimeline(timeline.rename(update));
     renameVictim(update);
     broadcast({
       type: "name",
@@ -820,8 +858,6 @@ const pipeline = await LivePipeline.create({
 });
 
 state = pipeline.state;
-
-const mediaPath = args.file ? resolve(args.file) : null;
 
 async function handler(
   request: Request,
@@ -934,9 +970,18 @@ async function handler(
     if ((request.headers.get("upgrade") ?? "").toLowerCase() !== "websocket") {
       return new Response("expected websocket", { status: 426 });
     }
-    const role = overlayClient(url.searchParams.get("role"), !!args.file);
+    const requestedRole = url.searchParams.get("role");
+    const role = overlayClient(requestedRole, !!args.file);
     if (!role) return new Response("wrong source", { status: 409 });
     const { socket, response } = Deno.upgradeWebSocket(request);
+    if (timeline && requestedRole === "player") {
+      socket.onopen = () => {
+        players.add(socket);
+        send(socket, players, JSON.stringify(timeline.snapshot()));
+      };
+      socket.onclose = socket.onerror = () => players.delete(socket);
+      return response;
+    }
     socket.onopen = () => {
       clients.set(socket, role);
       if (state) socket.send(JSON.stringify(forGui(state)));
@@ -1101,11 +1146,19 @@ async function handler(
       },
       { wallClock: !args.file || args.realtime },
     );
+    const counts = overlayClientCounts(clients.values());
+    counts.replay_clients += players.size;
     return Response.json({
       mode: args.file ? "file" : "live",
       realtime: args.realtime,
-      clients: clients.size,
-      ...overlayClientCounts(clients.values()),
+      ...(timeline
+        ? {
+          replay_analysis: timeline.progress,
+          loop_playback: args.loopPlayback || args.loop,
+        }
+        : {}),
+      clients: clients.size + players.size,
+      ...counts,
       companion_clients: companionClients.size,
       lan_companion: args.lan,
       replay_url: args.file
@@ -1163,6 +1216,9 @@ async function consumePipeline(): Promise<void> {
   // without re-running the match.
   let lastDiagAt = 0;
   for await (const update of pipeline.run()) {
+    if (timeline) {
+      publishTimeline(timeline.advance(update.state.t, update.events));
+    }
     inputPreview?.publish(update.state);
     // Pick up GUI edits without restarting the server; the overlay page polls
     // /layout.json, which also refreshes `overlayLayout` here.
@@ -1270,14 +1326,17 @@ function reportFatal(error: unknown): void {
   broadcast(forGui(state));
 }
 
-if (args.file) {
-  // File replay is finite: finish normally or exit on a real failure.
+if (timeline) {
+  // Keep the media and indexed events available to late or reconnecting
+  // viewers after analysis stops, including partial results on a failure.
   try {
     await consumePipeline();
+    if (!pipeline.state.frames) throw new Error("No video frames decoded");
+    publishTimeline(timeline.finish("complete"));
     console.log("source finished");
   } catch (error) {
+    publishTimeline(timeline.finish("error"));
     reportFatal(error);
-    Deno.exit(1);
   }
 } else {
   // Live capture can lose OBS Virtual Camera on a scene switch or ffmpeg can

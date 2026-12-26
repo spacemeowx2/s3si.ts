@@ -20,7 +20,8 @@ capture / recording
   -> pipeline.ts        event-scheduled OCR, observations, events, state
   -> server.ts          OBS Browser Source at http://127.0.0.1:8765/ (auto-reconnect + hydrate)
   -> companion.html     /companion: phone/tablet K/D screen (opt-in --lan, read-only)
-  -> replay.html        /player: video + the same overlay stacked on top, synced by `t`
+  -> replay_timeline.ts file-mode event index in absolute recording time
+  -> replay.html        /player video with a separate, clickable event timeline
 ```
 
 The temporal decoder owns screen state and battle sessions. OCR readers are
@@ -218,7 +219,8 @@ deno run -A video-analyzer/live_next/server.ts --source "OBS Virtual Camera"
 
 # Recording playback on a separate local port. Open the printed /player URL.
 deno run -A video-analyzer/live_next/server.ts \
-  --file "recordings/2026-11-29 07-04-37.mkv" --start 60 --port 0
+  --file "recordings/2026-11-29 07-04-37.mkv" --start 60 --port 0 \
+  --no-realtime --no-llm
 ```
 
 ### Optional name translation
@@ -253,8 +255,12 @@ In the Live workspace, open **More → Translate Japanese IDs into Chinese**.
 **Test translation** sends a generated image with no gameplay data through the
 same request and parser. Gateway charges may apply. A failed request leaves the
 recognized name in place. The dashboard and replay tab show the failure category
-reported by `/healthz` in `state.translation`. Stop the relevant analyzer to
-edit its settings. Live and replay retain separate settings and approvals.
+reported by `/healthz` in `state.translation`. Live and replay have independent
+provider settings, keys and consent. Stop the analyzer for the workspace you
+want to edit. Recording timeline messages omit names by default. With recording
+translation enabled, the kill marker tooltip and **事件列表** show the
+recognized name. When the translation arrives it appears alongside the name. A
+failed request leaves the original name in place.
 
 The desktop app sends one translation at a time per local gateway port,
 including manual tests. A local analyzer's first request and the manual test
@@ -292,33 +298,59 @@ keeps the historical `127.0.0.1` bind and needs no token.
 
 The desktop app runs live capture and recording playback in separate processes.
 The OBS address stays on the configured live port. Each replay gets a temporary
-loopback port and a separate read-only layout with all modules visible by
-default. You can stop either process while the other continues. Playback never
-adds a live match or sends its score to the desktop app's LAN companion.
+loopback port. Either process can stop while the other continues. Playback never
+adds a live match or sends scores to the desktop app's LAN companion.
+
+Open **录像回放 → 选择文件 → 开始分析并播放**. The video plays at your chosen
+speed while the analyzer scans the recording in the background. The timeline
+below the picture marks playback with a white cursor. Click **已分析到** to jump
+to the latest analyzed frame. The highlighted seekable range grows while
+analysis runs. Dragging and keyboard seeks stop at its edge. Normal playback can
+continue ahead. Click a kill, death or assist or use the previous and next
+buttons to navigate personal markers. The right-hand **事件列表** also shows
+battle boundaries, specials, deaths with a charged special, death episode ends
+and wipeouts. Every row is clickable. Opening another player, pausing, changing
+speed or seeking affects only that viewer. The picture stays clear of OBS
+graphics.
+
+The desktop app passes `--no-realtime` for unpaced analysis. CLI file analysis
+defaults to 1×. `--start` specifies a non-negative offset in seconds and
+`--duration` limits the scan. Marker timestamps refer to the original file.
+**循环播放** uses `--loop-playback` to repeat the video without repeating
+analysis. The mutually exclusive legacy `--loop` option repeats the input for
+standalone HUD debugging. Only the first pass populates the timeline. When the
+loop boundary is unknown, the browser repeats playback instead.
 
 The CLI also chooses a temporary port for `--file` and ignores the live
 `S3SI_LAN_COMPANION` and `S3SI_OVERLAY_LAYOUT` environment variables. Standalone
-CLI users can explicitly set `--port`, `--lan` or a separate read-only
-`--layout-file` for a recording.
+CLI users can explicitly set `--port`, `--lan` or a read-only `--layout-file`
+snapshot for the legacy standalone HUD.
 
-- `/player` / `/replay` – `replay.html`: a 16:9 stage with the `<video>` under
-  the 1920x1080 overlay iframe, scaled with a `ResizeObserver` transform, plus
-  play/pause, mute, overlay toggle and a sync badge (video time vs analyzer `t`
-  and K/D). Each player has one `/ws?role=player` socket and updates its HUD
-  according to video time. Pausing one viewer holds its score while other
-  viewers keep playing. After a pause or manual seek, the video stays under
-  viewer control. If analysis falls more than two seconds behind, the player
-  hides the stale score. **对齐分析** jumps to the latest analysis when seeking
-  is available.
+- `/player` and `/replay` serve `replay.html`. Each viewer opens one
+  `/ws?role=player` connection. `replay_timeline.ts` maintains an in-memory
+  index across battles even with no viewers. On initial connection or reconnect,
+  a `timeline` message with `replace: true` supplies the full index. Subsequent
+  messages carry new events immediately and progress-only updates at most about
+  four times a second. Each event carries `id`, `kind`, `t` and `battle`. With
+  translation enabled for this file, kills can carry a plain-text `label`. A
+  later message with the same ID updates just the label within its battle. The
+  player sorts events by file time and ID. Tactical events identify the affected
+  side and, where available, the zero-based HUD slot. Only personal kills,
+  deaths and assists affect the timeline totals. An optional `limit` is the
+  absolute end of a duration-limited scan. Completion or a scan error leaves
+  indexed events available until shutdown.
 - `/overlay.html?replay=1` shows a standalone replay HUD via `/ws?role=replay`.
   The live OBS address and bare `/ws` are unavailable on a replay server.
-- `/media` – the recording. mp4/m4v/webm stream directly with byte ranges (206).
-  mkv/mov/ts/avi are probed once with `ffmpeg -i`: H.264/VP8/VP9/AV1 are remuxed
-  to fragmented MP4 with `-c:v copy -c:a aac`, while HEVC and other
-  browser-unsupported codecs are transcoded to H.264. `?video=h264` forces the
-  transcode path (the player retries with it on a media error). The child
-  process is killed when the client disconnects.
-- `/healthz` – mode, client count, `replay_url`, media codec/duration, the
+- `/media` serves MP4, M4V and WebM directly with byte ranges (206). For other
+  containers, FFmpeg probes the codec and remuxes compatible video into a cached
+  faststart MP4 with range support. A failed remux falls back to a fragmented
+  stream. Unsupported video uses H.264 transcoding. The player can retry with
+  `?video=h264` and request `?start=<seconds>` when a target lies outside the
+  seekable stream.
+- `/healthz` includes `replay_analysis` in file mode. Its `start` and `through`
+  fields are absolute seconds and `status` is `analyzing`, `complete` or
+  `error`. `loop_playback` tells the player whether to repeat. The response also
+  includes mode, client count, `replay_url`, media codec and duration, the
   resolved `ui_lang`, and the current state. `clients` totals `obs_clients`,
   `preview_clients` and `replay_clients`. OBS browser sources signal their role
   using the OBS browser API. Browser previews, editors and older live clients
@@ -343,9 +375,11 @@ CLI users can explicitly set `--port`, `--lan` or a separate read-only
     arrived for 2 s (`reason: "stall"`).
   - `dropping` with `reason: "dropped"` when this process itself discarded
     frames.
-- `/layout.json` – the overlay layout document (`modules`, `postMatchLingerSec`,
-  `chartStyle`). `chartStyle: "advantage"` draws the zero-axis team-kill-diff
-  chart, `"classic"` the original two-scale K/D lines; both renderers ship in
+- `/layout.json` stores `modules`, `postMatchLingerSec` and `chartStyle` for the
+  live OBS editor. In file mode the standalone HUD reads a fixed snapshot. POST
+  and PUT return 405. The timeline player uses no overlay layout.
+  `chartStyle: "advantage"` draws the zero-axis team-kill-diff chart,
+  `"classic"` the original two-scale K/D lines; both renderers ship in
   `overlay.html` and a missing/unknown value keeps `advantage`.
 
 `live.log` carries one diagnostics line every 5 s (plus `session_start` /
@@ -397,11 +431,17 @@ reused by accident.
 
 The two-stage gate (`two_stage_gate.ts`) runs the HUD state machine and
 `enemy_death_gate` on every frame (L1), and only runs the YOLO detector (L2)
-inside an enemy-death / kill-feed activation window. `PipelineState.assist_l2`
-reports `l2_frames_evaluated / total_frames`, so the skipped-frame ratio is
-visible after a run. An output tensor containing NaN or ±Infinity throws a
-structured error instead of decoding to an empty detection set. A badge that
-flickers across the episode tracker's association gap is folded into one event
+inside an enemy-death or kill-feed activation window. A high-confidence
+unconfirmed X can open a 410 ms sampling window to catch short badges. Within an
+open window, a new high-confidence edge badge can trigger one extra read between
+regular 5 Hz samples. The next scheduled read stays in place. One moving badge
+can bridge two missed samples if its displacement is bounded and motion on one
+axis still follows the predicted track. Only confirmed enemy deaths can be
+paired with an assist. `PipelineState.assist_l2` reports
+`l2_frames_evaluated / total_frames`, so the skipped-frame ratio is visible
+after a run. An output tensor containing NaN or ±Infinity throws a structured
+error instead of decoding to an empty detection set. A badge that flickers
+across the episode tracker's association gap is folded into one event
 (`AssistEpisodeTracker.deduped`), so the same marker cannot spend two enemy
 deaths; `dedupeWindowSeconds: 0` restores one event per detection burst.
 

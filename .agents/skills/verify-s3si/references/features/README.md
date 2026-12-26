@@ -84,10 +84,10 @@ reading source.
   dialog.
 - [gui-support-logs](gui-support-logs.md): one-click send-logs dialog,
   redaction, size caps, report id and `/v1/logs` upload.
-- [gui-live-workspace](gui-live-workspace.md): Live page tabs, capture setup,
-  sources, model/ffmpeg preparation, health strip, LAN card, embedded replay.
-- [gui-live-layout](gui-live-layout.md): Overlay Layout card, local overlay
-  preview, drag/scale/hide/compact/reset, persisted layout JSON.
+- [gui-live-workspace](gui-live-workspace.md) covers independent live capture
+  and recording review, source selection, preparation, health and LAN access.
+- [gui-live-layout](gui-live-layout.md) covers the live OBS layout editor, local
+  preview, drag, scale, visibility, presets and persistence.
 - [gui-match-feedback](gui-match-feedback.md): Recent Matches, truth alignment,
   auto-telemetry consent, feedback dialog, match bundles and recording pairing.
 - [gui-settings-updates](gui-settings-updates.md): Settings & updates dialog
@@ -100,8 +100,8 @@ reading source.
   `/layout.json`, chart modes, tactical/objective HUD, edit mode.
 - [lan-companion](lan-companion.md): `/companion` read-only page, token gate,
   LAN address selection, QR card, loopback-only write boundary.
-- [replay-player](replay-player.md): `/player` / `/replay` recording + overlay
-  stage, `/media` remux/transcode, sync and GUI recording replay.
+- [replay-player](replay-player.md) covers desktop and browser playback,
+  asynchronous analysis, event navigation and seekable `/media` delivery.
 
 ## Recognition pipeline and evaluation
 
@@ -129,8 +129,8 @@ reading source.
 ## Multi-surface journeys
 
 - [multi-surface-journeys](multi-surface-journeys.md): CLI→GUI upload, live
-  capture→overlay/companion/feedback→VOD queue, replay/layout, support logs, PR
-  acceptance and kernel/golden replay.
+  capture→overlay/companion/feedback→VOD queue, recording timeline, live layout,
+  support logs, PR acceptance and kernel/golden replay.
 
 ## Entry contract
 
