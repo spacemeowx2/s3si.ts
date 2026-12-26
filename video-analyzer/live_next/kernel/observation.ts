@@ -189,6 +189,8 @@ export type FrameObservation = {
   assists: AssistDetectionObservation[];
   /** True when L2 actually ran on this frame (even if it found nothing). */
   assistEvaluated?: boolean;
+  /** A high-confidence enemy X, not yet confirmed as an enemy death. */
+  probeAssist?: boolean;
   /** Marker crop geometry the normalised assist boxes belong to. */
   markers: { width: number; height: number };
   enemy: EnemyObservation;

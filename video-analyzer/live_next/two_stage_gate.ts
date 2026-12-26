@@ -30,7 +30,7 @@ export interface TwoStageGateOptions {
   maxWindows?: number;
 }
 
-export type L2WindowReason = "enemy_death" | "kill_feed";
+export type L2WindowReason = "enemy_death" | "kill_feed" | "icon_probe";
 
 export interface L2Window {
   start: number;
@@ -97,6 +97,12 @@ export class TwoStageGate {
     this.#open(t, "kill_feed");
   }
 
+  /** A provisional X may request two more reads while the posterior settles.
+   * This only schedules pixels. It never creates an enemy-death token. */
+  observePossibleDeath(t: number): void {
+    this.#open(t, "icon_probe", 0.41);
+  }
+
   /** True when `t` is inside at least one open window. */
   isActive(t: number): boolean {
     this.#prune(t);
@@ -134,7 +140,11 @@ export class TwoStageGate {
     };
   }
 
-  #open(t: number, reason: L2WindowReason): void {
+  #open(
+    t: number,
+    reason: L2WindowReason,
+    duration = this.#windowSeconds,
+  ): void {
     this.#prune(t);
     let covering: L2Window | null = null;
     for (const window of this.#windows) {
@@ -144,10 +154,10 @@ export class TwoStageGate {
       }
     }
     if (covering) {
-      covering.end = Math.max(covering.end, t + this.#windowSeconds);
+      covering.end = Math.max(covering.end, t + duration);
       return;
     }
-    this.#windows.push({ start: t, end: t + this.#windowSeconds, reason });
+    this.#windows.push({ start: t, end: t + duration, reason });
     this.#windowsOpened++;
     this.#windows.sort((a, b) => a.start - b.start);
     while (this.#windows.length > this.#maxWindows) this.#windows.shift();

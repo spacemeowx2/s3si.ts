@@ -275,8 +275,13 @@ export class SpecialHudTracker {
       personalSlot?: number | null;
     } = {},
   ): SpecialEvent[] {
-    if (opts.paused) return [];
-    if (!reads || reads.length !== 8) return [];
+    if (opts.paused || !reads || reads.length !== 8) {
+      for (const track of this.#slots) {
+        track.dark = 0;
+        track.downSince = null;
+      }
+      return [];
+    }
     const gap = t - this.#lastT;
     this.#lastT = t;
     const events: SpecialEvent[] = [];
@@ -286,6 +291,7 @@ export class SpecialHudTracker {
       // turning the first resumed frame into a `special_used`.
       for (const track of this.#slots) {
         track.up = 0;
+        track.dark = 0;
         track.downSince = null;
         track.lastReadyAt = t;
       }
@@ -296,10 +302,11 @@ export class SpecialHudTracker {
     // threshold fires when a bright wall passes behind the HUD.  The four tiles
     // of one team share that background, so the least-glowing readable tile of
     // the row is the scenery reference: a ready tile blooms above it.
+    const down = reads.map((read, i) => this.#darkNow(i, read, opts.alive));
     const reference = [0, 4].map((first) => {
       let min = Infinity;
       for (let index = first; index < first + 4; index++) {
-        if (this.#darkNow(index, reads[index], opts.alive)) continue;
+        if (down[index]) continue;
         min = Math.min(min, reads[index].glow);
       }
       return Number.isFinite(min) ? min : 0;
@@ -310,7 +317,7 @@ export class SpecialHudTracker {
       const read = reads[index];
       const side: SpecialSide = index < 4 ? "self" : "enemy";
       const slot = index < 4 ? index : index - 4;
-      const aliveNow = !this.#darkNow(index, read, opts.alive);
+      const aliveNow = !down[index];
       const wasAlive = track.alive;
       if (!aliveNow) {
         // A splatted tile hides the gauge, so it is not evidence either way.
@@ -367,6 +374,11 @@ export class SpecialHudTracker {
 
       track.up = 0;
       if (!track.ready) continue;
+      if (!drawn || read.dark >= 0.35) {
+        // A covered tile cannot establish that the gauge was spent.
+        track.downSince = null;
+        continue;
+      }
       // A short blink keeps the slot ready; a sustained drop while alive is
       // the special being used.
       if (t - track.lastReadyAt < this.#opts.readyHoldSeconds) continue;
@@ -392,15 +404,11 @@ export class SpecialHudTracker {
     alive: readonly string[] | null | undefined,
   ): boolean {
     const track = this.#slots[index];
-    if (alive) {
-      const code = alive[index];
-      if (code === "D" || code === "d") {
-        track.dark = this.#opts.darkFrames;
-      } else if (code === "A" || code === "a") {
-        track.dark = 0;
-      }
-    }
-    return track.dark >= this.#opts.darkFrames || read.dark >= 0.35;
+    const code = alive?.[index]?.toUpperCase();
+    if (code === "D") track.dark = this.#opts.darkFrames;
+    else if (code === "A" || read.dark < 0.35) track.dark = 0;
+    else track.dark++;
+    return track.dark >= this.#opts.darkFrames;
   }
 }
 

@@ -39,8 +39,13 @@ two-stage L1/L2 activation gate feeding the server and file runner.
   (`mode_hint.ts`), Turf War/unreadable stay null; `objective_check.ts` CLI.
 - two-stage-gate: `two_stage_gate.ts` runs L1 HUD/FSM/enemy-death gate every
   frame and only runs assist YOLO at L2 inside enemy-death/kill-feed activation
-  windows; `PipelineState.assist_l2` exposes evaluated ratio; NaN/Inf output
-  throws structured error.
+  windows or a 410 ms early icon probe. The probe never produces a death. A fast
+  pan can carry a marker across an edge. Each detection gets one track and each
+  track gets one vote per frame. The icon-only reader samples at up to 5 Hz. A
+  finish recovery requires two distinct player-slot correlations, a fresh
+  transition and the normal minimum interval between deaths. Confirmed living
+  icons override dark tiles. `PipelineState.assist_l2` exposes evaluated ratio;
+  NaN/Inf output throws structured error.
 - assist-clock: `domain_types.ts` branded `WallTimeSec`/`PlayfieldTimeSec`/
   `NormX`/`NormY`/`Px`; `playfield_clock.ts` single monotonic clock pausing on
   map/death cam; `assist_episodes.ts`/`assist_events.ts` event machine ticks

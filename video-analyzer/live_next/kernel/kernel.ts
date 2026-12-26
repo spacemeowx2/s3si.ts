@@ -270,6 +270,7 @@ export function sanitizeFrameObservation(
     },
     assists,
     assistEvaluated: input.assistEvaluated === true,
+    probeAssist: input.probeAssist === true,
     markers: { width: safeWidth, height: safeHeight },
     enemy: {
       slots,
@@ -547,6 +548,9 @@ export class MatchKernel {
 
     // 5. L2 scheduling. `beginFrame` runs on every frame (including ended/hidden
     //    ones) so the skip ratio means what it says.
+    if (obs.probeAssist && scene === "playfield") {
+      this.#stageGate.observePossibleDeath(t);
+    }
     const l2Open = this.#stageGate.beginFrame(t);
     if (l2Open !== this.#l2Open && t !== this.#lastL2TransitionT) {
       transitions.push({

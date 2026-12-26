@@ -289,3 +289,51 @@ Deno.test("episodes: playfield time freezes the badge instead of ageing it", () 
   assertEquals(out.length, 1);
   assertEquals(out[0].endP, playfieldSec(10.4));
 });
+
+Deno.test("episodes: a rapid pan, including a corner turn, keeps one moving badge", () => {
+  for (
+    const path of [
+      [.46, .47, .64, .82, .84].map((y) => [.5, y]),
+      [[.099, .662], [.231, .915], [.847, .914], [.953, .715]],
+      [[.335, .424], [.227, .50], [.092, .721], [.407, .916], [.952, .843]],
+    ]
+  ) {
+    const tracker = new AssistEpisodeTracker();
+    path.forEach(([x, y], i) => tick(tracker, i * .2, [detection({ x, y })]));
+    assertEquals(tick(tracker, 3).map((e) => e.votes), [path.length]);
+    assertConserved(tracker);
+  }
+});
+
+Deno.test("episodes: two moving markers keep distinct tracks independent of detection order", () => {
+  for (const [a, b] of [[[.2, .48], [.39, .7]], [[.4, .52], [.44, .56]]]) {
+    for (const order of [b, b.slice().reverse()]) {
+      const tracker = new AssistEpisodeTracker();
+      tick(tracker, 0, a.map((x) => detection({ x })));
+      tick(tracker, .2, order.map((x) => detection({ x })));
+      assertEquals(tick(tracker, 2).map((e) => e.votes), [2, 2]);
+      assertConserved(tracker);
+    }
+  }
+});
+
+Deno.test("episodes: a jump between stationary badges or unrelated weak votes is not a pan", () => {
+  const tracker = new AssistEpisodeTracker();
+  [.4, .4, .99, .99].forEach((x, i) =>
+    tick(tracker, i * .2, [detection({ x })])
+  );
+  assertEquals(tick(tracker, 2).length, 2);
+  assertConserved(tracker);
+  for (const [x, y, a, b] of [[.767, .36, .953, .789], [.4, .5, .64, .5]]) {
+    const tr = new AssistEpisodeTracker();
+    tick(tr, 0, [detection({ x, y })]);
+    tick(tr, .2, [detection({ x: a, y: b })]);
+    assertEquals(tick(tr, 2).length, 0);
+    assertConserved(tr);
+  }
+  const restricted = new AssistEpisodeTracker({ linkDistancePct: .001 });
+  tick(restricted, 0, [detection({ x: .1, y: .7 })]);
+  tick(restricted, .2, [detection({ x: .25, y: .91 })]);
+  assertEquals(tick(restricted, 2).length, 0);
+  assertConserved(restricted);
+});

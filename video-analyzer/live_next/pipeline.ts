@@ -96,7 +96,7 @@ import {
   type SpecialTileRead,
   WipeoutLatch,
 } from "./special_hud.ts";
-import { TeamLedger, type TeamState } from "./team.ts";
+import { PersonalSlotTracker, TeamLedger, type TeamState } from "./team.ts";
 
 /**
  * Geometry of the marker crop the detector runs on.
@@ -709,6 +709,7 @@ export class LivePipeline {
   #assistNonFinite = false;
   /** Icon-only ledger used for the gate when the full team ledger is off. */
   #enemyReader: TeamLedger | null = null;
+  #lastIconT = -Infinity;
   #enemySlots: boolean[] | null = null;
   #warnedNoGate = false;
   /** First frame the gate had no enemy data, for the delayed warning. */
@@ -762,16 +763,7 @@ export class LivePipeline {
   #layoutDone = true;
   /** Game-clock anchor so chart x-axis tracks real battle time (0:00..5:00+). */
   #clock = new BattleClockEstimator();
-  /**
-   * Infers which ally slot (0..3) belongs to the player by cross-correlating
-   * temporal-FSM-confirmed personal deaths against top-HUD slot transitions.  Never
-   * assumes slot 0 is the player (Splatoon 3 sorts icons by weapon range).
-   */
-  #slotPrevState: string[] = ["A", "A", "A", "A"];
-  #slotLastDeathT: number[] = [-Infinity, -Infinity, -Infinity, -Infinity];
-  #slotDeathVotes: number[] = [0, 0, 0, 0];
-  #detectedPlayerSlot: number | null = null;
-  #lastPersonalDeathT = -Infinity;
+  #personalSlots = new PersonalSlotTracker();
 
   private constructor(
     opts: PipelineOptions,
@@ -999,9 +991,10 @@ export class LivePipeline {
     // Without the full ledger the assist gate still needs the four enemy
     // icons; the icon-only reader is cheap enough for 5 Hz.
     const enemyPromise = !this.#team && this.#enemyReader && active &&
-        signals.hud === true && this.#frames % 2 === 0
+        signals.hud === true && frame.t - this.#lastIconT >= 0.19
       ? this.#enemyReader.observe(frame, signals)
       : null;
+    if (enemyPromise) this.#lastIconT = frame.t;
 
     const timer = this.#cache.timer;
     const liveTimer = timer.seconds !== null && timer.seconds > 0 &&
@@ -1170,8 +1163,8 @@ export class LivePipeline {
     // still overlapped below); at 10 Hz that is at most ~0.1 s old, and this
     // only schedules a genuine respawn OCR read - it never fabricates a death
     // banner for the FSM.
-    const teamDown = this.#detectedPlayerSlot !== null
-      ? this.#teamState?.slots[this.#detectedPlayerSlot] === "D"
+    const teamDown = this.#personalSlots.player !== null
+      ? this.#teamState?.slots[this.#personalSlots.player] === "D"
       : (this.#teamState?.slots.slice(0, 4).includes("D") ?? false);
     if (
       active && feedVisible &&
@@ -1295,20 +1288,19 @@ export class LivePipeline {
           }`,
       );
     }
-    if (teamPromise) {
-      this.#teamState = await teamPromise;
-      if (this.#fusion.sessionOpen) {
-        for (let s = 0; s < 4; s++) {
-          const cur = this.#teamState.slots[s] ?? "A";
-          if (cur === "D" && this.#slotPrevState[s] !== "D") {
-            this.#slotLastDeathT[s] = frame.t;
-          }
-          this.#slotPrevState[s] = cur;
-        }
+    let probeAssist = false;
+    const icons = teamPromise ?? enemyPromise;
+    if (icons) {
+      const state = await icons;
+      if (teamPromise) this.#teamState = state;
+      if (
+        this.#fusion.sessionOpen && !signals.finish_banner &&
+        !signals.result_screen
+      ) {
+        this.#personalSlots.observe(state);
+        probeAssist = state.probeAssist === true;
       }
-      this.#enemySlots = enemySlotsOf(this.#teamState.slots);
-    } else if (enemyPromise) {
-      this.#enemySlots = enemySlotsOf((await enemyPromise).slots);
+      this.#enemySlots = enemySlotsOf(state.slots);
     }
     // Ground truth for the assist gate: an enemy icon flipping alive -> dead is
     // consumed by the state machine (see `#stepAssists`), which owns the gate
@@ -1342,7 +1334,7 @@ export class LivePipeline {
         ? readSpecialTiles(frame.topHi)
         : null;
       const preReady = this.#special.state();
-      const personalSlot = this.#detectedPlayerSlot;
+      const personalSlot = this.#personalSlots.player;
       this.#deathHadSpecial = personalSlot !== null
         ? preReady.self[personalSlot] === true
         : preReady.self.some(Boolean);
@@ -1376,14 +1368,19 @@ export class LivePipeline {
       });
     }
     events.push(...tactical);
-    const markerEvents = await this.#stepAssists(frame, signals, active);
+    const markerEvents = await this.#stepAssists(
+      frame,
+      signals,
+      active,
+      probeAssist,
+    );
     if (markerEvents.length) events.push(...markerEvents);
     // Record the exact sensor view this frame's recognition used.  The write is
     // awaited only when recording is enabled, and it happens after every
     // state-machine decision, so it can never change them.
     if (this.#recorder) {
       await this.#recorder.write(
-        this.#frameObservation(frame.t, signals, active),
+        this.#frameObservation(frame.t, signals, active, probeAssist),
       );
     }
     // Recover a buzzer-beater personal death cut off by the Finish banner
@@ -1394,24 +1391,16 @@ export class LivePipeline {
     const enteringFinish = prevScene !== "finish" &&
       this.#lastScene === "finish";
     const endIdx = events.findIndex((e) => e.type === "session_end");
-    const playerSlot = this.#detectedPlayerSlot;
-    const lastPlayerDeathT = playerSlot !== null
-      ? this.#slotLastDeathT[playerSlot]
-      : -Infinity;
-    if (
-      (enteringFinish || endIdx >= 0) &&
-      playerSlot !== null &&
-      lastPlayerDeathT >= 0 &&
-      lastPlayerDeathT > this.#lastPersonalDeathT + 2.0 &&
-      frame.t - lastPlayerDeathT <= 6.0
-    ) {
+    const recovered = enteringFinish || endIdx >= 0
+      ? this.#personalSlots.finish(frame.t)
+      : null;
+    if (recovered !== null) {
       this.#deaths++;
-      this.#lastPersonalDeathT = frame.t;
-      const killer = this.#deathKiller(frame.t);
+      const killer = this.#deathKiller(recovered);
       const withSpecial = this.#deathHadSpecial || undefined;
       this.#deathHadSpecial = false;
       this.#deathLog.push({
-        t: frame.t,
+        t: recovered,
         ...(killer ? { killer } : {}),
         ...(withSpecial ? { with_special: true } : {}),
       });
@@ -1420,7 +1409,7 @@ export class LivePipeline {
       }
       const deathEvent: PipelineEvent = {
         type: "death",
-        t: frame.t,
+        t: recovered,
         session_id: this.#fusion.sessions.length
           ? this.#fusion.sessions[this.#fusion.sessions.length - 1].id
           : 0,
@@ -1550,6 +1539,7 @@ export class LivePipeline {
     if (!offset) return;
     this.#layoutOffset = offset;
     this.#team?.setOffset(offset.dx, offset.dy);
+    this.#enemyReader?.setOffset(offset.dx, offset.dy);
     this.#layoutDone = true;
     this.#log(
       `[layout] calibrated hud offset dx=${offset.dx} dy=${offset.dy} ` +
@@ -1695,6 +1685,7 @@ export class LivePipeline {
     t: number,
     signals: Signals,
     active: boolean,
+    probeAssist: boolean,
   ): FrameObservation {
     const temporal = this.#observation(t, signals, active);
     const special = this.#special?.state();
@@ -1743,6 +1734,7 @@ export class LivePipeline {
         h: detection.h,
       })),
       assistEvaluated: this.#lastAssistEvaluated,
+      ...(probeAssist ? { probeAssist } : {}),
       markers: { width: MARKER_W, height: MARKER_H },
       enemy: {
         slots: this.#enemySlots ? [...this.#enemySlots] : null,
@@ -1794,6 +1786,7 @@ export class LivePipeline {
     frame: CameraFrame,
     signals: Signals,
     active: boolean,
+    probeAssist: boolean,
   ): Promise<PipelineEvent[]> {
     this.#lastDetections = [];
     this.#lastAssistEvaluated = false;
@@ -1804,6 +1797,9 @@ export class LivePipeline {
 
     // L1 always runs (the HUD state machine); this only decides whether the
     // expensive L2 inference may spend this frame.
+    if (probeAssist && scene === "playfield") {
+      this.#stageGate.observePossibleDeath(frame.t);
+    }
     const l2Open = this.#stageGate.beginFrame(frame.t);
     let detections: YoloDetection[] = [];
     if (this.#assistAsync) {
@@ -2004,15 +2000,13 @@ export class LivePipeline {
         this.#noGateSince = -1;
         this.#lastMarkerT = -Infinity;
         this.#team?.reset();
+        this.#enemyReader?.reset();
+        this.#lastIconT = -Infinity;
         this.#teamState = null;
         this.#names.reset();
         this.#translations?.reset();
         this.#clock.reset();
-        this.#slotPrevState = ["A", "A", "A", "A"];
-        this.#slotLastDeathT = [-Infinity, -Infinity, -Infinity, -Infinity];
-        this.#slotDeathVotes = [0, 0, 0, 0];
-        this.#detectedPlayerSlot = null;
-        this.#lastPersonalDeathT = -Infinity;
+        this.#personalSlots = new PersonalSlotTracker();
         this.#special?.reset();
         this.#wipeouts.reset();
         this.#deathLog = [];
@@ -2053,31 +2047,7 @@ export class LivePipeline {
         };
       case "death_start": {
         this.#deaths++;
-        this.#lastPersonalDeathT = event.t;
-        for (let s = 0; s < 4; s++) {
-          if (
-            event.t - this.#slotLastDeathT[s] <= 6.0 ||
-            this.#teamState?.slots[s] === "D"
-          ) {
-            this.#slotDeathVotes[s]++;
-          }
-        }
-        let bestSlot = -1;
-        let bestVotes = 0;
-        let secondVotes = 0;
-        for (let s = 0; s < 4; s++) {
-          const v = this.#slotDeathVotes[s];
-          if (v > bestVotes) {
-            secondVotes = bestVotes;
-            bestVotes = v;
-            bestSlot = s;
-          } else if (v > secondVotes) {
-            secondVotes = v;
-          }
-        }
-        this.#detectedPlayerSlot = bestVotes >= 2 && bestVotes > secondVotes
-          ? bestSlot
-          : null;
+        this.#personalSlots.confirm(event.t);
         const killer = this.#deathKiller(event.t);
         const withSpecial = this.#deathHadSpecial || undefined;
         this.#deathLog.push({

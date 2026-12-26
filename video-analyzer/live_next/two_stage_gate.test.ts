@@ -87,3 +87,19 @@ Deno.test("two-stage gate: reset clears windows and counters", () => {
   assertEquals(gate.windows.length, 0);
   assertEquals(gate.beginFrame(1), false);
 });
+
+Deno.test("provisional icon opens a short sampling window only", () => {
+  const gate = new TwoStageGate();
+  gate.observePossibleDeath(52.2);
+  assertEquals([52.2, 52.4, 52.6, 52.8].map((t) => gate.beginFrame(t)), [
+    true,
+    true,
+    true,
+    false,
+  ]);
+  gate.observePossibleDeath(60);
+  gate.observeDeaths(60.2, [death(60.2)]);
+  assertEquals(gate.beginFrame(62), true);
+  gate.reset();
+  assertEquals(gate.beginFrame(62), false);
+});

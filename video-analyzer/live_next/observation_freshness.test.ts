@@ -263,3 +263,28 @@ Deno.test("the recorder writes the header as the first JSONL line", async () => 
     await Deno.remove(dir, { recursive: true });
   }
 });
+
+Deno.test("icon, sampling and special changes invalidate stored observations", async () => {
+  const dir = await sensorDir();
+  try {
+    let before = await sensorFingerprint(dir);
+    for (
+      const name of [
+        "team.ts",
+        "roster.ts",
+        "pipeline.ts",
+        "special_hud.ts",
+        "two_stage_gate.ts",
+      ]
+    ) {
+      await Deno.writeTextFile(dir + "/" + name, "// modified\n", {
+        append: true,
+      });
+      const after = await sensorFingerprint(dir);
+      assert(before !== after, name);
+      before = after;
+    }
+  } finally {
+    await Deno.remove(dir, { recursive: true });
+  }
+});

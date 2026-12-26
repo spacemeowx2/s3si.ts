@@ -151,6 +151,75 @@ type OpenEpisode = {
   score: number;
 };
 
+// A camera turn can accelerate a badge faster than its previous velocity.
+// Screen-edge arrows slide around corners. A single isolated detection
+// cannot establish such a turn, nor may it steal a nearby second badge.
+function followsPan(
+  hit: MarkerDetection,
+  track: OpenEpisode,
+  dt: number,
+  single: boolean,
+  distance: number,
+  radius: number,
+  horizon: number,
+): boolean {
+  const scale = radius / EPISODE_LINK_DISTANCE_PCT;
+  if (!(scale > 0)) return false;
+  // YOLO is scheduled every 0.2 s. Allow one missed observation, but
+  // cap the search radius instead of growing it through a long gap.
+  const vertical = hit.y >= 0.9 || hit.y <= 0.1;
+  const horizontal = hit.x >= 0.94 || hit.x <= 0.06;
+  if (
+    dt <= 0.41 && distance <= Math.min(dt, 0.2) * 1.5 * scale &&
+    (track.frames >= 2 || !single || vertical || horizontal)
+  ) return true;
+  if (!single || track.frames < 2) return false;
+  const border = vertical || horizontal || track.y >= 0.9 || track.y <= 0.1 ||
+    track.x >= 0.94 || track.x <= 0.06;
+  const dx = hit.x - track.x, dy = hit.y - track.y;
+  // Near a corner an off-screen pointer can turn through 90 degrees.
+  const corner =
+    (vertical && (track.x < 0.1 || track.x > 0.9) && dy * track.vy > 0) ||
+    (horizontal && (track.y < 0.1 || track.y > 0.9) && dx * track.vx > 0);
+  if (
+    dt <= 0.21 && border && distance <= dt * 3.5 * scale &&
+    (corner || dx * track.vx + dy * track.vy > 0) &&
+    Math.hypot(track.vx, track.vy) > 0.12
+  ) return true;
+  // Reappearing at the end of a pan after an occlusion requires the
+  // same lane, consistent direction and a single badge lifetime.
+  if (
+    dt <= 0.41 ||
+    secondsBetween(track.lastP, track.startP) + dt > horizon
+  ) return false;
+  if (distance > scale) return false;
+  return (vertical && Math.abs(dx) < hit.w && dy * track.vy > 0) ||
+    (horizontal && Math.abs(dy) < hit.h && dx * track.vx > 0);
+}
+
+// Prefer a free nearby track. If all are occupied, try to move one
+// assignment along an augmenting path, so two boxes keep two votes.
+function matchMarkers(edges: { track: OpenEpisode; cost: number }[][]) {
+  const owners = new Map<OpenEpisode, number>();
+  const links: (OpenEpisode | undefined)[] = new Array(edges.length);
+  function assign(i: number, seen: Set<OpenEpisode>): boolean {
+    for (const occupied of [false, true]) {
+      for (const { track } of edges[i]) {
+        const owner = owners.get(track);
+        if (seen.has(track) || occupied !== (owner !== undefined)) continue;
+        seen.add(track);
+        if (owner !== undefined && !assign(owner, seen)) continue;
+        owners.set(track, i);
+        links[i] = track;
+        return true;
+      }
+    }
+    return false;
+  }
+  for (const i of edges.keys()) assign(i, new Set());
+  return links;
+}
+
 /** Anchor of a badge that was just emitted: one per marker. */
 type EmittedCluster = {
   x: NormX;
@@ -254,34 +323,38 @@ export class AssistEpisodeTracker {
       this.#linkPct * EPISODE_LINK_STILL_FACTOR,
     );
 
-    for (const detection of detections) {
-      if (detection.label !== "assist") continue;
-      let best: OpenEpisode | null = null;
-      let bestDist = Infinity;
-      for (const episode of this.#open) {
-        const dt = secondsBetween(now, episode.lastP);
-        if (dt > this.#maxGap) continue;
-        // Both the predicted and the still distance stay in normalised units:
-        // the association radius is calibrated that way, so no axis is scaled
-        // and the PR #167 class of bug (`dx * frameHeight`) cannot recur here.
-        const predictedX = normX(episode.x + episode.vx * dt);
-        const predictedY = normY(episode.y + episode.vy * dt);
-        const predictedDist = normalisedDistance(
-          { x: detection.x, y: detection.y },
-          { x: predictedX, y: predictedY },
-        );
-        const stillDist = normalisedDistance(
-          { x: detection.x, y: detection.y },
-          { x: episode.x, y: episode.y },
-        );
-        if (predictedDist > predictedRadius && stillDist > stillRadius) {
-          continue;
-        }
-        const dist = Math.min(predictedDist, stillDist);
-        if (dist >= bestDist) continue;
-        best = episode;
-        bestDist = dist;
+    // Match against the previous frame before updating any track. An assist
+    // cannot move twice in one frame, even when two enemies fall together.
+    const hits = [...new Set(detections.filter((d) => d.label === "assist"))];
+    const edges = hits.map((hit) => {
+      const options: { track: OpenEpisode; cost: number }[] = [];
+      for (const track of this.#open) {
+        const dt = secondsBetween(now, track.lastP);
+        if (dt <= 0 || dt > this.#maxGap) continue;
+        const predicted = normalisedDistance(hit, {
+          x: normX(track.x + track.vx * dt),
+          y: normY(track.y + track.vy * dt),
+        });
+        const still = normalisedDistance(hit, track);
+        if (
+          predicted > predictedRadius && still > stillRadius &&
+          !followsPan(
+            hit,
+            track,
+            dt,
+            hits.length === 1,
+            still,
+            this.#linkPct,
+            this.#dedupeWindow,
+          )
+        ) continue;
+        options.push({ track, cost: Math.min(predicted, still) });
       }
+      return options.sort((a, b) => a.cost - b.cost);
+    });
+    const links = matchMarkers(edges);
+    for (const [i, detection] of hits.entries()) {
+      let best = links[i];
       if (!best) {
         best = {
           startP: now,

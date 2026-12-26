@@ -431,7 +431,9 @@ reused by accident.
 
 The two-stage gate (`two_stage_gate.ts`) runs the HUD state machine and
 `enemy_death_gate` on every frame (L1), and only runs the YOLO detector (L2)
-inside an enemy-death / kill-feed activation window. `PipelineState.assist_l2`
+inside an enemy-death or kill-feed activation window. A high-confidence
+unconfirmed X can open a 410 ms sampling window to catch short badges. Only
+confirmed enemy deaths can be paired with an assist. `PipelineState.assist_l2`
 reports `l2_frames_evaluated / total_frames`, so the skipped-frame ratio is
 visible after a run. An output tensor containing NaN or ±Infinity throws a
 structured error instead of decoding to an empty detection set. A badge that
