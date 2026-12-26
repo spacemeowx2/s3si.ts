@@ -444,6 +444,12 @@ const definition = T3.workflow("live-next-golden-ab", {
         ) {
           mkdirSync(dirname(headGate), { recursive: true });
           copyFileSync(harnessGate, headGate);
+          for (const name of ["release_suite.ts", "release_suite.json"]) {
+            const src = join(dirname(harnessGate), name);
+            if (existsSync(src)) {
+              copyFileSync(src, join(dirname(headGate), name));
+            }
+          }
         }
 
         return {

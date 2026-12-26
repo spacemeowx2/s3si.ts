@@ -19,13 +19,11 @@ golden-clip A/B gate, LOMO reports and model manifest contracts.
   `metrics.precision`/`recall` in `[0,1]`, confidence jitter stats or ≥2 raw
   samples, and non-empty hits + missed-enemy-death-window image galleries with
   existing image files.
-- golden-clips: `video-analyzer/eval/golden_clips.json` holds 13 clips across
-  zh-Hans/zh-Hant/ja/en and four ranked modes; `golden_gate.ts` resolves media
-  from env/local persistent dir/LAN mirror and truth from manifest/persistent
-  dirs; missing media -> `missing_local_media`, missing truth -> `missing_truth`
-  (neither is a pass); `--main-dir` runs main vs current, per-clip K/A/D exact
-  matches, four-mode coverage and median ms/frame redline (`--max-ms-per-frame`,
-  `--max-regression`).
+- golden-clips: The committed example manifest is for development. The release
+  suite binds the external media and labels to 12 complete games, a separate
+  mid-match clip and four validation games. The mid-match clip has no observable
+  full-game count. Preserve its baseline segment counts. Performance uses
+  complete elapsed time divided by all decoded frames.
 - lomo-eval: `eval_lomo.ts` / `docs/lomo-eval.md` document leave-one-match-out
   wiring checks and held-out count-level results (m0536/m0810/m0643, including
   the known failing m0643 case); `video-analyzer/eval/README.md` records truth
@@ -52,12 +50,9 @@ not an end-user screen.
 deno task verify:self
 deno test video-analyzer/eval/
 
-# golden gate on committed manifest/truth resolution
-deno task golden --no-main --strict
-
-# full A/B against a main worktree (HEAVY: dedicated golden-eval host only)
-git worktree add .accept/golden-main main
-deno task golden --main-dir .accept/golden-main
+# Both release runs on S8845Box, from the head checkout
+deno task golden --release --main-dir "$BASE" --out "$OUT/low"
+deno task golden --release --main-dir "$BASE" --out "$OUT/desktop" --fps 10 --team --validation-manifest "$S3SI_GOLDEN_MEDIA_ROOT/val_2026-12-15.json"
 ```
 
 - Golden media may be present at `/Volumes/SSD/s3si-golden-media` (or via

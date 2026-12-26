@@ -7,9 +7,8 @@ without a packaging audit):
 1. **Evidence-Gated Autonomy** — a deterministic PR boundary classifier that
    decides whether CI alone can prove a change, and locks auto-merge until the
    right structured proof exists on the current `head_sha`.
-2. **Structured cross-machine evidence bus** — a CLI that lets SpaceTB and
-   SpaceI5-950 (or any machine) publish proof blocks into a PR comment,
-   idempotently.
+2. **Structured cross-machine evidence bus** — a CLI that lets each verifying
+   machine update its own PR evidence comment in place.
 
 Both are pure, unit-tested TypeScript:
 
@@ -65,7 +64,7 @@ head, so pushing a new commit re-locks the gate until the proof is re-run.
 One marker line per (kind, machine), inside a PR comment:
 
 ```text
-<!-- s3si-evidence:v1 {"kind":"ab-eval","head_sha":"<40-hex>","machine":"SpaceI5-950","verdict":"pass","model_sha256":"<64-hex>","metrics":{"macro_f1":0.931,"discs":13}} -->
+<!-- s3si-evidence:v1 {"kind":"ab-eval","head_sha":"<40-hex>","machine":"S8845Box","verdict":"pass","model_sha256":"<64-hex>","metrics":{"macro_f1":0.931,"discs":13}} -->
 ```
 
 Fields:
@@ -90,14 +89,33 @@ machine for that kind is rewritten (`PATCH`) instead of appending a new one, so
 re-running an AB does not flood the timeline. Comments from other machines or
 kinds are never touched.
 
+### Inference releases
+
+When inference and release files change together, run both
+[strict passes](../video-analyzer/eval/README.md#golden-clip-ab-gate) on
+S8845Box using the exact PR head and baseline. Merge the two reports'
+`proof_metrics` into the A/B marker and add the observed process results as
+`golden_gate_exit_code` and `desktop_gate_exit_code`. Keep both reports. Each
+must show complete coverage, success, and passing performance at the prescribed
+FPS and team setting. All 12 complete games must match the labels. The partial
+recording is compared separately. Desktop also needs all four validation games
+without a per-field regression. Report their actual accuracy.
+
+The tag workflow rechecks the merged tree, the exact audited package digest, and
+current evidence from project contributors before publishing. A failed or
+incomplete run overrides a declared pass. The checks validate the summaries.
+Keep the original videos and detailed reports private on the testing host.
+
 ## 4. Commands
 
-Remote machine (SpaceTB / SpaceI5-950), after a real AB run:
+Example for a non-release A/B check on S8845Box. Replace the example metrics
+with actual measurements and set the head to the tested commit before
+publishing.
 
 ```bash
 deno task evidence:publish \
-  --pr 167 --kind ab-eval --machine SpaceI5-950 --verdict pass \
-  --model-sha256 "$(shasum -a 256 video-analyzer/detect/models/assist-yolo.onnx | cut -d' ' -f1)" \
+  --pr 167 --kind ab-eval --machine S8845Box --verdict pass --dry-run \
+  --model-sha256 "$(shasum -a 256 video-analyzer/models_b4/assist-yolo.onnx | cut -d' ' -f1)" \
   --metric macro_f1=0.931 --metric discs=13 --metric frames=18421 \
   --workflow live-next-golden-ab
 ```

@@ -1,3 +1,4 @@
+import { strictGolden } from "./test-fixtures.ts";
 import { assert, assertEquals } from "../../dev_deps.ts";
 import {
   evaluateEvidence,
@@ -315,8 +316,8 @@ Deno.test("evidence: multiple machines and kinds coexist independently", () => {
     headSha: HEAD,
     required: ["ab-eval", "release-audit", "ui-review"],
     blocks: [
-      { block: block({ machine: "SpaceI5-950" }) },
-      { block: block({ machine: "SpaceTB" }) },
+      { block: block({ machine: "S8845Box", metrics: strictGolden }) },
+      { block: block({ machine: "SpaceTB", metrics: strictGolden }) },
       {
         block: block({
           kind: "ui-review",
@@ -334,7 +335,7 @@ Deno.test("evidence: multiple machines and kinds coexist independently", () => {
     "ui-review",
   ]);
   assertEquals(statuses[0].state, "pass");
-  assertEquals(statuses[0].machines, ["SpaceI5-950", "SpaceTB"]);
+  assertEquals(statuses[0].machines, ["S8845Box", "SpaceTB"]);
   assertEquals(statuses[1].state, "stale");
   assertEquals(statuses[2].state, "pass");
   assertEquals(

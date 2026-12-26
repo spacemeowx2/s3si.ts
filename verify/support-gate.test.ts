@@ -278,5 +278,7 @@ Deno.test("support gate runs on CI and on downloaded artifacts before publishing
   );
   const publish = release.indexOf("softprops/action-gh-release");
   assert(download >= 0 && download < gate && gate < publish);
+  const proof = release.indexOf("verify/proof/release.ts");
+  assert(download < proof && proof < publish);
   assert(!release.includes("continue-on-error: true"));
 });

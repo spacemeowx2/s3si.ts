@@ -244,6 +244,11 @@ jobs:
   release:
     if: startsWith(github.ref, 'refs/tags/shell-v')
     needs: build
+    permissions:
+      contents: write
+      actions: read
+      pull-requests: read
+      issues: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -263,6 +268,11 @@ jobs:
         run: |
           set -euo pipefail
           deno task verify:support --tag "$GITHUB_REF_NAME" --head "$GITHUB_SHA" --release-dir "$GITHUB_WORKSPACE/release" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Verify the merged tree and release evidence
+        working-directory: source
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: deno run --allow-read --allow-env --allow-net=api.github.com verify/proof/release.ts
       - name: Publish the shell release
         uses: softprops/action-gh-release@v2
         with:

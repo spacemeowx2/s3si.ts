@@ -109,6 +109,10 @@ deno task accept cleanup --pr <N>
 - For proof-carrying changes, run the real external check on the right machine
   and publish a verdict block for the current head; never publish for an
   untested head or relabel a boundary.
+- For changes requiring both `ab-eval` and `release-audit`, include the
+  [strict golden results](../../../../../docs/proof-carrying-merge.md#inference-releases)
+  from the same head in the A/B evidence. The gate checks label accuracy and
+  coverage separately from comparisons with the previous release.
 
 ## Gotchas
 

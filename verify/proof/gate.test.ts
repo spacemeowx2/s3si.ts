@@ -1,3 +1,4 @@
+import { strictGolden } from "./test-fixtures.ts";
 import { assert, assertEquals } from "../../dev_deps.ts";
 import { renderEvidenceComment } from "./evidence.ts";
 import {
@@ -121,7 +122,10 @@ Deno.test("gate: every required kind must pass for multiple boundaries", () => {
     "src/splatnet3.ts",
   ];
   const partial = gate(files, {
-    blocks: [block(), block({ kind: "ui-review", model_sha256: undefined })],
+    blocks: [
+      block({ metrics: strictGolden }),
+      block({ kind: "ui-review", model_sha256: undefined }),
+    ],
   });
   assertEquals(partial.required, [
     "ab-eval",
@@ -135,7 +139,7 @@ Deno.test("gate: every required kind must pass for multiple boundaries", () => {
 
   const complete = gate(files, {
     blocks: [
-      block(),
+      block({ metrics: strictGolden }),
       block({ kind: "ui-review", model_sha256: undefined }),
       block({ kind: "release-audit" }),
       block({ kind: "contract-audit", model_sha256: undefined }),
@@ -144,6 +148,83 @@ Deno.test("gate: every required kind must pass for multiple boundaries", () => {
   assertEquals(complete.state, "satisfied");
   assertEquals(complete.missing, []);
   assertEquals(complete.unlocked, true);
+});
+
+Deno.test("gate: identical A/B output cannot certify a release against truth", () => {
+  const pipeline = "video-analyzer/live_next/pipeline.ts";
+  const files = [pipeline, "gui/CHANGELOG.md"];
+  const audit = block({ kind: "release-audit" });
+  const parity = block({
+    metrics: {
+      clips: 17,
+      golden: 13,
+      val: 4,
+      kda_equal_clips: 17,
+      regression_clips: 0,
+      truth_exact_clips: 11,
+    },
+  });
+  assertEquals(gate([pipeline], { blocks: [parity] }).unlocked, true);
+  const release = gate(files, { blocks: [parity, audit], humanApproved: true });
+  assertEquals(release.unlocked, false);
+  assertEquals(release.state, "failed");
+  assertEquals(
+    describeProofGate(release),
+    "blocked — ab-eval evidence reports fail",
+  );
+  assert(release.reasons.some((r) => r.includes("golden_gate")));
+  const contradictory = block({
+    metrics: { clips: 13, truth_exact_clips: 7, release_gate: "fail" },
+  });
+  assertEquals(gate([pipeline], { blocks: [contradictory] }).state, "failed");
+  const checked = block({ metrics: strictGolden });
+  assertEquals(gate(files, { blocks: [checked, audit] }).unlocked, true);
+  const incorrectMetrics: EvidenceBlock["metrics"][] = [
+    { golden_gate_pass: 7, golden_gate_fail: 6 },
+    { golden_suite_sha256: "0".repeat(64) },
+    { golden_partial_pass: 0 },
+    { desktop_full_exact: 11 },
+    { desktop_partial_pass: 0 },
+    { validation_checked: 3 },
+    { validation_regression_clips: 1 },
+    { golden_gate_clips: 7, golden_gate_pass: 7 },
+    { golden_gate_pass: "13/13" },
+    { golden_gate_verdict: "incomplete" },
+    { golden_gate_status: "fail" },
+    { release_gate: "fail" },
+    { golden_gate_strict: 0 },
+    { golden_gate_coverage_complete: 0 },
+    { golden_gate_run_error: 1 },
+    { golden_gate_exit_code: 1 },
+    { golden_gate_perf_pass: 0 },
+    { desktop_gate_perf_pass: 0 },
+    { desktop_gate_fail: 1 },
+    { desktop_gate_run_error: 1 },
+    { desktop_gate_pass: 11 },
+    { desktop_gate_verdict: "fail" },
+    { desktop_gate_exit_code: 1 },
+    { desktop_gate_coverage_complete: 0 },
+    { desktop_gate_fps: 5 },
+    { desktop_gate_team: 0 },
+    { desktop_gate_strict: 0 },
+    { golden_gate_team: 1 },
+    { golden_gate_fps: 10 },
+  ];
+  for (const bad of incorrectMetrics) {
+    const inconsistent = block({
+      machine: "second",
+      metrics: { ...strictGolden, ...bad },
+    });
+    const result = gate(files, { blocks: [checked, inconsistent, audit] });
+    assertEquals(result.state, "failed", JSON.stringify(bad));
+    assertEquals(result.evidence[0].machines, ["second"]);
+    assertEquals(result.unlocked, false);
+    inconsistent.head_sha = OLD_HEAD;
+    assertEquals(
+      gate(files, { blocks: [checked, inconsistent, audit] }).unlocked,
+      true,
+    );
+  }
 });
 
 Deno.test("gate: marker JSON round-trips through the comment path", () => {

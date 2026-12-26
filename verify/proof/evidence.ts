@@ -6,11 +6,15 @@ import type {
   ProofVerdict,
 } from "./types.ts";
 import { isProofKind } from "./types.ts";
+import {
+  expected,
+  suiteDigest,
+} from "../../video-analyzer/eval/release_suite.ts";
 
 /**
  * Structured cross-machine evidence blocks.
  *
- * A machine that actually ran the real thing (13-disc AB on SpaceI5-950, a
+ * A machine that actually ran the real thing (13-disc AB on S8845Box, a
  * packaging audit, a rendered UI review) publishes one marker comment:
  *
  * ```
@@ -390,6 +394,52 @@ const KIND_ORDER: ProofKind[] = [
   "contract-audit",
 ];
 
+// Relative parity can reproduce the baseline's mistakes. An inference release
+// must also attest to a complete, strict run against the independent labels.
+const strictGoldenChecks: EvidenceBlock["metrics"] = {
+  golden_suite_sha256: suiteDigest,
+  golden_gate_fps: 5,
+  golden_gate_team: 0,
+  desktop_gate_fps: 10,
+  desktop_gate_team: 1,
+  desktop_gate_strict: 1,
+  desktop_gate_coverage_complete: 1,
+  desktop_gate_verdict: "pass",
+  desktop_gate_exit_code: 0,
+  desktop_gate_perf_pass: 1,
+  desktop_gate_fail: 0,
+  desktop_gate_run_error: 0,
+  desktop_gate_clips: expected.full,
+  desktop_gate_pass: expected.full,
+  golden_gate_strict: 1,
+  golden_partial_pass: expected.partial,
+  desktop_full_exact: expected.full,
+  desktop_partial_pass: expected.partial,
+  validation_checked: expected.validation,
+  validation_regression_clips: 0,
+  golden_gate_verdict: "pass",
+  golden_gate_coverage_complete: 1,
+  golden_gate_clips: expected.full,
+  golden_gate_pass: expected.full,
+  golden_gate_fail: 0,
+  golden_gate_run_error: 0,
+  golden_gate_exit_code: 0,
+  golden_gate_perf_pass: 1,
+};
+
+function goldenProblem(
+  metrics: EvidenceBlock["metrics"],
+  releasing: boolean,
+): string | undefined {
+  for (const key of ["release_gate", "golden_gate_status"]) {
+    if (Object.hasOwn(metrics, key) && metrics[key] !== "pass") return key;
+  }
+  for (const [key, expected] of Object.entries(strictGoldenChecks)) {
+    if (!releasing && !Object.hasOwn(metrics, key)) continue;
+    if (metrics[key] !== expected) return key;
+  }
+}
+
 /**
  * Reduce every block to a per-kind verdict for one head.
  *
@@ -426,6 +476,25 @@ export function evaluateEvidence(input: {
         machines: machines(failing),
         heads,
       };
+    }
+    if (kind === "ab-eval") {
+      const releasing = required.includes("release-audit");
+      const problems = current.flatMap((entry) => {
+        const key = goldenProblem(entry.block.metrics, releasing);
+        return key ? [{ entry, key }] : [];
+      });
+      if (problems.length) {
+        const details = problems.map(({ entry, key }) =>
+          `${entry.block.machine}: missing or invalid ${key}`
+        );
+        return {
+          kind,
+          state: "fail",
+          detail: `ab-eval golden_gate check failed (${details.join(", ")})`,
+          machines: machines(problems.map(({ entry }) => entry)),
+          heads,
+        };
+      }
     }
     const passing = current.filter((entry) => entry.block.verdict === "pass");
     if (passing.length > 0) {
