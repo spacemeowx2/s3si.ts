@@ -56,7 +56,7 @@ stdenv.mkDerivation (finalAttrs: {
 
   src = if debSrc != null then debSrc else fetchurl {
     url = "https://github.com/spacemeowx2/s3si.ts/releases/download/shell-v${finalAttrs.version}/s3si_${finalAttrs.version}_amd64.deb";
-    hash = "sha256-4TX58O69TpbuDlSCbuD3p+VXSKU5CJipJO4XztTl0TE=";
+    hash = "sha256-2/9yF1J6xw93iaWbTtz9D5F2bOY/iJTfglgbCtfY8EY=";
   };
 
   nativeBuildInputs = [
