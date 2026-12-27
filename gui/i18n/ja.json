@@ -757,6 +757,7 @@
   "live.health.waiting": "映像待ち",
   "live.health.stalled": "解析停止 {{seconds}}s",
   "live.health.captureDropped": "キャプチャ欠落 {{count}}/5s",
+  "live.health.captureBlocked": "キャプチャ停止 · 戦績が欠ける可能性",
   "live.health.detailCapture": "キャプチャ欠落 {{total}}（直近 5 秒 {{recent}}）",
   "live.health.lagging": "処理が遅延 {{seconds}}s",
   "live.health.slow": "処理が追いつかない · {{fps}}/{{target}} fps",

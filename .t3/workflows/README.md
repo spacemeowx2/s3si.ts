@@ -98,7 +98,10 @@ t3 workflow start live-next-golden-ab \
 
 It checks out the base and head into throwaway worktrees under
 `/Volumes/SSD/t3-workflows`, then runs the 13-clip AB gate. A failing run
-reports the real verdict instead of a fabricated pass.
+reports the real verdict instead of a fabricated pass. The verdict includes the
+absolute quality gate (`match_detected_rate` and `exact_kad_rate` reported
+separately) plus the numbered `golden_known_failures.json` allowlist, so a
+historical failure cannot pass just because its relative `delta` is 0.
 
 After that it runs the merged `video-analyzer/eval/golden_gate.ts`, and either:
 

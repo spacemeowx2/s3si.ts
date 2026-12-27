@@ -209,6 +209,52 @@ func TestSupportPayloadDistinguishesLiveAndFile(t *testing.T) {
 	}
 }
 
+func TestSupportPayloadIncludesCaptureBlockWarning(t *testing.T) {
+	c, _ := newTestCore(t)
+	c.resourcesDir = t.TempDir()
+	c.logs = NewLogStore()
+	c.live = NewLiveManager(c)
+	settings := defaultLiveSettings()
+	c.live.session = &liveSession{
+		sourceKind: "live", source: "OBS Virtual Camera", port: 8765,
+		startConfig: settings,
+	}
+	c.live.state = liveRunning
+	c.live.health = &LiveHealth{
+		Active: true, CaptureWarning: true, CaptureReadMs: 5120,
+		CaptureMaxReadMs: 5120, CaptureBlockedReads: 2,
+		CaptureBlockedRecent: 1, CaptureBlockedConsecutive: 1,
+		CaptureBlockedTotalMs: 5720, CaptureCurrentBlockMs: 600,
+	}
+	report, err := (&Service{core: c}).supportPayload(SupportReportInput{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, line := range report.Logs {
+		if strings.Contains(line.Text, "[live] state=running") {
+			found = true
+			for _, want := range []string{
+				"capture_read_ms=5120",
+				"capture_max_read_ms=5120",
+				"capture_blocked=2",
+				"capture_blocked_recent=1",
+				"capture_blocked_consecutive=1",
+				"capture_blocked_total_ms=5720",
+				"capture_block_ms=600",
+				"capture_warning=true",
+			} {
+				if !strings.Contains(line.Text, want) {
+					t.Fatalf("support line missing %q: %s", want, line.Text)
+				}
+			}
+		}
+	}
+	if !found {
+		t.Fatalf("capture warning not included in support payload: %+v", report.Logs)
+	}
+}
+
 func TestSupportPrivacyAndUnknownHealth(t *testing.T) {
 	c := &Core{replay: &LiveManager{state: liveRunning}}
 	config := defaultLiveSettings()

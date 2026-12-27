@@ -362,9 +362,21 @@ snapshot for the legacy standalone HUD.
   configured rate), `frames_total` (0 until the first frame),
   `last_frame_age_ms` (time since the last frame finished),
   `capture_dropped_frames` / `capture_drops_recent` (frames ffmpeg/dshow threw
-  away upstream, session and last 5 s) and the queue/drop counters.
+  away upstream, session and last 5 s), capture read-latency telemetry
+  (`capture_read_ms`, `capture_max_read_ms`, `capture_blocked_reads`,
+  `capture_blocked_recent`, `capture_blocked_consecutive`,
+  `capture_blocked_total_ms`, `capture_current_block_ms`, `capture_warning`) and
+  the queue/drop counters.
   - `waiting` before the first analysed frame, so a freshly bound server never
     paints a green "running smoothly".
+  - `dropping` with `reason: "capture_blocked"` as soon as a single frame read
+    blocks for >= 500 ms (or an in-flight wait reaches 500 ms) and for the
+    following 10 s window. This is the OBS GPU adapter error 43 failure mode:
+    ffmpeg prints no drop line and the mailbox queue stays empty, but the game
+    freezes silently and kills/deaths can be missed. The GUI shows "Capture
+    blocked · match may be missing counts"; `/healthz`, the 5 s `live.log`
+    diagnostics line and the support bundle carry the same fields. Fast reads (<
+    50 ms) never trigger it, and the warning clears after 10 s of healthy reads.
   - `dropping` with `reason: "capture"` as soon as ffmpeg reports recent
     upstream drops. A starved CPU makes DirectShow discard frames before this
     process sees them, so the mailbox queue and `dropped_frames` stay 0 while
@@ -387,7 +399,7 @@ snapshot for the legacy standalone HUD.
 match:
 
 ```text
-[live] t=42.3 fps_actual=9.8 process_ms=42 lag_ms=120 queue=0 drops_capture=0 drops_pipeline=0 active=true
+[live] t=42.3 fps_actual=9.8 process_ms=42 lag_ms=120 queue=0 drops_capture=0 drops_pipeline=0 capture_read_ms=25 capture_blocked=0 capture_blocked_recent=0 capture_block_ms=0 capture_warning=false active=true
 ```
 
 ## Model files

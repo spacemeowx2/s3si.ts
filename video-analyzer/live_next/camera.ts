@@ -24,6 +24,7 @@
 
 import type { LayoutOffset } from "./layout.ts";
 import { CaptureDropCounter, DSHOW_DROP } from "./capture_drops.ts";
+import type { CaptureReadMonitor } from "./health.ts";
 import { FEED_H, FEED_W, KILLFEED } from "./feed_geometry.ts";
 import { Crop } from "./ocr.ts";
 import { OBJECTIVE_BOX, objectiveCropSize } from "./objective_score.ts";
@@ -154,6 +155,8 @@ export type CameraFrame = {
   dropped?: number;
   /** Live buffer: raw frames still queued behind this one. */
   queueDepth?: number;
+  /** Wall time the capture loop took to produce this frame, in ms. */
+  readMs?: number;
 };
 
 /** Host platforms with a native capture backend. */
@@ -286,6 +289,12 @@ export type CameraOptions = {
    * process' frame mailbox.
    */
   captureDrops?: CaptureDropCounter;
+  /**
+   * Optional frame read/wait monitor. The pipeline owns it so `/healthz` can
+   * flag a blocked capture link (e.g. OBS GPU error 43) before the whole match
+   * silently loses events.
+   */
+  captureReads?: CaptureReadMonitor;
 };
 
 export function cameraFilterGraph(
@@ -791,8 +800,13 @@ export function decodeFrame(
 export async function* latestFrameStream<T>(
   source: AsyncIterable<T>,
   signal?: AbortSignal,
-): AsyncGenerator<{ item: T; dropped: number; capturedAtMs: number }> {
-  let latest: { item: T; dropped: number; capturedAtMs: number } | null = null;
+  captureReads?: CaptureReadMonitor,
+): AsyncGenerator<
+  { item: T; dropped: number; capturedAtMs: number; readMs: number }
+> {
+  let latest:
+    | { item: T; dropped: number; capturedAtMs: number; readMs: number }
+    | null = null;
   let dropped = 0;
   let done = false;
   let error: unknown = null;
@@ -813,10 +827,17 @@ export async function* latestFrameStream<T>(
 
   const pump = (async () => {
     try {
+      let lastArrivalAt = performance.now();
+      let first = true;
       for await (const item of source) {
         if (signal?.aborted) break;
+        const now = performance.now();
+        const readMs = first ? 0 : Math.max(0, now - lastArrivalAt);
+        first = false;
+        lastArrivalAt = now;
+        captureReads?.observe(readMs, now);
         if (latest !== null) dropped++;
-        latest = { item, dropped, capturedAtMs: performance.now() };
+        latest = { item, dropped, capturedAtMs: now, readMs };
         notify();
       }
     } catch (caught) {
@@ -839,6 +860,7 @@ export async function* latestFrameStream<T>(
         if (error !== null) throw error;
         return;
       }
+      captureReads?.beginWait();
       await new Promise<void>((resolve) => {
         wake = resolve;
       });
@@ -869,14 +891,16 @@ export async function* bufferedFrameStream<T>(
   source: AsyncIterable<T>,
   maxFrames: number,
   signal?: AbortSignal,
+  captureReads?: CaptureReadMonitor,
 ): AsyncGenerator<{
   item: T;
   dropped: number;
   capturedAtMs: number;
   queueDepth: number;
+  readMs: number;
 }> {
   const limit = Math.max(1, Math.floor(maxFrames));
-  const queue: Array<{ item: T; capturedAtMs: number }> = [];
+  const queue: Array<{ item: T; capturedAtMs: number; readMs: number }> = [];
   let dropped = 0;
   let done = false;
   let error: unknown = null;
@@ -895,13 +919,20 @@ export async function* bufferedFrameStream<T>(
 
   const pump = (async () => {
     try {
+      let lastArrivalAt = performance.now();
+      let first = true;
       for await (const item of source) {
         if (signal?.aborted) break;
+        const now = performance.now();
+        const readMs = first ? 0 : Math.max(0, now - lastArrivalAt);
+        first = false;
+        lastArrivalAt = now;
+        captureReads?.observe(readMs, now);
         if (queue.length >= limit) {
           queue.shift();
           dropped++;
         }
-        queue.push({ item, capturedAtMs: performance.now() });
+        queue.push({ item, capturedAtMs: now, readMs });
         notify();
       }
     } catch (caught) {
@@ -921,6 +952,7 @@ export async function* bufferedFrameStream<T>(
           dropped,
           capturedAtMs: next.capturedAtMs,
           queueDepth: queue.length,
+          readMs: next.readMs,
         };
         continue;
       }
@@ -928,6 +960,7 @@ export async function* bufferedFrameStream<T>(
         if (error !== null) throw error;
         return;
       }
+      captureReads?.beginWait();
       await new Promise<void>((resolve) => {
         wake = resolve;
       });
@@ -1019,7 +1052,13 @@ export async function* readCameraFrames(
       // (only the newest raw frame ever reaches the decoders).
       const frames = maxBufferSeconds === 0
         ? (async function* () {
-          for await (const frame of latestFrameStream(raw, opts.signal)) {
+          for await (
+            const frame of latestFrameStream(
+              raw,
+              opts.signal,
+              opts.captureReads,
+            )
+          ) {
             yield { ...frame, queueDepth: undefined as number | undefined };
           }
         })()
@@ -1027,8 +1066,11 @@ export async function* readCameraFrames(
           raw,
           Math.max(1, Math.round(fps * maxBufferSeconds)),
           opts.signal,
+          opts.captureReads,
         );
-      for await (const { item, dropped, capturedAtMs, queueDepth } of frames) {
+      for await (
+        const { item, dropped, capturedAtMs, queueDepth, readMs } of frames
+      ) {
         sawFrame = true;
         if (firstCapturedAt === null) firstCapturedAt = capturedAtMs;
         const t = Math.max(0, (capturedAtMs - firstCapturedAt) / 1000);
@@ -1037,6 +1079,7 @@ export async function* readCameraFrames(
           ...decodeFrame(item, includeTeam, includeHi),
           capturedAtMs,
           dropped,
+          readMs,
           ...(queueDepth !== undefined ? { queueDepth } : {}),
         };
       }

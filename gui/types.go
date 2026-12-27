@@ -495,15 +495,26 @@ type LiveHealth struct {
 	// CaptureDroppedFrames / CaptureDropsRecent count frames ffmpeg (dshow)
 	// dropped upstream before this process saw them, so a starved capture is
 	// visible even with an empty mailbox queue.
-	CaptureDroppedFrames int     `json:"captureDroppedFrames"`
-	CaptureDropsRecent   int     `json:"captureDropsRecent"`
-	QueueDepth           int     `json:"queueDepth"`
-	QueueMs              float64 `json:"queueMs"`
-	DroppedFrames        int     `json:"droppedFrames"`
-	LayoutX              int     `json:"layoutX"`
-	LayoutY              int     `json:"layoutY"`
-	HasLayout            bool    `json:"hasLayout"`
-	Translation          string  `json:"translation,omitempty"`
+	CaptureDroppedFrames int `json:"captureDroppedFrames"`
+	CaptureDropsRecent   int `json:"captureDropsRecent"`
+	// CaptureReadMs/CaptureBlocked... report frame read latency and blocked
+	// capture-link stalls (e.g. OBS GPU adapter error 43) that can silently
+	// lose kills/deaths even when no drop line is printed.
+	CaptureReadMs             int     `json:"captureReadMs"`
+	CaptureMaxReadMs          int     `json:"captureMaxReadMs"`
+	CaptureBlockedReads       int     `json:"captureBlockedReads"`
+	CaptureBlockedRecent      int     `json:"captureBlockedRecent"`
+	CaptureBlockedConsecutive int     `json:"captureBlockedConsecutive"`
+	CaptureBlockedTotalMs     int     `json:"captureBlockedTotalMs"`
+	CaptureCurrentBlockMs     int     `json:"captureCurrentBlockMs"`
+	CaptureWarning            bool    `json:"captureWarning"`
+	QueueDepth                int     `json:"queueDepth"`
+	QueueMs                   float64 `json:"queueMs"`
+	DroppedFrames             int     `json:"droppedFrames"`
+	LayoutX                   int     `json:"layoutX"`
+	LayoutY                   int     `json:"layoutY"`
+	HasLayout                 bool    `json:"hasLayout"`
+	Translation               string  `json:"translation,omitempty"`
 }
 
 // LiveStatus is the live server state pushed to the page.

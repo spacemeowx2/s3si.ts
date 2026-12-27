@@ -178,7 +178,20 @@ function compactMarkdown(
     );
   }
   const perf = report.perf ?? {};
+  const quality = report.quality ?? {};
+  const pct = (rate) =>
+    typeof rate === "number" ? `${(rate * 100).toFixed(1)}%` : "—";
   lines.push(
+    `**Quality** match detected ${
+      quality.metrics?.match_detected?.count ?? "—"
+    }/${quality.metrics?.match_detected?.total ?? "—"} (${
+      pct(quality.metrics?.match_detected?.rate)
+    }) · exact K/A/D ${quality.metrics?.exact_kad?.count ?? "—"}/${
+      quality.metrics?.exact_kad?.total ?? "—"
+    } (${pct(quality.metrics?.exact_kad?.rate)}) · ${
+      quality.pass === true ? "PASS" : "FAIL"
+    }`,
+    "",
     `**Perf** base ${perf.main_ms ?? "—"} · head ${
       perf.current_ms ?? "—"
     } ms/frame · ${perf.pass ? "PASS" : "FAIL"}`,
@@ -444,7 +457,14 @@ const definition = T3.workflow("live-next-golden-ab", {
         ) {
           mkdirSync(dirname(headGate), { recursive: true });
           copyFileSync(harnessGate, headGate);
-          for (const name of ["release_suite.ts", "release_suite.json"]) {
+          for (
+            const name of [
+              "release_suite.ts",
+              "release_suite.json",
+              "golden_quality.ts",
+              "golden_known_failures.json",
+            ]
+          ) {
             const src = join(dirname(harnessGate), name);
             if (existsSync(src)) {
               copyFileSync(src, join(dirname(headGate), name));

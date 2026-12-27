@@ -757,6 +757,7 @@
   "live.health.waiting": "Waiting for picture",
   "live.health.stalled": "Analysis stalled {{seconds}}s",
   "live.health.captureDropped": "Capture dropping {{count}}/5s",
+  "live.health.captureBlocked": "Capture blocked · match may be missing counts",
   "live.health.detailCapture": "Capture drops {{total}} ({{recent}} in last 5 s)",
   "live.health.lagging": "Processing lag {{seconds}}s",
   "live.health.slow": "Falling behind · {{fps}}/{{target}} fps",

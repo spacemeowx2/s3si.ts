@@ -2166,19 +2166,27 @@ type liveHealthzWire struct {
 	// Health is the server's own verdict (video-analyzer/live_next/health.ts).
 	// Absent on older servers, which the UI treats as "unknown, use the numbers".
 	Health *struct {
-		Status               string  `json:"status"`
-		Reason               string  `json:"reason"`
-		LagMs                float64 `json:"lag_ms"`
-		ProcessMs            float64 `json:"process_ms"`
-		FrameBudgetMs        float64 `json:"frame_budget_ms"`
-		TargetFPS            float64 `json:"target_fps"`
-		FPSActual            float64 `json:"fps_actual"`
-		FramesTotal          int     `json:"frames_total"`
-		LastFrameAgeMs       int     `json:"last_frame_age_ms"`
-		CaptureDroppedFrames int     `json:"capture_dropped_frames"`
-		CaptureDropsRecent   int     `json:"capture_drops_recent"`
-		QueueMs              float64 `json:"queue_ms"`
-		DroppedFrames        int     `json:"dropped_frames"`
+		Status                    string  `json:"status"`
+		Reason                    string  `json:"reason"`
+		LagMs                     float64 `json:"lag_ms"`
+		ProcessMs                 float64 `json:"process_ms"`
+		FrameBudgetMs             float64 `json:"frame_budget_ms"`
+		TargetFPS                 float64 `json:"target_fps"`
+		FPSActual                 float64 `json:"fps_actual"`
+		FramesTotal               int     `json:"frames_total"`
+		LastFrameAgeMs            int     `json:"last_frame_age_ms"`
+		CaptureDroppedFrames      int     `json:"capture_dropped_frames"`
+		CaptureDropsRecent        int     `json:"capture_drops_recent"`
+		CaptureReadMs             int     `json:"capture_read_ms"`
+		CaptureMaxReadMs          int     `json:"capture_max_read_ms"`
+		CaptureBlockedReads       int     `json:"capture_blocked_reads"`
+		CaptureBlockedRecent      int     `json:"capture_blocked_recent"`
+		CaptureBlockedConsecutive int     `json:"capture_blocked_consecutive"`
+		CaptureBlockedTotalMs     int     `json:"capture_blocked_total_ms"`
+		CaptureCurrentBlockMs     int     `json:"capture_current_block_ms"`
+		CaptureWarning            bool    `json:"capture_warning"`
+		QueueMs                   float64 `json:"queue_ms"`
+		DroppedFrames             int     `json:"dropped_frames"`
 	} `json:"health"`
 	State *struct {
 		EntryState    string   `json:"entry_state"`
@@ -2332,6 +2340,14 @@ func (m *LiveManager) healthOK(sess *liveSession, wire liveHealthzWire) {
 		h.LastFrameAgeMs = verdict.LastFrameAgeMs
 		h.CaptureDroppedFrames = verdict.CaptureDroppedFrames
 		h.CaptureDropsRecent = verdict.CaptureDropsRecent
+		h.CaptureReadMs = verdict.CaptureReadMs
+		h.CaptureMaxReadMs = verdict.CaptureMaxReadMs
+		h.CaptureBlockedReads = verdict.CaptureBlockedReads
+		h.CaptureBlockedRecent = verdict.CaptureBlockedRecent
+		h.CaptureBlockedConsecutive = verdict.CaptureBlockedConsecutive
+		h.CaptureBlockedTotalMs = verdict.CaptureBlockedTotalMs
+		h.CaptureCurrentBlockMs = verdict.CaptureCurrentBlockMs
+		h.CaptureWarning = verdict.CaptureWarning
 		h.LagMs = verdict.LagMs
 		h.ProcessMs = verdict.ProcessMs
 		h.QueueMs = verdict.QueueMs

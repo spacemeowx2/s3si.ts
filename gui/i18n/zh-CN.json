@@ -757,6 +757,7 @@
   "live.health.waiting": "等待画面",
   "live.health.stalled": "识别停顿 {{seconds}}s",
   "live.health.captureDropped": "采集丢帧 {{count}}/5s",
+  "live.health.captureBlocked": "采集链路阻塞 · 战绩可能漏记",
   "live.health.detailCapture": "采集丢帧 {{total}}（近 5 秒 {{recent}}）",
   "live.health.lagging": "处理滞后 {{seconds}}s",
   "live.health.slow": "处理跟不上 · {{fps}}/{{target}} fps",

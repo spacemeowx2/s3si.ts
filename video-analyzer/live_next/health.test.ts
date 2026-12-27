@@ -1,8 +1,11 @@
 import { assertEquals } from "../../dev_deps.ts";
 import {
+  CaptureReadMonitor,
   evaluateLiveHealth,
   Ewma,
   FrameRateMeter,
+  HEALTH_CAPTURE_READ_MS,
+  HEALTH_CAPTURE_WINDOW_MS,
   HEALTH_FPS_RATIO,
   HEALTH_LAG_MS,
   HEALTH_QUEUE_MS,
@@ -292,6 +295,135 @@ Deno.test("frame rate meter ignores the startup hole", () => {
   meter.tick(0);
   for (let i = 1; i <= 21; i++) meter.tick(10000 + i * 100);
   assertEquals(Math.round(meter.current(12100)), 10);
+});
+
+Deno.test("normal low-latency frame reads stay smooth without false capture warning", () => {
+  const monitor = new CaptureReadMonitor();
+  let report = monitor.observe(0, 1000);
+  assertEquals(report.warning, false);
+  for (let i = 0; i < 10; i++) {
+    // 20-40 ms reads are well below the 500 ms block threshold and are not a
+    // capture-link failure (the normal 10 fps arrival interval is ~100 ms).
+    report = monitor.observe(20 + (i % 3) * 10, 1100 + i * 100);
+    assertEquals(report.warning, false);
+  }
+  assertEquals(report.blocked_reads, 0);
+  assertEquals(report.consecutive_blocked, 0);
+  const health = evaluateLiveHealth({
+    ...SMOOTH_FRAME,
+    capture_read_ms: report.last_read_ms,
+    capture_max_read_ms: report.max_read_ms,
+    capture_blocked_reads: report.blocked_reads,
+    capture_blocked_recent: report.blocked_recent,
+    capture_blocked_consecutive: report.consecutive_blocked,
+    capture_blocked_total_ms: report.blocked_total_ms,
+    capture_current_block_ms: report.current_block_ms,
+  });
+  assertEquals(health.status, LIVE_HEALTH_SMOOTH);
+  assertEquals(health.reason, null);
+  assertEquals(health.capture_warning, false);
+  assertEquals(health.capture_read_ms, 20);
+});
+
+Deno.test("a blocked frame read warns with a capture-block reason, then recovers", () => {
+  const monitor = new CaptureReadMonitor();
+  monitor.observe(35, 1000);
+  const blocked = monitor.observe(5200, 7000);
+  assertEquals(blocked.warning, true);
+  assertEquals(blocked.blocked_reads, 1);
+  assertEquals(blocked.blocked_recent, 1);
+  assertEquals(blocked.consecutive_blocked, 1);
+  assertEquals(blocked.max_read_ms, 5200);
+
+  const health = evaluateLiveHealth({
+    fps: 10,
+    lag_ms: 80,
+    process_ms: 40,
+    effective_fps: 9.8,
+    frames: 200,
+    capture_read_ms: blocked.last_read_ms,
+    capture_max_read_ms: blocked.max_read_ms,
+    capture_blocked_reads: blocked.blocked_reads,
+    capture_blocked_recent: blocked.blocked_recent,
+    capture_blocked_consecutive: blocked.consecutive_blocked,
+    capture_blocked_total_ms: blocked.blocked_total_ms,
+    capture_current_block_ms: blocked.current_block_ms,
+  });
+  assertEquals(health.status, LIVE_HEALTH_DROPPING);
+  assertEquals(health.reason, "capture_blocked");
+  assertEquals(health.capture_warning, true);
+  assertEquals(health.capture_read_ms, 5200);
+  assertEquals(health.capture_blocked_reads, 1);
+
+  // Fast frames after the blockage reset the consecutive counter; the warning
+  // clears once the trailing window expires.
+  const fast = monitor.observe(25, 9000);
+  assertEquals(fast.consecutive_blocked, 0);
+  assertEquals(fast.warning, true);
+  const recovered = monitor.snapshot(7000 + HEALTH_CAPTURE_WINDOW_MS + 1);
+  assertEquals(recovered.warning, false);
+  assertEquals(recovered.blocked_recent, 0);
+  const recoveredHealth = evaluateLiveHealth({
+    ...SMOOTH_FRAME,
+    frames: 200,
+    capture_read_ms: 25,
+    capture_max_read_ms: recovered.max_read_ms,
+    capture_blocked_reads: recovered.blocked_reads,
+    capture_blocked_recent: recovered.blocked_recent,
+    capture_blocked_consecutive: recovered.consecutive_blocked,
+    capture_blocked_total_ms: recovered.blocked_total_ms,
+    capture_current_block_ms: recovered.current_block_ms,
+  });
+  assertEquals(recoveredHealth.status, LIVE_HEALTH_SMOOTH);
+  assertEquals(recoveredHealth.reason, null);
+  assertEquals(recoveredHealth.capture_warning, false);
+});
+
+Deno.test("an in-flight blocked read warns before the next frame arrives", () => {
+  const monitor = new CaptureReadMonitor();
+  monitor.beginWait(10_000);
+  assertEquals(
+    monitor.snapshot(10_000 + HEALTH_CAPTURE_READ_MS - 1).warning,
+    false,
+  );
+  const inFlight = monitor.snapshot(10_000 + HEALTH_CAPTURE_READ_MS);
+  assertEquals(inFlight.warning, true);
+  assertEquals(inFlight.current_block_ms, HEALTH_CAPTURE_READ_MS);
+  const health = evaluateLiveHealth({
+    fps: 10,
+    frames: 2,
+    capture_current_block_ms: inFlight.current_block_ms,
+    capture_blocked_reads: inFlight.blocked_reads,
+    capture_blocked_recent: inFlight.blocked_recent,
+    capture_blocked_consecutive: inFlight.consecutive_blocked,
+  });
+  // Capture blockage is evidence and outranks the warm-up exemption.
+  assertEquals(health.status, LIVE_HEALTH_DROPPING);
+  assertEquals(health.reason, "capture_blocked");
+  assertEquals(health.capture_warning, true);
+});
+
+Deno.test("consecutive blocked reads accumulate and offline replay never warns", () => {
+  const monitor = new CaptureReadMonitor();
+  monitor.observe(600, 1000);
+  const blocked = monitor.observe(700, 1200);
+  assertEquals(blocked.blocked_reads, 2);
+  assertEquals(blocked.blocked_recent, 2);
+  assertEquals(blocked.consecutive_blocked, 2);
+  assertEquals(blocked.blocked_total_ms, 1300);
+  const health = evaluateLiveHealth({
+    ...SMOOTH_FRAME,
+    capture_read_ms: 700,
+    capture_blocked_reads: 2,
+    capture_blocked_recent: 2,
+    capture_blocked_consecutive: 2,
+  }, { wallClock: false });
+  assertEquals(health.status, LIVE_HEALTH_SMOOTH);
+  assertEquals(health.reason, null);
+  assertEquals(health.capture_warning, false);
+  // The samples are still reported for diagnostics.
+  assertEquals(health.capture_blocked_reads, 2);
+  assertEquals(health.capture_blocked_total_ms, 0);
 });
 
 Deno.test("EWMA smooths a spike without hiding sustained lag", () => {

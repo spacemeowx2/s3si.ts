@@ -72,7 +72,12 @@ import {
   OBSERVATION_VERSION,
 } from "./kernel/observation.ts";
 import { CaptureDropCounter } from "./capture_drops.ts";
-import { Ewma, FrameRateMeter } from "./health.ts";
+import {
+  CaptureReadMonitor,
+  type CaptureReadReport,
+  Ewma,
+  FrameRateMeter,
+} from "./health.ts";
 import { NameBook } from "./names.ts";
 import {
   isLocalTranslation,
@@ -347,6 +352,15 @@ export type PipelineState = {
    */
   capture_dropped_frames?: number;
   capture_drops_recent?: number;
+  /** Live capture read/wait latency and capture-link blockage telemetry. */
+  capture_read_ms?: number;
+  capture_max_read_ms?: number;
+  capture_blocked_reads?: number;
+  capture_blocked_recent?: number;
+  capture_blocked_consecutive?: number;
+  capture_blocked_total_ms?: number;
+  capture_current_block_ms?: number;
+  capture_warning?: boolean;
   source: string;
   active: boolean;
   scene?: string;
@@ -753,6 +767,9 @@ export class LivePipeline {
   #frameRate = new FrameRateMeter(3000);
   /** ffmpeg/dshow drops, counted from its stderr for the whole run. */
   #captureDrops = new CaptureDropCounter();
+  /** Per-frame capture read/wait latency and blocked-read health. */
+  #captureReads = new CaptureReadMonitor();
+  #captureWarningActive = false;
   /** `performance.now()` when the last frame finished processing. */
   #lastFrameDoneAt = 0;
   #log: (line: string) => void;
@@ -942,6 +959,11 @@ export class LivePipeline {
   /** Upstream drops inside the trailing 5 s window, evaluated right now. */
   get captureDropsRecent(): number {
     return this.#captureDrops.recent();
+  }
+
+  /** Capture read/wait health, evaluated right now (includes in-flight wait). */
+  get captureReadHealth(): CaptureReadReport {
+    return this.#captureReads.snapshot();
   }
 
   get state(): PipelineState {
@@ -2166,6 +2188,7 @@ export class LivePipeline {
   #snapshot(scene?: string): PipelineState {
     const session = this.#fusion.sessions[this.#fusion.sessions.length - 1];
     const active = this.#activeNow();
+    const captureReads = this.#captureReads.snapshot();
     return {
       type: "state",
       live: true,
@@ -2190,6 +2213,14 @@ export class LivePipeline {
       ...(this.#opts.file ? {} : {
         capture_dropped_frames: this.#captureDrops.total,
         capture_drops_recent: this.#captureDrops.recent(),
+        capture_read_ms: captureReads.last_read_ms,
+        capture_max_read_ms: captureReads.max_read_ms,
+        capture_blocked_reads: captureReads.blocked_reads,
+        capture_blocked_recent: captureReads.blocked_recent,
+        capture_blocked_consecutive: captureReads.consecutive_blocked,
+        capture_blocked_total_ms: captureReads.blocked_total_ms,
+        capture_current_block_ms: captureReads.current_block_ms,
+        capture_warning: captureReads.warning,
       }),
       source: this.#opts.file ?? this.#opts.device ?? "camera",
       active,
@@ -2281,6 +2312,7 @@ export class LivePipeline {
         layoutOffset: this.#opts.layoutOffset,
         clockOriginMs: this.#liveClockOriginMs ?? undefined,
         captureDrops: this.#captureDrops,
+        captureReads: this.#captureReads,
       })
     ) {
       if (!this.#startWall) {
@@ -2295,6 +2327,23 @@ export class LivePipeline {
       if (this.#frames > 3) this.#processMs.push(finished - started);
       this.#frameRate.tick(finished);
       this.#lastFrameDoneAt = finished;
+      const capture = this.#captureReads.snapshot(finished);
+      if (capture.warning !== this.#captureWarningActive) {
+        this.#captureWarningActive = capture.warning;
+        if (capture.warning) {
+          const blockedMs = Math.max(
+            frame.readMs ?? 0,
+            capture.current_block_ms,
+          );
+          this.#log(
+            `[capture] blocked read ${Math.round(blockedMs)}ms ` +
+              `(blocked=${capture.blocked_reads} recent=${capture.blocked_recent}); ` +
+              "capture link stalled, match counts may be incomplete",
+          );
+        } else {
+          this.#log("[capture] read latency recovered");
+        }
+      }
       yield { state: this.state, events };
     }
     const events = this.finish();
