@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "known_failures": [
+    {
+      "id": "KF-001",
+      "clip_id": "m0643",
+      "checks": ["exact_kad"],
+      "reason": "Known historical failure: shifted top-HUD layout and replay/menu sessions on m0643 miscount personal K/A/D. Waived from the exact-KAD floor only; any relative regression or match-detection failure still blocks the gate."
+    }
+  ]
+}

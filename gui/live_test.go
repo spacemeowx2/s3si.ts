@@ -334,11 +334,16 @@ func TestHealthOKKeepsServerVerdict(t *testing.T) {
 	body := `{
 		"clients": 1,
 		"health": {
-			"status": "dropping", "reason": "capture",
+			"status": "dropping", "reason": "capture_blocked",
 			"lag_ms": 60, "process_ms": 40, "frame_budget_ms": 100,
 			"target_fps": 10, "fps_actual": 3.7,
 			"frames_total": 900, "last_frame_age_ms": 90,
 			"capture_dropped_frames": 13694, "capture_drops_recent": 250,
+			"capture_read_ms": 5100, "capture_max_read_ms": 5100,
+			"capture_blocked_reads": 2, "capture_blocked_recent": 1,
+			"capture_blocked_consecutive": 0,
+			"capture_blocked_total_ms": 5700, "capture_current_block_ms": 0,
+			"capture_warning": true,
 			"queue_ms": 0, "dropped_frames": 0
 		},
 		"state": {
@@ -355,7 +360,7 @@ func TestHealthOKKeepsServerVerdict(t *testing.T) {
 		t.Fatal("health not stored")
 	}
 	h := m.health
-	if h.Status != "dropping" || h.Reason != "capture" {
+	if h.Status != "dropping" || h.Reason != "capture_blocked" {
 		t.Fatalf("verdict dropped: %+v", h)
 	}
 	if h.FPSActual != 3.7 || h.FramesTotal != 900 || h.LastFrameAgeMs != 90 {
@@ -363,6 +368,11 @@ func TestHealthOKKeepsServerVerdict(t *testing.T) {
 	}
 	if h.CaptureDroppedFrames != 13694 || h.CaptureDropsRecent != 250 {
 		t.Fatalf("capture drops dropped: %+v", h)
+	}
+	if h.CaptureReadMs != 5100 || h.CaptureMaxReadMs != 5100 ||
+		h.CaptureBlockedReads != 2 || h.CaptureBlockedRecent != 1 ||
+		h.CaptureBlockedTotalMs != 5700 || !h.CaptureWarning {
+		t.Fatalf("capture blocked fields dropped: %+v", h)
 	}
 	if h.FrameBudgetMs != 100 {
 		t.Fatalf("frame budget dropped: %+v", h)

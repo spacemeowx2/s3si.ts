@@ -65,7 +65,7 @@
         "The companion and overlay timeline is a zero-axis team-kill-diff area chart (positive our colour, negative enemy colour) with a thin personal K-D line and a live end badge; x-axis labels keep >=26px bottom padding",
         "overlay.html keeps both timeline renderers: overlay-layout.chartStyle selects 'advantage' (zero-axis team-kill-diff) or 'classic' (two-scale K/D lines); a missing or unknown value renders 'advantage' and the previous layout file keeps working",
         "The live server defaults --ui-lang to 'auto' and the GUI offers auto / zh-Hans / zh-Hant / ja / en, passing the choice through as --ui-lang; /healthz reports the resolved ui_lang",
-        "/healthz.health is the only source of the 'running smoothly' pill: it reports waiting before the first frame, dropping when ffmpeg/dshow dropped frames upstream in the last 5 s, and lagging when the analysed picture is >=1 s old, process_ms exceeds the 1000/fps frame budget, measured fps stays under 70% of target, or no frame arrived for 2 s",
+        "/healthz.health is the only source of the 'running smoothly' pill: it reports waiting before the first frame, dropping when ffmpeg/dshow dropped frames upstream in the last 5 s or when a frame read blocks >=500 ms (reason capture_blocked, with capture_read_ms/capture_blocked_* telemetry and a non-silent capture-link warning that counts may be missing, clearing after 10 s of healthy reads), and lagging when the analysed picture is >=1 s old, process_ms exceeds the 1000/fps frame budget, measured fps stays under 70% of target, or no frame arrived for 2 s",
         "Fixed-HUD special events (special_ready/special_used/death_with_special/wipeout) are replayed by hydrate.events and drawn as chart markers; the companion 4v4 alive dots gain a ready halo ring from special_ready_self/enemy",
         "overlay.html renders PipelineState.objective counters/lead; Turf War and unreadable HUD stay null",
         "companion.html renders the same objective counters, lead and optional penalties from state.objective and clears them when the server sends null",
@@ -261,7 +261,7 @@
       "description": "One-click support bundle: the app/runtime versions, the live capture settings and the tail of the live and profile logs, uploaded to the share receiver after the user clicks, with the report id shown so it can be quoted in a comment or issue.",
       "invariants": [
         "Nothing uploads until the user clicks the send-logs button on the live log card, the live error card or a profile's diagnostics dialog",
-        "The bundle carries app/runtime versions, capture settings and log tails only; credentials (iksm_session, gtoken, bearer tokens, the LAN companion token) and the home directory are redacted before upload",
+        "The bundle carries app/runtime versions, capture settings, capture-link health fields (capture_read_ms/capture_blocked_*/capture_warning) and log tails only; credentials (iksm_session, gtoken, bearer tokens, the LAN companion token) and the home directory are redacted before upload",
         "The client drops the oldest log lines until the body fits in 900 KB, and the receiver rejects any body over 1 MB",
         "The dialog shows the report id and copies it, so a user can quote it in a comment or issue",
         "The receiver stores the bundle at logs/YYYY-MM-DD/<report_id>.json and a retry stays a duplicate instead of rewriting it",

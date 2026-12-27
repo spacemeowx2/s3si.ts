@@ -1,4 +1,5 @@
 import { assertEquals, fail } from "../../dev_deps.ts";
+import { CaptureReadMonitor, HEALTH_CAPTURE_READ_MS } from "./health.ts";
 import {
   bufferedFrameStream,
   cameraArgs,
@@ -431,6 +432,51 @@ Deno.test("bufferedFrameStream drops only the oldest frames past maxFrames", asy
   assertEquals(seen.map((frame) => frame.item), [0, 7, 8, 9, 10]);
   assertEquals(seen.map((frame) => frame.dropped), [0, 6, 6, 6, 6]);
   assertEquals(seen.map((frame) => frame.queueDepth), [0, 3, 2, 1, 0]);
+});
+
+Deno.test("bufferedFrameStream reports a slow capture read to the health monitor", async () => {
+  const monitor = new CaptureReadMonitor();
+  async function* source(): AsyncGenerator<number> {
+    yield 0;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    yield 1;
+    yield 2;
+  }
+  const reads: number[] = [];
+  for await (
+    const frame of bufferedFrameStream(source(), 4, undefined, monitor)
+  ) {
+    reads.push(frame.readMs);
+  }
+  assertEquals(reads.length, 3);
+  assertEquals(
+    reads[0],
+    0,
+    "the first frame must not count ffmpeg startup as a stall",
+  );
+  assertEquals(
+    reads[1] >= HEALTH_CAPTURE_READ_MS,
+    true,
+    `read gap ${reads[1]}ms`,
+  );
+  const report = monitor.snapshot(performance.now());
+  assertEquals(report.blocked_reads >= 1, true);
+  assertEquals(report.warning, true);
+});
+
+Deno.test("bufferedFrameStream normal fast reads never warn", async () => {
+  const monitor = new CaptureReadMonitor();
+  async function* source(): AsyncGenerator<number> {
+    for (let i = 0; i < 8; i++) yield i;
+  }
+  for await (
+    const _frame of bufferedFrameStream(source(), 4, undefined, monitor)
+  ) {
+    // Drain.
+  }
+  const report = monitor.snapshot(performance.now());
+  assertEquals(report.blocked_reads, 0);
+  assertEquals(report.warning, false);
 });
 
 Deno.test("bufferedFrameStream unwinds promptly when aborted", async () => {

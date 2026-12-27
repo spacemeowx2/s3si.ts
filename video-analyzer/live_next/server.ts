@@ -1135,6 +1135,7 @@ async function handler(
     // the "running smoothly" pill can never disagree with the reported lag,
     // frame budget, measured rate or upstream capture drops.
     const snapshot = pipeline.state;
+    const captureReads = pipeline.captureReadHealth;
     const health = evaluateLiveHealth(
       {
         ...snapshot,
@@ -1143,6 +1144,13 @@ async function handler(
         // last frame, and a stalled pipeline must not keep reporting drops that
         // already stopped.
         capture_drops_recent: pipeline.captureDropsRecent,
+        capture_read_ms: captureReads.last_read_ms,
+        capture_max_read_ms: captureReads.max_read_ms,
+        capture_blocked_reads: captureReads.blocked_reads,
+        capture_blocked_recent: captureReads.blocked_recent,
+        capture_blocked_consecutive: captureReads.consecutive_blocked,
+        capture_blocked_total_ms: captureReads.blocked_total_ms,
+        capture_current_block_ms: captureReads.current_block_ms,
       },
       { wallClock: !args.file || args.realtime },
     );
@@ -1241,7 +1249,10 @@ async function consumePipeline(): Promise<void> {
             event.t.toFixed(1)
           } ` +
             `kills=${update.state.kills} deaths=${update.state.deaths} ` +
-            `capture_drops=${update.state.capture_dropped_frames ?? 0}`,
+            `capture_drops=${update.state.capture_dropped_frames ?? 0} ` +
+            `capture_blocked=${
+              update.state.capture_blocked_reads ?? 0
+            } capture_blocked_ms=${update.state.capture_blocked_total_ms ?? 0}`,
         );
         postMatchLinger.endBattle(event.battle_id, event.t);
         continue;
@@ -1309,7 +1320,12 @@ async function consumePipeline(): Promise<void> {
           `process_ms=${s.process_ms ?? 0} lag_ms=${s.lag_ms ?? 0} ` +
           `queue=${s.queue_depth ?? 0} drops_capture=${
             s.capture_dropped_frames ?? 0
-          } drops_pipeline=${s.dropped_frames ?? 0} active=${s.active} ` +
+          } drops_pipeline=${s.dropped_frames ?? 0} capture_read_ms=${
+            s.capture_read_ms ?? 0
+          } capture_blocked=${s.capture_blocked_reads ?? 0} ` +
+          `capture_blocked_recent=${s.capture_blocked_recent ?? 0} ` +
+          `capture_block_ms=${s.capture_current_block_ms ?? 0} ` +
+          `capture_warning=${!!s.capture_warning} active=${s.active} ` +
           entryDiagnostics(s) + (args.file ? " mode=file" : " mode=live"),
       );
     }

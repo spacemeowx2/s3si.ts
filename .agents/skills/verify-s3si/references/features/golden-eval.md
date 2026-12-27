@@ -24,6 +24,14 @@ golden-clip A/B gate, LOMO reports and model manifest contracts.
   mid-match clip and four validation games. The mid-match clip has no observable
   full-game count. Preserve its baseline segment counts. Performance uses
   complete elapsed time divided by all decoded frames.
+- golden-quality-gate: `video-analyzer/eval/golden_quality.ts` reports
+  `match_detected_rate` (exactly one battle session) separately from
+  `exact_kad_rate` (all labelled K/A/D fields exact; the partial clip is not in
+  this denominator). `golden_known_failures.json` is the numbered (`KF-001`,
+  …) + reason allowlist; any unregistered failure or rate below the absolute
+  floor (`--min-exact-kad-rate`, default 0.90; `--min-match-detected-rate`,
+  default 1.00) makes the verdict fail even when relative parity is
+  `delta == 0`.
 - lomo-eval: `eval_lomo.ts` / `docs/lomo-eval.md` document leave-one-match-out
   wiring checks and held-out count-level results (m0536/m0810/m0643, including
   the known failing m0643 case); `video-analyzer/eval/README.md` records truth
@@ -77,8 +85,13 @@ deno task golden --release --main-dir "$BASE" --out "$OUT/desktop" --fps 10 --te
 - `scoreboard_truth` cannot masquerade as pure kills/assists; do not "fix" a
   type error by casting/renaming fields.
 - m1129 is in-sample (HMM/context trained on it); it proves wiring, not
-  generalization. m0643 is a known LOMO failure; don't quote partial results as
-  a full pass.
+  generalization. m0643 is a known LOMO failure registered as `KF-001`; don't
+  quote partial results as a full pass and don't add unnumbered allowlist
+  entries. A `delta == 0` validation match still fails the absolute gate unless
+  fixed or explicitly registered.
+- `match_detected_rate` and `exact_kad_rate` are different claims; never report
+  one "accuracy" number that mixes session detection with exact K/A/D. The
+  mid-match partial clip is a relative-segment check, not an exact match.
 - Golden media is deliberately absent from git. On a machine without media,
   `missing_local_media`/`missing_truth` is expected; `--strict` exits non-zero
   for incomplete coverage — that is not a product failure, declare it.

@@ -9,7 +9,13 @@ two-stage L1/L2 activation gate feeding the server and file runner.
 - capture: `camera.ts` one ffmpeg process with stacked native crops + 512x288
   context, bounded FIFO buffer (`--max-buffer-sec`, default 8 s), monotonic
   clock; Windows DirectShow, Linux V4L2/X11, macOS AVFoundation sources;
-  `video-analyzer/live_next/camera_check.ts` synthetic ffmpeg check.
+  `video-analyzer/live_next/camera_check.ts` synthetic ffmpeg check. Per-frame
+  read/wait latency is tracked by `CaptureReadMonitor` (`health.ts`): a read
+  > = 500 ms (or an in-flight wait >= 500 ms) sets `health.status = dropping`,
+  > `reason = capture_blocked`, `capture_warning` and the `capture_read_ms` /
+  > `capture_blocked_*` telemetry for 10 s; the GUI label warns that match
+  > counts may be missing, and `/healthz`, `live.log` and the support bundle
+  > carry the fields. Normal reads (< 50 ms) never warn.
 - context-and-layout: `context.ts` MobileNetV3 screen state
   (`hud`/`map`/`finish`/`result`/`menu`), `entry_timer.ts` pre-session clock
   recovery for centred letterboxed input with auto layout, and `layout.ts`
@@ -149,3 +155,7 @@ deno run -A video-analyzer/live_next/run_file.ts \
   top-strip reading needs the strip; don't assume it removes all top-HUD work.
 - Heavy frames/CPU spikes can look like missing features; check `/healthz`
   (`lagging`/`dropping`) and FIFO buffer settings before debugging recognition.
+  `dropping` + `reason: "capture_blocked"` means the capture link itself stalled
+  (e.g. OBS GPU adapter error 43), not that ONNX inference is slow: kills/deaths
+  may be silently missing from that window, so inspect `capture_blocked_reads` /
+  `capture_blocked_total_ms` and `live.log` before trusting the match counts.

@@ -254,6 +254,7 @@ func supportSession(m *LiveManager, kind string) (string, *supportSettingsInfo) 
 		translation = "unknown"
 	}
 	entry, timer, active := "unknown", "unknown", "unknown"
+	capture := ""
 	if h := m.health; h != nil && m.state == liveRunning {
 		switch h.EntryState {
 		case "waiting_hud", "waiting_timer", "confirming", "in_match":
@@ -266,9 +267,18 @@ func supportSession(m *LiveManager, kind string) (string, *supportSettingsInfo) 
 		if h.Translation != "" && config.LLM {
 			translation = translationCode(h.Translation)
 		}
+		if h.CaptureWarning || h.CaptureBlockedReads > 0 || h.CaptureReadMs > 0 {
+			capture = fmt.Sprintf(
+				" capture_read_ms=%d capture_max_read_ms=%d capture_blocked=%d capture_blocked_recent=%d capture_blocked_consecutive=%d capture_blocked_total_ms=%d capture_block_ms=%d capture_warning=%t",
+				h.CaptureReadMs, h.CaptureMaxReadMs, h.CaptureBlockedReads,
+				h.CaptureBlockedRecent, h.CaptureBlockedConsecutive,
+				h.CaptureBlockedTotalMs, h.CaptureCurrentBlockMs,
+				h.CaptureWarning,
+			)
+		}
 	}
-	line := fmt.Sprintf("%s%s mode=%s port=%d clients=%d obs_clients=%d active=%s entry=%s timer_valid=%s translation=%s",
-		prefix, state, config.SourceKind, config.Port, m.clients, m.obsClients, active, entry, timer, translation)
+	line := fmt.Sprintf("%s%s mode=%s port=%d clients=%d obs_clients=%d active=%s entry=%s timer_valid=%s translation=%s%s",
+		prefix, state, config.SourceKind, config.Port, m.clients, m.obsClients, active, entry, timer, translation, capture)
 	settings := supportSettings(config)
 	return line, &settings
 }

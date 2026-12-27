@@ -234,9 +234,26 @@ deno task golden --release --main-dir "$BASE" --out "$OUT/desktop" --fps 10 --te
 Both passes check 12 complete games against independent K/D/A labels and one
 recording starting 117 seconds late against the baseline segment. The desktop
 pass also checks four held-out games for any increase in absolute error per
-field and reports their exact-match count separately. Both sides record
-observations in the desktop pass. Use separate directories for the event files
-and observations.
+field. Both sides record observations in the desktop pass. Use separate
+directories for the event files and observations.
+
+The report keeps two absolute metrics separate instead of a vague accuracy
+score:
+
+- `match_detected_rate` — clips where exactly one battle session was detected
+  (`match_detected`). Detecting one session does not mean the counts are right.
+- `exact_kad_rate` — clips with independent truth labels where every labelled K,
+  A and D field matches exactly (`exact_kad`). The mid-match partial clip has no
+  observable full-match counts, so it is excluded from this denominator.
+
+Relative `delta == 0` parity is not enough. `golden_quality.ts` fails any
+truth-labelled clip with an exact K/A/D mismatch or missing single session
+unless it is explicitly registered in `golden_known_failures.json` with a
+numbered id (`KF-001`, …) and a reason, and it enforces absolute floors
+(`--min-exact-kad-rate`, default 0.90; `--min-match-detected-rate`, default
+1.00). A registered failure does not hide a version below the floor. Use
+`--known-failures <path>` or `S3SI_GOLDEN_KNOWN_FAILURES` to select another
+allowlist; malformed or duplicate allowlist entries fail closed.
 
 The gate alternates the first checkout by clip and runs one process at a time.
 Both the median complete-match time per frame and the total elapsed time per

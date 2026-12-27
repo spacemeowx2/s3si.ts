@@ -1487,6 +1487,9 @@ func (a *AppUI) healthLabel() string {
 	case "waiting":
 		return T(a.lang, "live.health.waiting", nil)
 	case "dropping":
+		if h.Reason == "capture_blocked" {
+			return T(a.lang, "live.health.captureBlocked", nil)
+		}
 		if h.Reason == "capture" {
 			return T(a.lang, "live.health.captureDropped", map[string]any{"count": h.CaptureDropsRecent})
 		}

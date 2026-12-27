@@ -9,11 +9,18 @@ import {
   scoreClip,
   suiteDigest,
 } from "./release_suite.ts";
+import {
+  DEFAULT_MIN_EXACT_KAD_RATE,
+  DEFAULT_MIN_MATCH_DETECTED_RATE,
+  evaluateGoldenQuality,
+  type KnownFailure,
+  loadKnownFailures,
+} from "./golden_quality.ts";
 // deno-fmt-ignore
 type Clip = { id: string; match_id?: string; language: string; mode: string; truth: string | null; media: { env?: string; local?: string[]; lan?: string[] } };
 // deno-fmt-ignore
 type KAD = { kills: number | null; assists: number | null; deaths: number | null };
-type Metrics = KAD & { ms: number | null };
+type Metrics = KAD & { ms: number | null; sessions?: number; frames?: number };
 // deno-fmt-ignore
 type Result = { role?: Role; id: string; mode: string; language: string; status: "pass" | "fail" | "missing_local_media" | "missing_truth" | "run_error"; truth: KAD | null; main: Metrics | null; current: Metrics | null; reason?: string };
 const exists = (p: string) => Deno.stat(p).then(() => true).catch(() => false);
@@ -180,23 +187,62 @@ function markdown(report: Record<string, unknown>): string {
   const kad = (v: KAD | null) =>
     v ? `${v.kills ?? "—"}/${v.assists ?? "—"}/${v.deaths ?? "—"}` : "—";
   const clips = report.clips as Result[];
+  const quality = report.quality as {
+    pass: boolean;
+    floors: Record<string, number>;
+    metrics: {
+      match_detected: { count: number; total: number; rate: number | null };
+      exact_kad: { count: number; total: number; rate: number | null };
+      clips: Array<{
+        id: string;
+        match_detected: boolean | null;
+        exact_kad: boolean | null;
+        registered_failures: string[];
+      }>;
+    };
+  };
+  const qualityById = new Map(
+    quality.metrics.clips.map((clip) => [clip.id, clip]),
+  );
+  const flag = (value: boolean | null | undefined) =>
+    value === null || value === undefined ? "n/a" : value ? "yes" : "NO";
+  const pct = (rate: number | null) =>
+    rate === null ? "n/a" : `${(rate * 100).toFixed(1)}%`;
   const lines = [
     "# Golden clip AB gate",
     "",
     `Verdict: **${report.verdict}** · ${report.current_source} vs ${report.main_source}`,
     "",
-    "| clip | scope | mode | lang | status | truth K/A/D | main K/A/D | current K/A/D | main ms/f | current ms/f |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ...clips.map((c) =>
-      `| \`${c.id}\` | ${
+    "| clip | scope | mode | lang | status | detected | exact K/A/D | truth K/A/D | main K/A/D | current K/A/D | main ms/f | current ms/f |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...clips.map((c) => {
+      const q = qualityById.get(c.id);
+      const registered = q?.registered_failures.length
+        ? ` (${q.registered_failures.join(",")})`
+        : "";
+      return `| \`${c.id}\` | ${
         c.role ?? "unresolved"
-      } | ${c.mode} | ${c.language} | ${c.status} | ${kad(c.truth)} | ${
+      } | ${c.mode} | ${c.language} | ${c.status} | ${
+        flag(q?.match_detected)
+      } | ${flag(q?.exact_kad)}${registered} | ${kad(c.truth)} | ${
         kad(c.main)
-      } | ${kad(c.current)} | ${c.main?.ms ?? "—"} | ${c.current?.ms ?? "—"} |`
-    ),
+      } | ${kad(c.current)} | ${c.main?.ms ?? "—"} | ${c.current?.ms ?? "—"} |`;
+    }),
   ];
   const perf = report.perf as Record<string, unknown>;
   lines.push(
+    "",
+    "## Quality",
+    "",
+    `match detected ${quality.metrics.match_detected.count}/${quality.metrics.match_detected.total} (${
+      pct(quality.metrics.match_detected.rate)
+    }) · exact K/A/D ${quality.metrics.exact_kad.count}/${quality.metrics.exact_kad.total} (${
+      pct(quality.metrics.exact_kad.rate)
+    }) · floors detected ≥ ${
+      pct(quality.floors.match_detected_rate)
+    } / exact K/A/D ≥ ${pct(quality.floors.exact_kad_rate)} · ${
+      quality.pass ? "PASS" : "FAIL"
+    }`,
     "",
     "## Perf",
     "",
@@ -219,6 +265,22 @@ if (import.meta.main) {
   const fps = Number(arg("--fps") ?? 5);
   const maxMs = Number(arg("--max-ms-per-frame") ?? 140);
   const maxRegression = Number(arg("--max-regression") ?? 0.15);
+  const minExactKadRate = Number(
+    arg("--min-exact-kad-rate") ?? DEFAULT_MIN_EXACT_KAD_RATE,
+  );
+  const minMatchDetectedRate = Number(
+    arg("--min-match-detected-rate") ?? DEFAULT_MIN_MATCH_DETECTED_RATE,
+  );
+  for (
+    const [name, value] of [
+      ["--min-exact-kad-rate", minExactKadRate],
+      ["--min-match-detected-rate", minMatchDetectedRate],
+    ] as const
+  ) {
+    if (!Number.isFinite(value) || value < 0 || value > 1) {
+      throw Error(`${name} must be a finite number in [0, 1]`);
+    }
+  }
   const release = Deno.args.includes("--release");
   const strict = release || Deno.args.includes("--strict");
   const team = Deno.args.includes("--team");
@@ -242,6 +304,27 @@ if (import.meta.main) {
   if (release && arg("--manifest") && manifestPath !== arg("--manifest")) {
     throw Error("Requested release manifest is missing");
   }
+  const knownFailuresArg = arg("--known-failures") ??
+    Deno.env.get("S3SI_GOLDEN_KNOWN_FAILURES");
+  const defaultKnownFailures = join(
+    root,
+    "video-analyzer/eval/golden_known_failures.json",
+  );
+  const knownFailuresPath = knownFailuresArg
+    ? resolve(knownFailuresArg)
+    : await exists(defaultKnownFailures)
+    ? defaultKnownFailures
+    : null;
+  if (
+    knownFailuresArg && knownFailuresPath && !(await exists(knownFailuresPath))
+  ) {
+    throw Error(
+      `Requested known-failure allowlist is missing: ${knownFailuresPath}`,
+    );
+  }
+  const knownFailures: KnownFailure[] = knownFailuresPath
+    ? await loadKnownFailures(knownFailuresPath)
+    : [];
   const manifest = JSON.parse(
     await Deno.readTextFile(manifestPath),
   ) as { required_modes: string[]; clips: Clip[] };
@@ -393,7 +476,17 @@ if (import.meta.main) {
     ) if (!coverage[mode]?.length) reasons.push("Missing mode " + mode);
   }
   if (!perfPass) reasons.push("ms/frame exceeded the performance redline");
-  const verdict = clips.some((c) => c.status === "fail") || !perfPass
+  // Relative parity (`delta == 0`) is not enough: every failing truth clip
+  // must be fixed or explicitly registered, and the absolute rates must stay
+  // above their floors.
+  const quality = evaluateGoldenQuality(clips, {
+    min_exact_kad_rate: minExactKadRate,
+    min_match_detected_rate: minMatchDetectedRate,
+    known_failures: knownFailures,
+  });
+  reasons.push(...quality.reasons);
+  const verdict = clips.some((c) => c.status === "fail") || !perfPass ||
+      !quality.pass
     ? "fail"
     : reasons.length
     ? "incomplete"
@@ -424,6 +517,13 @@ if (import.meta.main) {
       [prefix + "_gate_coverage_complete"]: Number(complete),
       [prefix + "_gate_verdict"]: verdict,
       [prefix + "_gate_perf_pass"]: Number(perfPass),
+      [prefix + "_quality_pass"]: Number(quality.pass),
+      [prefix + "_quality_failures"]: quality.failures.length,
+      [prefix + "_match_detected_rate"]: quality.metrics.match_detected.rate ??
+        0,
+      [prefix + "_exact_kad_rate"]: quality.metrics.exact_kad.rate ?? 0,
+      [prefix + "_match_detected_clips"]: quality.metrics.match_detected.count,
+      [prefix + "_exact_kad_clips"]: quality.metrics.exact_kad.count,
       [prefix + "_partial_pass"]: partialPass,
       [prefix + "_gate_clips"]: full.length,
       [prefix + "_gate_pass"]: fullExact,
@@ -451,6 +551,22 @@ if (import.meta.main) {
       clips.filter((c) => c.role === "validation" && exact(c.truth, c.current))
         .length,
     validation_regressions: validationRegressions,
+    quality_pass: quality.pass,
+    match_detected: quality.metrics.match_detected.count,
+    match_detected_total: quality.metrics.match_detected.total,
+    match_detected_rate: quality.metrics.match_detected.rate,
+    exact_kad: quality.metrics.exact_kad.count,
+    exact_kad_total: quality.metrics.exact_kad.total,
+    exact_kad_rate: quality.metrics.exact_kad.rate,
+    quality: {
+      pass: quality.pass,
+      floors: quality.floors,
+      metrics: quality.metrics,
+      known_failures: knownFailures,
+      allowlist_used: quality.allowlist_used,
+      failures: quality.failures,
+      reasons: quality.reasons,
+    },
     ...(release ? { suite_sha256: suiteDigest } : {}),
     main_source: mainDir ?? "not run",
     current_source: currentDir,

@@ -31,6 +31,7 @@ export type LiveHealthStatus =
 
 export type LiveHealthReason =
   | "capture"
+  | "capture_blocked"
   | "stall"
   | "lag"
   | "processing"
@@ -42,6 +43,14 @@ export type LiveHealthReason =
 export const HEALTH_LAG_MS = 1000;
 /** No frame reached the pipeline for this long: the picture is frozen. */
 export const HEALTH_STALL_MS = 2000;
+/**
+ * A single frame read/arrival that blocks this long (or one currently blocked
+ * read) is a capture-link stall, not normal CPU jitter. At 10 fps it already
+ * skips several frames and can silently lose a death/kill event.
+ */
+export const HEALTH_CAPTURE_READ_MS = 500;
+/** How long a capture-block warning stays active after the last slow read. */
+export const HEALTH_CAPTURE_WINDOW_MS = 10_000;
 /** More than this much video time queued means the backlog cannot drain. */
 export const HEALTH_QUEUE_MS = 600;
 /** Below this share of the requested rate the overlay visibly stutters. */
@@ -76,6 +85,20 @@ export type PipelineHealthSample = {
   capture_dropped_frames?: number;
   /** Upstream drops inside the trailing 5 s window. */
   capture_drops_recent?: number;
+  /** Duration of the most recent frame read/wait, in ms. */
+  capture_read_ms?: number;
+  /** Largest observed frame read/wait, in ms. */
+  capture_max_read_ms?: number;
+  /** Reads at or above the block threshold since startup. */
+  capture_blocked_reads?: number;
+  /** Slow reads still inside the trailing warning window. */
+  capture_blocked_recent?: number;
+  /** Consecutive slow reads ending at the latest frame. */
+  capture_blocked_consecutive?: number;
+  /** Cumulative time spent in slow reads, in ms. */
+  capture_blocked_total_ms?: number;
+  /** Current in-flight read/wait duration, in ms (0 when not waiting). */
+  capture_current_block_ms?: number;
   /** Frames processed since the pipeline started. */
   frames?: number;
   /** Milliseconds since the last frame finished; -1 when none arrived yet. */
@@ -98,6 +121,15 @@ export type LiveHealthReport = {
   /** Upstream (ffmpeg/dshow) drops: session total and trailing 5 s window. */
   capture_dropped_frames: number;
   capture_drops_recent: number;
+  /** Frame read/wait latency and capture-link blockage health. */
+  capture_read_ms: number;
+  capture_max_read_ms: number;
+  capture_blocked_reads: number;
+  capture_blocked_recent: number;
+  capture_blocked_consecutive: number;
+  capture_blocked_total_ms: number;
+  capture_current_block_ms: number;
+  capture_warning: boolean;
   queue_ms: number;
   dropped_frames: number;
 };
@@ -134,6 +166,30 @@ export function evaluateLiveHealth(
   const framesTotal = Math.round(nonNegative(sample.frames));
   const captureDrops = Math.round(nonNegative(sample.capture_dropped_frames));
   const captureRecent = Math.round(nonNegative(sample.capture_drops_recent));
+  const captureRead = Math.round(nonNegative(sample.capture_read_ms));
+  const captureMaxRead = Math.round(nonNegative(sample.capture_max_read_ms));
+  const captureBlockedReads = Math.round(
+    nonNegative(sample.capture_blocked_reads),
+  );
+  const captureBlockedRecent = Math.round(
+    nonNegative(sample.capture_blocked_recent),
+  );
+  const captureBlockedConsecutive = Math.round(
+    nonNegative(sample.capture_blocked_consecutive),
+  );
+  const captureBlockedTotal = Math.round(
+    nonNegative(sample.capture_blocked_total_ms),
+  );
+  const captureCurrentBlock = Math.round(
+    nonNegative(sample.capture_current_block_ms),
+  );
+  const hasCaptureMonitor = sample.capture_blocked_reads !== undefined ||
+    sample.capture_blocked_recent !== undefined ||
+    sample.capture_blocked_consecutive !== undefined;
+  const captureBlocked = captureCurrentBlock >= HEALTH_CAPTURE_READ_MS ||
+    captureBlockedRecent > 0 ||
+    captureBlockedConsecutive >= 2 ||
+    (!hasCaptureMonitor && captureRead >= HEALTH_CAPTURE_READ_MS);
   const lastFrameAge = typeof sample.last_frame_age_ms === "number" &&
       sample.last_frame_age_ms >= 0
     ? Math.round(sample.last_frame_age_ms)
@@ -152,6 +208,14 @@ export function evaluateLiveHealth(
     last_frame_age_ms: lastFrameAge,
     capture_dropped_frames: captureDrops,
     capture_drops_recent: captureRecent,
+    capture_read_ms: captureRead,
+    capture_max_read_ms: captureMaxRead,
+    capture_blocked_reads: captureBlockedReads,
+    capture_blocked_recent: captureBlockedRecent,
+    capture_blocked_consecutive: captureBlockedConsecutive,
+    capture_blocked_total_ms: captureBlockedTotal,
+    capture_current_block_ms: captureCurrentBlock,
+    capture_warning: opts.wallClock === false ? false : captureBlocked,
     queue_ms: queueMs,
     dropped_frames: droppedFrames,
   };
@@ -161,6 +225,18 @@ export function evaluateLiveHealth(
     return { ...report, status: LIVE_HEALTH_WAITING };
   }
   if (opts.wallClock === false) return report;
+  // A blocked frame read is the OBS GPU / capture-link failure mode (Windows
+  // video adapter error 43 can freeze OBS Virtual Camera for seconds). It can
+  // lose a death/kill completely without producing a single dropped line, so
+  // warn explicitly and outrank the warm-up exemption.
+  if (captureBlocked) {
+    return {
+      ...report,
+      status: LIVE_HEALTH_DROPPING,
+      reason: "capture_blocked",
+      capture_warning: true,
+    };
+  }
   // Frames ffmpeg already threw away are the root cause when the CPU starves:
   // they never reach the mailbox, so every counter inside this process is 0.
   // This is evidence, not warm-up noise, so it outranks the warm-up exemption
@@ -197,6 +273,128 @@ export function evaluateLiveHealth(
     return { ...report, status: LIVE_HEALTH_DROPPING, reason: "dropped" };
   }
   return report;
+}
+
+export type CaptureReadReport = {
+  /** Duration of the latest frame read/wait, in ms. */
+  last_read_ms: number;
+  /** Largest observed frame read/wait, in ms. */
+  max_read_ms: number;
+  /** Slow reads (>= threshold) since startup. */
+  blocked_reads: number;
+  /** Slow reads still inside the trailing warning window. */
+  blocked_recent: number;
+  /** Consecutive slow reads ending at the latest frame. */
+  consecutive_blocked: number;
+  /** Cumulative ms spent in slow reads. */
+  blocked_total_ms: number;
+  /** Current in-flight read/wait duration, in ms (0 if not waiting). */
+  current_block_ms: number;
+  /** True while a slow read is recent or currently blocked. */
+  warning: boolean;
+};
+
+/**
+ * Tracks frame read/arrival latency and consecutive stalls from the capture
+ * loop. A normal 10 fps read is ~100 ms (well under the 500 ms threshold);
+ * a blocked OBS/GPU read shows up immediately while it is still in flight
+ * (`beginWait` + `snapshot`) and stays visible for the trailing window after
+ * the frame finally arrives, then recovers without a restart.
+ */
+export class CaptureReadMonitor {
+  #thresholdMs: number;
+  #windowMs: number;
+  #blockedTimes: number[] = [];
+  #lastReadMs = 0;
+  #maxReadMs = 0;
+  #blockedReads = 0;
+  #blockedTotalMs = 0;
+  #consecutiveBlocked = 0;
+  #waitStartedAt: number | null = null;
+
+  constructor(
+    thresholdMs = HEALTH_CAPTURE_READ_MS,
+    windowMs = HEALTH_CAPTURE_WINDOW_MS,
+  ) {
+    this.#thresholdMs = Number.isFinite(thresholdMs) && thresholdMs > 0
+      ? thresholdMs
+      : HEALTH_CAPTURE_READ_MS;
+    this.#windowMs = Number.isFinite(windowMs) && windowMs >= 500
+      ? windowMs
+      : HEALTH_CAPTURE_WINDOW_MS;
+  }
+
+  get thresholdMs(): number {
+    return this.#thresholdMs;
+  }
+
+  get windowMs(): number {
+    return this.#windowMs;
+  }
+
+  /** Mark the capture loop as currently waiting for the next frame. */
+  beginWait(now = performance.now()): void {
+    if (!Number.isFinite(now)) return;
+    if (this.#waitStartedAt === null) this.#waitStartedAt = now;
+  }
+
+  /** Observe one completed frame read/wait and return the updated report. */
+  observe(readMs: number, now = performance.now()): CaptureReadReport {
+    this.#waitStartedAt = null;
+    if (!Number.isFinite(readMs)) return this.snapshot(now);
+    const value = Math.max(0, readMs);
+    this.#lastReadMs = value;
+    if (value > this.#maxReadMs) this.#maxReadMs = value;
+    if (value >= this.#thresholdMs) {
+      this.#blockedReads++;
+      this.#blockedTotalMs += value;
+      this.#consecutiveBlocked++;
+      if (Number.isFinite(now)) {
+        this.#blockedTimes.push(now);
+        this.#prune(now);
+      }
+    } else {
+      this.#consecutiveBlocked = 0;
+    }
+    return this.snapshot(now);
+  }
+
+  /** Snapshot at `now`, including an in-flight blocked wait. */
+  snapshot(now = performance.now()): CaptureReadReport {
+    if (Number.isFinite(now)) this.#prune(now);
+    const currentBlock = this.#waitStartedAt !== null && Number.isFinite(now)
+      ? Math.max(0, now - this.#waitStartedAt)
+      : 0;
+    const recent = this.#blockedTimes.length;
+    const warning = currentBlock >= this.#thresholdMs || recent > 0;
+    return {
+      last_read_ms: Math.round(this.#lastReadMs),
+      max_read_ms: Math.round(this.#maxReadMs),
+      blocked_reads: this.#blockedReads,
+      blocked_recent: recent,
+      consecutive_blocked: this.#consecutiveBlocked,
+      blocked_total_ms: Math.round(this.#blockedTotalMs),
+      current_block_ms: Math.round(currentBlock),
+      warning,
+    };
+  }
+
+  reset(): void {
+    this.#blockedTimes = [];
+    this.#lastReadMs = 0;
+    this.#maxReadMs = 0;
+    this.#blockedReads = 0;
+    this.#blockedTotalMs = 0;
+    this.#consecutiveBlocked = 0;
+    this.#waitStartedAt = null;
+  }
+
+  #prune(now: number): void {
+    const cutoff = now - this.#windowMs;
+    while (this.#blockedTimes.length > 0 && this.#blockedTimes[0] < cutoff) {
+      this.#blockedTimes.shift();
+    }
+  }
 }
 
 /**
